@@ -69,6 +69,8 @@ Each of these passed every local check and failed on macOS. `check_swift.py` det
 | `@State` declared in a struct other than the view that uses it | keep `@State` in the `View` whose `body` reads it |
 | a long `[...] + [...] + [...]` chain of array literals in a test ("unable to type-check in reasonable time") | build the array with a helper or `append(contentsOf:)` |
 | a one-line `.map { ... }` closure mixing `Int64($0)`, `Float($0 % n)` and several literals inside an `XCTAssertEqual` argument (same error, `AnytimeSessionTests`) | give the closure a typed parameter and return type, and compute each term as its own `let x: Float`, keeping the operation order |
+| `CCCrypt` with `kCCOptionPKCS7Padding` to mirror Java `PKCS5Padding` (a wrong key decrypted to a garbage record, test expected nil) | CommonCrypto checks only the last padding byte: decrypt with no padding and strip it by hand, every byte checked (`ICanCrypto.removePKCS7Padding`) |
+| a test vector row whose expected value the Kotlin harness hard-codes instead of computing (`out("X", ..., null)`) | read the harness line: if the value is a literal, compute it or assert the property instead of pinning it |
 | `Math.PI` in Kotlin common code | `kotlin.math.PI` (no `java.*` in `commonMain`; `java.io` streams likewise, see `V115GSnapshotIO.kt`) |
 | merging `upstream/master` with conflicting `uk.lproj` tables | see "Upstream sync" in `CLAUDE.md` |
 
