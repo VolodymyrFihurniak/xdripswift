@@ -62,6 +62,17 @@ enum BluetoothPeripheralType: String, CaseIterable {
 
     var isSibionics: Bool { self == .Sibionics1Type || self == .Sibionics2Type }
 
+    /// Types whose add screen lists every nearby sensor of that kind and lets the user pick one, instead of
+    /// connecting to the first one found (see `BluetoothTransmitter.offerDiscoveredPeripheral`).
+    var offersDiscoveryList: Bool {
+        switch self {
+        case .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType:
+            return true
+        default:
+            return false
+        }
+    }
+
     func createNewBluetoothPeripheral(withAddress address: String, withName name: String, nsManagedObjectContext: NSManagedObjectContext) -> BluetoothPeripheral {
         
         switch self {

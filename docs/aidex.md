@@ -12,17 +12,17 @@ find problems; the troubleshooting log (source "AiDex") is the first place to lo
 
 ## Where
 
-Bluetooth → **+** → CGM → **AiDex**. A notice explains the preparation, then **Scan** connects to
-the first sensor whose name looks like an AiDex sensor (`AiDEX…`, `LinX…`, `CGM…`, `Smart-…`,
-`IndiaX-…`, `VitaTok-…`, or a name that carries an `X-…` serial). Scanning runs in the foreground
-only; once a sensor is known the app reconnects to that sensor's address. The device screen shows
+Bluetooth → **+** → CGM → **AiDex**. A notice explains the preparation, then **Scan** lists every
+sensor whose name looks like an AiDex sensor (`AiDEX…`, `LinX…`, `CGM…`, `Smart-…`,
+`IndiaX-…`, `VitaTok-…`, or a name that carries an `X-…` serial) and connects to the one you tap.
+Scanning runs in the foreground only; once a sensor is known the app reconnects to that sensor's address. The device screen shows
 the model, serial, firmware, hardware, rated wear time, whether a pairing key is stored, session
 start, expected end, battery voltage, last reading and the last link problem.
 
 ## Before you scan
 
 1. Close the manufacturer's app. A sensor talks to one phone at a time.
-2. Keep other AiDex sensors out of range: the first connection takes the first one it finds.
+2. With several AiDex sensors in range, pick yours by the serial number in its name.
 3. When iOS asks to pair with the sensor, accept. The first characteristic the driver touches
    (`F001`) needs an encrypted link, so iOS pairs on access. A declined or dismissed prompt counts
    as a failed key exchange (see below).
@@ -101,7 +101,6 @@ available.
   Bluetooth settings and delete the peripheral here.
 - Backup or export of the PAIR key. A new phone pairs afresh.
 - History older than 24 hours. JugglucoNG asks for the whole session.
-- A device picker. The first connection takes the first matching advertisement.
 
 ## Where the code is
 

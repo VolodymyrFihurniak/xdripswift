@@ -770,13 +770,14 @@ class Trace {
                     case .iCanType:
                         if blePeripheral.iCan != nil {
                             traceInfo.appendStringAndNewLine("        Type: " + bluetoothPeripheralType.rawValue)
-                            traceInfo.appendStringAndNewLine("        Sensor serial: " + (blePeripheral.sensorSerialNumber ?? "nil"))
+                            // the driver keeps what the sensor tells it per address, not in Core Data
+                            traceInfo.appendStringAndNewLine("        Sensor serial: " + (blePeripheral.sensorSerialNumber ?? ICanDeviceStore.load(address: blePeripheral.address).rawSerial ?? "nil"))
                         }
 
                     case .aiDexType:
                         if blePeripheral.aiDex != nil {
                             traceInfo.appendStringAndNewLine("        Type: " + bluetoothPeripheralType.rawValue)
-                            traceInfo.appendStringAndNewLine("        Sensor serial: " + (blePeripheral.sensorSerialNumber ?? "nil"))
+                            traceInfo.appendStringAndNewLine("        Sensor serial: " + (blePeripheral.sensorSerialNumber ?? AiDexDeviceStore.load(address: blePeripheral.address).serial ?? "nil"))
                         }
 
                     case .anytimeType:

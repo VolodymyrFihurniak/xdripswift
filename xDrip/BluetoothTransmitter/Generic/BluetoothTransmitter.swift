@@ -118,6 +118,10 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     // MARK: - private properties
     /// whether we should auto‑reconnect after the *next* disconnect callback (explicitly controlled)
     private var shouldReconnectOnNextDisconnect = true
+
+    /// Nearby candidates offered to the user while adding a new device, by peripheral identifier. Central queue only.
+    private var offeredPeripherals = [String: CBPeripheral]()
+    private var offeredPeripheralNames = [String: String]()
     
     /// the address of the transmitter. If nil then transmitter never connected, so we don't know the address.
     private(set) var deviceAddress:String?
@@ -601,6 +605,40 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         }
     }
 
+    /// Puts a nearby candidate for a new device into the add screen's discovery list instead of connecting to the
+    /// first one found, so with two or three sensors in range the user decides which one is added. Call it from
+    /// `didDiscover`, on the central queue, after the transmitter's own check that the advertisement is its kind of sensor.
+    /// Scanning goes on until `selectDiscoveredPeripheral(identifier:)` is called. Calling it again for the same
+    /// peripheral only refreshes the signal strength.
+    final func offerDiscoveredPeripheral(_ peripheral: CBPeripheral, name: String, rssi: Int) {
+        let identifier = peripheral.identifier.uuidString
+        offeredPeripherals[identifier] = peripheral
+        offeredPeripheralNames[identifier] = name
+        bluetoothTransmitterDelegate?.didDiscoverBluetoothPeripheral(
+            BluetoothPeripheralScanResult(identifier: identifier, name: name, rssi: rssi),
+            bluetoothTransmitter: self
+        )
+    }
+
+    /// Connects to the offered peripheral the user picked. Ignored when a device was chosen already, or when the
+    /// peripheral is not on offer any more.
+    final func selectDiscoveredPeripheral(identifier: String) {
+        runOnCentralQueue { [weak self] in
+            guard let self,
+                  self.deviceAddress == nil,
+                  let peripheral = self.offeredPeripherals[identifier] else { return }
+            let name = self.offeredPeripheralNames[identifier]
+            self.offeredPeripherals.removeAll()
+            self.offeredPeripheralNames.removeAll()
+            self.willConnectToOfferedPeripheral(name: name)
+            self.connectToDiscoveredPeripheral(peripheral)
+        }
+    }
+
+    /// Runs on the central queue just before the connection to the peripheral the user picked, with the name it
+    /// advertised. Transmitters that need that name later override it.
+    func willConnectToOfferedPeripheral(name: String?) {}
+
     /// stops scanning and connect. To be called after diddiscover
     fileprivate func stopScanAndconnect(to peripheral: CBPeripheral) {
         
@@ -635,6 +673,8 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         
         if forgetDeviceOnTimeout {
             disconnectAndForget()
+            // a sensor picked from a discovery list is not connected: the screen has to offer the list again
+            bluetoothTransmitterDelegate?.didRestartDiscovery(bluetoothTransmitter: self)
         } else {
             shouldReconnectOnNextDisconnect = false
             disconnectOnCentralQueue()

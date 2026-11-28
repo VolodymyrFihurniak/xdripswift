@@ -309,6 +309,42 @@ final class StandardBluetoothBatteryLevelTests: XCTestCase {
     }
 }
 
+/// The add screen's list of nearby sensors (iCan, AiDex, Anytime, MQ, Ottai and Sibionics).
+final class DiscoveryListTests: XCTestCase {
+
+    func testEverySensorTypeWithItsOwnDriverOffersTheList() {
+        let offering: [BluetoothPeripheralType] = [.Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType]
+        for type in offering {
+            XCTAssertTrue(type.offersDiscoveryList, type.rawValue)
+        }
+        // types that find their sensor by a name or an NFC scan keep connecting on their own
+        let notOffering: [BluetoothPeripheralType] = [.DexcomType, .DexcomG7Type, .Libre2Type, .Libre3Type, .MiaoMiaoType, .BubbleType, .M5StackType]
+        for type in notOffering {
+            XCTAssertFalse(type.offersDiscoveryList, type.rawValue)
+        }
+    }
+
+    func testSensorsWithTheSameNameAreToldApartByTheEndOfTheirIdentifier() {
+        let first = BluetoothPeripheralScanResult(identifier: "EBA57A73-5F98-A4EF-0D0D-367B75AA4D9C", name: "Sinocare CGM", rssi: -73)
+        let second = BluetoothPeripheralScanResult(identifier: "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0", name: "Sinocare CGM", rssi: -81)
+        let other = BluetoothPeripheralScanResult(identifier: "11111111-2222-3333-4444-555555556666", name: "P225044UHA", rssi: -60)
+
+        let titles = BluetoothPeripheralScanResult.rowTitles(for: [first, second, other])
+
+        XCTAssertEqual(titles[first.identifier], "Sinocare CGM …4D9C")
+        XCTAssertEqual(titles[second.identifier], "Sinocare CGM …E1F0")
+        // a name that is shown once stays as advertised
+        XCTAssertEqual(titles[other.identifier], "P225044UHA")
+    }
+
+    func testASingleSensorKeepsItsAdvertisedName() {
+        let only = BluetoothPeripheralScanResult(identifier: "EBA57A73-5F98-A4EF-0D0D-367B75AA4D9C", name: "Sinocare CGM", rssi: -73)
+
+        XCTAssertEqual(BluetoothPeripheralScanResult.rowTitles(for: [only])[only.identifier], "Sinocare CGM")
+        XCTAssertTrue(BluetoothPeripheralScanResult.rowTitles(for: []).isEmpty)
+    }
+}
+
 private final class ConnectionStatusCGMDelegateStub: CGMTransmitterDelegate {
     func newSensorDetected(sensorStartDate: Date?) {}
     func sensorStopDetected() {}

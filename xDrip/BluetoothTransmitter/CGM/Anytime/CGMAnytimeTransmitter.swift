@@ -633,12 +633,17 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
 
-        // first connection: the first advertisement whose name belongs to a family this driver can run
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
-        guard Self.isSupportedName(name) else { return }
-        discoveredAdvertisedName = name
+        // first connection: every advertisement whose name belongs to a family this driver can run goes into
+        // the discovery list of the add screen, the user picks the sensor to connect to
+        let scannedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        guard let name = scannedName, Self.isSupportedName(name) else { return }
         logLine("in didDiscover, Anytime candidate found, rssi \(RSSI.intValue)")
-        connectToDiscoveredPeripheral(peripheral)
+        offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue)
+    }
+
+    /// The advertised name of the picked sensor decides its family.
+    override func willConnectToOfferedPeripheral(name: String?) {
+        discoveredAdvertisedName = name
     }
 
     /// CT2, CT4 and CT5 names; the other generations are not driven (see the file header).

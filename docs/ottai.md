@@ -21,8 +21,8 @@ whether this reproduces the vendor's own numbers has never been compared with a 
 
 Bluetooth → **+** → CGM → **Ottai**. The add screen has a **Sensor material** section: import the
 material first (see below), then tap **Scan**. A notice explains the preparation. Scanning runs in the
-foreground only and connects to the first advertisement whose name contains `ottai` (any case) and
-which has not been rejected before. Once a sensor is known the app reconnects to its address.
+foreground only and lists every advertisement whose name contains `ottai` (any case) and which has not
+been rejected before; it connects to the one you tap. Once a sensor is known the app reconnects to its address.
 
 The device screen shows the Bluetooth name, the sensor state (not activated, running, ended), the
 session start and expected end, the lifetime the sensor itself reported, the sensor temperature, the
@@ -35,7 +35,7 @@ clipboard, remove).
 2. The sensor has to be **activated** already. This driver does not activate a sensor (see "What is not
    done"); use the manufacturer's app for that, then close it.
 3. Import the sensor material of that sensor.
-4. Keep other Ottai sensors out of range if you can. The first connection checks the sensor's
+4. Pick your sensor from the list of nearby sensors. The first connection checks the sensor's
    signature against the imported material and drops a sensor that does not match (see "A sensor that
    is not yours").
 
@@ -182,7 +182,6 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
   and the first fill reaches back one day at most), the provisional start taken from the CGM-info
   window, the managed-sensor identity adapter, the native glucose mirror, the advertisement probe, and
   the registry (the material is a Keychain item instead).
-- A device picker: the first connection takes the first matching advertisement that is not rejected.
 - Fingerstick calibration (`NoCalibrator`: the value is the vendor's expression applied to the current).
 - Battery.
 

@@ -421,6 +421,20 @@ final class ICanProtocolTests: XCTestCase {
         XCTAssertFalse(ICanConstants.isActiveLauncherState(0x00))
     }
 
+    func testNotStartedNeedsNoSessionAndNoElapsedMinutes() {
+        // idle with nothing behind it: a sensor that never started
+        XCTAssertTrue(ICanLauncherPolicy.isNotStarted(launcherState: 0x00, counter: 0, hasSessionStart: false))
+        XCTAssertTrue(ICanLauncherPolicy.isNotStarted(launcherState: 0x00, counter: nil, hasSessionStart: false))
+        // idle, but the counter runs: a running sensor whose status characteristic carries no launcher byte
+        XCTAssertFalse(ICanLauncherPolicy.isNotStarted(launcherState: 0x00, counter: 11871, hasSessionStart: false))
+        // idle, but a session start is written
+        XCTAssertFalse(ICanLauncherPolicy.isNotStarted(launcherState: 0x00, counter: 0, hasSessionStart: true))
+        // every other launcher state is never "not started"
+        XCTAssertFalse(ICanLauncherPolicy.isNotStarted(launcherState: 0x80, counter: 0, hasSessionStart: false))
+        XCTAssertFalse(ICanLauncherPolicy.isNotStarted(launcherState: 0x01, counter: 0, hasSessionStart: false))
+        XCTAssertFalse(ICanLauncherPolicy.isNotStarted(launcherState: 0x40, counter: 0, hasSessionStart: false))
+    }
+
     // MARK: Timeline
 
     private let now = Date(timeIntervalSince1970: 1772366400)

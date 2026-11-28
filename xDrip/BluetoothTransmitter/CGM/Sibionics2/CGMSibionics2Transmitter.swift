@@ -11,8 +11,6 @@ class CGMSibionics2Transmitter: BluetoothTransmitter, CGMTransmitter {
     private weak var cgmTransmitterDelegate: CGMTransmitterDelegate?
     private let codec = Sibionics2ProtocolCodec()
     private let stateStore = Sibionics2ReadingStateStore()
-    private var discoveredPeripherals = [String: CBPeripheral]()
-    private var discoveredPeripheralNames = [String: String]()
     private var batchProcessor: Sibionics2ReadingBatchProcessor?
     private var probeReplaySessionStartDate: Date?
     private var handshake: Sibionics2Handshake?
@@ -146,28 +144,15 @@ class CGMSibionics2Transmitter: BluetoothTransmitter, CGMTransmitter {
         }
 
         guard let name else { return }
-        let identifier = peripheral.identifier.uuidString
-        discoveredPeripherals[identifier] = peripheral
-        discoveredPeripheralNames[identifier] = name
         trace("Sibionics 2 candidate found: name=%{public}@ rssi=%{public}@",
               log: transmitterLog, category: ConstantsLog.categoryBluetoothPeripheralManager,
               type: .info, name, RSSI.intValue.description)
-        bluetoothTransmitterDelegate?.didDiscoverBluetoothPeripheral(
-            BluetoothPeripheralScanResult(identifier: identifier, name: name, rssi: RSSI.intValue),
-            bluetoothTransmitter: self
-        )
+        offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue)
     }
 
-    func selectDiscoveredPeripheral(identifier: String) {
-        runOnCentralQueue { [weak self] in
-            guard let self,
-                  self.deviceAddress == nil,
-                  let peripheral = self.discoveredPeripherals[identifier] else { return }
-            self.advertisedName = self.discoveredPeripheralNames[identifier]
-            self.discoveredPeripherals.removeAll()
-            self.discoveredPeripheralNames.removeAll()
-            self.connectToDiscoveredPeripheral(peripheral)
-        }
+    /// The name of the sensor the user picked from the discovery list is the one the sensitivity lookup uses.
+    override func willConnectToOfferedPeripheral(name: String?) {
+        advertisedName = name
     }
 
     /// Prefer acknowledged writes like JugglucoNG. The 26-byte V120 auth packet
