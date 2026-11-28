@@ -3095,8 +3095,25 @@ final class TrendEngineTests: XCTestCase {
         assertEstimate(minutes(23), step, at: 20, 104.4373445286226, 0.6108193996261302)
         assertEstimate(minutes(23), step, at: 21, 110.69667939122355, 1.3410569517153559)
         assertEstimate(minutes(23), step, at: 22, 118.97232262646263, 2.169828416584016)
-        assertEstimate(minutes(40, step: 2), (0..<40).map { 90.0 + Double($0 % 5) * 4 + Double($0) }, 140.31178404406745, 0.837016430032155)
-        assertEstimate(minutes(24, step: 5), (0..<24).map { 140.0 - Double($0) * 2 + Double($0 % 3) * 3 }, 98.95312838647905, -0.12058387613102628)
+        // The two series are built term by term (one-line closures are too slow for the type checker);
+        // the operations and their order are those of the Kotlin test.
+        let sawtooth: [Double] = (0..<40).map { (index: Int) -> Double in
+            let wave: Double = Double(index % 5) * 4
+            var value: Double = 90.0
+            value = value + wave
+            value = value + Double(index)
+            return value
+        }
+        assertEstimate(minutes(40, step: 2), sawtooth, 140.31178404406745, 0.837016430032155)
+        let sagging: [Double] = (0..<24).map { (index: Int) -> Double in
+            let drop: Double = Double(index) * 2
+            let wave: Double = Double(index % 3) * 3
+            var value: Double = 140.0
+            value = value - drop
+            value = value + wave
+            return value
+        }
+        assertEstimate(minutes(24, step: 5), sagging, 98.95312838647905, -0.12058387613102628)
         assertEstimate(minutes(1), [95], 95.0, 0.0)
         // A repeated timestamp keeps the first sample.
         assertEstimate([0, 60_000, 60_000, 120_000], [100, 110, 150, 120], 112.40897304625574, 2.2529394754126604)
@@ -3104,8 +3121,11 @@ final class TrendEngineTests: XCTestCase {
 
     func testAHoleRestartsTheFilterAtTheFirstSampleAfterIt() {
         // Twenty readings, then one 30 minutes after the last: not bridged by prediction.
-        let times = minutes(20) + [49 * 60_000]
-        assertEstimate(times, [Double](repeating: 100, count: 20) + [200], 200.0, 0.0)
+        var times: [Int64] = minutes(20)
+        times.append(Int64(49) * 60_000)
+        var values: [Double] = [Double](repeating: 100, count: 20)
+        values.append(200)
+        assertEstimate(times, values, 200.0, 0.0)
     }
 
     func testInvalidSamplesAreSkippedAndAnInvalidTargetHasNoEstimate() {
