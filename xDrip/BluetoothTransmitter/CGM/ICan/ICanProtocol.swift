@@ -159,17 +159,29 @@ enum ICanCrypto {
         return crypt(CCOperation(kCCEncrypt), input: plain, key: key, iv: iv)
     }
 
-    /// Nil for a wrong length, a wrong key or invalid padding.
+    /// Nil for a wrong length, a wrong key or invalid padding. CommonCrypto's own PKCS7 option only
+    /// looks at the last byte, while Java (`PKCS5Padding`, JugglucoNG) checks every padding byte, so a
+    /// wrong key would pass here as garbage; the padding is therefore removed and checked by hand.
     static func decryptCBC(_ cipher: [UInt8], key: [UInt8], iv: [UInt8]) -> [UInt8]? {
-        guard cipher.count % ICanConstants.aesBlockSize == 0 else { return nil }
-        return crypt(CCOperation(kCCDecrypt), input: cipher, key: key, iv: iv)
+        guard !cipher.isEmpty, cipher.count % ICanConstants.aesBlockSize == 0 else { return nil }
+        guard let padded = crypt(CCOperation(kCCDecrypt), input: cipher, key: key, iv: iv, pkcs7: false) else { return nil }
+        return removePKCS7Padding(padded)
     }
 
-    private static func crypt(_ operation: CCOperation, input: [UInt8], key: [UInt8], iv: [UInt8]) -> [UInt8]? {
+    /// Strict PKCS7: the last byte is the padding length (1...16) and every padding byte equals it.
+    static func removePKCS7Padding(_ data: [UInt8]) -> [UInt8]? {
+        guard let last = data.last, last >= 1, Int(last) <= ICanConstants.aesBlockSize, Int(last) <= data.count else { return nil }
+        let padding = data.suffix(Int(last))
+        guard padding.allSatisfy({ $0 == last }) else { return nil }
+        return Array(data.dropLast(Int(last)))
+    }
+
+    private static func crypt(_ operation: CCOperation, input: [UInt8], key: [UInt8], iv: [UInt8], pkcs7: Bool = true) -> [UInt8]? {
         guard !input.isEmpty, key.count == kCCKeySizeAES128, iv.count == kCCBlockSizeAES128 else { return nil }
         var output = [UInt8](repeating: 0, count: input.count + kCCBlockSizeAES128)
         var moved = 0
         let outputCapacity = output.count
+        let options: CCOptions = pkcs7 ? CCOptions(kCCOptionPKCS7Padding) : CCOptions(0)
         let status: CCCryptorStatus = key.withUnsafeBytes { keyBytes in
             iv.withUnsafeBytes { ivBytes in
                 input.withUnsafeBytes { inputBytes in
@@ -177,7 +189,7 @@ enum ICanCrypto {
                         CCCrypt(
                             operation,
                             CCAlgorithm(kCCAlgorithmAES128),
-                            CCOptions(kCCOptionPKCS7Padding),
+                            options,
                             keyBytes.baseAddress, key.count,
                             ivBytes.baseAddress,
                             inputBytes.baseAddress, input.count,

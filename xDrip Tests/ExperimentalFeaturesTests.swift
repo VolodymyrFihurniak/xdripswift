@@ -1063,7 +1063,8 @@ final class ExperimentalFeaturesTests: XCTestCase {
         XCTAssertLessThan(index, aboutIndex)
         XCTAssertEqual(sections[index].section().rows.map(\.id),
                        ["experimental.recommended", "experimental.chartStyle", "experimental.chartCursor", "experimental.uncertaintyRibbon",
-                        "experimental.sensorDayCounter", "experimental.prediction",
+                        "experimental.sensorDayCounter", "experimental.trendEngine", "experimental.trendEngineCausalFilter",
+                        "experimental.prediction",
                         "experimental.insulins", "experimental.pens", "experimental.meters", "experimental.nightscoutIob", "experimental.alerts",
                         "experimental.restricted", "experimental.powerSaving"])
     }

@@ -120,7 +120,12 @@ final class OttaiFormulaTests: XCTestCase {
                 cipher: V.bytes(f[0]), sessionKeyHex: f[1], method: method, coefficients: coefficients, activeTimeMs: Int64(f[2]) ?? 0
             )
             if f[3] == "NULL" {
-                XCTAssertNil(reading, line)
+                // A wrong session key is not detected: AES-ECB has no integrity check, so the payload decrypts to
+                // garbage and parses as some record (the Kotlin harness only wrote NULL here, it never ran this
+                // case). What matters is that the genuine reading is not recovered.
+                let genuine = V.fields(OttaiFormulaVectors.parseLive[0])
+                XCTAssertNotEqual(reading?.record.dataNo, Int(genuine[3]), line)
+                XCTAssertNotEqual(reading?.record.rawCurrent, Int(genuine[4]), line)
                 continue
             }
             let value = try XCTUnwrap(reading, line)
@@ -183,10 +188,9 @@ final class OttaiFormulaTests: XCTestCase {
 
     private func rawSummary(_ readings: [OttaiReading]) -> String {
         return readings.map { reading -> String in
-            let reason = OttaiOutputFilter.hardRejectReason(reading.record, mmol: Float(reading.adjustGlucose)) ?? "NULL"
-            let prefix = String(reason.prefix(while: { $0 != "=" }))
-            let tail = prefix == "raw" ? reason : prefix
-            return "\(reading.record.dataNo)/\(reading.record.rawCurrent)/\(V.bits(reading.record.temperatureC))/\(V.bits(reading.adjustGlucose))/\(tail)"
+            // The Kotlin vector prints the whole reason ("temp=261.31", "glucose=46.6") and "null" for none.
+            let reason = OttaiOutputFilter.hardRejectReason(reading.record, mmol: Float(reading.adjustGlucose)) ?? "null"
+            return "\(reading.record.dataNo)/\(reading.record.rawCurrent)/\(V.bits(reading.record.temperatureC))/\(V.bits(reading.adjustGlucose))/\(reason)"
         }.joined(separator: ",")
     }
 }
