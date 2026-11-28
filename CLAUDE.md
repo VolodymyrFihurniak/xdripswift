@@ -132,7 +132,11 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
 ## Experimental features (`docs/experimental-features.md`)
 
 Settings → Experimental features (`SettingsRootSection.experimental`,
-`xDrip/SwiftUIViews/Settings/ExperimentalSettingsView.swift`). Models in
+`xDrip/SwiftUIViews/Settings/ExperimentalSettingsView.swift`). The list is one row per theme: Recommended set (button),
+Chart and Home, Trend (Sibionics), Glucose prediction, Treatments and devices (insulins, pens, meters, IOB/COB through Nightscout),
+Alarms, Restricted mode, Power saving; each opens a screen with a titled section and a footer per setting. A row's `detail` is one
+truncated line (beside a toggle it cuts after a few words), so explanations go in `ExperimentalSettingsViewModel.sectionFooter()`,
+never in `detail`. Models in
 `xDrip/Managers/Therapy/ExperimentalTherapy.swift`: JugglucoNG `GlucosePredictionKernel` +
 treatment model, `JournalInsulinCurveCatalogue` (22 insulins), `InsulinActivityStack`.
 Drawn only on the Home main chart via `GlucoseChartView.experimentalPlots(_:)`; the chart types

@@ -2,8 +2,9 @@
 //  ExperimentalSettingsView.swift
 //  xdrip
 //
-//  Settings > Experimental features: glucose prediction, insulins on the chart and the glucose
-//  line style. The prediction and insulin models are ported from JugglucoNG.
+//  Settings > Experimental features, grouped by theme: chart and Home, trend, glucose prediction,
+//  treatments and devices, alarms, restricted mode and power saving. The prediction and insulin
+//  models are ported from JugglucoNG.
 //
 
 import Charts
@@ -15,7 +16,20 @@ extension SettingsViewGroupedSettingsViewModel {
     static func experimental() -> SettingsViewGroupedSettingsViewModel {
         SettingsViewGroupedSettingsViewModel(
             title: ExperimentalTexts.text("sectionTitle", "Experimental features"),
+            // One row per theme. Every setting that explains itself with more than a few words lives on
+            // a screen of its own, where its section footer has the whole width.
             rows: [
+                SettingsGroupedRow(
+                    id: "experimental.chartAndHome",
+                    title: ExperimentalTexts.text("chartAndHome", "Chart and Home"),
+                    settingsScreen: { ExperimentalSettingsViewModel.chartAndHomeScreen }
+                ),
+                SettingsGroupedRow(
+                    id: "experimental.trend",
+                    title: ExperimentalTexts.text("trendGroup", "Trend (Sibionics)"),
+                    detail: { UserDefaults.standard.experimentalTrendEngine ? Texts_Common.on : Texts_Common.off },
+                    settingsScreen: { ExperimentalSettingsViewModel.trendScreen }
+                ),
                 SettingsGroupedRow(
                     id: "experimental.prediction",
                     title: ExperimentalTexts.text("prediction", "Glucose prediction"),
@@ -23,28 +37,9 @@ extension SettingsViewGroupedSettingsViewModel {
                     settingsScreen: { ExperimentalSettingsViewModel.predictionScreen }
                 ),
                 SettingsGroupedRow(
-                    id: "experimental.insulins",
-                    title: ExperimentalTexts.text("insulins", "Insulins"),
-                    detail: { UserDefaults.standard.experimentalInsulinsEnabled ? Texts_Common.on : Texts_Common.off },
-                    settingsScreen: { ExperimentalSettingsViewModel.insulinScreen }
-                ),
-                SettingsGroupedRow(
-                    id: "experimental.pens",
-                    title: ExperimentalTexts.text("pens", "Insulin pens (NFC)"),
-                    detail: { String(InsulinPenStore.pens().count) },
-                    settingsScreen: { ExperimentalSettingsViewModel.pensScreen }
-                ),
-                SettingsGroupedRow(
-                    id: "experimental.meters",
-                    title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
-                    detail: { GlucoseMeterStore.meter()?.name ?? "" },
-                    settingsScreen: { ExperimentalSettingsViewModel.metersScreen }
-                ),
-                SettingsGroupedRow(
-                    id: "experimental.nightscoutIob",
-                    title: ExperimentalTexts.text("nightscoutIob", "IOB and COB through Nightscout"),
-                    detail: { UserDefaults.standard.experimentalNightscoutIobUpload || UserDefaults.standard.experimentalNightscoutIobFollow ? Texts_Common.on : Texts_Common.off },
-                    settingsScreen: { ExperimentalSettingsViewModel.nightscoutIobScreen }
+                    id: "experimental.treatments",
+                    title: ExperimentalTexts.text("treatments", "Treatments and devices"),
+                    settingsScreen: { ExperimentalSettingsViewModel.treatmentsScreen }
                 ),
                 SettingsGroupedRow(
                     id: "experimental.alerts",
@@ -64,17 +59,78 @@ extension SettingsViewGroupedSettingsViewModel {
                     settingsScreen: { ExperimentalSettingsViewModel.powerSavingScreen }
                 )
             ],
-            leadingRows: { [ExperimentalSettingsViewModel.recommendedSetRow(), ExperimentalSettingsViewModel.chartStyleRow(),
-                            ExperimentalSettingsViewModel.chartCursorRow(),
-                            ExperimentalSettingsViewModel.uncertaintyRibbonRow(), ExperimentalSettingsViewModel.sensorDayCounterRow(),
-                            ExperimentalSettingsViewModel.trendEngineRow(), ExperimentalSettingsViewModel.trendEngineCausalFilterRow()] }
+            leadingRows: { [ExperimentalSettingsViewModel.recommendedSetRow()] }
         )
     }
 }
 
 struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
-    enum Group { case predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters }
+    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters }
     let group: Group
+
+    /// How the Home chart draws glucose, and what Home shows about the sensor.
+    static var chartAndHomeScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("chartAndHome", "Chart and Home"),
+                       introduction: { ExperimentalTexts.text("chartAndHomeIntroduction", "Experimental. How the Home chart draws glucose, and what Home shows about the sensor.") },
+                       providers: { [ExperimentalSettingsViewModel(group: .chartMain), ExperimentalSettingsViewModel(group: .chartRibbon),
+                                     ExperimentalSettingsViewModel(group: .homeSensor)] })
+    }
+
+    /// JugglucoNG's trend engine and its causal filter.
+    static var trendScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("trendGroup", "Trend (Sibionics)"),
+                       introduction: { ExperimentalTexts.text("trendIntroduction", "Experimental. For Sibionics 1 and 2 only: changes the trend and the arrow, never the glucose value.") },
+                       providers: { [ExperimentalSettingsViewModel(group: .trend)] })
+    }
+
+    /// Insulin curves and pens, glucose meters and sharing insulin on board through Nightscout.
+    static var treatmentsScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("treatments", "Treatments and devices"),
+                       introduction: { ExperimentalTexts.text("treatmentsIntroduction", "Experimental. Insulin curves and the NovoPen reader, Bluetooth glucose meters, and sharing insulin and carbs on board through Nightscout.") },
+                       providers: { [
+                           SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsInsulin", "Insulin"),
+                                                                rows: [ExperimentalSettingsViewModel.insulinsGroupedRow(), ExperimentalSettingsViewModel.pensGroupedRow()]),
+                           SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsGlucose", "Glucose"),
+                                                                rows: [ExperimentalSettingsViewModel.metersGroupedRow()]),
+                           SettingsViewGroupedSettingsViewModel(title: "Nightscout", rows: [ExperimentalSettingsViewModel.nightscoutIobGroupedRow()])
+                       ] })
+    }
+
+    private static func insulinsGroupedRow() -> SettingsGroupedRow {
+        SettingsGroupedRow(
+            id: "experimental.insulins",
+            title: ExperimentalTexts.text("insulins", "Insulins"),
+            detail: { UserDefaults.standard.experimentalInsulinsEnabled ? Texts_Common.on : Texts_Common.off },
+            settingsScreen: { ExperimentalSettingsViewModel.insulinScreen }
+        )
+    }
+
+    private static func pensGroupedRow() -> SettingsGroupedRow {
+        SettingsGroupedRow(
+            id: "experimental.pens",
+            title: ExperimentalTexts.text("pens", "Insulin pens (NFC)"),
+            detail: { String(InsulinPenStore.pens().count) },
+            settingsScreen: { ExperimentalSettingsViewModel.pensScreen }
+        )
+    }
+
+    private static func metersGroupedRow() -> SettingsGroupedRow {
+        SettingsGroupedRow(
+            id: "experimental.meters",
+            title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
+            detail: { GlucoseMeterStore.meter()?.name ?? "" },
+            settingsScreen: { ExperimentalSettingsViewModel.metersScreen }
+        )
+    }
+
+    private static func nightscoutIobGroupedRow() -> SettingsGroupedRow {
+        SettingsGroupedRow(
+            id: "experimental.nightscoutIob",
+            title: ExperimentalTexts.text("nightscoutIob", "IOB and COB through Nightscout"),
+            detail: { UserDefaults.standard.experimentalNightscoutIobUpload || UserDefaults.standard.experimentalNightscoutIobFollow ? Texts_Common.on : Texts_Common.off },
+            settingsScreen: { ExperimentalSettingsViewModel.nightscoutIobScreen }
+        )
+    }
 
     static var predictionScreen: SettingsScreen {
         SettingsScreen(title: ExperimentalTexts.text("prediction", "Glucose prediction"),
@@ -158,7 +214,6 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                     }))
     }
 
-    /// JugglucoNG's cursor on the main chart: time, glucose and the insulin on board at that moment.
     /// Turns on the experimental features that only show more, after a confirmation.
     static func recommendedSetRow() -> SettingsRow {
         SettingsRow(id: "experimental.recommended", title: ExperimentalTexts.text("recommendedTitle", "Recommended set"),
@@ -169,7 +224,6 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     /// JugglucoNG's "day N / T" for the sensor on Home.
     static func sensorDayCounterRow() -> SettingsRow {
         SettingsRow(id: "experimental.sensorDayCounter", title: ExperimentalTexts.text("sensorDayCounter", "Sensor day counter"),
-                    detail: ExperimentalTexts.text("sensorDayCounterDetail", "Day N / total on Home"),
                     control: .toggle(isOn: { UserDefaults.standard.experimentalSensorDayCounter },
                                      setIsOn: { UserDefaults.standard.experimentalSensorDayCounter = $0 }))
     }
@@ -177,7 +231,6 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     /// JugglucoNG's trend engine for the slope and arrow of Sibionics readings. Values are untouched.
     static func trendEngineRow() -> SettingsRow {
         SettingsRow(id: "experimental.trendEngine", title: ExperimentalTexts.text("trendEngine", "Trend engine"),
-                    detail: ExperimentalTexts.text("trendEngineDetail", "Sibionics 1 and 2, trend only"),
                     control: .toggle(isOn: { UserDefaults.standard.experimentalTrendEngine },
                                      setIsOn: { UserDefaults.standard.experimentalTrendEngine = $0 }))
     }
@@ -185,11 +238,11 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     /// The trend engine reads the readings as JugglucoNG's causal filter estimates them. Needs the trend engine.
     static func trendEngineCausalFilterRow() -> SettingsRow {
         SettingsRow(id: "experimental.trendEngineCausalFilter", title: ExperimentalTexts.text("trendEngineCausalFilter", "Trend engine: causal filter"),
-                    detail: ExperimentalTexts.text("trendEngineCausalFilterDetail", "Smooths what the trend reads"),
                     control: .toggle(isOn: { UserDefaults.standard.experimentalTrendEngineCausalFilter },
                                      setIsOn: { UserDefaults.standard.experimentalTrendEngineCausalFilter = $0 }))
     }
 
+    /// JugglucoNG's cursor on the main chart: time, glucose and the insulin on board at that moment.
     static func chartCursorRow() -> SettingsRow {
         SettingsRow(id: "experimental.chartCursor", title: ExperimentalTexts.text("chartCursor", "Chart cursor"),
                     control: .toggle(isOn: { UserDefaults.standard.experimentalChartCursorEnabled },
@@ -199,7 +252,6 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     /// JugglucoNG's uncertainty ribbon around readings of Sibionics Adaptive V2.
     static func uncertaintyRibbonRow() -> SettingsRow {
         SettingsRow(id: "experimental.uncertaintyRibbon", title: ExperimentalTexts.text("uncertaintyRibbon", "Likely range around readings"),
-                    detail: ExperimentalTexts.text("uncertaintyRibbonDetail", "Sibionics Adaptive V2"),
                     control: .toggle(isOn: { UserDefaults.standard.experimentalUncertaintyRibbonEnabled },
                                      setIsOn: { UserDefaults.standard.experimentalUncertaintyRibbonEnabled = $0 }))
     }
@@ -214,6 +266,14 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     func settingsRows(sectionID: Int) -> [SettingsRow] {
         let defaults = UserDefaults.standard
         switch group {
+        case .chartMain:
+            return [Self.chartStyleRow(), Self.chartCursorRow()]
+        case .chartRibbon:
+            return [Self.uncertaintyRibbonRow()]
+        case .homeSensor:
+            return [Self.sensorDayCounterRow()]
+        case .trend:
+            return [Self.trendEngineRow(), Self.trendEngineCausalFilterRow()]
         case .predictionMain:
             return [
                 SettingsRow(id: "experimental.prediction.enabled", title: ExperimentalTexts.text("predictionShow", "Show prediction"),
@@ -648,7 +708,10 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
 
     func sectionTitle() -> String? {
         switch group {
-        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .nightscoutIob: return nil
+        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .nightscoutIob, .trend: return nil
+        case .chartMain: return ExperimentalTexts.text("chartSection", "Main chart")
+        case .chartRibbon: return ExperimentalTexts.text("ribbonSection", "Sibionics Adaptive V2")
+        case .homeSensor: return ExperimentalTexts.text("sensorSection", "Sensor")
         case .quietWindow: return ExperimentalTexts.text("quietWindow", "Quiet window")
         case .doseHints: return ExperimentalTexts.text("doseHintsTitle", "Dose hints")
         case .predictionAdaptive: return ExperimentalTexts.text("predictionAdaptive", "Adaptive prediction")
@@ -661,6 +724,15 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
 
     func sectionFooter() -> String? {
         switch group {
+        case .chartMain:
+            return ExperimentalTexts.text("chartSectionFooter", "Glucose on the chart draws each reading as a dot or joins the readings into a line; the choice also reaches the widgets, the Live Activity and the watch. Chart cursor: touch the glucose line, or hold a finger still on the chart, then slide to read the time, the glucose and the insulin on board at that moment.")
+        case .chartRibbon:
+            return ExperimentalTexts.text("ribbonFooter", "Draws a faint band around the readings: the model's own 90 % interval for each minute. Only readings of a Sibionics sensor on the Adaptive V2 glucose model have one. Readings, alarms and uploads are unchanged.")
+        case .homeSensor:
+            return ExperimentalTexts.text("sensorFooter", "Shows the sensor's age on Home as “Day N / total” instead of days and hours.")
+        case .trend:
+            return ExperimentalTexts.text("trendFooter", "Trend engine works out the trend from a regression over the recent readings, as JugglucoNG does, instead of comparing two readings. It does nothing for other sensors. Values, uploads, the delta and the Fast Drop and Fast Rise alarms are not changed.")
+                + "\n\n" + ExperimentalTexts.text("trendCausalFooter", "Causal filter first smooths the readings with JugglucoNG's filter, which adds some lag to the trend. It never changes a shown or uploaded value and needs the trend engine.")
         case .predictionMain:
             return ExperimentalTexts.text("predictionMainFooter", "Follow the trend continues the recent rise or fall that your treatments do not explain, fading over about an hour. The forecast starts only from a reading at most 15 minutes old.")
         case .predictionAdaptive:

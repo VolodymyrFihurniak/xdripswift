@@ -1062,11 +1062,23 @@ final class ExperimentalFeaturesTests: XCTestCase {
         let aboutIndex = try XCTUnwrap(sections.firstIndex { $0.id == SettingsRootSection.about.rawValue * 10 })
         XCTAssertLessThan(index, aboutIndex)
         XCTAssertEqual(sections[index].section().rows.map(\.id),
-                       ["experimental.recommended", "experimental.chartStyle", "experimental.chartCursor", "experimental.uncertaintyRibbon",
-                        "experimental.sensorDayCounter", "experimental.trendEngine", "experimental.trendEngineCausalFilter",
-                        "experimental.prediction",
-                        "experimental.insulins", "experimental.pens", "experimental.meters", "experimental.nightscoutIob", "experimental.alerts",
-                        "experimental.restricted", "experimental.powerSaving"])
+                       ["experimental.recommended", "experimental.chartAndHome", "experimental.trend", "experimental.prediction",
+                        "experimental.treatments", "experimental.alerts", "experimental.restricted", "experimental.powerSaving"])
+    }
+
+    /// The settings that used to sit on the root list now live on three themed screens, each exactly once.
+    @MainActor
+    func testExperimentalThemeScreensHoldTheirRows() {
+        let presenter = SettingsActionPresenter(router: SettingsRouter())
+        func rowIDs(_ screen: SettingsScreen) -> [String] {
+            screen.makeSections(presenter).flatMap { $0.section().rows.map(\.id) }
+        }
+        XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.chartAndHomeScreen),
+                       ["experimental.chartStyle", "experimental.chartCursor", "experimental.uncertaintyRibbon", "experimental.sensorDayCounter"])
+        XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.trendScreen),
+                       ["experimental.trendEngine", "experimental.trendEngineCausalFilter"])
+        XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.treatmentsScreen),
+                       ["experimental.insulins", "experimental.pens", "experimental.meters", "experimental.nightscoutIob"])
     }
 }
 
