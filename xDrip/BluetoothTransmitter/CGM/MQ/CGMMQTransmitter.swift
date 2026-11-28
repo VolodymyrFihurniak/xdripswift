@@ -301,8 +301,13 @@ class CGMMQTransmitter: BluetoothTransmitter, CGMTransmitter {
         guard MQDeviceName.looksLikeMQ(name: name, advertisesNUS: services.contains(MQConstants.serviceUUID)) else { return }
         // looksLikeMQ also accepts an advertisement of the right service without a name: the list shows the product name
         let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        logLine("in didDiscover, MQ candidate found, rssi \(RSSI.intValue)")
-        offerDiscoveredPeripheral(peripheral, name: trimmedName.isEmpty ? Self.unnamedAdvertisementTitle : trimmedName, rssi: RSSI.intValue)
+        if offerDiscoveredPeripheral(peripheral, name: trimmedName.isEmpty ? Self.unnamedAdvertisementTitle : trimmedName, rssi: RSSI.intValue) {
+            logLine("in didDiscover, MQ candidate found, rssi \(RSSI.intValue)")
+        }
+    }
+
+    override func listsOfferedPeripherals() -> Bool {
+        true
     }
 
     /// Shown in the discovery list for an advertisement of the MQ service that carries no name.

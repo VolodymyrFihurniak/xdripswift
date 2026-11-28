@@ -144,10 +144,15 @@ class CGMSibionics2Transmitter: BluetoothTransmitter, CGMTransmitter {
         }
 
         guard let name else { return }
-        trace("Sibionics 2 candidate found: name=%{public}@ rssi=%{public}@",
-              log: transmitterLog, category: ConstantsLog.categoryBluetoothPeripheralManager,
-              type: .info, name, RSSI.intValue.description)
-        offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue)
+        if offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue) {
+            trace("Sibionics 2 candidate found: name=%{public}@ rssi=%{public}@",
+                  log: transmitterLog, category: ConstantsLog.categoryBluetoothPeripheralManager,
+                  type: .info, name, RSSI.intValue.description)
+        }
+    }
+
+    override func listsOfferedPeripherals() -> Bool {
+        true
     }
 
     /// The name of the sensor the user picked from the discovery list is the one the sensitivity lookup uses.

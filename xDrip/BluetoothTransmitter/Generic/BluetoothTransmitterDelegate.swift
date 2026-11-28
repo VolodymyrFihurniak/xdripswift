@@ -29,6 +29,32 @@ struct BluetoothPeripheralScanResult: Identifiable, Equatable {
     }
 }
 
+/// Decides which advertisements of a nearby sensor reach the add screen's discovery list. A transmitter that
+/// lists candidates scans with duplicates allowed, so one sensor can advertise several times a second: the first
+/// advertisement is always reported, a later one only when the signal strength differs from the one last
+/// reported and at least `minimumInterval` has passed. CoreBluetooth's "unavailable" reading (127) never counts.
+struct DiscoveryReportThrottle {
+    static let minimumInterval: TimeInterval = 1
+    static let unavailableRSSI = 127
+
+    private var lastReports = [String: (rssi: Int, at: Date)]()
+
+    /// True when the advertisement should be reported; remembers it then.
+    mutating func shouldReport(identifier: String, rssi: Int, now: Date) -> Bool {
+        if let last = lastReports[identifier] {
+            guard rssi != Self.unavailableRSSI,
+                  rssi != last.rssi,
+                  now.timeIntervalSince(last.at) >= Self.minimumInterval else { return false }
+        }
+        lastReports[identifier] = (rssi: rssi, at: now)
+        return true
+    }
+
+    mutating func reset() {
+        lastReports.removeAll()
+    }
+}
+
 /// delegate used for any type of BluetoothTransmitter
 protocol BluetoothTransmitterDelegate: AnyObject {
  

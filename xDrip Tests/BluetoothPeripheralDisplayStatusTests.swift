@@ -337,6 +337,33 @@ final class DiscoveryListTests: XCTestCase {
         XCTAssertEqual(titles[other.identifier], "P225044UHA")
     }
 
+    /// Expected values: a Python port of `DiscoveryReportThrottle` run on the same steps. The scan lets a sensor
+    /// advertise several times a second, so only a changed signal strength at least a second after the last
+    /// report reaches the list, and the first advertisement of a sensor always does.
+    func testRepeatedAdvertisementsRefreshTheListAtMostOncePerSecond() {
+        var throttle = DiscoveryReportThrottle()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+        XCTAssertTrue(throttle.shouldReport(identifier: "A", rssi: -70, now: start))
+        // same strength
+        XCTAssertFalse(throttle.shouldReport(identifier: "A", rssi: -70, now: start.addingTimeInterval(2)))
+        // changed, but half a second after the last report
+        XCTAssertFalse(throttle.shouldReport(identifier: "A", rssi: -60, now: start.addingTimeInterval(0.5)))
+        // changed, exactly one second after the last report
+        XCTAssertTrue(throttle.shouldReport(identifier: "A", rssi: -60, now: start.addingTimeInterval(1)))
+        // CoreBluetooth's "unavailable" reading never counts
+        XCTAssertFalse(throttle.shouldReport(identifier: "A", rssi: DiscoveryReportThrottle.unavailableRSSI, now: start.addingTimeInterval(5)))
+        // unchanged since the last report, however long ago
+        XCTAssertFalse(throttle.shouldReport(identifier: "A", rssi: -60, now: start.addingTimeInterval(9)))
+        // another sensor is told apart, and its first advertisement is always reported
+        XCTAssertTrue(throttle.shouldReport(identifier: "B", rssi: DiscoveryReportThrottle.unavailableRSSI, now: start.addingTimeInterval(9)))
+        XCTAssertTrue(throttle.shouldReport(identifier: "A", rssi: -55, now: start.addingTimeInterval(9.5)))
+
+        // after a pick (or a timeout) the list starts again
+        throttle.reset()
+        XCTAssertTrue(throttle.shouldReport(identifier: "A", rssi: -55, now: start.addingTimeInterval(10)))
+    }
+
     func testASingleSensorKeepsItsAdvertisedName() {
         let only = BluetoothPeripheralScanResult(identifier: "EBA57A73-5F98-A4EF-0D0D-367B75AA4D9C", name: "Sinocare CGM", rssi: -73)
 

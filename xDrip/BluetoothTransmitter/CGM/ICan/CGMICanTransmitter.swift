@@ -243,8 +243,13 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         // list of the add screen, the user picks the sensor to connect to
         let scannedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
         guard let name = scannedName, ICanDeviceName.looksLikeICan(name) else { return }
-        trace("in didDiscover, iCan candidate found: name=%{public}@, rssi=%{public}d", log: log, category: ConstantsLog.categoryCGMICan, type: .info, name, RSSI.intValue)
-        offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue)
+        if offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue) {
+            trace("in didDiscover, iCan candidate found: name=%{public}@, rssi=%{public}d", log: log, category: ConstantsLog.categoryCGMICan, type: .info, name, RSSI.intValue)
+        }
+    }
+
+    override func listsOfferedPeripherals() -> Bool {
+        true
     }
 
     override func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {

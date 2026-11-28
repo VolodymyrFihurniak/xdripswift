@@ -353,7 +353,7 @@ address) runs its own name checks, then calls `offerDiscoveredPeripheral(_:name:
 first calls the `willConnectToOfferedPeripheral(name:)` hook (transmitters that keep the advertised name override it). A picked sensor
 that does not connect in time is forgotten by the base class, which tells the delegate with `didRestartDiscovery`, so the screen clears its
 choice and offers the list again. Rows with the same advertised name (every iCan is "Sinocare CGM") get the last four characters of the
-Bluetooth identifier (`BluetoothPeripheralScanResult.rowTitles`). A new sensor driver with the same first-connection scan should use it
+Bluetooth identifier (`BluetoothPeripheralScanResult.rowTitles`). The first-connection scan allows duplicate advertisements (`listsOfferedPeripherals()` makes the base `scanOptions()` return `AllowDuplicates` while no address is stored), so each row's dBm follows the phone; `DiscoveryReportThrottle` lets a changed strength reach the screen at most once a second and `offerDiscoveredPeripheral` returns true only for a sensor not yet on offer (trace "candidate found" then). A new sensor driver with the same first-connection scan should use it
 too and be added to `offersDiscoveryList`. Never compiled, never tried with two sensors in range.
 
 Maximum sensor days of the new drivers (`docs/sensor-life.md`, JugglucoNG `ManagedSensorStatusPolicy.resolveLifecycleSummary`: the window is the
