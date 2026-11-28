@@ -1238,7 +1238,19 @@ final class AnytimeSessionTests: XCTestCase {
         XCTAssertEqual(estimate([point(0, 5), point(180_000, 5), point(360_000, 5)]), "0/0", "flat")
         XCTAssertEqual(estimate((0..<10).map { point(Int64($0) * 180_000, 5 + Float($0) * 0.3) }), "1036831949/876110738", "rising")
         XCTAssertEqual(estimate((0..<10).map { point(Int64($0) * 180_000, 9 - Float($0) * 0.45) }), "-1105618535/875767043", "falling")
-        XCTAssertEqual(estimate((0..<12).map { point(Int64($0) * 60_000, 6 + Float($0 % 3) * 0.2 - Float($0 % 4) * 0.1 + Float($0) * 0.02) }), "1017745801/1045079027", "noisy")
+        // Split into single-type steps: the one-line form is too slow for the type checker. The Float
+        // operations and their order are unchanged, so the bit patterns below still hold.
+        let noisyPoints: [AnytimeTrendEstimator.Point] = (0..<12).map { (index: Int) -> AnytimeTrendEstimator.Point in
+            let step: Float = Float(index % 3) * 0.2
+            let wobble: Float = Float(index % 4) * 0.1
+            let drift: Float = Float(index) * 0.02
+            var value: Float = 6
+            value = value + step
+            value = value - wobble
+            value = value + drift
+            return point(Int64(index) * 60_000, value)
+        }
+        XCTAssertEqual(estimate(noisyPoints), "1017745801/1045079027", "noisy")
         XCTAssertEqual(estimate([point(0, 5), point(0, 5.5), point(0, 6)]), "0/0", "sameTime")
         XCTAssertEqual(estimate([point(0, 5), point(360_000, 5.6), point(180_000, 5.3), point(540_000, 5.9)]), "1036831949/870644014", "unsorted")
         XCTAssertEqual(estimate((0..<5).map { point(Int64($0) * 60_000, 7 + Float($0) * 0.07) }), "1032805421/872076263", "oneMinute")
