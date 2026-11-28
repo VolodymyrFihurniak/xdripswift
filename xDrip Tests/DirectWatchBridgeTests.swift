@@ -133,6 +133,8 @@ final class DirectWatchBridgeTests: XCTestCase {
     }
 
     @MainActor func testWatchOutboxRestoresCommittedReadingAndVerifiesBeforeRetry() async throws {
+        let previousSecrets = useMemorySecretStore()
+        defer { DirectWatchSecretStorage.current = previousSecrets }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let destination = "https://\(UUID().uuidString.lowercased()).example"
@@ -185,6 +187,8 @@ final class DirectWatchBridgeTests: XCTestCase {
     }
 
     @MainActor func testWatchUploadAuthenticationFailureKeepsOriginalDestinationAndUnblocksOnCredentialChange() async throws {
+        let previousSecrets = useMemorySecretStore()
+        defer { DirectWatchSecretStorage.current = previousSecrets }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let first = "https://\(UUID().uuidString.lowercased()).example"
@@ -228,6 +232,14 @@ final class DirectWatchBridgeTests: XCTestCase {
             DirectWatchUploadSettings.nightscoutConfigurationKey: try JSONEncoder().encode(configuration),
             DirectWatchUploadSettings.nightscoutCredentialsKey: try JSONEncoder().encode(DirectWatchNightscoutCredentials(secretHash: nil, token: token))
         ]
+    }
+
+    /// The CI test host is built with CODE_SIGNING_ALLOWED=NO and has no keychain entitlement, so every
+    /// SecItem call fails and a Watch upload configuration is never "ready". Keep the credentials in memory.
+    @MainActor private func useMemorySecretStore() -> DirectWatchSecretStore {
+        let previous = DirectWatchSecretStorage.current
+        DirectWatchSecretStorage.current = DirectWatchMemorySecretStore()
+        return previous
     }
 
     private func deleteWatchUploadTestCredentials(destination: String) {
@@ -658,6 +670,8 @@ final class DirectWatchBridgeTests: XCTestCase {
     }
 
     @MainActor func testDexcomShareOutboxPausesAndResumesWithoutLosingReading() async throws {
+        let previousSecrets = useMemorySecretStore()
+        defer { DirectWatchSecretStorage.current = previousSecrets }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let username = "test-\(UUID().uuidString)"
@@ -719,6 +733,8 @@ final class DirectWatchBridgeTests: XCTestCase {
     }
 
     @MainActor func testShareAccountChangeDuringLoginKeepsQueuedDeliveriesOnTheirOriginalAccounts() async throws {
+        let previousSecrets = useMemorySecretStore()
+        defer { DirectWatchSecretStorage.current = previousSecrets }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let firstAccount = "test-\(UUID().uuidString)"
         let secondAccount = "test-\(UUID().uuidString)"
@@ -1321,5 +1337,19 @@ extension DirectWatchBridgeTests {
         XCTAssertEqual(g7Lines.first, "Direct to Watch: configured")
         XCTAssertTrue(g7Lines.contains("Watch collection paused: false"))
         XCTAssertTrue(g7Lines.contains("Watch reachable now: false"))
+    }
+}
+
+/// Stands in for the Keychain in the Watch upload tests (see `useMemorySecretStore`).
+private final class DirectWatchMemorySecretStore: DirectWatchSecretStore {
+    private var items = [String: Data]()
+
+    func save(_ data: Data, service: String, account: String) -> Bool {
+        items["\(service)|\(account)"] = data
+        return true
+    }
+
+    func load(service: String, account: String) -> Data? {
+        items["\(service)|\(account)"]
     }
 }

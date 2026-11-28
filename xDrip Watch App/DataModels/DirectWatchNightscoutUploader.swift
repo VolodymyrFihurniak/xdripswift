@@ -14,6 +14,43 @@ import Security
 @testable import xdrip
 #endif
 
+/// Where the Watch upload credentials are kept (shared by the Nightscout and Dexcom Share uploaders).
+/// Production always uses the Keychain. Tests swap in memory through `DirectWatchSecretStorage.current`: the CI
+/// test host is built with CODE_SIGNING_ALLOWED=NO, has no keychain entitlement and every SecItem call fails.
+protocol DirectWatchSecretStore {
+    func save(_ data: Data, service: String, account: String) -> Bool
+    func load(service: String, account: String) -> Data?
+}
+
+struct DirectWatchKeychainSecretStore: DirectWatchSecretStore {
+    func save(_ data: Data, service: String, account: String) -> Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account]
+        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if update == errSecSuccess { return true }
+        guard update == errSecItemNotFound else { return false }
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    }
+
+    func load(service: String, account: String) -> Data? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account,
+                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+}
+
+@MainActor enum DirectWatchSecretStorage {
+    static var current: DirectWatchSecretStore = DirectWatchKeychainSecretStore()
+}
+
 /// Uploads Watch-owned readings to Nightscout. The Watch keeps the queue and retries locally.
 /// The iPhone gets the ownership flag with each reading and a summary in the normal Watch status message.
 @MainActor final class DirectWatchNightscoutUploader {
@@ -473,26 +510,11 @@ import Security
 
     private func saveCredentials(_ credentials: DirectWatchNightscoutCredentials, destination: String) -> Bool {
         guard let data = try? JSONEncoder().encode(credentials) else { return false }
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: Self.keychainService,
-                                    kSecAttrAccount as String: destination]
-        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if update == errSecSuccess { return true }
-        guard update == errSecItemNotFound else { return false }
-        var item = query
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        return DirectWatchSecretStorage.current.save(data, service: Self.keychainService, account: destination)
     }
 
     private func loadCredentials(destination: String) -> DirectWatchNightscoutCredentials? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: Self.keychainService,
-                                    kSecAttrAccount as String: destination,
-                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
+        guard let data = DirectWatchSecretStorage.current.load(service: Self.keychainService, account: destination) else { return nil }
         return try? JSONDecoder().decode(DirectWatchNightscoutCredentials.self, from: data)
     }
 

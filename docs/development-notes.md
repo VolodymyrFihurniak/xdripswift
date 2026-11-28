@@ -74,6 +74,8 @@ Each of these passed every local check and failed on macOS. `check_swift.py` det
 | `Math.PI` in Kotlin common code | `kotlin.math.PI` (no `java.*` in `commonMain`; `java.io` streams likewise, see `V115GSnapshotIO.kt`) |
 | merging `upstream/master` with conflicting `uk.lproj` tables | see "Upstream sync" in `CLAUDE.md` |
 | merging `upstream/master` when upstream added an enum case (`LibreSensorType.libre284`) that a fork `switch` lists exhaustively (`LibreSensorActivation.plan`) | after every merge grep `switch` over each enum whose `case` list upstream changed; also see the Core Data version-name rule in `CLAUDE.md` |
+| a test that stores a secret in the real Keychain (upstream's Watch upload tests): the CI test host is built with `CODE_SIGNING_ALLOWED=NO`, has no keychain entitlement, so every `SecItem` call fails and the code under test reports "credentials could not be saved" | route the secret through an injectable store (`DirectWatchSecretStorage.current`) and use an in-memory one in the test |
+| an upstream test that is wrong for the fork's CI defaults (upstream validates a BG check against 38-400 mg/dL, its tests enter 20 and the simulator is in mg/dL) | fix the test input, not the rule; the xcresult summary names only the failed tests, the CI now prints each failed test's details (`xcresulttool get test-results test-details`) |
 
 Also watch for: a new `case` in an enum that some `switch` elsewhere lists exhaustively (grep the
 type name), `private` helpers used from another file, `MainActor`-isolated calls from a

@@ -486,27 +486,13 @@ import Security
 
     private func saveCredentials(_ credentials: DirectWatchDexcomShareCredentials, baseURL: String, username: String) -> Bool {
         guard let data = try? JSONEncoder().encode(credentials) else { return false }
-        let account = Self.keychainAccount(baseURL: baseURL, username: username)
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: Self.keychainService,
-                                    kSecAttrAccount as String: account]
-        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if update == errSecSuccess { return true }
-        guard update == errSecItemNotFound else { return false }
-        var item = query
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        return DirectWatchSecretStorage.current.save(data, service: Self.keychainService,
+                                                     account: Self.keychainAccount(baseURL: baseURL, username: username))
     }
 
     private func loadCredentials(baseURL: String, username: String) -> DirectWatchDexcomShareCredentials? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: Self.keychainService,
-                                    kSecAttrAccount as String: Self.keychainAccount(baseURL: baseURL, username: username),
-                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
+        guard let data = DirectWatchSecretStorage.current.load(service: Self.keychainService,
+                                                               account: Self.keychainAccount(baseURL: baseURL, username: username)) else { return nil }
         return try? JSONDecoder().decode(DirectWatchDexcomShareCredentials.self, from: data)
     }
 

@@ -456,6 +456,10 @@ final class BasalInjectionTests: XCTestCase {
         XCTAssertTrue(TreatmentEntryAccessor(coreDataManager: coreDataManager).getLatestTreatments(howOld: nil).isEmpty)
     }
 
+    /// A BG check is validated against the allowable BG range (38 to 400 mg/dL) in the user's unit, so 20 is
+    /// not a valid reading any more; the other treatment types keep their small test amounts.
+    private var validBgCheckText: String { UserDefaults.standard.bloodGlucoseUnitIsMgDl ? "100" : "5.5" }
+
     @MainActor func testLocalEditUpdatesOneRecordForEveryEditableTreatmentType() throws {
         try withRestoredDefaults {
             UserDefaults.standard.nightscoutEnabled = false
@@ -465,7 +469,7 @@ final class BasalInjectionTests: XCTestCase {
                 let editor = TreatmentEditorViewModel(coreDataManager: coreDataManager, treatmentToEdit: entry)
                 try coreDataManager.mainManagedObjectContext.obtainPermanentIDs(for: [entry])
                 XCTAssertTrue(coreDataManager.saveChangesSynchronously())
-                editor.enteredValue = "22"
+                editor.enteredValue = type == .BgCheck ? validBgCheckText : "22"
                 editor.enteredNotesValue = "Edited"
                 XCTAssertTrue(editor.saveTreatment(), type.asString())
                 let records = TreatmentEntryAccessor(coreDataManager: coreDataManager).getLatestTreatments(howOld: nil)
@@ -478,7 +482,7 @@ final class BasalInjectionTests: XCTestCase {
     @MainActor func testTreatmentDatePickerLimitsFutureEntry() {
         for type in TreatmentEditorViewModel.supportedTreatmentTypes {
             let editor = TreatmentEditorViewModel(coreDataManager: nil, treatmentToEdit: nil, initialType: type)
-            editor.enteredValue = "20"
+            editor.enteredValue = type == .BgCheck ? validBgCheckText : "20"
             editor.enteredInsulinDescription = "Tresiba"
             editor.enteredNotesValue = "Note"
             let expectedLimit: TimeInterval = type == .BgCheck ? 0 : 3600

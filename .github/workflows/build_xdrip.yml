@@ -273,6 +273,16 @@ jobs:
             if [ "$summary_status" -ne 0 ]; then
               echo "::warning::Could not export the XCTest result summary."
             fi
+            # The summary names the failed tests but not the failing line: print each test's own details.
+            failed_ids=$(xcrun xcresulttool get test-results summary --path "$XCODE_RESULT_BUNDLE" --format json 2>/dev/null | python3 -c 'import json,sys; [print(f["testIdentifierString"]) for f in json.load(sys.stdin).get("testFailures", [])]' 2>/dev/null)
+            if [ -n "$failed_ids" ]; then
+              echo "##[group]XCTest failure details"
+              while IFS= read -r failed_id; do
+                echo "--- $failed_id"
+                xcrun xcresulttool get test-results test-details --test-id "$failed_id" --path "$XCODE_RESULT_BUNDLE" --format json 2>&1 | head -c 8000
+              done <<< "$failed_ids"
+              echo "##[endgroup]"
+            fi
           fi
           exit "$test_status"
 
