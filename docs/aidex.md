@@ -90,7 +90,8 @@ available.
   agreement with. Consequently F-series sensors and anything else that needs provisioned pairing
   material (`AiDexProvisioningStore`, `AiDexPairingMaterialFile`, `AiDexSetupKeyGate`) cannot be
   used.
-- Default-parameter provisioning (`0x30`), the wear-profile catalogue and wear-profile extras.
+- Default-parameter provisioning (`0x30`), the rest of the wear-profile catalogue and wear-profile extras (only the rated
+  days of each model are used, see `docs/sensor-life.md`).
 - The broadcast scan payload parser and the connected broadcast command (`0x11`), and the BLE
   continuity sync that merges broadcasts with a link.
 - Blood-glucose calibration (`0x25`..`0x27` are parsed, never sent), BloodControl and the retained

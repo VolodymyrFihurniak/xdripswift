@@ -17,7 +17,7 @@ sensor whose name looks like an iCan sensor (`iCGM-…`, `Sinocare …`, `LT…`
 `P#########XXX` / `LT######XX` serial forms), each with its signal strength, and connects to the one
 you tap. Scanning runs in the foreground only. The device
 screen shows the model, serial, firmware, authentication state, calibration marker, sensor state,
-session start, expected end, last reading and the last link problem.
+session start, rated end (the model's rated life), expected end (start plus the 28 days shown on Home), last reading and the last link problem.
 
 ## Before you scan
 
