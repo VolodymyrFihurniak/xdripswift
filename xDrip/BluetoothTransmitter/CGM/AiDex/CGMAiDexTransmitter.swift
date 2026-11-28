@@ -234,7 +234,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     private static let inferredStartTolerance: TimeInterval = 10 * 60
     /// A sensor that still shows no session after this long gets no second activation.
     private static let activationRetryInterval: TimeInterval = 10 * 60
-    private static let fallbackWearDays = 15
+    private static let fallbackWearDays = AiDexWearProfile.fallbackDays
     /// Opcodes whose replies always carry a CRC trailer; a reply that fails it is dropped.
     private static let crcCheckedOpcodes: Set<Int> = [0x21, 0x22, 0x23, 0x24, 0x26, 0x27]
 
@@ -1829,9 +1829,11 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         return .aiDex
     }
 
-    /// The wear time the sensor reported; the X and LinX run 15 days until it has.
+    /// The life xDrip shows (JugglucoNG `AiDexWearProfile.resolve`): the wear time the sensor reported, else the
+    /// rating of its model, else the 15 days of the X and LinX. Display only; reading cut-offs use `wearDays`.
     func maxSensorAgeInDays() -> Double? {
-        let days = loadState()?.wearDays ?? Self.fallbackWearDays
+        let state = loadState()
+        let days = AiDexWearProfile.displayWearDays(sensorDays: state?.wearDays, modelName: state?.model) ?? Self.fallbackWearDays
         return Double(days)
     }
 

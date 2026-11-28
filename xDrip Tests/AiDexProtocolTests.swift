@@ -1212,4 +1212,40 @@ final class AiDexProtocolTests: XCTestCase {
         XCTAssertFalse(AiDexKeyRequirement.requiresProvisionedKeys(advertisedName: "AiDEX X-2222267V4E"))
         XCTAssertFalse(AiDexKeyRequirement.requiresProvisionedKeys(advertisedName: nil))
     }
+
+    // Expected values: a Python port of JugglucoNG's `normalizeCatalogModelName` and `AiDexWearProfile`, with the
+    // rated days read from byte 4 of the 69 entries of `AiDexOfficialDpCatalogSnapshot` (every type agrees).
+    func testWearProfileRatesTheModelsLikeTheCatalogue() {
+        let expected: [(String?, String?, Int?)] = [
+            ("GX-01S", "1034_GX01S", 15),
+            ("gx-02s", "1034_GX02S", 10),
+            ("1034_GX03S", "1034_GX03S", 8),
+            ("GXXXS-14", "1034_GXXXS_14", 14),
+            ("GXXXS_16", "1034_GXXXS_16", 16),
+            ("GXXXS7", "1034_GXXXS_7", 7),
+            ("1034_GX02S_v2", "1034_GX02S", 10),
+            ("LinX GX-01S", "1034_GX01S", 15),
+            ("GXXXS", nil, nil),
+            ("AiDEX X", nil, nil),
+            ("", nil, nil),
+            ("  ", nil, nil),
+            (nil, nil, nil)
+        ]
+        for (model, settingType, days) in expected {
+            XCTAssertEqual(AiDexWearProfile.catalogSettingType(modelName: model), settingType, "type \(model ?? "nil")")
+            XCTAssertEqual(AiDexWearProfile.ratedDays(modelName: model), days, "days \(model ?? "nil")")
+        }
+    }
+
+    func testDisplayWearDaysPreferTheSensorsOwnReportOverTheModelRating() {
+        // A 16-day sensor still reports model GX-01S (rated 15): the byte wins.
+        XCTAssertEqual(AiDexWearProfile.displayWearDays(sensorDays: 16, modelName: "GX-01S"), 16)
+        XCTAssertEqual(AiDexWearProfile.displayWearDays(sensorDays: nil, modelName: "GX-01S"), 15)
+        XCTAssertEqual(AiDexWearProfile.displayWearDays(sensorDays: 0, modelName: "GX-02S"), 10)
+        XCTAssertEqual(AiDexWearProfile.displayWearDays(sensorDays: -1, modelName: "GXXXS-14"), 14)
+        XCTAssertEqual(AiDexWearProfile.displayWearDays(sensorDays: 10, modelName: nil), 10)
+        XCTAssertNil(AiDexWearProfile.displayWearDays(sensorDays: nil, modelName: nil))
+        XCTAssertNil(AiDexWearProfile.displayWearDays(sensorDays: nil, modelName: "unknown"))
+        XCTAssertEqual(AiDexWearProfile.fallbackDays, 15)
+    }
 }

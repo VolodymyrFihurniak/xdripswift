@@ -431,6 +431,15 @@ struct AnytimeProfile: Equatable {
     let lowBatteryVolts: Float
 
     var ratedLifetimeMs: Int64 { return Int64(ratedLifetimeDays) * 24 * 60 * 60 * 1000 }
+
+    /// The life xDrip shows for the session. JugglucoNG's official end is the rated life in whole days
+    /// (CT2 and CT4); a CT5 has none and its expected end is the nominal record horizon at the cadence,
+    /// `endNumber` x 3 minutes (7695 records, 16 days and 45 minutes).
+    var displayLifetimeDays: Double {
+        if family == .ct5 { return Double(endNumber * readingIntervalMinutes) / (24 * 60) }
+        return Double(ratedLifetimeDays)
+    }
+
     var warmupMs: Int64 { return Int64(warmupMinutes) * 60 * 1000 }
     /// Glucose ids covered by the warm-up window at this family's cadence.
     var warmupRecords: Int {

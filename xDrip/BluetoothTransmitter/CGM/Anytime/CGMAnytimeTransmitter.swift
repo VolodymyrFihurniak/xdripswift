@@ -2674,10 +2674,11 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         return .anytime
     }
 
-    /// The rated life of the family the name classified (CT5 16 days, the others from their record count).
+    /// The life of the family the name classified: JugglucoNG's official end for CT2 and CT4 (the rated life in
+    /// whole days from the record count), its expected end for CT5 (7695 records, 16 days and 45 minutes).
     func maxSensorAgeInDays() -> Double? {
         let name = loadState()?.advertisedName
-        return Double(AnytimeProfileResolver.resolve(name).ratedLifetimeDays)
+        return AnytimeProfileResolver.resolve(name).displayLifetimeDays
     }
 
     /// The driver holds a model's first readings back itself (`AnytimeConstants.isWithinWarmup`), and xDrip's

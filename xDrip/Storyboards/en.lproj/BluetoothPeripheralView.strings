@@ -294,6 +294,7 @@
 "ican.stateEnded" = "Ended";
 "ican.stateUnknownFormat" = "Unknown (%d)";
 "ican.sensorStart" = "Session start";
+"ican.ratedEnd" = "Rated end";
 "ican.expectedEnd" = "Expected end";
 "ican.lastReading" = "Last reading";
 "ican.waitingForReading" = "Waiting for reading";
