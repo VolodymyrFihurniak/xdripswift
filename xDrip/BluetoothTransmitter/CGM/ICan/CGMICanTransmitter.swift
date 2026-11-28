@@ -1004,9 +1004,13 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         return .iCan
     }
 
+    /// The life xDrip shows for the session (Home, Sensor Management, the day counter): JugglucoNG's
+    /// advisory expected end, 28 days for every family. Its sensor card takes the window from the expected
+    /// end before the official one (`ManagedSensorStatusPolicy.resolveLifecycleSummary`) because iCan sensors
+    /// keep running past their rated life (7 to 15 days) until the status counter freezes at 28 days.
+    /// The rated life stays on the device screen as the "Rated end".
     func maxSensorAgeInDays() -> Double? {
-        let days = loadState()?.ratedLifetimeDays ?? ICanProfile.defaultProfile.ratedLifetimeDays
-        return Double(days)
+        return Double(ICanConstants.advisoryLifetimeDays)
     }
 
     /// iCan has no warm-up that hides readings: the first minutes are only encoded differently.

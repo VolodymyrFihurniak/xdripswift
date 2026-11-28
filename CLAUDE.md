@@ -342,6 +342,13 @@ transmitter owns its copy of the state: the screen calls `sensorMaterialsDidChan
 activation of a new sensor (command status 0-2 only hangs up and retries after 5 minutes), NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
 provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery, a device picker.
 
+Maximum sensor days of the new drivers (`docs/sensor-life.md`, JugglucoNG `ManagedSensorStatusPolicy.resolveLifecycleSummary`: the window is the
+expected end, else the official end, else 14 days): `maxSensorAgeInDays()` of iCan is the 28-day advisory horizon of every family
+(`ICanConstants.advisoryLifetimeDays`; the rated life is only the device screen's "Rated end"), of AiDex the sensor's own wear time, else the model's
+rating (`AiDexWearProfile`: GX-01S 15, GX-02S 10, GX-03S 8, GXXXS 7/14/16), else 15, of Anytime the rated whole days (CT2/CT4) or 16 d 45 min (CT5,
+`AnytimeProfile.displayLifetimeDays`), of MQ 16, of Ottai the lifetime the sensor reported, else the material's, else 15. One number feeds Home,
+Sensor Management, Loop, watch and the two expiry reminders, so the reminders of an iCan sensor now aim at day 28, not at its rated end.
+
 ## Localisation
 
 Ukrainian and English are complete; other languages are left as upstream has them. Every new

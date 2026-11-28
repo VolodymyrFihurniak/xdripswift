@@ -395,6 +395,7 @@
 "ican.stateEnded" = "Завершено";
 "ican.stateUnknownFormat" = "Невідомо (%d)";
 "ican.sensorStart" = "Початок сесії";
+"ican.ratedEnd" = "Номінальне завершення";
 "ican.expectedEnd" = "Очікуване завершення";
 "ican.lastReading" = "Останнє показання";
 "ican.waitingForReading" = "Очікування показання";

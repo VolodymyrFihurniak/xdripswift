@@ -570,6 +570,58 @@ struct AiDexStartupDeviceInfo: Equatable {
     let modelName: String
 }
 
+/// How long an AiDex sensor is rated to run, for the life xDrip shows (JugglucoNG `AiDexWearProfile`).
+///
+/// The official default-parameter catalogue stores the rating as a little-endian uint32 of seconds at byte 4
+/// of every model's setting content: GX-01S 15 days, GX-02S 10, GX-03S 8 and the GXXXS files 7, 14 and 16
+/// (the same value for every firmware of a model). Display only: reading cut-offs and expiry stay on the
+/// wear time the sensor itself reports in startup `0x10`, which always wins here too, so the card agrees with
+/// the remaining hours (a 16-day sensor still reports model GX-01S, rated 15). The rating fills in only while
+/// the sensor has reported nothing, and the 15 days of the X and LinX only while the model is unknown as well.
+enum AiDexWearProfile {
+    /// What an X or LinX runs when neither the sensor nor its model has said.
+    static let fallbackDays = 15
+
+    /// The catalogue setting type of a model name from Device Information or startup `0x10`
+    /// (`GX-02S`, `1034_GX02S`, ...); nil for an unknown model. JugglucoNG's `startsWith("1034GX..")`
+    /// branches can never match after its `contains` branches and are not ported.
+    static func catalogSettingType(modelName: String?) -> String? {
+        guard let modelName = modelName, !modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let normalized = modelName.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        if normalized.contains("GX01S") { return "1034_GX01S" }
+        if normalized.contains("GX02S") { return "1034_GX02S" }
+        if normalized.contains("GX03S") { return "1034_GX03S" }
+        if normalized.contains("GXXXS14") { return "1034_GXXXS_14" }
+        if normalized.contains("GXXXS16") { return "1034_GXXXS_16" }
+        if normalized.contains("GXXXS7") { return "1034_GXXXS_7" }
+        return nil
+    }
+
+    /// Rated days per catalogue setting type, read from the 69 entries of JugglucoNG's
+    /// `AiDexOfficialDpCatalogSnapshot` (every entry of a type agrees).
+    private static let ratedDaysBySettingType: [String: Int] = [
+        "1034_GX01S": 15,
+        "1034_GX02S": 10,
+        "1034_GX03S": 8,
+        "1034_GXXXS_14": 14,
+        "1034_GXXXS_16": 16,
+        "1034_GXXXS_7": 7
+    ]
+
+    /// Rated days for a model name, nil when the model is unknown.
+    static func ratedDays(modelName: String?) -> Int? {
+        guard let type = catalogSettingType(modelName: modelName) else { return nil }
+        return ratedDaysBySettingType[type]
+    }
+
+    /// The life to show: the sensor's own wear time, else the model's rating, else nil.
+    static func displayWearDays(sensorDays: Int?, modelName: String?) -> Int? {
+        if let days = sensorDays, days > 0 { return days }
+        if let days = ratedDays(modelName: modelName), days > 0 { return days }
+        return nil
+    }
+}
+
 /// The date the sensor reports in 2AAA (and in the legacy 0x21 reply): local wall-clock time plus the
 /// time zone the sensor was started in, in quarters of an hour.
 struct AiDexLocalStartTime: Equatable {

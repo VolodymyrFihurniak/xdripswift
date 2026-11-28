@@ -3771,9 +3771,12 @@ private extension BluetoothPeripheralDetailState {
             }
         }
 
-        // The rated life is advisory: the sensor itself decides when the session ends.
+        // JugglucoNG shows two ends: the model's rated life (official) and the 28-day advisory horizon
+        // (expected), the one Home and Sensor Management count against. The sensor itself decides when
+        // the session ends.
         let ratedDays = state.ratedLifetimeDays ?? ICanProfile.defaultProfile.ratedLifetimeDays
-        let expectedEnd = state.sensorStartDate.map { $0.addingTimeInterval(Double(ratedDays) * 24 * 3600) }
+        let ratedEnd = state.sensorStartDate.map { $0.addingTimeInterval(Double(ratedDays) * 24 * 3600) }
+        let expectedEnd = state.sensorStartDate.map { $0.addingTimeInterval(Double(ICanConstants.advisoryLifetimeDays) * 24 * 3600) }
 
         var problemDetail = Texts_BluetoothPeripheralView.iCanNoLinkProblem
         if let problem = state.problem {
@@ -3810,6 +3813,7 @@ private extension BluetoothPeripheralDetailState {
         rows.append(contentsOf: [
             row(id: "ican-sensor-state", title: Texts_BluetoothPeripheralView.iCanSensorState, detail: sensorStateDetail),
             row(id: "ican-session-start", title: Texts_BluetoothPeripheralView.iCanSensorStart, detail: state.sensorStartDate?.formatted()),
+            row(id: "ican-rated-end", title: Texts_BluetoothPeripheralView.iCanRatedEnd, detail: ratedEnd?.formatted()),
             row(id: "ican-expected-end", title: Texts_BluetoothPeripheralView.iCanExpectedEnd, detail: expectedEnd?.formatted()),
             row(
                 id: "ican-last-reading",
@@ -3849,8 +3853,8 @@ private extension BluetoothPeripheralDetailState {
             wearDetail = String(format: Texts_BluetoothPeripheralView.aiDexWearDaysFormat, days)
         }
 
-        // The wear time is the sensor's own; until it has reported one the X and LinX run 15 days.
-        let wearDays = state.wearDays ?? 15
+        // The wear time is the sensor's own; until it has reported one, the model's rated life, else 15 days.
+        let wearDays = AiDexWearProfile.displayWearDays(sensorDays: state.wearDays, modelName: state.model) ?? AiDexWearProfile.fallbackDays
         let expectedEnd = state.sensorStartDate.map { $0.addingTimeInterval(Double(wearDays) * 24 * 3600) }
 
         var batteryDetail: String?
@@ -3921,7 +3925,7 @@ private extension BluetoothPeripheralDetailState {
             sessionStart = Date(timeIntervalSince1970: Double(state.sensorStartMs) / 1000)
         }
         // The rated life is advisory: the transmitter and the sensor decide when the session ends.
-        let expectedEnd = sessionStart.map { $0.addingTimeInterval(Double(profile.ratedLifetimeDays) * 24 * 3600) }
+        let expectedEnd = sessionStart.map { $0.addingTimeInterval(profile.displayLifetimeDays * 24 * 3600) }
 
         var batteryDetail: String?
         if let volts = state.batteryVolts, let percent = state.batteryPercent {
