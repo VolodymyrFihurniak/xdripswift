@@ -23,7 +23,7 @@ Libre 3 / 3 Plus sensors are started from their own setup (Add CGM → Libre 3 �
 |---|---|
 | Libre 1 (`DF`, `A2`) | NFC command `A0` with the Libre 1 key |
 | Libre 2 EU (`9D`, `C5`, `7F 0E 30`) | NFC command `A1 1B` + key derived from the sensor UID |
-| Libre 2 Plus EU (`C6`, `7F 0E 31`) | as Libre 2 EU |
+| Libre 2 Plus EU (`C6`, `7F 0E 31`, `84`) | as Libre 2 EU (`84` is upstream's `libre284`, November 2026; same Gen2 refusal rule) |
 | Libre 2 / 2 Plus Gen2 (US, RU, LA; third patch-info byte low nibble ≥ 9) | not possible: needs Abbott's own code |
 | Libre US 14-day (`E5`, `E6`), Libre Pro (`70`) | not possible |
 | Libre 3 / 3 Plus | own setup screen |

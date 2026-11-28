@@ -285,7 +285,6 @@
 "common_report_patientPeriodTitleFormat" = "%@: %@";
 "common_report_passwordProtectionOpenError" = "Не вдалося відкрити PDF звіту, щоб захистити його паролем.";
 "common_report_passwordProtectionWriteError" = "Не вдалося створити PDF звіту, захищений паролем.";
-"common_disabled" = "Вимкнено";
 "common_notRequired" = "Не потрібно";
 "common_next" = "Далі";
 "common_checking" = "Перевірка...";
@@ -296,3 +295,4 @@
 "common_noDataAvailable" = "Немає даних";
 "common_sharedCalendar" = "Спільний календар";
 "common_calendar" = "Календар";
+"common_disabled" = "Вимкнено";

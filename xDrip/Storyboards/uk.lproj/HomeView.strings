@@ -157,7 +157,8 @@
 "postProcessingFiveMinuteReadings" = "Показники щоп’ять хвилин";
 "postProcessingAlgorithm" = "Алгоритм";
 "sensorLifetimeRemainingFormat" = "Залишилося %@";
-"postProcessingAlgorithmSavitzkyGolay" = "Савіцкі — Голея";
+"postProcessingAlgorithmSavitzkyGolay" = "Savitzky-Golay";
+"postProcessingAlgorithmSavitzkyGolayDescription" = "Фільтр Гампеля спочатку послаблює поодинокі викиди. Потім фільтр Савицького-Ґолея згладжує криву, зберігаючи загальну форму піків і спадів.";
 
 "sensorManagementNoiseTitle" = "Шум сенсора";
 "sensorManagementNoiseShortTerm" = "Останні 30 хвилин";
@@ -198,7 +199,7 @@
 "sensorHealthPersistentNoiseTitle" = "Дуже високий шум сенсора";
 "sensorHealthPersistentNoiseGuidance" = "Дуже високий шум протягом 12 годин. Якщо він триває, розгляньте заміну сенсора.";
 "sensorHealthFlatlineTitle" = "Сигнал сенсора не змінюється";
-"sensorHealthFlatlineGuidance" = "Показники не змінювалися 30 хвилин. Зазвичай це означає, що сенсор несправний/прострочений.";
+"sensorHealthFlatlineGuidance" = "Показники незмінні 30 хв. Можливі збій або завершення строку роботи сенсора.";
 "sensorHealthTemporaryIssueTitle" = "Тимчасова проблема із сенсором";
 "sensorHealthTemporaryIssueGuidance" = "Тимчасова проблема із сенсором протягом 3 годин. Перевірте глюкометром і дотримуйтеся рекомендацій виробника.";
 "sensorHealthSensorFailedTitle" = "Відмова сенсора";
@@ -257,6 +258,9 @@
 "sensorManufactureDate" = "Дата виготовлення";
 "sensorExpirationDate" = "Термін придатності";
 "sensorManagementWaitingForSensorStart" = "Очікування запуску сенсора";
+"sensorManagementTransmitterExpiredTitle" = "Термін дії передавача минув";
+"sensorManagementTransmitterExpiredMessage" = "Термін дії цього передавача минув. Розпочати новий сеанс сенсора неможливо.";
+"sensorManagementAnubisRestartSuggestion" = "Перезапустіть передавач Anubis, перш ніж намагатися розпочати новий сеанс сенсора.";
 "sensorManagementStatusWarmingUp" = "Прогрівання";
 "sensorCodeContinue" = "Продовжити";
 "useWithoutSensorCode" = "Використовувати без коду";
@@ -357,7 +361,6 @@
 "showHideStandByModeFooter" = "Змінює вигляд режиму StandBy, якщо його ввімкнено в налаштуваннях iPhone";
 "postProcessingTitle" = "Коригування глюкози";
 "postProcessingPreviewHours" = "Години попереднього перегляду";
-"postProcessingOffset" = "Зсув";
 "postProcessingScale" = "Масштаб";
 "postProcessingShape" = "Акцент";
 "postProcessingShapeExplanation" = "Акцент визначає, де масштаб найсильніше впливає на криву. Це допомагає, якщо сенсор перебільшує високі або низькі значення глюкози більше, ніж решту діапазону.";
@@ -368,7 +371,6 @@
 "postProcessingSofterLows" = "Низькі";
 "postProcessingSofterLowsDescription" = "Сильніше застосовує масштаб до низьких значень глюкози і слабше — до високих.";
 "postProcessingStrength" = "Сила";
-"postProcessingAlgorithmSavitzkyGolayDescription" = "Фільтр Савіцкі — Голея згладжує криву глюкози, підганяючи короткі локальні вікна, і зберігає загальну форму піків і западин.";
 "postProcessingAlgorithmExponential" = "Експоненційне";
 "postProcessingAlgorithmExponentialDescription" = "Експоненційне згладжування робить зважені проходи вперед і назад з малою затримкою: недавні зміни глюкози виглядають спокійніше, але не так сильно сплощуються.";
 "postProcessingAlgorithmKalman" = "Калмана";
@@ -377,9 +379,6 @@
 "postProcessingAlgorithmLoessDescription" = "LOESS будує невелику зважену регресію навколо кожного показника. Зазвичай зберігає підйоми й вигини і виглядає плавніше та менш жорстко, ніж простий фільтр.";
 "postProcessingAlgorithmHampelSavitzkyGolay" = "Гампель + Савіцкі — Голея";
 "postProcessingAlgorithmHampelSavitzkyGolayDescription" = "Цей гібрид спершу прибирає поодинокі викиди-піки фільтром Гампеля, а потім згладжує фільтром Савіцкі — Голея, щоб загальна крива глюкози залишалася природною.";
-"postProcessingLight" = "Слабке";
-"postProcessingMedium" = "Середнє";
-"postProcessingStrong" = "Сильне";
 "postProcessingReadingFrequency" = "Частота показників";
 "postProcessingApplyFrom" = "Застосувати з";
 "postProcessingNow" = "Зараз";
@@ -398,9 +397,33 @@
 "postProcessingEnterGlucose" = "Введіть глюкозу";
 "postProcessingNoCurrentValues" = "Немає поточних значень";
 "postProcessingValidGlucoseRange" = "Введіть значення від %@ до %@";
-"postProcessingOffsetBgCheckHint" = "Рекомендовано щонайменше один недавній вимір глюкометром";
-"postProcessingScaleBgCheckHint" = "Рекомендовано щонайменше два недавні виміри глюкометром";
 "postProcessingAdjustmentDisabledBecauseSensorIsCalibrated" = "Коригування вимкнено, бо цей сенсор уже використовує власне калібрування.";
 "postProcessingAdjustmentDisabledUseNativeAlgorithm" = "Коригування вимкнено, бо цей сенсор уже використовує власне калібрування. Перейдіть на власний алгоритм, щоб дозволити коригування глюкози.";
 "showTreatments" = "Показувати лікування";
 "sensorOutOfReach" = "немає сигналу";
+"postProcessingPreviousReadings" = "Згладжувати попередні показники";
+"postProcessingPreviousReadingsFooter" = "Згладжує попередні показники на графіку в міру надходження нових. Найновіший показник не змінюється.";
+"postProcessingLatestReading" = "Згладжувати найновіший показник";
+"postProcessingLatestReadingFooter" = "Пом’якшує несподівані підйоми або падіння в найновішому показнику глюкози за даними останніх 10–20 хвилин. Якщо ввімкнено, впливає лише на найновіший показник.";
+"postProcessingLatestReadingOff" = "Вимкнено";
+"postProcessingLatestReadingDisabled" = "Згладжування найновішого показника вимкнено";
+"postProcessingLatestReadingWarning" = "Згладжування найновішого показника може послабити або затримати відображення справжніх змін глюкози й вплинути на час спрацювання сповіщень. Інші застосунки можуть показувати інше значення для того самого вимірювання.";
+
+"postProcessingOffset" = "Зміщення";
+"postProcessingCurve" = "Крива";
+"postProcessingBoth" = "Обидва";
+"postProcessingOffsetAndCurve" = "Зміщення та крива";
+"postProcessingMode" = "Режим";
+"postProcessingUnavailable" = "Недоступно";
+"postProcessingExpanded" = "Розгорнуто";
+"postProcessingCollapsed" = "Згорнуто";
+"postProcessingReferenceGlucose" = "Референтна глюкоза";
+"postProcessingEnterReferenceGlucose" = "Введіть референтну глюкозу";
+"postProcessingDecrease" = "Зменшити: %@";
+"postProcessingIncrease" = "Збільшити: %@";
+"postProcessingLight" = "Слабке";
+"postProcessingMedium" = "Середнє";
+"postProcessingStrong" = "Сильне";
+"postProcessingCurveShape" = "Форма";
+"postProcessingOffsetBgCheckHint" = "Рекомендовано один нещодавній вимір глюкози крові";
+"postProcessingScaleBgCheckHint" = "Рекомендовано два нещодавні виміри глюкози крові";

@@ -30,12 +30,17 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
 ## Upstream sync
 
 - `git remote add upstream https://github.com/JohanDegraeve/xdripswift.git`, merge `upstream/master`.
-- Core Data: the fork keeps its own models `xdrip v33 Sibionics` / `xdrip v34 Sibionics` (needed to
-  migrate installed fork builds). The current model is the latest upstream model **plus** the
-  `Sibionics2` entity (`sensorVariant` Int16 default 2, relationship `blePeripheral`) and
-  `BLEPeripheral.sibionics2` (optional, cascade). When upstream adds a version, create a new fork
-  version = upstream latest + those additions, set it current in `.xccurrentversion` and in the
-  pbxproj `XCVersionGroup`. Never edit an existing shipped model version.
+- Core Data: the fork keeps its own models `xdrip v33 Sibionics` / `xdrip v34 Sibionics` /
+  `xdrip v38 Sibionics` (needed to migrate installed fork builds; the last one was `xdrip v38` until
+  upstream added its own v38, so it was renamed: upstream's file names stay untouched and the fork's get
+  a suffix, otherwise both sides add the same path and upstream's `xdrip v38.mom` test reads the wrong
+  model). The current model is the latest upstream model **plus** the fork entities (`Sibionics2`
+  with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, each with a
+  `blePeripheral` relationship) and the optional cascade relationships on `BLEPeripheral`. It is
+  currently `xdrip v44 Upstream39` = upstream v39 + those additions. When upstream adds a version,
+  create a new fork version = upstream latest + those additions (apply upstream's last diff to the
+  fork's current contents), set it current in `.xccurrentversion` and in the pbxproj `XCVersionGroup`
+  (new `PBXFileReference` + child entry + `currentVersion`). Never edit an existing shipped model version.
 - Upstream ships `uk.lproj` too since 7.2.1, so string tables conflict on merge: keep both sides,
   then drop the fork's copy of any key upstream now defines (duplicate keys: the later one wins).
   The build workflow syncs upstream first and fails on a conflict, so merge upstream by hand.
@@ -43,7 +48,9 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   troubleshooting sources lists both upstream's new cases and `Sibionics1Type`/`Sibionics2Type`/
   `.sibionics2`. The peripheral-loading loop in `BluetoothPeripheralManager` must
   `break bluetoothPeripheralTypeLoop` after the shared Sibionics entity (S1 and S2 share it;
-  without the break each sensor is listed twice and two transmitters fight over one link).
+  without the break each sensor is listed twice and two transmitters fight over one link). Also grep
+  `switch` over every enum upstream extended (`LibreSensorType`: the fork's `LibreSensorActivation.plan`
+  lists its cases exhaustively and broke the build when upstream added `libre284`).
 
 ## Sibionics architecture (`xDrip/BluetoothTransmitter/CGM/Sibionics2/`)
 

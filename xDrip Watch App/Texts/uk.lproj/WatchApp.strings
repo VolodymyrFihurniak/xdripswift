@@ -85,3 +85,11 @@
 "directWatchAlertExplanation" = "Пороги беруться з розкладу сигналів iPhone. Сигнали годинника працюють, лише коли збір даних увімкнено і зв’язку з iPhone немає понад 60 секунд.";
 "directWatchScheduleUnavailable" = "Синхронізуйте налаштування сигналів з iPhone";
 "directWatchUrgentLowGlucose" = "%@: критично низька глюкоза";
+"directWatchEnabled" = "Увімкнено";
+"directWatchDisabled" = "Вимкнено";
+"directWatchUploaded" = "Надіслано";
+"directWatchUploadPending" = "Очікує";
+"directWatchUploadError" = "Помилка";
+"directWatchUploadNotTracked" = "Не відстежується";
+"directWatchNightscoutUpload" = "Nightscout";
+"directWatchDexcomShareUpload" = "Dexcom Share";

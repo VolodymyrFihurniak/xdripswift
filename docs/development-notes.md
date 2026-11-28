@@ -73,6 +73,7 @@ Each of these passed every local check and failed on macOS. `check_swift.py` det
 | a test vector row whose expected value the Kotlin harness hard-codes instead of computing (`out("X", ..., null)`) | read the harness line: if the value is a literal, compute it or assert the property instead of pinning it |
 | `Math.PI` in Kotlin common code | `kotlin.math.PI` (no `java.*` in `commonMain`; `java.io` streams likewise, see `V115GSnapshotIO.kt`) |
 | merging `upstream/master` with conflicting `uk.lproj` tables | see "Upstream sync" in `CLAUDE.md` |
+| merging `upstream/master` when upstream added an enum case (`LibreSensorType.libre284`) that a fork `switch` lists exhaustively (`LibreSensorActivation.plan`) | after every merge grep `switch` over each enum whose `case` list upstream changed; also see the Core Data version-name rule in `CLAUDE.md` |
 
 Also watch for: a new `case` in an enum that some `switch` elsewhere lists exhaustively (grep the
 type name), `private` helpers used from another file, `MainActor`-isolated calls from a

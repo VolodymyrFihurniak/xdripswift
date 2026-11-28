@@ -888,7 +888,7 @@ enum LibreSensorActivation {
         switch type {
         case .libreUS, .libreUSE6: return .unsupported(.libreUS14Day)
         case .libreProH: return .unsupported(.librePro)
-        case .libre2, .libre2C5, .libre2C6, .libre27F, .libre27FNonPlus:
+        case .libre2, .libre2C5, .libre2C6, .libre27F, .libre27FNonPlus, .libre284:
             if patchInfo[patchInfo.startIndex + 2] & 0x0F >= 9 { return .unsupported(.libre2Gen2) }
         case .libre1, .libre1A2:
             break
