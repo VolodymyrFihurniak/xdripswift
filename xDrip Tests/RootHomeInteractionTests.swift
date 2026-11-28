@@ -58,6 +58,41 @@ final class RootHomeInteractionTests: XCTestCase {
         XCTAssertEqual(RootHomeStatisticsPeriod.title(for: 90), "90 \(Texts_Common.days)")
     }
 
+    /// The Home sensor bar starts at, and keeps, its current progress: `presentationProgress` is what it
+    /// shows for a state and the user's elapsed/countdown preference (0.25 and 0.75 are exact in binary).
+    func testSensorLifetimeProgressFollowsTheCountdownPreference() {
+        var elapsed = RootHomeSensorState()
+        elapsed.progress = 0.25
+        elapsed.countsDown = false
+
+        var countdown = RootHomeSensorState()
+        countdown.progress = 0.75
+        countdown.countsDown = true
+
+        // state and preference agree: the value is shown as it is
+        XCTAssertEqual(RootHomeSensorLifetimeView.presentationProgress(elapsed, preferSensorCountdown: false), 0.25)
+        XCTAssertEqual(RootHomeSensorLifetimeView.presentationProgress(countdown, preferSensorCountdown: true), 0.75)
+
+        // the preference changed before Home refreshed its state: the same sensor age, mirrored
+        XCTAssertEqual(RootHomeSensorLifetimeView.presentationProgress(elapsed, preferSensorCountdown: true), 0.75)
+        XCTAssertEqual(RootHomeSensorLifetimeView.presentationProgress(countdown, preferSensorCountdown: false), 0.25)
+    }
+
+    func testSensorLifetimeProgressIsClamped() {
+        var beyondEnd = RootHomeSensorState()
+        beyondEnd.progress = 1.5
+        beyondEnd.countsDown = false
+
+        var beforeStart = RootHomeSensorState()
+        beforeStart.progress = -0.5
+        beforeStart.countsDown = false
+
+        XCTAssertEqual(RootHomeSensorLifetimeView.presentationProgress(beyondEnd, preferSensorCountdown: false), 1)
+        XCTAssertEqual(RootHomeSensorLifetimeView.presentationProgress(beyondEnd, preferSensorCountdown: true), 0)
+        XCTAssertEqual(RootHomeSensorLifetimeView.presentationProgress(beforeStart, preferSensorCountdown: false), 0)
+        XCTAssertEqual(RootHomeSensorLifetimeView.presentationProgress(beforeStart, preferSensorCountdown: true), 1)
+    }
+
     func testCareLinkSensorIndicatorUsesHomeLifetimeThresholds() {
         let expired = ConstantsHomeView.careLinkSensorIndicator(remainingMinutes: 0)
         let urgent = ConstantsHomeView.careLinkSensorIndicator(

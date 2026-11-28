@@ -386,8 +386,8 @@ enum ConstantsHomeView {
     static let sensorProgressNormalTextColorSwiftUI: Color = .white
     static let sensorProgressViewNormalColorSwiftUI: Color = .gray
 
-    /// duration of the sensor progress entrance animation
-    static let sensorProgressEntranceAnimationDuration: TimeInterval = 0.4
+    /// duration of the sensor progress animation when its shown value changes
+    static let sensorProgressChangeAnimationDuration: TimeInterval = 0.4
     
     // MARK: - Screen lock
     
