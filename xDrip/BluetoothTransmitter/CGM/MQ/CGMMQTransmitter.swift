@@ -294,13 +294,28 @@ class CGMMQTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
 
-        // first connection: the first advertisement that looks like an MQ transmitter
+        // first connection: every advertisement that looks like an MQ transmitter goes into the discovery
+        // list of the add screen, the user picks the transmitter to connect to
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
         let services = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
         guard MQDeviceName.looksLikeMQ(name: name, advertisesNUS: services.contains(MQConstants.serviceUUID)) else { return }
-        discoveredAdvertisedName = name
-        logLine("in didDiscover, MQ candidate found, rssi \(RSSI.intValue)")
-        connectToDiscoveredPeripheral(peripheral)
+        // looksLikeMQ also accepts an advertisement of the right service without a name: the list shows the product name
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if offerDiscoveredPeripheral(peripheral, name: trimmedName.isEmpty ? Self.unnamedAdvertisementTitle : trimmedName, rssi: RSSI.intValue) {
+            logLine("in didDiscover, MQ candidate found, rssi \(RSSI.intValue)")
+        }
+    }
+
+    override func listsOfferedPeripherals() -> Bool {
+        true
+    }
+
+    /// Shown in the discovery list for an advertisement of the MQ service that carries no name.
+    private static let unnamedAdvertisementTitle = "MQ"
+
+    /// The advertised name of the picked transmitter is kept with the saved state (nil when it advertised none).
+    override func willConnectToOfferedPeripheral(name: String?) {
+        discoveredAdvertisedName = name == Self.unnamedAdvertisementTitle ? nil : name
     }
 
     override func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {

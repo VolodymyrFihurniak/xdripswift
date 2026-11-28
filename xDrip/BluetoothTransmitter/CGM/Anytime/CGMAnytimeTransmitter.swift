@@ -633,12 +633,22 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
 
-        // first connection: the first advertisement whose name belongs to a family this driver can run
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
-        guard Self.isSupportedName(name) else { return }
+        // first connection: every advertisement whose name belongs to a family this driver can run goes into
+        // the discovery list of the add screen, the user picks the sensor to connect to
+        let scannedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        guard let name = scannedName, Self.isSupportedName(name) else { return }
+        if offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue) {
+            logLine("in didDiscover, Anytime candidate found, rssi \(RSSI.intValue)")
+        }
+    }
+
+    override func listsOfferedPeripherals() -> Bool {
+        true
+    }
+
+    /// The advertised name of the picked sensor decides its family.
+    override func willConnectToOfferedPeripheral(name: String?) {
         discoveredAdvertisedName = name
-        logLine("in didDiscover, Anytime candidate found, rssi \(RSSI.intValue)")
-        connectToDiscoveredPeripheral(peripheral)
     }
 
     /// CT2, CT4 and CT5 names; the other generations are not driven (see the file header).
@@ -2674,10 +2684,11 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         return .anytime
     }
 
-    /// The rated life of the family the name classified (CT5 16 days, the others from their record count).
+    /// The life of the family the name classified: JugglucoNG's official end for CT2 and CT4 (the rated life in
+    /// whole days from the record count), its expected end for CT5 (7695 records, 16 days and 45 minutes).
     func maxSensorAgeInDays() -> Double? {
         let name = loadState()?.advertisedName
-        return Double(AnytimeProfileResolver.resolve(name).ratedLifetimeDays)
+        return AnytimeProfileResolver.resolve(name).displayLifetimeDays
     }
 
     /// The driver holds a model's first readings back itself (`AnytimeConstants.isWithinWarmup`), and xDrip's

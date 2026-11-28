@@ -234,7 +234,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     private static let inferredStartTolerance: TimeInterval = 10 * 60
     /// A sensor that still shows no session after this long gets no second activation.
     private static let activationRetryInterval: TimeInterval = 10 * 60
-    private static let fallbackWearDays = 15
+    private static let fallbackWearDays = AiDexWearProfile.fallbackDays
     /// Opcodes whose replies always carry a CRC trailer; a reply that fails it is dropped.
     private static let crcCheckedOpcodes: Set<Int> = [0x21, 0x22, 0x23, 0x24, 0x26, 0x27]
 
@@ -382,12 +382,22 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
 
-        // first connection: the first advertisement that looks like an AiDex sensor
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
-        guard Self.looksLikeAiDex(name) else { return }
+        // first connection: every advertisement that looks like an AiDex sensor goes into the discovery
+        // list of the add screen, the user picks the sensor to connect to
+        let scannedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        guard let name = scannedName, Self.looksLikeAiDex(name) else { return }
+        if offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue) {
+            logLine("in didDiscover, AiDex candidate found, rssi \(RSSI.intValue)")
+        }
+    }
+
+    override func listsOfferedPeripherals() -> Bool {
+        true
+    }
+
+    /// The advertised name of the picked sensor carries its serial number.
+    override func willConnectToOfferedPeripheral(name: String?) {
         discoveredAdvertisedName = name
-        logLine("in didDiscover, AiDex candidate found, rssi \(RSSI.intValue)")
-        connectToDiscoveredPeripheral(peripheral)
     }
 
     /// An advertisement name that carries a serial behind a known family or brand prefix.
@@ -1829,9 +1839,11 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         return .aiDex
     }
 
-    /// The wear time the sensor reported; the X and LinX run 15 days until it has.
+    /// The life xDrip shows (JugglucoNG `AiDexWearProfile.resolve`): the wear time the sensor reported, else the
+    /// rating of its model, else the 15 days of the X and LinX. Display only; reading cut-offs use `wearDays`.
     func maxSensorAgeInDays() -> Double? {
-        let days = loadState()?.wearDays ?? Self.fallbackWearDays
+        let state = loadState()
+        let days = AiDexWearProfile.displayWearDays(sensorDays: state?.wearDays, modelName: state?.model) ?? Self.fallbackWearDays
         return Double(days)
     }
 

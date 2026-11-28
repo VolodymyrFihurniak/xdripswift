@@ -8,6 +8,51 @@ struct BluetoothPeripheralScanResult: Identifiable, Equatable {
     let rssi: Int
 
     var id: String { identifier }
+
+    /// The title of each row of a discovery list, by peripheral identifier. Two sensors of one kind often advertise
+    /// the same name (every iCan is "Sinocare CGM"): rows that would read alike get the last characters of the
+    /// Bluetooth identifier, the one thing that tells them apart.
+    static func rowTitles(for devices: [BluetoothPeripheralScanResult]) -> [String: String] {
+        var namesCount = [String: Int]()
+        for device in devices {
+            namesCount[device.name, default: 0] += 1
+        }
+        var titles = [String: String]()
+        for device in devices {
+            if namesCount[device.name, default: 0] > 1 {
+                titles[device.identifier] = device.name + " …" + String(device.identifier.suffix(4))
+            } else {
+                titles[device.identifier] = device.name
+            }
+        }
+        return titles
+    }
+}
+
+/// Decides which advertisements of a nearby sensor reach the add screen's discovery list. A transmitter that
+/// lists candidates scans with duplicates allowed, so one sensor can advertise several times a second: the first
+/// advertisement is always reported, a later one only when the signal strength differs from the one last
+/// reported and at least `minimumInterval` has passed. CoreBluetooth's "unavailable" reading (127) never counts.
+struct DiscoveryReportThrottle {
+    static let minimumInterval: TimeInterval = 1
+    static let unavailableRSSI = 127
+
+    private var lastReports = [String: (rssi: Int, at: Date)]()
+
+    /// True when the advertisement should be reported; remembers it then.
+    mutating func shouldReport(identifier: String, rssi: Int, now: Date) -> Bool {
+        if let last = lastReports[identifier] {
+            guard rssi != Self.unavailableRSSI,
+                  rssi != last.rssi,
+                  now.timeIntervalSince(last.at) >= Self.minimumInterval else { return false }
+        }
+        lastReports[identifier] = (rssi: rssi, at: now)
+        return true
+    }
+
+    mutating func reset() {
+        lastReports.removeAll()
+    }
 }
 
 /// delegate used for any type of BluetoothTransmitter
@@ -20,6 +65,10 @@ protocol BluetoothTransmitterDelegate: AnyObject {
         _ result: BluetoothPeripheralScanResult,
         bluetoothTransmitter: BluetoothTransmitter
     )
+
+    /// A sensor the user picked from the discovery list could not be connected to in time. The transmitter forgot it
+    /// and went back to scanning, so the list has to be offered again.
+    func didRestartDiscovery(bluetoothTransmitter: BluetoothTransmitter)
 
     /// did connect to
     /// - parameters:
@@ -63,6 +112,8 @@ extension BluetoothTransmitterDelegate {
         _: BluetoothPeripheralScanResult,
         bluetoothTransmitter _: BluetoothTransmitter
     ) {}
+
+    func didRestartDiscovery(bluetoothTransmitter _: BluetoothTransmitter) {}
 
     func didUpdateSignalStrength(bluetoothTransmitter _: BluetoothTransmitter) {}
 

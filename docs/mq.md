@@ -19,8 +19,9 @@ values without checking.
 
 ## Where
 
-Bluetooth → **+** → CGM → **MQ**. A notice explains the preparation, then **Scan** connects to the
-first advertisement whose name starts with `Glutec`, `MQ` or `RU-` (any case). Scanning runs in the
+Bluetooth → **+** → CGM → **MQ**. A notice explains the preparation, then **Scan** lists every
+advertisement whose name starts with `Glutec`, `MQ` or `RU-` (any case), or that offers the Nordic UART service, and connects to the one
+you tap. Scanning runs in the
 foreground only; once a transmitter is known the app reconnects to its address. The device screen
 shows the Bluetooth name, session start, expected end (16 days), latest packet number, the raw
 battery byte, the last reading, how the glucose is being calculated, the last link problem, the
@@ -29,7 +30,7 @@ algorithm inputs and a reset button.
 ## Before you scan
 
 1. Close the manufacturer's app. A transmitter talks to one phone at a time.
-2. Keep other MQ transmitters out of range: the first connection takes the first one it finds.
+2. With several MQ transmitters in range, pick yours by its name.
 3. The protocol is not encrypted. If iOS asks to pair, accept.
 
 ## What you need to see a value
@@ -169,7 +170,6 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
   mentioned above) and the packet-260 reference insertion.
 - The native glucose mirror, the managed-sensor identity adapter and the native sensor removal
   (Android internals).
-- A device picker: the first connection takes the first matching advertisement.
 - Battery as a percentage, and battery alerts.
 - History older than what the transmitter itself replays.
 

@@ -563,9 +563,18 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         if OttaiDeviceStore.rejectedAddresses().contains(peripheral.identifier.uuidString) {
             return
         }
+        if offerDiscoveredPeripheral(peripheral, name: name ?? "Ottai", rssi: RSSI.intValue) {
+            logLine("in didDiscover, Ottai candidate found, rssi \(RSSI.intValue)")
+        }
+    }
+
+    override func listsOfferedPeripherals() -> Bool {
+        true
+    }
+
+    /// The advertised name of the picked sensor is kept with the saved state.
+    override func willConnectToOfferedPeripheral(name: String?) {
         discoveredAdvertisedName = name
-        logLine("in didDiscover, Ottai candidate found, rssi \(RSSI.intValue)")
-        connectToDiscoveredPeripheral(peripheral)
     }
 
     override func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {

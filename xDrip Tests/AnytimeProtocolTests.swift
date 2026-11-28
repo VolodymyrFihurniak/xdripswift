@@ -713,6 +713,22 @@ final class AnytimeProtocolTests: XCTestCase {
         XCTAssertEqual("\(kotlinFamily(unknown.family))|int\(unknown.readingIntervalMinutes)|wu\(unknown.warmupMinutes)|life\(unknown.ratedLifetimeDays)|algo\(unknown.algorithmId)|end\(unknown.endNumber)|low\(f(unknown.lowBatteryVolts))", "UNKNOWN|int3|wu60|life16|algo3|end6740|low4050")
     }
 
+    // Expected values: Python arithmetic over the family table. JugglucoNG's official end (CT2, CT4) is the rated
+    // life in whole days, its CT5 expected end is endNumber x 3 minutes: 7695 x 3 / 1440 = 16.03125 days.
+    func testDisplayLifetimeFollowsTheKotlinEndTimes() {
+        XCTAssertEqual(AnytimeProfileResolver.resolve("SN08402458").displayLifetimeDays, 14)
+        XCTAssertEqual(AnytimeProfileResolver.resolve("SN06-test").displayLifetimeDays, 7)
+        XCTAssertEqual(AnytimeProfileResolver.resolve("SN12-test").displayLifetimeDays, 10)
+        XCTAssertEqual(AnytimeProfileResolver.resolve("SN72-test").displayLifetimeDays, 15)
+        XCTAssertEqual(AnytimeProfileResolver.resolve("SN82").displayLifetimeDays, 8)
+        XCTAssertEqual(AnytimeProfileResolver.resolve("SN90-a").displayLifetimeDays, 10)
+        XCTAssertEqual(AnytimeProfileResolver.resolve("Anytime5252037585").displayLifetimeDays, 16.03125)
+        XCTAssertEqual(AnytimeProfileResolver.resolve("Anytime  4pro").displayLifetimeDays, 16.03125)
+        // An unknown name keeps the default profile's 16 days.
+        XCTAssertEqual(AnytimeProfileResolver.resolve("foo").displayLifetimeDays, 16)
+        XCTAssertEqual(AnytimeProfileResolver.resolve(nil).displayLifetimeDays, 16)
+    }
+
     func testSn91IsItsOwnFamilyNotTheCt5Fallback() {
         XCTAssertEqual(AnytimeProfileResolver.resolve("SN9150002398").family, .ct3Ultrasonic)
         XCTAssertEqual(AnytimeFamilies.resolve("Anytime  4pro").family, .ct5)

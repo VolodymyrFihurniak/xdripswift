@@ -72,6 +72,19 @@ enum ICanConstants {
     }
 }
 
+/// When the launcher state read from the status characteristic means "not started".
+///
+/// The status characteristic can carry no launcher byte at all (JugglucoNG reads a missing byte as 0) or
+/// report idle for a sensor that has been running for days, so idle alone proves nothing. A sensor that never
+/// started has no session start and a counter of zero; JugglucoNG likewise starts a sensor only when it is idle
+/// "with no session start".
+enum ICanLauncherPolicy {
+    static func isNotStarted(launcherState: Int, counter: Int?, hasSessionStart: Bool) -> Bool {
+        guard launcherState == ICanConstants.launcherStateIdle else { return false }
+        return (counter ?? 0) == 0 && !hasSessionStart
+    }
+}
+
 // MARK: - Key family
 
 /// The firmware generation selects one of two bundled key sets. The selector is the hexadecimal

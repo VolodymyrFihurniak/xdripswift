@@ -12,8 +12,8 @@ the behaviour of a transmitter or of iOS. Expect to find problems; the troublesh
 
 ## Where
 
-Bluetooth → **+** → CGM → **Anytime**. A notice explains the preparation, then **Scan** connects to
-the first advertisement whose name belongs to a supported family. Scanning runs in the foreground
+Bluetooth → **+** → CGM → **Anytime**. A notice explains the preparation, then **Scan** lists
+every advertisement whose name belongs to a supported family and connects to the one you tap. Scanning runs in the foreground
 only; once a transmitter is known the app reconnects to its address. The device screen shows the
 family, Bluetooth name, transmitter version, whether it is bound to this phone, the sensor code (when
 one is known), session start, expected end, latest record number, battery, last reading, working and
@@ -41,7 +41,7 @@ own warm-up is 0 so it does not hide readings twice.
 ## Before you scan
 
 1. Close the manufacturer's app. A transmitter talks to one phone at a time.
-2. Keep other Anytime transmitters out of range: the first connection takes the first supported one.
+2. With several Anytime transmitters in range, pick yours by its name.
 3. If iOS asks to pair, accept.
 
 ## What it does
@@ -125,7 +125,6 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
 - The persisted interrupted-backfill record of CT2 and CT4 (CT5 has its own, ported).
 - The periodic telemetry check for CT2 (its pushes carry the battery) and CT5.
 - History older than what the gap logic asks for; there is no "download the whole session".
-- A device picker. The first connection takes the first matching advertisement.
 
 ## Where the code is
 

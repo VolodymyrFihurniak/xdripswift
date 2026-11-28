@@ -172,6 +172,8 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var clock = ICanClock()
     private var statusRead = false
     private var launcherState: Int?
+    /// The idle launcher state was judged once in this connection (see `evaluateSensorNotStarted`).
+    private var launcherJudgedOnThisLink = false
     private var sessionStartRead = false
     private var lastHandledLiveSequence = -1
     private var pendingLiveGap: ICanSequenceGap?
@@ -237,11 +239,17 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
 
-        // first connection: the first advertisement that looks like an iCan sensor
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
-        guard ICanDeviceName.looksLikeICan(name) else { return }
-        trace("in didDiscover, iCan candidate found: name=%{public}@, rssi=%{public}d", log: log, category: ConstantsLog.categoryCGMICan, type: .info, name ?? "unknown", RSSI.intValue)
-        connectToDiscoveredPeripheral(peripheral)
+        // first connection: every advertisement that looks like an iCan sensor goes into the discovery
+        // list of the add screen, the user picks the sensor to connect to
+        let scannedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        guard let name = scannedName, ICanDeviceName.looksLikeICan(name) else { return }
+        if offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue) {
+            trace("in didDiscover, iCan candidate found: name=%{public}@, rssi=%{public}d", log: log, category: ConstantsLog.categoryCGMICan, type: .info, name, RSSI.intValue)
+        }
+    }
+
+    override func listsOfferedPeripherals() -> Bool {
+        true
     }
 
     override func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
@@ -293,6 +301,8 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         clock = ICanClock()
         statusRead = false
         sessionStartRead = false
+        launcherState = nil
+        launcherJudgedOnThisLink = false
         pendingLiveGap = nil
         historyAttempted = false
         historyModernPrefix = true
@@ -568,15 +578,11 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
                 $0.counterDate = now
                 $0.launcherState = status.launcherState
             }
-            switch status.launcherState {
-            case ICanConstants.launcherStateIdle:
-                noteProblem(.sensorNotStarted)
-            case ICanConstants.launcherStateEnded:
+            if status.launcherState == ICanConstants.launcherStateEnded {
                 noteProblem(.sensorEnded)
-            default:
-                break
             }
         }
+        evaluateSensorNotStarted()
         startHistoryIfPossible()
     }
 
@@ -585,7 +591,26 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         if let parsed = ICanParser.parseSessionStart(bytes) {
             clock.sessionStart = parsed.date()
         }
+        evaluateSensorNotStarted()
         startHistoryIfPossible()
+    }
+
+    /// Idle is judged once the status and the session start have both been read: the counter and the session
+    /// start show whether the sensor really never started (see `ICanLauncherPolicy`).
+    private func evaluateSensorNotStarted() {
+        guard statusRead, sessionStartRead, !launcherJudgedOnThisLink, let state = launcherState else { return }
+        launcherJudgedOnThisLink = true
+        if ICanLauncherPolicy.isNotStarted(launcherState: state, counter: clock.counter, hasSessionStart: clock.sessionStart != nil) {
+            noteProblem(.sensorNotStarted)
+        }
+    }
+
+    /// A live frame carries the launcher state too (0x80 = running). The status characteristic can say idle for a
+    /// sensor that runs, so a frame that shows a running or warming-up sensor corrects the state of the device screen.
+    private func adoptLauncherState(fromLiveFrame statusByte: Int) {
+        guard ICanConstants.isActiveLauncherState(statusByte), statusByte != launcherState else { return }
+        launcherState = statusByte
+        updateState { $0.launcherState = statusByte }
     }
 
     // MARK: - notifications and values
@@ -719,6 +744,7 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
     private func handleLiveReading(_ reading: ICanLiveReading, now: Date) {
         phase = .streaming
         scheduleNoDataWatchdog()
+        adoptLauncherState(fromLiveFrame: reading.statusByte)
 
         // a much lower sequence than anything delivered is a new session of the sensor
         if lastHandledLiveSequence >= 0, reading.sequence + Self.sessionRestartSequenceDrop < lastHandledLiveSequence {
@@ -1004,9 +1030,13 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         return .iCan
     }
 
+    /// The life xDrip shows for the session (Home, Sensor Management, the day counter): JugglucoNG's
+    /// advisory expected end, 28 days for every family. Its sensor card takes the window from the expected
+    /// end before the official one (`ManagedSensorStatusPolicy.resolveLifecycleSummary`) because iCan sensors
+    /// keep running past their rated life (7 to 15 days) until the status counter freezes at 28 days.
+    /// The rated life stays on the device screen as the "Rated end".
     func maxSensorAgeInDays() -> Double? {
-        let days = loadState()?.ratedLifetimeDays ?? ICanProfile.defaultProfile.ratedLifetimeDays
-        return Double(days)
+        return Double(ICanConstants.advisoryLifetimeDays)
     }
 
     /// iCan has no warm-up that hides readings: the first minutes are only encoded differently.

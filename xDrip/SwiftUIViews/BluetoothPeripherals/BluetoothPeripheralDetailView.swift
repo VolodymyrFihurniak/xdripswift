@@ -15,9 +15,9 @@ struct BluetoothPeripheralDetailView: View {
 
     var body: some View {
         Group {
-            if state.shouldShowSibionics2DiscoverySearch {
+            if state.shouldShowDiscoveryList {
                 listContent.searchable(
-                    text: $state.sibionics2SearchText,
+                    text: $state.discoverySearchText,
                     prompt: Text(Texts_BluetoothPeripheralView.sibionics2DiscoverySearch)
                 )
             } else {

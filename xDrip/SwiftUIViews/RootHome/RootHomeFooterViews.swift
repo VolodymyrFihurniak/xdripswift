@@ -71,30 +71,26 @@ struct SensorHealthBannerView: View {
 }
 
 /// Sensor lifetime progress indicator.
+///
+/// The bar is created at the current progress and keeps it when the app is opened, returns from the
+/// background or the Home tab is shown again, so nothing is filled up from zero on each visit. It only
+/// animates when the shown value really changes (a new sensor, or switching between elapsed and
+/// countdown). Do not reset it in `onAppear`, `onDisappear` or on `scenePhase` changes.
 struct RootHomeSensorLifetimeView: View {
     let state: RootHomeSensorState
 
-    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(UserDefaults.Key.preferSensorCountdown.rawValue) private var preferSensorCountdown = false
     @State private var displayedProgress: Double
-    @State private var progressAnimationTask: Task<Void, Never>?
-    @State private var isVisible = false
-    @State private var isEntranceAnimationInProgress = false
-    @State private var pendingProgress: Double?
 
     private enum Layout {
         static let height: CGFloat = 10
     }
 
-    /// keeps the progress and its direction in the same SwiftUI update
-    private struct ProgressState: Equatable {
-        let progress: Double
-        let countsDown: Bool
-    }
-
     init(state: RootHomeSensorState) {
         self.state = state
-        _displayedProgress = State(initialValue: UserDefaults.standard.preferSensorCountdown ? 1 : 0)
+        _displayedProgress = State(
+            initialValue: Self.presentationProgress(state, preferSensorCountdown: UserDefaults.standard.preferSensorCountdown)
+        )
     }
 
     var body: some View {
@@ -104,115 +100,26 @@ struct RootHomeSensorLifetimeView: View {
             .frame(height: 5)
             .frame(maxHeight: .infinity, alignment: .center)
             .frame(height: Layout.height)
-            .onAppear {
-                isVisible = true
-                startEntranceAnimation()
-            }
-            .onDisappear {
-                isVisible = false
-                prepareProgressForNextEntrance()
-            }
-            .onChange(of: preferSensorCountdown) { _ in
-                if isVisible, scenePhase == .active {
-                    startEntranceAnimation()
-                } else {
-                    resetProgressToEndpoint()
-                }
-            }
-            .onChange(of: scenePhase) { newPhase in
-                if newPhase == .active, isVisible {
-                    // root home is not necessarily recreated when returning
-                    // through the app icon or Dynamic Island
-                    startEntranceAnimation()
-                } else {
-                    // reset while the scene is still becoming inactive, before
-                    // iOS snapshots and suspends the view for the background
-                    prepareProgressForNextEntrance()
-                }
-            }
-            .onChange(of: progressState) { newState in
-                guard isVisible, scenePhase == .active else {
-                    resetProgressToEndpoint()
-                    return
-                }
+            .onChange(of: targetProgress) { newProgress in
+                guard newProgress != displayedProgress else { return }
 
-                // keep the latest complete progress/direction pair until the
-                // entrance animation has finished
-                if isEntranceAnimationInProgress {
-                    pendingProgress = presentationProgress(newState)
-                    return
+                withAnimation(.easeOut(duration: ConstantsHomeView.sensorProgressChangeAnimationDuration)) {
+                    displayedProgress = newProgress
                 }
-
-                displayedProgress = presentationProgress(newState)
             }
     }
 
-    private var progressState: ProgressState {
-        ProgressState(progress: state.progress, countsDown: state.countsDown)
-    }
-
-    private func startEntranceAnimation() {
-        prepareProgressForNextEntrance()
-        isEntranceAnimationInProgress = true
-
-        let targetProgress = presentationProgress(progressState)
-
-        progressAnimationTask = Task { @MainActor in
-            // allow SwiftUI to render the directional 0% or 100% starting state
-            // before beginning the progress animation
-            await Task.yield()
-
-            guard !Task.isCancelled else { return }
-
-            let currentTargetProgress = pendingProgress ?? targetProgress
-            pendingProgress = nil
-
-            withAnimation(.easeOut(duration: ConstantsHomeView.sensorProgressEntranceAnimationDuration)) {
-                displayedProgress = currentTargetProgress
-            }
-
-            do {
-                try await Task.sleep(nanoseconds: UInt64(ConstantsHomeView.sensorProgressEntranceAnimationDuration * 1_000_000_000))
-            } catch {
-                return
-            }
-
-            isEntranceAnimationInProgress = false
-
-            if let pendingProgress {
-                displayedProgress = pendingProgress
-                self.pendingProgress = nil
-            }
-        }
-    }
-
-    /// cancels the current animation and leaves the progress ready for its next entrance
-    private func prepareProgressForNextEntrance() {
-        progressAnimationTask?.cancel()
-        isEntranceAnimationInProgress = false
-        pendingProgress = nil
-        resetProgressToEndpoint()
-    }
-
-    /// resets to 0% for elapsed mode or 100% for countdown mode without animation
-    private func resetProgressToEndpoint() {
-        var resetTransaction = Transaction()
-        resetTransaction.disablesAnimations = true
-
-        withTransaction(resetTransaction) {
-            displayedProgress = preferSensorCountdown ? 1 : 0
-        }
+    /// the progress for the user's current elapsed/countdown preference; one value covers a new
+    /// sensor state and a preference change, so both animate and nothing else does
+    private var targetProgress: Double {
+        Self.presentationProgress(state, preferSensorCountdown: preferSensorCountdown)
     }
 
     /// converts a progress value created with stale state into the user's current
-    /// elapsed/countdown preference while root home refreshes after a tab change
-    private func presentationProgress(_ state: ProgressState) -> Double {
-        let progress = clampedProgress(state.progress)
+    /// elapsed/countdown preference while root home refreshes after a settings change
+    static func presentationProgress(_ state: RootHomeSensorState, preferSensorCountdown: Bool) -> Double {
+        let progress = min(max(state.progress, 0), 1)
         return state.countsDown == preferSensorCountdown ? progress : 1 - progress
-    }
-
-    private func clampedProgress(_ progress: Double) -> Double {
-        min(max(progress, 0), 1)
     }
 }
 

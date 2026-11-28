@@ -872,7 +872,6 @@
 /* Fork: Ukrainian translation completed */
 "experimental.chartCursor" = "Лінійка на графіку";
 "experimental.uncertaintyRibbon" = "Імовірний діапазон навколо показників";
-"experimental.uncertaintyRibbonDetail" = "Sibionics Adaptive V2";
 "experimental.iobValue" = "IOB %@";
 "experimental.cobValue" = "COB %@";
 "experimental.basalOnBoardValue" = "Базальний %@";
@@ -1160,11 +1159,24 @@
 "experimental.predictedHighFooter" = "«Прогнозована гіперглікемія» попереджає, коли прогноз піднімається вище її значення протягом заданого для неї часу, поки глюкоза ще нижча; налаштуйте її в «Налаштування» → «Сповіщення» → «Прогнозована гіперглікемія». «Тихо, поки інсулін покриває підйом» не дає їй звучати, поки інсулін, що ще має подіяти (увесь, разом із болюсом, який ще не почав діяти), помножений на чутливість, не менший за перевищення значення: те, про що вона попередила б, уже враховано. До прогнозованої гіпоглікемії це ніколи не застосовується, бо інсулін робить низьку глюкозу ймовірнішою.";
 "experimental.recommendedTitle" = "Рекомендований набір";
 "experimental.sensorDayCounter" = "Лічильник днів сенсора";
-"experimental.sensorDayCounterDetail" = "День N / загалом на головному екрані";
 "experimental.trendEngine" = "Рушій тренду";
-"experimental.trendEngineDetail" = "Sibionics 1 і 2, лише тренд";
 "experimental.trendEngineCausalFilter" = "Рушій тренду: каузальний фільтр";
-"experimental.trendEngineCausalFilterDetail" = "Згладжує те, що читає тренд";
+"experimental.chartAndHome" = "Графік і головний екран";
+"experimental.chartAndHomeIntroduction" = "Експериментально. Як головний графік малює глюкозу і що головний екран показує про сенсор.";
+"experimental.chartSection" = "Головний графік";
+"experimental.chartSectionFooter" = "«Глюкоза на графіку» малює кожен показник точкою або з’єднує показники лінією; вибір діє також у віджетах, Live Activity і на годиннику. «Лінійка на графіку»: торкніться лінії глюкози або притримайте палець на графіку, а потім проведіть, щоб побачити час, глюкозу та IOB у цей момент.";
+"experimental.ribbonSection" = "Sibionics Adaptive V2";
+"experimental.ribbonFooter" = "Малює ледь помітну смугу навколо показників: власний 90-відсотковий інтервал моделі для кожної хвилини. Він є лише в показників сенсора Sibionics з моделлю глюкози Adaptive V2. Показники, сигнали та вивантаження не змінюються.";
+"experimental.sensorSection" = "Сенсор";
+"experimental.sensorFooter" = "Показує вік сенсора на головному екрані як «День N / загалом» замість днів і годин.";
+"experimental.trendGroup" = "Тренд (Sibionics)";
+"experimental.trendIntroduction" = "Експериментально. Лише для Sibionics 1 і 2: змінює тренд і стрілку, але ніколи не значення глюкози.";
+"experimental.trendFooter" = "«Рушій тренду» обчислює тренд регресією за останніми показниками, як у JugglucoNG, замість порівняння двох показників. Для інших сенсорів він нічого не робить. Значення, вивантаження, різниця та сигнали швидкого падіння й швидкого зростання не змінюються.";
+"experimental.trendCausalFooter" = "«Каузальний фільтр» спершу згладжує показники фільтром JugglucoNG, що додає тренду певне запізнення. Він ніколи не змінює показане чи вивантажене значення і потребує рушія тренду.";
+"experimental.treatments" = "Лікування та пристрої";
+"experimental.treatmentsIntroduction" = "Експериментально. Криві інсулінів і зчитувач NovoPen, Bluetooth-глюкометри та передавання інсуліну й вуглеводів на борту через Nightscout.";
+"experimental.treatmentsInsulin" = "Інсулін";
+"experimental.treatmentsGlucose" = "Глюкоза";
 "experimental.sensorDay" = "День %ld";
 "experimental.recommendedTurnOn" = "Увімкнути";
 "experimental.recommendedConfirmTitle" = "Увімкнути рекомендований набір?";
