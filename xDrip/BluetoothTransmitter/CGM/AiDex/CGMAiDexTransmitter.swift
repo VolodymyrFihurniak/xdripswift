@@ -382,12 +382,17 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
 
-        // first connection: the first advertisement that looks like an AiDex sensor
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
-        guard Self.looksLikeAiDex(name) else { return }
-        discoveredAdvertisedName = name
+        // first connection: every advertisement that looks like an AiDex sensor goes into the discovery
+        // list of the add screen, the user picks the sensor to connect to
+        let scannedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        guard let name = scannedName, Self.looksLikeAiDex(name) else { return }
         logLine("in didDiscover, AiDex candidate found, rssi \(RSSI.intValue)")
-        connectToDiscoveredPeripheral(peripheral)
+        offerDiscoveredPeripheral(peripheral, name: name, rssi: RSSI.intValue)
+    }
+
+    /// The advertised name of the picked sensor carries its serial number.
+    override func willConnectToOfferedPeripheral(name: String?) {
+        discoveredAdvertisedName = name
     }
 
     /// An advertisement name that carries a serial behind a known family or brand prefix.

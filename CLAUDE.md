@@ -268,7 +268,9 @@ frames, RACP/SN history, timeline; vectors in `ICanProtocolTests` come from a Py
 `CGMICanTransmitter.swift` (connection; `ICanDeviceStore` keeps per-address state in UserDefaults, cleared with the peripheral).
 Own Core Data entity `ICan` (model `xdrip v39 iCan` = v38 + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.iCanType`,
 `CGMTransmitterType.iCan` (own switch cases everywhere; `NoCalibrator`, readings from the sensor's own algorithm). Foreground scan with
-no service filter, first connect takes the first name that looks like an iCan sensor (no picker). Skipped on purpose: vendor cloud and
+no service filter, every name that looks like an iCan sensor goes into the add screen's list of nearby sensors (picker, see "Sensor
+discovery list" below). A status read that says idle is no "sensor not started" while the counter runs (`ICanLauncherPolicy`), and a live
+frame's launcher byte corrects the stored state. Skipped on purpose: vendor cloud and
 provisioning, native-library rebuild, finger calibration (CE), battery, original-history RACP phase, direct 16-bit encoding, ENDED
 28-day cap, covered-edge persistence, `0x1A`/`F2`/`F7` writes, history beyond 24 h. JugglucoNG's hyphenated `h6-14/15/7` checks never
 match and are ported as they are.
@@ -299,7 +301,7 @@ JugglucoNG's `AnytimeNativeAlgorithm`, a decompiled vendor kernel, not ported). 
 an opt-in toggle, off by default, because the estimates look like ordinary readings (`AnytimeConfiguration.ct5EstimatesFromCurrent`). iOS has no bond-state API: "bound" is
 the transmitter's own answer. CT5 identity frames (`0x30/0x31/0x38/0x3F`) bypass `super.didUpdateValueFor`. Skipped on purpose: fingerstick calibration, typing or
 scanning a sensor code (a CT4 uses `K0` 1.13), reset/unbind/end-cycle commands, CT5 credential export, `tryCt4HandshakeFallback`, the Room import buffer, the older-history
-background pass, the persisted interrupted-backfill record of CT2/CT4, periodic telemetry for CT2/CT5, a device picker.
+background pass, the persisted interrupted-backfill record of CT2/CT4, periodic telemetry for CT2/CT5.
 
 MQ / Glutec CGM (`docs/mq.md`, JugglucoNG `drivers/mq`; **uncompiled, never tried on a real sensor**):
 `xDrip/BluetoothTransmitter/CGM/MQ/MQProtocol.swift` (pure: Nordic UART layout, `5A A5 CMD LEN payload CRC` frames, CRC16-Modbus with inbound mismatches accepted, 6-byte
@@ -318,7 +320,7 @@ active sensor); `newSensorDetected` always replaces the active sensor, so call i
 for xDrip until the next packet. Accuracy was never compared with a reference (JugglucoNG records an unexplained excursion and vendor K/B adjustments it did not port); the
 battery byte is raw, not a percentage. Pure cloud timing/restore policies are ported and tested but unused. Skipped on purpose: the cloud, learned CRC variant, frame
 reassembly across notifications, source journal/replay, `protocolType` from the server (reset uses the observed Protocol02 marker only), native mirror, battery percentage, a
-device picker, history beyond what the transmitter replays.
+history beyond what the transmitter replays.
 
 Ottai / Syai CGM (`docs/ottai.md`, JugglucoNG `drivers/ottai`; **uncompiled, never tried on a real sensor**):
 `xDrip/BluetoothTransmitter/CGM/Ottai/OttaiProtocol.swift` (pure: BLE layout 180A/181F/E06E1D43, "BLE Auth V2" secp256r1 ECDH + SHA-256 signatures, AES-ECB zero-padded
@@ -336,7 +338,19 @@ still creates a Core Data peripheral for it before the handshake (accepted). iOS
 read from a notification of `2AA7` (reads in flight counter), and a 185-byte MTU against Android's 247 (history frames may arrive truncated: the largest untested risk). The
 transmitter owns its copy of the state: the screen calls `sensorMaterialsDidChange(removed:)` instead of writing the store. Skipped on purpose: the cloud, firmware/OTA,
 activation of a new sensor (command status 0-2 only hangs up and retries after 5 minutes), NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
-provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery, a device picker.
+provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery.
+
+## Sensor discovery list
+
+Sibionics 1/2, iCan, AiDex, Anytime, MQ and Ottai list every nearby sensor of their kind on the add screen and connect only to the one the
+user picks (`BluetoothPeripheralType.offersDiscoveryList`). The mechanism is in the base class: a transmitter's `didDiscover` (no stored
+address) runs its own name checks, then calls `offerDiscoveredPeripheral(_:name:rssi:)` instead of connecting; the add screen
+(`BluetoothPeripheralDetailState`, `makeDiscoverySection`, searchable) calls `selectDiscoveredPeripheral(identifier:)`, which connects and
+first calls the `willConnectToOfferedPeripheral(name:)` hook (transmitters that keep the advertised name override it). A picked sensor
+that does not connect in time is forgotten by the base class, which tells the delegate with `didRestartDiscovery`, so the screen clears its
+choice and offers the list again. Rows with the same advertised name (every iCan is "Sinocare CGM") get the last four characters of the
+Bluetooth identifier (`BluetoothPeripheralScanResult.rowTitles`). A new sensor driver with the same first-connection scan should use it
+too and be added to `offersDiscoveryList`. Never compiled, never tried with two sensors in range.
 
 ## Localisation
 

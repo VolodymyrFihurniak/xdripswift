@@ -12,9 +12,10 @@ Expect to find problems; the troubleshooting log (source "iCan") is the first pl
 
 ## Where
 
-Bluetooth → **+** → CGM → **iCan**. A notice explains the preparation, then **Scan** connects to
-the first sensor whose name looks like an iCan sensor (`iCGM-…`, `Sinocare …`, `LT…`, or the
-`P#########XXX` / `LT######XX` serial forms). Scanning runs in the foreground only. The device
+Bluetooth → **+** → CGM → **iCan**. A notice explains the preparation, then **Scan** lists every
+sensor whose name looks like an iCan sensor (`iCGM-…`, `Sinocare …`, `LT…`, or the
+`P#########XXX` / `LT######XX` serial forms), each with its signal strength, and connects to the one
+you tap. Scanning runs in the foreground only. The device
 screen shows the model, serial, firmware, authentication state, calibration marker, sensor state,
 session start, expected end, last reading and the last link problem.
 
@@ -22,7 +23,7 @@ session start, expected end, last reading and the last link problem.
 
 1. Start the sensor with the manufacturer's app (this app cannot start a sensor).
 2. Close the manufacturer's app. A sensor talks to one phone at a time.
-3. Keep other iCan sensors out of range: the first connection takes the first one it finds.
+3. With several iCan sensors in range, every one is listed under the same name ("Sinocare CGM") with the last four characters of its Bluetooth identifier. Hold the phone close to yours: it has the strongest signal.
 4. A sensor that was never authenticated becomes bound to the user id this app derives from the
    sensor's serial. A sensor already bound to another id answers the first attempt with that id
    (encrypted); the driver adopts it and retries once.
@@ -61,7 +62,7 @@ available.
   parsed and tested, the transmitter never uses it), the 28-day ENDED cap, the persisted
   covered-edge bookkeeping, the sensor `0x1A` start command and the `F2` / `F7` writes.
 - History older than 24 hours. JugglucoNG asks for the whole session.
-- A device picker. The first connection takes the first matching advertisement, and JugglucoNG's
+- JugglucoNG's
   broad `^[0-9A-Z]{12,32}$` name rule is deliberately not used (it matches too many devices).
   Entering the serial printed on the box is not supported.
 - JugglucoNG's checks for the models `h6-14`, `h6-15` and `h6-7` use a hyphenated, lower-case

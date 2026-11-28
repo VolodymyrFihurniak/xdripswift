@@ -61,9 +61,9 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
     @Published var pendingAlert: BluetoothPeripheralDetailAlert?
     /// Set to present the camera for a Sibionics sensor label.
     @Published var sibionicsLabelScan: SibionicsLabelScanRequest?
-    @Published var sibionics2SearchText = "" {
+    @Published var discoverySearchText = "" {
         didSet {
-            if sibionics2SearchText != oldValue {
+            if discoverySearchText != oldValue {
                 refresh()
             }
         }
@@ -86,14 +86,15 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
     private let presentSignalStrengthView: (BluetoothPeripheral) -> Void
     private let presentBatteryHistoryView: (NSManagedObjectID) -> Void
 
-    var shouldShowSibionics2DiscoverySearch: Bool {
-        expectedBluetoothPeripheralType.isSibionics && bluetoothPeripheral == nil && isScanning
+    /// The add screen lists the nearby sensors while scanning for a type that offers a discovery list.
+    var shouldShowDiscoveryList: Bool {
+        expectedBluetoothPeripheralType.offersDiscoveryList && bluetoothPeripheral == nil && isScanning
     }
 
-    private var filteredSibionics2Devices: [BluetoothPeripheralScanResult] {
-        discoveredSibionics2Devices.values
+    private var filteredDiscoveredDevices: [BluetoothPeripheralScanResult] {
+        discoveredDevices.values
             .filter {
-                Sibionics2DeviceIdentity.matchesSearch(name: $0.name, query: sibionics2SearchText)
+                Sibionics2DeviceIdentity.matchesSearch(name: $0.name, query: discoverySearchText)
             }
             .sorted {
                 if $0.rssi == $1.rssi {
@@ -142,9 +143,10 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
     // MARK: - Working State
 
     private var transmitterIdTempValue: String?
-    private weak var sibionics2DiscoveryTransmitter: CGMSibionics2Transmitter?
-    private var discoveredSibionics2Devices = [String: BluetoothPeripheralScanResult]()
-    private var selectedSibionics2DeviceIdentifier: String?
+    /// The transmitter that scans for the new device and holds the offered peripherals.
+    private weak var discoveryTransmitter: BluetoothTransmitter?
+    private var discoveredDevices = [String: BluetoothPeripheralScanResult]()
+    private var selectedDiscoveredDeviceIdentifier: String?
     private var dexcomG6BluetoothSlot: DexcomG6BluetoothSlot
     private var dexcomG7BluetoothSlot: DexcomG7BluetoothSlot
     private var isScanning = false
@@ -364,9 +366,9 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         stopTransmitterReadSuccessTimer()
         removeObserversIfNeeded()
         bluetoothPeripheralManager?.stopScanningForNewDevice()
-        discoveredSibionics2Devices.removeAll()
-        selectedSibionics2DeviceIdentifier = nil
-        sibionics2DiscoveryTransmitter = nil
+        discoveredDevices.removeAll()
+        selectedDiscoveredDeviceIdentifier = nil
+        discoveryTransmitter = nil
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
@@ -461,8 +463,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             rows: makeBluetoothRows()
         ))
 
-        if shouldShowSibionics2DiscoverySearch {
-            sections.append(makeSibionics2DiscoverySection())
+        if shouldShowDiscoveryList {
+            sections.append(makeDiscoverySection())
         }
 
         // Shown while adding the device too: a new sensor is started before it is connected.
@@ -616,44 +618,61 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         }
     }
 
-    private func makeSibionics2DiscoverySection() -> BluetoothPeripheralDetailSection {
-        let devices = filteredSibionics2Devices
+    private func makeDiscoverySection() -> BluetoothPeripheralDetailSection {
+        let devices = filteredDiscoveredDevices
         let rows: [BluetoothPeripheralDetailRow]
         if devices.isEmpty {
             rows = [row(
-                id: "sibionics2-discovery-empty",
-                title: sibionics2SearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? (expectedBluetoothPeripheralType == .Sibionics1Type ? Texts_BluetoothPeripheralView.sibionics1DiscoveryEmpty : Texts_BluetoothPeripheralView.sibionics2DiscoveryEmpty)
+                id: "discovery-empty",
+                title: discoverySearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? discoveryEmptyText
                     : Texts_BluetoothPeripheralView.sibionics2DiscoveryNoMatches,
                 isEnabled: false
             )]
         } else {
+            let titles = BluetoothPeripheralScanResult.rowTitles(for: devices)
             rows = devices.map { device in
                 row(
-                    id: "sibionics2-device-\(device.identifier)",
-                    title: device.name,
+                    id: "discovery-device-\(device.identifier)",
+                    title: titles[device.identifier] ?? device.name,
                     detail: "\(device.rssi) dBm",
                     showsDisclosure: true,
-                    isEnabled: selectedSibionics2DeviceIdentifier == nil,
+                    isEnabled: selectedDiscoveredDeviceIdentifier == nil,
                     action: { [weak self] in
-                        self?.selectSibionics2Device(device)
+                        self?.selectDiscoveredDevice(device)
                     }
                 )
             }
         }
 
         return BluetoothPeripheralDetailSection(
-            id: "sibionics2-discovery",
-            title: expectedBluetoothPeripheralType == .Sibionics1Type ? Texts_BluetoothPeripheralView.sibionics1DiscoveryTitle : Texts_BluetoothPeripheralView.sibionics2DiscoveryTitle,
+            id: "discovery",
+            title: discoveryTitleText,
             footer: Texts_BluetoothPeripheralView.sibionics2DiscoveryFooter,
             rows: rows
         )
     }
 
-    private func selectSibionics2Device(_ device: BluetoothPeripheralScanResult) {
-        guard selectedSibionics2DeviceIdentifier == nil,
-              let transmitter = sibionics2DiscoveryTransmitter else { return }
-        selectedSibionics2DeviceIdentifier = device.identifier
+    private var discoveryTitleText: String {
+        switch expectedBluetoothPeripheralType {
+        case .Sibionics1Type: return Texts_BluetoothPeripheralView.sibionics1DiscoveryTitle
+        case .Sibionics2Type: return Texts_BluetoothPeripheralView.sibionics2DiscoveryTitle
+        default: return String(format: Texts_BluetoothPeripheralView.discoveryTitleFormat, expectedBluetoothPeripheralType.rawValue)
+        }
+    }
+
+    private var discoveryEmptyText: String {
+        switch expectedBluetoothPeripheralType {
+        case .Sibionics1Type: return Texts_BluetoothPeripheralView.sibionics1DiscoveryEmpty
+        case .Sibionics2Type: return Texts_BluetoothPeripheralView.sibionics2DiscoveryEmpty
+        default: return String(format: Texts_BluetoothPeripheralView.discoveryEmptyFormat, expectedBluetoothPeripheralType.rawValue)
+        }
+    }
+
+    private func selectDiscoveredDevice(_ device: BluetoothPeripheralScanResult) {
+        guard selectedDiscoveredDeviceIdentifier == nil,
+              let transmitter = discoveryTransmitter else { return }
+        selectedDiscoveredDeviceIdentifier = device.identifier
         transmitter.selectDiscoveredPeripheral(identifier: device.identifier)
         refresh()
     }
@@ -1997,7 +2016,7 @@ private extension BluetoothPeripheralDetailState {
         guard bluetoothPeripheral == nil, let bluetoothPeripheralManager = bluetoothPeripheralManager else { return }
         guard !type.needsTransmitterId() || transmitterIdTempValue != nil else { return }
 
-        if type == .Libre3Type || type.isSibionics {
+        if type == .Libre3Type || type.offersDiscoveryList {
             guard !isScanning else { return }
             // CoreBluetooth can initially return unknown before retrieving a saved sensor.
             // Show the pending handoff immediately and prevent duplicate transmitter creation.
@@ -2009,11 +2028,11 @@ private extension BluetoothPeripheralDetailState {
             refresh()
         }
         previousScanningResult = nil
-        if type.isSibionics {
-            discoveredSibionics2Devices.removeAll()
-            selectedSibionics2DeviceIdentifier = nil
-            sibionics2DiscoveryTransmitter = nil
-            sibionics2SearchText = ""
+        if type.offersDiscoveryList {
+            discoveredDevices.removeAll()
+            selectedDiscoveredDeviceIdentifier = nil
+            discoveryTransmitter = nil
+            discoverySearchText = ""
         }
 
         // The button tap is the meaningful start of Add CGM. Lower-level scanning callbacks can fire
@@ -2056,9 +2075,9 @@ private extension BluetoothPeripheralDetailState {
         trace("in BluetoothPeripheralDetailState, callback. bluetoothPeripheral address = %{public}@, name = %{public}@", log: log, category: ConstantsLog.categoryBluetoothPeripheralViewController, type: .info, bluetoothPeripheral.blePeripheral.address, bluetoothPeripheral.blePeripheral.name)
 
         isScanning = false
-        discoveredSibionics2Devices.removeAll()
-        selectedSibionics2DeviceIdentifier = nil
-        sibionics2DiscoveryTransmitter = nil
+        discoveredDevices.removeAll()
+        selectedDiscoveredDeviceIdentifier = nil
+        discoveryTransmitter = nil
         UIApplication.shared.isIdleTimerDisabled = false
 
         self.bluetoothPeripheral = bluetoothPeripheral
@@ -2093,7 +2112,7 @@ private extension BluetoothPeripheralDetailState {
 
         previousScanningResult = startScanningResult
 
-        if expectedBluetoothPeripheralType == .Libre3Type || expectedBluetoothPeripheralType.isSibionics {
+        if expectedBluetoothPeripheralType == .Libre3Type || expectedBluetoothPeripheralType.offersDiscoveryList {
             switch startScanningResult {
             case .poweredOff, .unauthorized, .other:
                 isScanning = false
@@ -2120,7 +2139,7 @@ private extension BluetoothPeripheralDetailState {
             if isScanning {
                 explicitlyStartedScanAt = explicitlyStartedScanAt ?? Date()
                 UIApplication.shared.isIdleTimerDisabled = true
-            } else if expectedBluetoothPeripheralType.isSibionics {
+            } else if expectedBluetoothPeripheralType.offersDiscoveryList {
                 UIApplication.shared.isIdleTimerDisabled = false
             }
 
@@ -4954,12 +4973,23 @@ extension BluetoothPeripheralDetailState: BluetoothTransmitterDelegate {
         _ result: BluetoothPeripheralScanResult,
         bluetoothTransmitter: BluetoothTransmitter
     ) {
-        guard expectedBluetoothPeripheralType.isSibionics,
-              let transmitter = bluetoothTransmitter as? CGMSibionics2Transmitter else { return }
+        guard expectedBluetoothPeripheralType.offersDiscoveryList else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.bluetoothPeripheral == nil else { return }
-            self.sibionics2DiscoveryTransmitter = transmitter
-            self.discoveredSibionics2Devices[result.identifier] = result
+            self.discoveryTransmitter = bluetoothTransmitter
+            self.discoveredDevices[result.identifier] = result
+            self.refresh()
+        }
+    }
+
+    /// The sensor the user picked did not connect in time and the transmitter went back to scanning: forget the
+    /// stale list and the choice, so the sensors found from now on can be picked again.
+    func didRestartDiscovery(bluetoothTransmitter: BluetoothTransmitter) {
+        guard expectedBluetoothPeripheralType.offersDiscoveryList else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.bluetoothPeripheral == nil else { return }
+            self.discoveredDevices.removeAll()
+            self.selectedDiscoveredDeviceIdentifier = nil
             self.refresh()
         }
     }
