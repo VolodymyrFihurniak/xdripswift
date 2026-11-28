@@ -6,6 +6,19 @@ watch, alerts or Nightscout, its section says so. AID sharing never gets a diffe
 (the Trend engine below changes only the trend direction that goes with it). The models are
 ported from JugglucoNG (see `THIRD_PARTY_NOTICES.md`).
 
+The list is grouped by theme, one row each, and a row opens a screen where every switch has its own
+section and a footer that explains it in full:
+
+- **Recommended set** (a button, see below);
+- **Chart and Home**: Glucose on the chart, Chart cursor, Likely range around readings, Sensor day counter;
+- **Trend (Sibionics)**: Trend engine and its causal filter;
+- **Glucose prediction** (with Dose hints);
+- **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
+  through Nightscout;
+- **Alarms** (with Quiet window), **Restricted mode**, **Power saving**.
+
+The Settings search finds every one of these rows and opens the screen that holds it.
+
 ## Recommended set
 
 **Recommended set → Turn on** (`ExperimentalRecommendedSet`, after a confirmation) switches on
@@ -16,7 +29,7 @@ hints, Nightscout uploads, the chart style, quiet window and restricted mode are
 
 ## Sensor day counter
 
-**Sensor day counter** (`SensorDayCounter`, JugglucoNG `ManagedSensorStatusPolicy`) shows the
+**Sensor day counter** (Chart and Home → Sensor, `SensorDayCounter`, JugglucoNG `ManagedSensorStatusPolicy`) shows the
 sensor's age on Home as "Day N / T" instead of days and hours (not while Home counts down). T is
 the lifetime rounded to the nearest whole day, so a Libre 2 Plus (15 days + 12 hours) reads 16
 and a Libre 2 (14 days + 12 hours) 15, as in JugglucoNG; the real end is unchanged. A reminder
@@ -24,7 +37,7 @@ before the end already exists: Settings → Alerts → Sensor ending soon (24 ho
 
 ## Trend engine (Sibionics)
 
-**Trend engine** (`TrendEngine`, JugglucoNG `TrendEngine`; UserDefaults `experimentalTrendEngine`, off by
+**Trend engine** (Trend (Sibionics), `TrendEngine`, JugglucoNG `TrendEngine`; UserDefaults `experimentalTrendEngine`, off by
 default) replaces how the trend slope, and so the arrow, of **Sibionics 1 and 2** readings is
 calculated. It does nothing for any other sensor, a follower or a Libre/Dexcom phone.
 
@@ -246,7 +259,7 @@ low. Fast Rise and Predicted High share the same-direction rule as Fast Drop and
 
 ## Insulins
 
-Each insulin has its own action curve from JugglucoNG's catalogue (model version 3): Fiasp,
+Settings → Experimental features → Treatments and devices → **Insulins**. Each insulin has its own action curve from JugglucoNG's catalogue (model version 3): Fiasp,
 Lyumjev (dose-dependent), NovoRapid/NovoLog, Humalog, Apidra, regular, NPH, Lantus, Toujeo,
 Levemir, Tresiba, Awiqli, U-500, Ryzodeg and the premixes. xDrip has no body weight, so curves
 measured per kilogram use the study's reference dose.
@@ -421,7 +434,7 @@ against the package.
 
 ## Glucose meters (Bluetooth)
 
-Settings → Experimental features → Glucose meters (after JugglucoNG's meter support). One meter is
+Settings → Experimental features → Treatments and devices → Glucose meters (after JugglucoNG's meter support). One meter is
 paired: search, tap it, and iOS asks for its PIN when the meter needs one. Its finger-stick readings
 are logged as **BG checks** (entered by the meter's name), so they show on the chart and go to
 Nightscout like any BG check; they are not used to calibrate. Supported: meters with the standard
@@ -438,7 +451,7 @@ Never tried on a real meter.
 
 ## IOB and COB through Nightscout
 
-Settings → Experimental features → **IOB and COB through Nightscout** has two switches, both off by
+Settings → Experimental features → Treatments and devices → **IOB and COB through Nightscout** has two switches, both off by
 default. They follow JugglucoNG ("exchange IOB/eIOB/COB through devicestatus in both roles",
 `NightscoutIobDeviceStatus`, `RemoteIobSnapshot`), so a JugglucoNG phone and an xDrip phone can read
 each other's numbers. Both are code in `ExperimentalTherapy.swift` (`ExperimentalNightscoutIob`,
@@ -502,7 +515,7 @@ against a JugglucoNG phone.
 
 ## Insulin pens (NFC)
 
-Settings → Experimental features → **Insulin pens (NFC)** reads the dose log of a **NovoPen 6** or
+Settings → Experimental features → Treatments and devices → **Insulin pens (NFC)** reads the dose log of a **NovoPen 6** or
 **NovoPen Echo Plus** and adds the doses you confirm to the treatments.
 
 > This reader is a port of JugglucoNG's (itself from xDrip+'s OpenNov) and has **not yet been
