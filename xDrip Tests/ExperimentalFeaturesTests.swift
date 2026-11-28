@@ -3097,14 +3097,14 @@ final class TrendEngineTests: XCTestCase {
         assertEstimate(minutes(23), step, at: 22, 118.97232262646263, 2.169828416584016)
         // The two series are built term by term (one-line closures are too slow for the type checker);
         // the operations and their order are those of the Kotlin test.
-        let sawtooth: [Double] = (0..<40).map { (index: Int) -> Double in
+        let waveRamp: [Double] = (0..<40).map { (index: Int) -> Double in
             let wave: Double = Double(index % 5) * 4
             var value: Double = 90.0
             value = value + wave
             value = value + Double(index)
             return value
         }
-        assertEstimate(minutes(40, step: 2), sawtooth, 140.31178404406745, 0.837016430032155)
+        assertEstimate(minutes(40, step: 2), waveRamp, 140.31178404406745, 0.837016430032155)
         let sagging: [Double] = (0..<24).map { (index: Int) -> Double in
             let drop: Double = Double(index) * 2
             let wave: Double = Double(index % 3) * 3
