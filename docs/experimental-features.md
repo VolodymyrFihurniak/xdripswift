@@ -9,7 +9,6 @@ ported from JugglucoNG (see `THIRD_PARTY_NOTICES.md`).
 The list is grouped by theme, one row each, and a row opens a screen where every switch has its own
 section and a footer that explains it in full:
 
-- **Recommended set** (a button, see below);
 - **Chart and Home**: Glucose on the chart, Chart cursor, Likely range around readings, Sensor day counter;
 - **Trend (Sibionics)**: Trend engine and its causal filter;
 - **Glucose prediction** (with Dose hints);
@@ -18,14 +17,6 @@ section and a footer that explains it in full:
 - **Alarms** (with Quiet window), **Restricted mode**, **Power saving**.
 
 The Settings search finds every one of these rows and opens the screen that holds it.
-
-## Recommended set
-
-**Recommended set → Turn on** (`ExperimentalRecommendedSet`, after a confirmation) switches on
-what only shows or checks more: prediction with the adaptive forecast, Record accuracy, Combine
-by accuracy, Show likely range, the insulin activity, the chart cursor, the uncertainty ribbon,
-Consider IOB and recent glucose for the predicted low, and Automatic power saving. Alarms, dose
-hints, Nightscout uploads, the chart style, quiet window and restricted mode are left alone.
 
 ## Sensor day counter
 

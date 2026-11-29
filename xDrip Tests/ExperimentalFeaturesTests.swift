@@ -1062,8 +1062,8 @@ final class ExperimentalFeaturesTests: XCTestCase {
         let aboutIndex = try XCTUnwrap(sections.firstIndex { $0.id == SettingsRootSection.about.rawValue * 10 })
         XCTAssertLessThan(index, aboutIndex)
         XCTAssertEqual(sections[index].section().rows.map(\.id),
-                       ["experimental.recommended", "experimental.chartAndHome", "experimental.trend", "experimental.prediction",
-                        "experimental.treatments", "experimental.alerts", "experimental.restricted", "experimental.powerSaving"])
+                       ["experimental.chartAndHome", "experimental.trend", "experimental.prediction", "experimental.treatments",
+                        "experimental.alerts", "experimental.restricted", "experimental.powerSaving"])
     }
 
     /// The settings that used to sit on the root list now live on three themed screens, each exactly once.
@@ -2489,26 +2489,6 @@ final class GlucoseReportInsightsTests: XCTestCase {
         XCTAssertEqual(GlucoseReportInsights.Meal.at(hour: 11), .lunch)
         XCTAssertEqual(GlucoseReportInsights.Meal.at(hour: 21), .dinner)
         XCTAssertNil(GlucoseReportInsights.Meal.at(hour: 22))
-    }
-}
-
-// MARK: - Recommended set
-
-final class ExperimentalRecommendedSetTests: XCTestCase {
-    func testRecommendedSetTurnsOnOnlyWhatShowsMore() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ExperimentalRecommendedSetTests"))
-        defaults.removePersistentDomain(forName: "ExperimentalRecommendedSetTests")
-        XCTAssertFalse(ExperimentalRecommendedSet.isApplied(defaults: defaults))
-        ExperimentalRecommendedSet.apply(defaults: defaults)
-        XCTAssertTrue(ExperimentalRecommendedSet.isApplied(defaults: defaults))
-        XCTAssertTrue(defaults.experimentalPredictionAdaptive)
-        XCTAssertEqual(defaults.experimentalPowerSavingMode, .automatic)
-        // Alarms, dose hints and uploads are left alone.
-        XCTAssertFalse(defaults.experimentalDoseHintsEnabled)
-        XCTAssertFalse(defaults.experimentalMuteHighWhileFalling)
-        XCTAssertFalse(defaults.experimentalPredictedHighIobCoverage)
-        defaults.experimentalPredictionRange = false
-        XCTAssertFalse(ExperimentalRecommendedSet.isApplied(defaults: defaults))
     }
 }
 

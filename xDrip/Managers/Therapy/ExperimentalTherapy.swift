@@ -101,31 +101,6 @@ enum ExperimentalPowerSaving {
     }
 }
 
-/// The experimental features that only show more or check more, turned on together from
-/// Settings → Experimental features → Recommended set. Alarms, dose hints, uploads, the chart
-/// style and anything that locks or silences are left alone.
-enum ExperimentalRecommendedSet {
-    static func apply(defaults: UserDefaults = .standard) {
-        defaults.experimentalPredictionEnabled = true
-        defaults.experimentalPredictionAdaptive = true
-        defaults.experimentalPredictionAccuracyEnabled = true
-        defaults.experimentalPredictionBlend = true
-        defaults.experimentalPredictionRange = true
-        defaults.experimentalPredictedLowEvidence = true
-        defaults.experimentalInsulinsEnabled = true
-        defaults.experimentalChartCursorEnabled = true
-        defaults.experimentalUncertaintyRibbonEnabled = true
-        defaults.experimentalPowerSavingMode = .automatic
-    }
-
-    static func isApplied(defaults: UserDefaults = .standard) -> Bool {
-        defaults.experimentalPredictionEnabled && defaults.experimentalPredictionAdaptive && defaults.experimentalPredictionAccuracyEnabled
-            && defaults.experimentalPredictionBlend && defaults.experimentalPredictionRange && defaults.experimentalPredictedLowEvidence
-            && defaults.experimentalInsulinsEnabled && defaults.experimentalChartCursorEnabled && defaults.experimentalUncertaintyRibbonEnabled
-            && defaults.experimentalPowerSavingMode == .automatic
-    }
-}
-
 /// JugglucoNG `ManagedSensorStatusPolicy.resolveLifecycleSummary`: the sensor card's "day N / T".
 /// The lifetime is rounded to the nearest whole day (a Libre 2 Plus's 15 days + 12 hours reads
 /// 16, 14 days + 12 hours reads 15); the day counts whole days used, where the time used is the
