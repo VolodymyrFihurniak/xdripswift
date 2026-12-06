@@ -17,7 +17,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         trace("*** in didFinishLaunchingWithOptions ***", log: log, category: ConstantsLog.categoryAppDelegate, type: .info)
         trace("****************************************", log: log, category: ConstantsLog.categoryAppDelegate, type: .info)
 
+        // A food photo model download that was running when the app was closed goes on in the system and reports to the new session.
+        FoodPhotoModelDownloader.shared.reconnectIfNeeded()
+
         return true
+    }
+
+    /// The system woke the app because a background download (the food photo vision model) has news.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        FoodPhotoModelDownloader.shared.handleBackgroundEvents(identifier: identifier, completionHandler: completionHandler)
     }
 
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {

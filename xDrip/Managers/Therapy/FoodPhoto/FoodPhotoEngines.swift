@@ -7,8 +7,10 @@
 //    iOS 26 SDK that model takes text only, so it is not shown the photo: it reads the labels Vision's image
 //    classifier finds in it, the measured volume and what the person typed. The classifier's labels are coarse;
 //    when they do not name the food, the model returns less rather than more.
-//  - The cloud engine: the Anthropic Messages API with the photo itself, only as a fallback and only after the
-//    person has switched it on, saved a key and agreed to that photo. Raw HTTP (there is no Swift SDK).
+//  - The cloud engine: the photo itself goes to the service the person chose (Anthropic Messages, OpenAI Responses,
+//    or a chat-completions service such as OpenRouter, Gemini's compatible address or an address the person types),
+//    only as a fallback and only after the person has switched it on, saved a key for that service and agreed to
+//    that photo. Raw HTTP (there is no Swift SDK).
 //  Never compiled or tried against a real model.
 //
 
@@ -30,10 +32,12 @@ protocol FoodPhotoKeyStoring: AnyObject {
 /// One generic-password Keychain item, readable while the phone is unlocked and never leaving this device.
 final class FoodPhotoKeychainKeyStore: FoodPhotoKeyStoring {
     private let service: String
-    private let account = "anthropic-api-key"
+    private let account: String
 
-    init(service: String = ConstantsHomeView.applicationName + ".foodphoto") {
+    /// One item per service of the photo flow; Anthropic's keeps the account the first version used.
+    init(service: String = ConstantsHomeView.applicationName + ".foodphoto", account: String = FoodPhotoProvider.anthropic.keychainAccount) {
         self.service = service
+        self.account = account
     }
 
     func apiKey() -> String? {
@@ -96,20 +100,42 @@ final class FoodPhotoMemoryKeyStore: FoodPhotoKeyStoring {
 }
 
 enum FoodPhotoServices {
-    static var keyStore: FoodPhotoKeyStoring = FoodPhotoKeychainKeyStore()
+    private static let lock = NSLock()
+    private static var stores: [FoodPhotoProvider: FoodPhotoKeyStoring] = [:]
+
+    /// The key of one service: a Keychain item of its own, unless a test put another store in its place.
+    static func keyStore(for provider: FoodPhotoProvider) -> FoodPhotoKeyStoring {
+        lock.withLock {
+            if let store = stores[provider] { return store }
+            let store = FoodPhotoKeychainKeyStore(account: provider.keychainAccount)
+            stores[provider] = store
+            return store
+        }
+    }
+
+    static func setKeyStore(_ store: FoodPhotoKeyStoring?, for provider: FoodPhotoProvider) {
+        lock.withLock { stores[provider] = store }
+    }
 }
 
 // MARK: - Cloud engine
 
 final class FoodPhotoCloudEngine: FoodPhotoEngine {
     let kind = FoodPhotoEngineKind.cloud
+    let provider: FoodPhotoProvider
     private let keys: FoodPhotoKeyStoring
     private let model: String
+    private let customBase: String
     private let session: URLSession
 
-    init(keys: FoodPhotoKeyStoring = FoodPhotoServices.keyStore, model: String = UserDefaults.standard.experimentalFoodPhotoModel, session: URLSession = FoodPhotoCloudEngine.makeSession()) {
-        self.keys = keys
-        self.model = model
+    var title: String { provider.displayName }
+
+    init(provider: FoodPhotoProvider = .anthropic, keys: FoodPhotoKeyStoring? = nil, model: String? = nil,
+         customBase: String = UserDefaults.standard.experimentalFoodPhotoCustomBase, session: URLSession = FoodPhotoCloudEngine.makeSession()) {
+        self.provider = provider
+        self.keys = keys ?? FoodPhotoServices.keyStore(for: provider)
+        self.model = model ?? UserDefaults.standard.foodPhotoModel(for: provider)
+        self.customBase = customBase
         self.session = session
     }
 
@@ -123,26 +149,78 @@ final class FoodPhotoCloudEngine: FoodPhotoEngine {
     func identify(_ input: FoodPhotoEngineInput) async throws -> FoodPhotoGuessList {
         guard let jpeg = input.jpeg else { throw FoodPhotoEngineError.noPhoto }
         guard let key = keys.apiKey(), !key.isEmpty else { throw FoodPhotoEngineError.missingKey }
+        guard !model.isEmpty else { throw FoodPhotoEngineError.missingModel }
+        switch provider.wire {
+        case .anthropicMessages:
+            return try await identifyWithAnthropic(key: key, jpeg: jpeg, input: input)
+        case .openAIResponses, .chatCompletions:
+            return try await identifyWithOpenAIStyle(key: key, jpeg: jpeg, input: input)
+        }
+    }
+
+    private func identifyWithAnthropic(key: String, jpeg: Data, input: FoodPhotoEngineInput) async throws -> FoodPhotoGuessList {
         // The server-side refusal fallback is asked for with the default model only; a 400 that complains about it
         // repeats the request without it.
         let useFallback = model == FoodPhotoSettings.defaultModel
-        var (data, status) = try await send(key: key, jpeg: jpeg, input: input, withFallback: useFallback)
+        var (data, status) = try await sendToAnthropic(key: key, jpeg: jpeg, input: input, withFallback: useFallback)
         if useFallback, FoodPhotoCloudCodec.rejectsFallback(status: status, data: data) {
-            (data, status) = try await send(key: key, jpeg: jpeg, input: input, withFallback: false)
+            (data, status) = try await sendToAnthropic(key: key, jpeg: jpeg, input: input, withFallback: false)
         }
         return try FoodPhotoCloudCodec.parseResponse(data, status: status)
     }
 
-    private func send(key: String, jpeg: Data, input: FoodPhotoEngineInput, withFallback: Bool) async throws -> (Data, Int) {
+    private func sendToAnthropic(key: String, jpeg: Data, input: FoodPhotoEngineInput, withFallback: Bool) async throws -> (Data, Int) {
         guard let request = FoodPhotoCloudCodec.request(apiKey: key, model: model, jpeg: jpeg, input: input, withFallback: withFallback) else {
             throw FoodPhotoEngineError.invalidResponse
         }
+        return try await send(request)
+    }
+
+    /// OpenAI (Responses API) and the chat-completions services. The Responses request asks for the JSON schema and is
+    /// repeated without it when the model does not take one.
+    private func identifyWithOpenAIStyle(key: String, jpeg: Data, input: FoodPhotoEngineInput) async throws -> FoodPhotoGuessList {
+        guard let url = FoodPhotoEndpoint.requestURL(for: provider, customBase: customBase) else { throw FoodPhotoEngineError.invalidEndpoint }
+        var structured = provider.wire == .openAIResponses
+        var (data, status) = try await sendToOpenAIStyle(url: url, key: key, jpeg: jpeg, input: input, structured: structured)
+        if structured, FoodPhotoOpenAICodec.rejectsStructuredOutput(status: status, data: data) {
+            structured = false
+            (data, status) = try await sendToOpenAIStyle(url: url, key: key, jpeg: jpeg, input: input, structured: structured)
+        }
+        return try FoodPhotoOpenAICodec.parseResponse(data, status: status, wire: provider.wire)
+    }
+
+    private func sendToOpenAIStyle(url: URL, key: String, jpeg: Data, input: FoodPhotoEngineInput, structured: Bool) async throws -> (Data, Int) {
+        guard let body = FoodPhotoOpenAICodec.requestBody(wire: provider.wire, model: model, jpeg: jpeg, input: input, structured: structured) else {
+            throw FoodPhotoEngineError.invalidResponse
+        }
+        return try await send(FoodPhotoOpenAICodec.request(url: url, apiKey: key, body: body))
+    }
+
+    private func send(_ request: URLRequest) async throws -> (Data, Int) {
         do {
             let (data, response) = try await session.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         } catch {
             throw FoodPhotoEngineError.network(error.localizedDescription)
         }
+    }
+
+    /// The model names a service offers ("Load models" in Settings), or what went wrong.
+    static func loadModels(provider: FoodPhotoProvider, apiKey: String, customBase: String, session: URLSession = makeSession()) async throws -> [String] {
+        guard let request = FoodPhotoCloudModelList.request(provider: provider, apiKey: apiKey, customBase: customBase) else { throw FoodPhotoEngineError.invalidEndpoint }
+        let data: Data
+        let status: Int
+        do {
+            let (body, response) = try await session.data(for: request)
+            data = body
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        } catch {
+            throw FoodPhotoEngineError.network(error.localizedDescription)
+        }
+        guard status == 200 else {
+            throw FoodPhotoEngineError.http(status: status, message: FoodPhotoOpenAICodec.errorMessage(FoodPhotoOpenAICodec.object(from: data)))
+        }
+        return FoodPhotoCloudModelList.parse(data, provider: provider)
     }
 }
 
@@ -176,14 +254,24 @@ struct FoodPhotoLocalAnswer {
 @available(iOS 26.0, *)
 struct FoodPhotoLocalModelEngine: FoodPhotoEngine {
     var kind: FoodPhotoEngineKind { .local }
+    var title: String { "Apple Intelligence" }
 
     func identify(_ input: FoodPhotoEngineInput) async throws -> FoodPhotoGuessList {
+        // The model answers only in the languages of Apple Intelligence, which follow the language set on the phone.
+        guard SystemLanguageModel.default.supportsLocale(Locale.current) else {
+            throw FoodPhotoEngineError.appleLanguage(FoodPhotoLocalModel.languageDescription())
+        }
         // Without a label and without words from the person the model would have nothing to go on.
         let hasLabel = input.labels.contains { $0.confidence >= 0.05 }
-        guard hasLabel || !FoodPhotoPrompt.cleanedHint(input.hint).isEmpty else { throw FoodPhotoEngineError.noAnswer }
-        let session = LanguageModelSession(instructions: FoodPhotoPrompt.localInstructions)
-        let response = try await session.respond(to: FoodPhotoPrompt.localPrompt(input), generating: FoodPhotoLocalAnswer.self)
-        let items = response.content.items.map { item in
+        guard hasLabel || !FoodPhotoPrompt.cleanedHint(input.hint).isEmpty else { throw FoodPhotoEngineError.appleNeedsWords }
+        let answer: FoodPhotoLocalAnswer
+        do {
+            let session = LanguageModelSession(instructions: FoodPhotoPrompt.localInstructions)
+            answer = try await session.respond(to: FoodPhotoPrompt.localPrompt(input), generating: FoodPhotoLocalAnswer.self).content
+        } catch {
+            throw FoodPhotoEngineError.apple(FoodPhotoLocalModel.describe(error))
+        }
+        let items = answer.items.map { item in
             FoodPhotoGuess(name: item.name, share: item.share, carbsPer100: item.carbsPer100, proteinPer100: item.proteinPer100,
                            fatPer100: item.fatPer100, grams: item.grams)
         }
@@ -208,21 +296,48 @@ enum FoodPhotoLocalModel {
         }
     }
 
-    /// Apple's Foundation Models: iOS 26 with Apple Intelligence.
+    /// Apple's Foundation Models: iOS 26 with Apple Intelligence, switched on, in a language it supports.
     static func appleAvailability() -> (available: Bool, reason: String?) {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             switch SystemLanguageModel.default.availability {
             case .available:
+                if !SystemLanguageModel.default.supportsLocale(Locale.current) {
+                    return (false, FoodPhotoEngineError.appleLanguage(languageDescription()).localizedDescription)
+                }
                 return (true, nil)
             case let .unavailable(reason):
-                return (false, String(describing: reason))
+                switch reason {
+                case .deviceNotEligible:
+                    return (false, ExperimentalTexts.text("foodPhoto.apple.notEligible", "This iPhone does not support Apple Intelligence"))
+                case .appleIntelligenceNotEnabled:
+                    return (false, ExperimentalTexts.text("foodPhoto.apple.notEnabled", "Apple Intelligence is switched off in the iPhone's Settings"))
+                case .modelNotReady:
+                    return (false, ExperimentalTexts.text("foodPhoto.apple.notReady", "Apple's model is still being downloaded. Try again later."))
+                @unknown default:
+                    return (false, String(describing: reason))
+                }
             @unknown default:
                 return (false, nil)
             }
         }
         #endif
         return (false, ExperimentalTexts.text("foodPhoto.localNeedsIOS26", "Needs iOS 26 and Apple Intelligence"))
+    }
+
+    /// The language the phone is set to, as the person knows it ("Ukrainian (uk-UA)").
+    static func languageDescription() -> String {
+        let identifier = Locale.preferredLanguages.first ?? Locale.current.identifier
+        let name = Locale.current.localizedString(forIdentifier: identifier) ?? identifier
+        return name == identifier ? identifier : name + " (" + identifier + ")"
+    }
+
+    /// What the system said when Apple's model failed, and its kind, so that a report says more than "failed".
+    static func describe(_ error: Error) -> String {
+        let text = error.localizedDescription
+        let detail = String(describing: error)
+        let combined = detail == text || text.contains(detail) ? text : text + " [" + String(detail.prefix(160)) + "]"
+        return combined
     }
 
     private static func makeAppleEngine() -> FoodPhotoEngine? {
@@ -236,13 +351,19 @@ enum FoodPhotoLocalModel {
 // MARK: - Engines for the current settings
 
 enum FoodPhotoEngines {
-    static func make(defaults: UserDefaults = .standard, hasPhoto: Bool, keys: FoodPhotoKeyStoring = FoodPhotoServices.keyStore) -> [FoodPhotoEngine] {
+    /// `keys` replaces the Keychain store of the chosen service (tests).
+    static func make(defaults: UserDefaults = .standard, hasPhoto: Bool, keys: FoodPhotoKeyStoring? = nil) -> [FoodPhotoEngine] {
+        let provider = defaults.experimentalFoodPhotoProvider
+        let store = keys ?? FoodPhotoServices.keyStore(for: provider)
         let order = FoodPhotoPipeline.order(localEnabled: defaults.experimentalFoodPhotoLocal, localAvailable: FoodPhotoLocalModel.availability(defaults: defaults).available,
-                                            cloudEnabled: defaults.experimentalFoodPhotoCloud, hasKey: keys.apiKey() != nil, hasPhoto: hasPhoto)
+                                            cloudEnabled: defaults.experimentalFoodPhotoCloud, hasKey: store.apiKey() != nil, hasPhoto: hasPhoto)
         return order.compactMap { kind -> FoodPhotoEngine? in
             switch kind {
-            case .local: return FoodPhotoLocalModel.makeEngine(defaults: defaults)
-            case .cloud: return FoodPhotoCloudEngine(keys: keys, model: defaults.experimentalFoodPhotoModel)
+            case .local:
+                return FoodPhotoLocalModel.makeEngine(defaults: defaults)
+            case .cloud:
+                return FoodPhotoCloudEngine(provider: provider, keys: store, model: defaults.foodPhotoModel(for: provider),
+                                            customBase: defaults.experimentalFoodPhotoCustomBase)
             }
         }
     }
