@@ -50,6 +50,11 @@
 		1CA210080000000000000001 /* ICan+CoreDataProperties.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CA210070000000000000001 /* ICan+CoreDataProperties.swift */; };
 		1CA210060000000000000001 /* ICan+CoreDataClass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CA210050000000000000001 /* ICan+CoreDataClass.swift */; };
 		1CA2100B0000000000000001 /* ICanProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CA2100C0000000000000001 /* ICanProtocolTests.swift */; };
+		FD070001000000000000B001 /* FoodPhotoVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD070001000000000000F001 /* FoodPhotoVolume.swift */; };
+		FD070001000000000000B002 /* FoodPhotoComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD070001000000000000F002 /* FoodPhotoComposition.swift */; };
+		FD070001000000000000B003 /* FoodPhotoEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD070001000000000000F003 /* FoodPhotoEngines.swift */; };
+		FD070001000000000000B004 /* FoodPhotoViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD070001000000000000F004 /* FoodPhotoViews.swift */; };
+		FD070001000000000000B005 /* FoodPhotoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD070001000000000000F005 /* FoodPhotoTests.swift */; };
 		1CA210020000000000000001 /* ICanProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CA210010000000000000001 /* ICanProtocol.swift */; };
 		A19A00370000000000000001 /* RepeatingAlarmTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19A00370000000000000002 /* RepeatingAlarmTests.swift */; };
 		7E7760013000000100000001 /* SensorExpiryReminderManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E7760013000000100000002 /* SensorExpiryReminderManager.swift */; };
@@ -1131,6 +1136,11 @@
 		1CA210050000000000000001 /* ICan+CoreDataClass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ICan+CoreDataClass.swift"; sourceTree = "<group>"; };
 		1CA2100C0000000000000001 /* ICanProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICanProtocolTests.swift; sourceTree = "<group>"; };
 		1CA210010000000000000001 /* ICanProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICanProtocol.swift; sourceTree = "<group>"; };
+		FD070001000000000000F001 /* FoodPhotoVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodPhotoVolume.swift; sourceTree = "<group>"; };
+		FD070001000000000000F002 /* FoodPhotoComposition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodPhotoComposition.swift; sourceTree = "<group>"; };
+		FD070001000000000000F003 /* FoodPhotoEngines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodPhotoEngines.swift; sourceTree = "<group>"; };
+		FD070001000000000000F004 /* FoodPhotoViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodPhotoViews.swift; sourceTree = "<group>"; };
+		FD070001000000000000F005 /* FoodPhotoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodPhotoTests.swift; sourceTree = "<group>"; };
 		A19A00370000000000000002 /* RepeatingAlarmTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepeatingAlarmTests.swift; sourceTree = "<group>"; };
 		7E7760013000000100000002 /* SensorExpiryReminderManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorExpiryReminderManager.swift; sourceTree = "<group>"; };
 		7E7760013000000100000004 /* SensorExpiryReminderManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorExpiryReminderManagerTests.swift; sourceTree = "<group>"; };
@@ -3044,6 +3054,7 @@
 				AE71100C0000000000000001 /* AnytimeProtocolTests.swift */,
 				A1DE100C0000000000000001 /* AiDexProtocolTests.swift */,
 				1CA2100C0000000000000001 /* ICanProtocolTests.swift */,
+				FD070001000000000000F005 /* FoodPhotoTests.swift */,
 				C2BBCA83D24E98D08C260FC2 /* Libre3 */,
 				BA0709260000000000000002 /* BasalInjectionTests.swift */,
 				4F3100153007000100000001 /* BatteryHistoryTests.swift */,
@@ -3130,6 +3141,17 @@
 			path = OutboundApi;
 			sourceTree = "<group>";
 		};
+		FD070001000000000000A001 /* FoodPhoto */ = {
+			isa = PBXGroup;
+			children = (
+				FD070001000000000000F001 /* FoodPhotoVolume.swift */,
+				FD070001000000000000F002 /* FoodPhotoComposition.swift */,
+				FD070001000000000000F003 /* FoodPhotoEngines.swift */,
+				FD070001000000000000F004 /* FoodPhotoViews.swift */,
+			);
+			path = FoodPhoto;
+			sourceTree = "<group>";
+		};
 		71E8A1042D9E49A5B2260C34 /* Therapy */ = {
 			isa = PBXGroup;
 			children = (
@@ -3137,6 +3159,7 @@
 				488707C346AA445BFFCEF57A /* ExperimentalTherapy.swift */,
 				F0A8F6242D143E2DC4F185FF /* AdaptiveGlucoseForecast.swift */,
 				F0A8F6262D143E2DC4F18601 /* InsulinPenReader.swift */,
+				FD070001000000000000A001 /* FoodPhoto */,
 			);
 			path = Therapy;
 			sourceTree = "<group>";
@@ -5170,6 +5193,7 @@
 				AE71100B0000000000000001 /* AnytimeProtocolTests.swift in Sources */,
 				A1DE100B0000000000000001 /* AiDexProtocolTests.swift in Sources */,
 				1CA2100B0000000000000001 /* ICanProtocolTests.swift in Sources */,
+				FD070001000000000000B005 /* FoodPhotoTests.swift in Sources */,
 				51B200063102000100000001 /* Sibionics2ProtocolTests.swift in Sources */,
 				51B210023102000100000001 /* Sibionics2GlucoseProcessorTests.swift in Sources */,
 				D3E200013102000100000001 /* Sibionics2RegistrationAndDeliveryTests.swift in Sources */,
@@ -5254,6 +5278,10 @@
 				1CA210080000000000000001 /* ICan+CoreDataProperties.swift in Sources */,
 				1CA210060000000000000001 /* ICan+CoreDataClass.swift in Sources */,
 				1CA210020000000000000001 /* ICanProtocol.swift in Sources */,
+				FD070001000000000000B001 /* FoodPhotoVolume.swift in Sources */,
+				FD070001000000000000B002 /* FoodPhotoComposition.swift in Sources */,
+				FD070001000000000000B003 /* FoodPhotoEngines.swift in Sources */,
+				FD070001000000000000B004 /* FoodPhotoViews.swift in Sources */,
 				A1B200043102000100000001 /* Sibionics2FactorySensitivity.swift in Sources */,
 				A1B200023102000100000001 /* Sibionics2GlucoseProcessor.swift in Sources */,
 				51B200023102000100000001 /* Sibionics2Protocol.swift in Sources */,
