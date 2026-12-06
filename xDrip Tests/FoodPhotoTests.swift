@@ -466,7 +466,10 @@ final class FoodPhotoTests: XCTestCase {
                                                   isUsable: { !FoodPhotoMealBuilder.build($0, volumeMl: nil, library: library).lines.isEmpty })
         switch outcome {
         case .success: XCTFail("no meal can be made from the answer")
-        case let .failure(failure): XCTAssertEqual(failure.problems.count, 1)
+        case let .failure(failure):
+            XCTAssertEqual(failure.problems.count, 1)
+            // The problem says what the model did name, so that a person (and a log) can see what went wrong.
+            XCTAssertTrue(failure.problems[0].contains("\"xylophone\""), failure.problems[0])
         }
     }
 
@@ -493,6 +496,35 @@ final class FoodPhotoTests: XCTestCase {
         defaults.experimentalFoodPhotoModel = "   "
         XCTAssertEqual(defaults.experimentalFoodPhotoModel, "claude-opus-5-5")
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    /// A phone that downloaded the previous default without choosing a card saved no id and must keep using that model.
+    func testPreviousDefaultModelIsKeptWhenItIsTheOneDownloaded() {
+        let suite = "FoodPhotoTests.mlxPrevious"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer {
+            FoodPhotoMLXSupport.filesCheckForTests = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let previous = FoodPhotoSettings.previousDefaultMLXModel
+        let current = FoodPhotoSettings.defaultMLXModel
+        XCTAssertEqual(previous, "mlx-community/Qwen2-VL-2B-Instruct-4bit")
+        XCTAssertNotNil(FoodPhotoMLXCatalog.models.first { $0.id == previous })
+
+        // Only the previous default is on the phone: it stays the model, and is usable.
+        FoodPhotoMLXSupport.filesCheckForTests = { $0 == previous }
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, previous)
+        XCTAssertEqual(FoodPhotoMLXSupport.availability(defaults: defaults).available, FoodPhotoMLXSupport.isLinked)
+        // Both on the phone, or neither: the new default.
+        FoodPhotoMLXSupport.filesCheckForTests = { $0 == previous || $0 == current }
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, current)
+        FoodPhotoMLXSupport.filesCheckForTests = { _ in false }
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, current)
+        // A card the person chose wins over everything.
+        FoodPhotoMLXSupport.filesCheckForTests = { $0 == previous }
+        defaults.experimentalFoodPhotoMLXModel = "mlx-community/Qwen2.5-VL-3B-Instruct-4bit"
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, "mlx-community/Qwen2.5-VL-3B-Instruct-4bit")
     }
 
     func testMLXSettingsAndAvailability() {
@@ -750,12 +782,20 @@ final class FoodPhotoModelsTests: XCTestCase {
 
     func testTheCatalogue() {
         let models = FoodPhotoMLXCatalog.models
-        XCTAssertEqual(models.count, 7)
+        XCTAssertEqual(models.count, 11)
         XCTAssertTrue(models.allSatisfy { FoodPhotoModelListing.isValid(modelId: $0.id) })
         XCTAssertEqual(Set(models.map(\.id)).count, models.count)
         XCTAssertEqual(models.filter(\.isRecommended).map(\.id), [FoodPhotoSettings.defaultMLXModel])
-        // The small models cannot fill a form with numbers and are asked for a list; the three large ones are asked for JSON.
+        XCTAssertEqual(FoodPhotoSettings.defaultMLXModel, "mlx-community/Qwen3.5-2B-MLX-4bit")
+        // Smallest first, so that the cards read from light to heavy.
+        XCTAssertEqual(models.map(\.weightsBytes), models.map(\.weightsBytes).sorted())
+        // The small models cannot fill a form with numbers and are asked for a list; the larger ones are asked for JSON.
         XCTAssertTrue(models.allSatisfy { ($0.weightsBytes < 2_000_000_000) == ($0.promptStyle == .list) })
+        // Qwen's models end a turn with <|im_end|>, Gemma with <end_of_turn>; the others name their own stop token.
+        XCTAssertEqual(FoodPhotoMLXCatalog.extraEOSTokens(for: "mlx-community/Qwen3.5-2B-MLX-4bit"), ["<|im_end|>"])
+        XCTAssertEqual(FoodPhotoMLXCatalog.extraEOSTokens(for: "mlx-community/gemma-3-4b-it-qat-4bit"), ["<end_of_turn>"])
+        XCTAssertEqual(FoodPhotoMLXCatalog.extraEOSTokens(for: "mlx-community/LFM2.5-VL-1.6B-4bit"), [])
+        XCTAssertEqual(FoodPhotoMLXCatalog.name(for: "mlx-community/Qwen3.5-2B-MLX-4bit"), "Qwen3.5 2B")
         XCTAssertEqual(FoodPhotoMLXCatalog.name(for: qwen2), "Qwen2-VL 2B")
         XCTAssertEqual(FoodPhotoMLXCatalog.name(for: "someone/own-model-4bit"), "own-model-4bit")
         XCTAssertEqual(FoodPhotoMLXCatalog.promptStyle(for: "someone/own-model-4bit"), .list)
@@ -765,7 +805,8 @@ final class FoodPhotoModelsTests: XCTestCase {
 
     func testTheMemoryEveryModelNeeds() {
         XCTAssertEqual(FoodPhotoMLXCatalog.models.map(\.requiredMemoryBytes),
-                       [1_551_894_905, 1_782_739_819, 1_782_384_786, 1_994_688_455, 3_993_802_418, 4_098_293_948, 4_125_023_358])
+                       [1_162_100_399, 1_551_894_905, 1_782_739_819, 2_028_446_750, 2_296_362_380, 2_376_054_561, 3_344_935_582,
+                        3_660_281_245, 3_993_802_418, 4_045_734_260, 4_125_023_358])
         // A small model gets the half gigabyte floor, a large one a third of its weights.
         XCTAssertEqual(FoodPhotoMemory.requiredBytes(weights: 300 * FoodPhotoMemory.megabyte), 851_443_712)
     }
@@ -773,14 +814,14 @@ final class FoodPhotoModelsTests: XCTestCase {
     func testMemoryVerdicts() throws {
         let gibibyte: Int64 = 1024 * FoodPhotoMemory.megabyte
         let small = try XCTUnwrap(FoodPhotoMLXCatalog.info(for: qwen2)).weightsBytes
-        let large = try XCTUnwrap(FoodPhotoMLXCatalog.info(for: "mlx-community/Qwen2.5-VL-3B-Instruct-4bit")).weightsBytes
+        let large = try XCTUnwrap(FoodPhotoMLXCatalog.info(for: "mlx-community/Qwen3.5-4B-MLX-4bit")).weightsBytes
         XCTAssertEqual(FoodPhotoMemory.verdict(weights: small, availableBytes: 4 * gibibyte), FoodPhotoMemory.Verdict(fits: true, requiredMB: 1701, availableMB: 4096))
         XCTAssertEqual(FoodPhotoMemory.verdict(weights: small, availableBytes: gibibyte + gibibyte / 2), FoodPhotoMemory.Verdict(fits: false, requiredMB: 1701, availableMB: 1536))
         // The system could not say how much is left (the simulator): nothing is refused.
         XCTAssertEqual(FoodPhotoMemory.verdict(weights: small, availableBytes: 0), FoodPhotoMemory.Verdict(fits: true, requiredMB: 1701, availableMB: 0))
         XCTAssertEqual(FoodPhotoMemory.verdict(weights: small, availableBytes: -1), FoodPhotoMemory.Verdict(fits: true, requiredMB: 1701, availableMB: 0))
-        XCTAssertEqual(FoodPhotoMemory.verdict(weights: large, availableBytes: 2 * gibibyte + gibibyte / 2), FoodPhotoMemory.Verdict(fits: false, requiredMB: 3909, availableMB: 2560))
-        XCTAssertEqual(FoodPhotoMemory.verdict(weights: large, availableBytes: 6 * gibibyte), FoodPhotoMemory.Verdict(fits: true, requiredMB: 3909, availableMB: 6144))
+        XCTAssertEqual(FoodPhotoMemory.verdict(weights: large, availableBytes: 2 * gibibyte + gibibyte / 2), FoodPhotoMemory.Verdict(fits: false, requiredMB: 3859, availableMB: 2560))
+        XCTAssertEqual(FoodPhotoMemory.verdict(weights: large, availableBytes: 6 * gibibyte), FoodPhotoMemory.Verdict(fits: true, requiredMB: 3859, availableMB: 6144))
         XCTAssertTrue(FoodPhotoEngineError.mlxMemory(requiredMB: 3909, availableMB: 2560).localizedDescription.contains("3909"))
     }
 
@@ -895,6 +936,18 @@ final class FoodPhotoModelsTests: XCTestCase {
         XCTAssertEqual(names("1. Ham and cheese sandwich, 60\n2. Orange juice, 40"), ["Ham and cheese sandwich", "Orange juice"])
     }
 
+    func testPlainListNamesCopiedFromTheFoodList() {
+        // The names in the food list have commas, digits, an en dash and parentheses; the line still splits at the bar.
+        XCTAssertEqual(read("Rice, white, cooked | 60\nChicken breast, grilled | 30\nMilk, 2% | 10"),
+                       ["Rice, white, cooked": 60, "Chicken breast, grilled": 30, "Milk, 2%": 10])
+        XCTAssertEqual(read("Dark chocolate, 70\u{2013}85% | 20\nCorn porridge (polenta) | 80"),
+                       ["Dark chocolate, 70\u{2013}85%": 20, "Corn porridge (polenta": 80])
+        XCTAssertEqual(read("Rice, white, cooked | 60%\nBread, whole wheat | 40%"), ["Rice, white, cooked": 60, "Bread, whole wheat": 40])
+        // The form of a line, echoed back, is not a food.
+        XCTAssertNil(FoodPhotoPlainListCodec.parse("food name | percent"))
+        XCTAssertEqual(read("food name | percent\nrice | 100"), ["rice": 100])
+    }
+
     func testPlainListLinesWithoutNumbers() {
         // No numbers at all: equal shares. Some numbers: the missing ones get the mean of the others.
         XCTAssertEqual(read("rice\nchicken"), ["rice": 1, "chicken": 1])
@@ -929,12 +982,60 @@ final class FoodPhotoModelsTests: XCTestCase {
         XCTAssertEqual(FoodPhotoLocalAnswerReader.read(json)?.items.first?.carbsPer100, 1)
         XCTAssertEqual(FoodPhotoLocalAnswerReader.read("egg | 100")?.items.map(\.name), ["egg"])
         XCTAssertNil(FoodPhotoLocalAnswerReader.read("I do not know."))
-        // The prompt for a list tells the model the form of a line and how to say there is no food.
-        XCTAssertTrue(FoodPhotoPrompt.listSystem.contains("food name | percent"))
-        XCTAssertTrue(FoodPhotoPrompt.listSystem.contains("none"))
+        // The prompt for a list tells the model the form of a line, how to say there is no food and which names to copy.
+        XCTAssertTrue(FoodPhotoPrompt.listSystem.contains("carbohydrates"))
         let input = FoodPhotoEngineInput(jpeg: nil, labels: [], volumeMl: nil, hint: "  soup\n", languageCode: "en")
-        XCTAssertTrue(FoodPhotoPrompt.listUser(input).contains("soup"))
-        XCTAssertFalse(FoodPhotoPrompt.listUser(FoodPhotoEngineInput(jpeg: nil, labels: [], volumeMl: nil, hint: "", languageCode: "en")).contains("person says"))
+        let names = ["Rice, white, cooked", "Apple"]
+        let prompt = FoodPhotoPrompt.listUser(input, foodNames: names)
+        XCTAssertTrue(prompt.contains("food name | percent"))
+        XCTAssertTrue(prompt.contains("write: none"))
+        XCTAssertTrue(prompt.contains("The person says the meal is: soup"))
+        XCTAssertTrue(prompt.contains("The food list: Rice, white, cooked; Apple"))
+        XCTAssertTrue(prompt.hasSuffix("Now write the lines for this photo."))
+        let plain = FoodPhotoPrompt.listUser(FoodPhotoEngineInput(jpeg: nil, labels: [], volumeMl: nil, hint: "", languageCode: "en"), foodNames: [])
+        XCTAssertFalse(plain.contains("person says"))
+        XCTAssertFalse(plain.contains("The food list"))
+    }
+
+    func testTheFoodListTheModelIsOffered() {
+        let staples = FoodLibrary.parseStaples(FoodLibrary.stapleTable, ukrainian: false)
+        let own = FoodItem(key: "custom:soup", name: "My soup", carbsPer100: 5, proteinPer100: 2, fatPer100: 1)
+        let sameAsStaple = FoodItem(key: "custom:apple", name: "  APPLE ", carbsPer100: 10, proteinPer100: 0, fatPer100: 0)
+        let long = FoodItem(key: "custom:long", name: String(repeating: "x", count: 61), carbsPer100: 1, proteinPer100: 0, fatPer100: 0)
+        let names = FoodPhotoPrompt.vocabulary(custom: [own, sameAsStaple, long], staples: staples)
+        // The person's own foods come first, a repeat of a staple (any case) and a name too long to copy are left out.
+        XCTAssertEqual(Array(names.prefix(3)), ["My soup", "APPLE", "Banana"])
+        XCTAssertEqual(names.count, staples.count + 1)
+        XCTAssertFalse(names.contains { $0.count > 60 })
+        XCTAssertEqual(FoodPhotoPrompt.vocabulary(custom: [], staples: staples).first, "Apple")
+        XCTAssertEqual(FoodPhotoPrompt.vocabulary(custom: [], staples: staples).last, "Mackerel, cooked")
+        XCTAssertTrue(FoodPhotoPrompt.vocabulary(custom: [], staples: staples).contains("Rice, white, cooked"))
+        // Only the first forty of the person's own foods are offered.
+        let many = (0 ..< 60).map { FoodItem(key: "custom:\($0)", name: "Own food \($0)", carbsPer100: 1, proteinPer100: 0, fatPer100: 0) }
+        XCTAssertEqual(FoodPhotoPrompt.vocabulary(custom: many, staples: []).count, FoodPhotoPrompt.maximumCustomNames)
+        // A name copied from the list is found again as the same food (checked for every staple with a port of the matching).
+        for name in FoodPhotoPrompt.vocabulary(custom: [], staples: staples) {
+            XCTAssertEqual(FoodPhotoMealBuilder.match(name, in: staples)?.name, name, name)
+        }
+        // A fresh store has no foods of its own: the list is the staples.
+        let suite = "FoodPhotoTests.foodNames"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(FoodPhotoPrompt.foodNames(defaults: defaults).count, staples.count)
+    }
+
+    func testThinkingIsCutOutOfAnAnswer() {
+        let cut = FoodPhotoLocalAnswerReader.withoutThinking
+        XCTAssertEqual(cut("<think>hmm</think>\nrice | 100"), "rice | 100")
+        XCTAssertEqual(cut("</think>\nrice | 100"), "rice | 100")
+        XCTAssertEqual(cut("<think>never ends"), "")
+        XCTAssertEqual(cut("rice | 100"), "rice | 100")
+        XCTAssertEqual(cut("<think>a</think>x<think>b</think>y"), "xy")
+        XCTAssertEqual(cut("<think>a</think>\n<think>b</think>\nbeans | 100"), "beans | 100")
+        XCTAssertEqual(cut("text</think>\nrice | 100<think>"), "rice | 100")
+        XCTAssertEqual(FoodPhotoLocalAnswerReader.read("<think>The plate has rice.</think>\nrice | 100")?.items.map(\.name), ["rice"])
+        XCTAssertNil(FoodPhotoLocalAnswerReader.read("<think>The plate has rice, maybe 60 percent and"))
     }
 
     // MARK: The depth overlay
