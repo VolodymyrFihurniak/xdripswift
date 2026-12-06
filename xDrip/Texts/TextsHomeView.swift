@@ -437,6 +437,34 @@ enum Texts_HomeView {
         return NSLocalizedString("sensorManagementHistoricCalibration", tableName: filename, bundle: Bundle.main, value: "Historic", comment: "label for a historic or unused calibration")
     }()
 
+    static let sensorManagementCalibrationNeedsReadings:String = {
+        return NSLocalizedString("sensorManagementCalibrationNeedsReadings", tableName: filename, bundle: Bundle.main, value: "Calibration needs at least two readings from the sensor. Wait for the next reading and try again.", comment: "error shown when a calibration is submitted but the sensor has too few readings for the calibration to be created")
+    }()
+
+    static let sensorManagementCalibrationDeleteUnavailable:String = {
+        return NSLocalizedString("sensorManagementCalibrationDeleteUnavailable", tableName: filename, bundle: Bundle.main, value: "This sensor handles calibration itself, so calibrations cannot be deleted here.", comment: "error shown when the user tries to delete calibrations of a sensor that calibrates in its own transmitter")
+    }()
+
+    static let sensorManagementDeleteCalibration:String = {
+        return NSLocalizedString("sensorManagementDeleteCalibration", tableName: filename, bundle: Bundle.main, value: "Delete Calibration", comment: "swipe button and confirmation title to delete one calibration")
+    }()
+
+    static let sensorManagementDeleteAllCalibrations:String = {
+        return NSLocalizedString("sensorManagementDeleteAllCalibrations", tableName: filename, bundle: Bundle.main, value: "Delete All Calibrations", comment: "button and confirmation to delete every calibration in the calibration history")
+    }()
+
+    static let sensorManagementDeleteCalibrationMessage:String = {
+        return NSLocalizedString("sensorManagementDeleteCalibrationMessage", tableName: filename, bundle: Bundle.main, value: "Readings recorded since this calibration are recalculated without it.", comment: "confirmation message when deleting one calibration")
+    }()
+
+    static let sensorManagementDeleteAllCalibrationsMessage:String = {
+        return NSLocalizedString("sensorManagementDeleteAllCalibrationsMessage", tableName: filename, bundle: Bundle.main, value: "Readings recorded since the first calibration are recalculated without any calibration.", comment: "confirmation message when deleting all calibrations")
+    }()
+
+    static let sensorManagementDeleteCalibrationsFooter:String = {
+        return NSLocalizedString("sensorManagementDeleteCalibrationsFooter", tableName: filename, bundle: Bundle.main, value: "Swipe a calibration to delete it. Readings recorded after it are recalculated without it.", comment: "footer under the calibration history explaining how to delete a calibration")
+    }()
+
     static let pumpBattery: String = {
         return NSLocalizedString("pumpBattery", tableName: filename, bundle: Bundle.main, value: "Battery", comment: "pump status view, insulin pump battery level label")
     }()

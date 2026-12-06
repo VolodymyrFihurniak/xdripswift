@@ -133,6 +133,30 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   Fresh/Balanced/Stable weighting, evaluated in the user's display unit. Mode raw value 1 must stay
   weighted OLS.
 
+## Calibration of direct sensors
+
+iCan, AiDex, Anytime and Ottai deliver the sensor's own mg/dL value and declare `overruleIsWebOOPEnabled()` true, so xDrip's calibration
+button is active for them. `getCalibrator` gives them `Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")` (the xDrip+ weighted
+curve used by Sibionics 2 in xDrip+ mode; the slope limits hold the slope at 1, so a fingerstick is an offset `bg - sensor value`, nothing
+is written to the sensor). Before this they used `NoCalibrator`, whose calibration rows have slope 0, intercept 0 and zero confidences
+(`Calibration.isNoCalibratorPlaceholder`): the entered value moved no reading, and `firstCalibrationForActiveSensor` (confidence != 0) never
+found it, so the second and later fingersticks were dropped without a message. MQ keeps `NoCalibrator` because its driver applies the
+fingerstick itself (`calibrate(calibration:)`). Rules that came out of that:
+- `RootApplicationCoordinator.calibrationsForCurveFitting` hides placeholder rows from a curve-fitting calibrator (old sensors still
+  have them); `submitCalibrationValue` falls back to the oldest stored calibration when no calibration has confidence (MQ, Dexcom G7) and
+  answers `sensorManagementCalibrationNeedsReadings` instead of "saved" when the calibrator creates nothing.
+- Readings stored under `NoCalibrator` have `ageAdjustedRawValue` 0: `Sibionics2XDripCalibrator` copies `rawData` into it before it fits.
+- The weighted fit is 0 / 0 when the sensor values it fits are all equal (a flat trace repeats its value): `repairDegenerateFit` replaces
+  such a curve (or a NaN one) with the plain offset. Python port of the fit used for the test numbers: see the comment in
+  `Sibionics2RegistrationAndDeliveryTests`.
+- **Deleting calibrations** (calibration history screen, swipe a row or "Delete All Calibrations"; `CalibrationDeletionActions`,
+  available only while the calibrator is `Sibionics2XDripCalibrator` or `Sibionics2JugglucoCalibrator`): `Sibionics2CalibrationRemoval.remove`
+  moves every reading off the deleted calibrations (`Calibration.bgreadings` is a **deny** relationship, a reading that still points at the
+  calibration makes the save fail), refits the calibrations made after it, evaluates the readings since the earliest deleted one again from their
+  stored sensor value (older readings are not touched), then the coordinator runs the same hand-over as a probe code replay (post-processing,
+  Nightscout/HealthKit replace, charts). The list shows calibrations of the last 4 days only, so "Delete All" removes those.
+  Never compiled, never tried on a phone.
+
 ## Fork defaults
 
 - Nightscout uploads every new reading (`storeFrequentReadingsInNightscout` defaults to true;
@@ -316,7 +340,7 @@ iCan (Sinocare) i3/i6 CGM (`docs/ican.md`, JugglucoNG `drivers/icanhealth`; **un
 frames, RACP/SN history, timeline; vectors in `ICanProtocolTests` come from a Python port and JugglucoNG's captured frames) and
 `CGMICanTransmitter.swift` (connection; `ICanDeviceStore` keeps per-address state in UserDefaults, cleared with the peripheral).
 Own Core Data entity `ICan` (model `xdrip v39 iCan` = v38 + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.iCanType`,
-`CGMTransmitterType.iCan` (own switch cases everywhere; `NoCalibrator`, readings from the sensor's own algorithm). Foreground scan with
+`CGMTransmitterType.iCan` (own switch cases everywhere; readings from the sensor's own algorithm, see "Calibration of direct sensors"). Foreground scan with
 no service filter, every name that looks like an iCan sensor goes into the add screen's list of nearby sensors (picker, see "Sensor
 discovery list" below). A status read that says idle is no "sensor not started" while the counter runs (`ICanLauncherPolicy`), and a live
 frame's launcher byte corrects the stored state. Skipped on purpose: vendor cloud and
@@ -329,7 +353,7 @@ AiDex X / LinX CGM (`docs/aidex.md`, JugglucoNG `drivers/aidex`; **uncompiled, n
 key exchange, command builder, live/history parsers, `AiDexHistoryMerge`, key-exchange / streaming / history policies; vectors in `AiDexProtocolTests`
 come from the unchanged Kotlin run on the JVM, cross-checked in Python) and `CGMAiDexTransmitter.swift` (connection; `AiDexDeviceStore` per-address state
 in UserDefaults, `AiDexPairKeyStore` the PAIR key in the Keychain; both cleared with the peripheral). Own Core Data entity `AiDex` (model `xdrip v40 AiDex` =
-v39 iCan + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.aiDexType`, `CGMTransmitterType.aiDex` (`NoCalibrator`, the sensor's own
+v39 iCan + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.aiDexType`, `CGMTransmitterType.aiDex` (`FactoryValueXDripCalibrator`, see "Calibration of direct sensors", the sensor's own
 factory-calibrated values, 1-minute readings). iOS has no bond-state API: "paired here" = a stored key, pairing happens on the first `F001` access, and the
 `F001` values bypass `super` (the base class traces every received value). F-series sensors (`AiDEX F-…`, cloud-provisioned keys) are refused with a clear
 link problem. Skipped on purpose: `AiDexCnCloudClient` (China cloud key endpoint, spoofed `X-Forwarded-For`; never port it), default-parameter provisioning,
@@ -344,7 +368,7 @@ arithmetic kept in `Float`, tests compare bit patterns; vectors in `AnytimeProto
 Kotlin run on the JVM) and `CGMAnytimeTransmitter.swift` (connection, one write slot with priorities, CT2/CT4/CT5 handshakes, history engine, CT5 gap repair
 persisted; `AnytimeDeviceStore` per-address state in UserDefaults, `AnytimeCt5SecretStore` the CT5 cipher key in the Keychain, `AnytimeConfiguration`; all cleared
 with the peripheral). Own Core Data entity `Anytime` (model `xdrip v41 Anytime` = v40 AiDex + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.anytimeType`,
-`CGMTransmitterType.anytime` (`NoCalibrator`, 3-minute readings, warm-up held back by the driver itself, `sensorWarmupDurationInMinutes()` 0). Families by BLE name: CT2
+`CGMTransmitterType.anytime` (`FactoryValueXDripCalibrator`, 3-minute readings, warm-up held back by the driver itself, `sensorWarmupDurationInMinutes()` 0). Families by BLE name: CT2
 (`SN04…`, legacy `FFF0`), CT4 (`SN72…SN90`), CT5 (`Anytime…`, encrypted); **CT2.5, every CT3 family and unknown names are refused** with a link problem (their glucose is
 JugglucoNG's `AnytimeNativeAlgorithm`, a decompiled vendor kernel, not ported). The CT5 "estimate from current after the rated life" (JugglucoNG `AnytimeCt5RawScale`) is
 an opt-in toggle, off by default, because the estimates look like ordinary readings (`AnytimeConfiguration.ct5EstimatesFromCurrent`). iOS has no bond-state API: "bound" is
@@ -378,7 +402,7 @@ stream clock `OttaiArrivalStartCorrection`, `OttaiPipeline`, history window/chai
 per-address state and the rejected-address list in UserDefaults, `OttaiMaterialsStore` the keys in the Keychain, one item per address plus a "pending" item the add
 screen fills, adopted by the first sensor whose signature matches; all cleared with the peripheral; vectors in `OttaiProtocolTests`/`OttaiFormulaTests`/`OttaiSessionTests`
 come from the unchanged Kotlin run on the JVM). Own Core Data entity `Ottai` (model `xdrip v43 Ottai` = v42 MQ + entity, only a link to `BLEPeripheral`),
-`BluetoothPeripheralType.ottaiType`, `CGMTransmitterType.ottai` (`NoCalibrator`, 1-minute readings, `sensorWarmupDurationInMinutes()` 0, the pipeline withholds the first
+`BluetoothPeripheralType.ottaiType`, `CGMTransmitterType.ottai` (`FactoryValueXDripCalibrator`, 1-minute readings, `sensorWarmupDurationInMinutes()` 0, the pipeline withholds the first
 10 minutes). **The six authentication keys and the per-sensor glucose coefficients exist only in the vendor cloud** (account that owns the sensor), so the driver never
 contacts it and **shows a sensor as unsupported until the user imports the material** (JugglucoNG's portable JSON v1 from the clipboard, device screen or add screen);
 nothing is guessed. Never port the cloud client (`OttaiCloudClient` sends spoofed forwarded-IP headers), `OttaiNetSecurity`, `OttaiRegionalTransport` or the phone-number login. A first signature that does

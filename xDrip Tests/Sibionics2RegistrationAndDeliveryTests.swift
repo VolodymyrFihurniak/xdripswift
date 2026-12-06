@@ -1653,4 +1653,322 @@ final class SibionicsSkinTemperatureStoreTests: XCTestCase {
         _ = replaying.process([minute(13, temperature: 0)], receivedAt: readings[11].eventTime.addingTimeInterval(60))
         XCTAssertEqual(SibionicsSkinTemperatureStore.samples(for: address), expected)
     }
+
+    // MARK: - calibration of direct sensors (iCan, AiDex, Anytime, Ottai) and calibration deletion
+    //
+    // The expected numbers come from a Python port of the weighted fit (`calculateWLS`, `slopeOOBHandler`,
+    // `calculateWeight`, `check`) run with the slope limits of `Sibionics2XDripCalibrator`: the limits hold
+    // the slope at 1, so a fingerstick is a plain offset `bg - sensor value`; equal sensor values give 0 / 0 (NaN).
+
+    private func calibrationRow(
+        _ context: NSManagedObjectContext, sensor: Sensor, at date: Date, bg: Double, sensorValue: Double,
+        confidence: Double = 1, slope: Double = 1, intercept: Double? = nil
+    ) -> Calibration {
+        Calibration(
+            timeStamp: date, sensor: sensor, bg: bg, rawValue: sensorValue, adjustedRawValue: sensorValue,
+            sensorConfidence: confidence, rawTimeStamp: date, slope: slope, intercept: intercept ?? (bg - sensorValue),
+            distanceFromEstimate: 0, estimateRawAtTimeOfCalibration: sensorValue, slopeConfidence: confidence,
+            deviceName: nil, nsManagedObjectContext: context
+        )
+    }
+
+    func testNoCalibratorRowsAreRecognisedAsPlaceholders() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let sensor = Sensor(startDate: sensorStartDate, nsManagedObjectContext: context)
+        var readings: [BgReading] = []
+        let (placeholder, _) = NoCalibrator().initialCalibration(
+            firstCalibrationBgValue: 110, firstCalibrationTimeStamp: sensorStartDate.addingTimeInterval(3600),
+            secondCalibrationBgValue: 110, sensor: sensor, lastBgReadingsWithCalculatedValue0AndForSensor: &readings,
+            deviceName: nil, nsManagedObjectContext: context
+        )
+        XCTAssertEqual(try XCTUnwrap(placeholder).isNoCalibratorPlaceholder, true)
+
+        var history: [Calibration] = []
+        let real = calibrationRow(context, sensor: sensor, at: sensorStartDate.addingTimeInterval(7200), bg: 110, sensorValue: 100)
+        let second = try XCTUnwrap(NoCalibrator().createNewCalibration(
+            bgValue: 120, lastBgReading: nil, sensor: sensor, lastCalibrationsForActiveSensorInLastXDays: &history,
+            firstCalibration: real, deviceName: nil, nsManagedObjectContext: context
+        ))
+        XCTAssertTrue(second.isNoCalibratorPlaceholder)
+        XCTAssertFalse(real.isNoCalibratorPlaceholder)
+    }
+
+    func testXDripInitialCalibrationOfLegacyReadingsIsAnOffset() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let now = Date()
+        let sensor = Sensor(startDate: now.addingTimeInterval(-172_800), nsManagedObjectContext: context)
+        func reading(_ raw: Double, secondsAgo: TimeInterval) -> BgReading {
+            BgReading(timeStamp: now.addingTimeInterval(-secondsAgo), sensor: sensor, calibration: nil, rawData: raw,
+                      deviceName: nil, nsManagedObjectContext: context)
+        }
+        // Readings stored while `NoCalibrator` handled the sensor: no age adjusted value, a calculated value.
+        let latest = reading(100.9, secondsAgo: 60)
+        let previous = reading(101.2, secondsAgo: 240)
+        let older = reading(101.0, secondsAgo: 420)
+        for item in [latest, previous, older] { item.calculatedValue = item.rawData }
+        latest.calculatedValue = 0
+        previous.calculatedValue = 0
+        var readings = [latest, previous, older]
+
+        let (first, second) = XDripInitial.run(context: context, sensor: sensor, now: now, readings: &readings)
+        let firstCalibration = try XCTUnwrap(first)
+        let secondCalibration = try XCTUnwrap(second)
+        // Python port: first (1, 9.099999999999994), second (1.0, 8.799999999999997)
+        XCTAssertEqual(firstCalibration.slope, 1, accuracy: 1e-9)
+        XCTAssertEqual(firstCalibration.intercept, 9.1, accuracy: 1e-9)
+        XCTAssertEqual(secondCalibration.slope, 1, accuracy: 1e-9)
+        XCTAssertEqual(secondCalibration.intercept, 8.8, accuracy: 1e-9)
+        XCTAssertEqual(latest.calculatedValue, 110, accuracy: 1e-9)
+        XCTAssertEqual(previous.calculatedValue, 101.2 + 9.1, accuracy: 1e-9)
+        XCTAssertEqual(older.calculatedValue, 101.0, accuracy: 1e-9)
+    }
+
+    func testXDripInitialCalibrationWithRepeatedSensorValueHasNoNaN() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let now = Date()
+        let sensor = Sensor(startDate: now.addingTimeInterval(-172_800), nsManagedObjectContext: context)
+        func reading(_ secondsAgo: TimeInterval) -> BgReading {
+            BgReading(timeStamp: now.addingTimeInterval(-secondsAgo), sensor: sensor, calibration: nil, rawData: 100.9,
+                      deviceName: nil, nsManagedObjectContext: context)
+        }
+        let latest = reading(60)
+        let previous = reading(240)
+        let older = reading(420)
+        older.calculatedValue = 100.9
+        var readings = [latest, previous, older]
+
+        let (first, second) = XDripInitial.run(context: context, sensor: sensor, now: now, readings: &readings)
+        let firstCalibration = try XCTUnwrap(first)
+        let secondCalibration = try XCTUnwrap(second)
+        // Python port: the second fit is 0 / 0 (NaN, NaN) when the two sensor values are equal.
+        XCTAssertEqual(firstCalibration.slope, 1, accuracy: 1e-9)
+        XCTAssertEqual(firstCalibration.intercept, 9.1, accuracy: 1e-9)
+        XCTAssertEqual(secondCalibration.slope, 1, accuracy: 1e-9)
+        XCTAssertEqual(secondCalibration.intercept, 9.1, accuracy: 1e-9)
+        XCTAssertEqual(latest.calculatedValue, 110, accuracy: 1e-9)
+        XCTAssertEqual(previous.calculatedValue, 110, accuracy: 1e-9)
+    }
+
+    /// Runs `initialCalibration` the way the coordinator does for a fingerstick of 110 mg/dL.
+    private enum XDripInitial {
+        static func run(
+            context: NSManagedObjectContext, sensor: Sensor, now: Date, readings: inout [BgReading]
+        ) -> (Calibration?, Calibration?) {
+            Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator").initialCalibration(
+                firstCalibrationBgValue: 110, firstCalibrationTimeStamp: now.addingTimeInterval(-300),
+                secondCalibrationBgValue: 110, sensor: sensor, lastBgReadingsWithCalculatedValue0AndForSensor: &readings,
+                deviceName: nil, nsManagedObjectContext: context
+            )
+        }
+    }
+
+    func testXDripNewCalibrationAgainstLegacyReadingMovesTheValue() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let now = Date()
+        let sensor = Sensor(startDate: now.addingTimeInterval(-259_200), nsManagedObjectContext: context)
+        let first = calibrationRow(context, sensor: sensor, at: now.addingTimeInterval(-7200), bg: 110, sensorValue: 100)
+        let second = calibrationRow(context, sensor: sensor, at: now.addingTimeInterval(-6900), bg: 110, sensorValue: 100)
+        // Python port, sensor value 104: slope 1.0, intercept -9.0
+        let reading = BgReading(timeStamp: now.addingTimeInterval(-30), sensor: sensor, calibration: second,
+                                rawData: 104, deviceName: nil, nsManagedObjectContext: context)
+        reading.calculatedValue = 114
+        XCTAssertEqual(reading.ageAdjustedRawValue, 0)
+        var history = [second, first]
+        let added = try XCTUnwrap(Sibionics2XDripCalibrator().createNewCalibration(
+            bgValue: 95, lastBgReading: reading, sensor: sensor, lastCalibrationsForActiveSensorInLastXDays: &history,
+            firstCalibration: first, deviceName: nil, nsManagedObjectContext: context
+        ))
+        XCTAssertEqual(added.slope, 1, accuracy: 1e-9)
+        XCTAssertEqual(added.intercept, -9, accuracy: 1e-9)
+        XCTAssertEqual(reading.calculatedValue, 95, accuracy: 1e-9)
+    }
+
+    func testXDripNewCalibrationWithRepeatedSensorValueKeepsTheFingerstick() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let now = Date()
+        let sensor = Sensor(startDate: now.addingTimeInterval(-259_200), nsManagedObjectContext: context)
+        let first = calibrationRow(context, sensor: sensor, at: now.addingTimeInterval(-7200), bg: 110, sensorValue: 100)
+        let second = calibrationRow(context, sensor: sensor, at: now.addingTimeInterval(-6900), bg: 110, sensorValue: 100)
+        // Python port: with the sensor value 100 everywhere the fit is 0 / 0 (NaN, NaN).
+        let reading = BgReading(timeStamp: now.addingTimeInterval(-30), sensor: sensor, calibration: second,
+                                rawData: 100, deviceName: nil, nsManagedObjectContext: context)
+        reading.calculatedValue = 110
+        var history = [second, first]
+        let added = try XCTUnwrap(Sibionics2XDripCalibrator().createNewCalibration(
+            bgValue: 95, lastBgReading: reading, sensor: sensor, lastCalibrationsForActiveSensorInLastXDays: &history,
+            firstCalibration: first, deviceName: nil, nsManagedObjectContext: context
+        ))
+        XCTAssertEqual(added.slope, 1, accuracy: 1e-9)
+        XCTAssertEqual(added.intercept, -5, accuracy: 1e-9)
+        XCTAssertEqual(reading.calculatedValue, 95, accuracy: 1e-9)
+        XCTAssertTrue(reading.c.isFinite)
+    }
+
+    func testXDripCalibrationNeedsAReading() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let now = Date()
+        let sensor = Sensor(startDate: now.addingTimeInterval(-259_200), nsManagedObjectContext: context)
+        let first = calibrationRow(context, sensor: sensor, at: now.addingTimeInterval(-7200), bg: 110, sensorValue: 100)
+        var history = [first]
+        XCTAssertNil(Sibionics2XDripCalibrator().createNewCalibration(
+            bgValue: 95, lastBgReading: nil, sensor: sensor, lastCalibrationsForActiveSensorInLastXDays: &history,
+            firstCalibration: first, deviceName: nil, nsManagedObjectContext: context
+        ))
+        var one: [BgReading] = []
+        let result = Sibionics2XDripCalibrator().initialCalibration(
+            firstCalibrationBgValue: 110, firstCalibrationTimeStamp: now.addingTimeInterval(-300),
+            secondCalibrationBgValue: 110, sensor: sensor, lastBgReadingsWithCalculatedValue0AndForSensor: &one,
+            deviceName: nil, nsManagedObjectContext: context
+        )
+        XCTAssertNil(result.firstCalibration)
+        XCTAssertNil(result.secondCalibration)
+    }
+
+    private struct RemovalFixture {
+        let sensor: Sensor
+        let first: Calibration
+        let second: Calibration
+        let beforeAny: BgReading
+        let afterFirst: BgReading
+        let afterSecond: BgReading
+        let lastReading: BgReading
+    }
+
+    /// First calibration at `base` (110 for the sensor value 100, intercept 10), second one hour later (130, intercept 30).
+    private func removalFixture(_ context: NSManagedObjectContext) -> RemovalFixture {
+        let base = sensorStartDate.addingTimeInterval(86_400)
+        let sensor = Sensor(startDate: sensorStartDate, nsManagedObjectContext: context)
+        let first = calibrationRow(context, sensor: sensor, at: base, bg: 110, sensorValue: 100)
+        let second = calibrationRow(context, sensor: sensor, at: base.addingTimeInterval(3600), bg: 130, sensorValue: 100)
+        func reading(_ raw: Double, at offset: TimeInterval, calibration: Calibration?, value: Double) -> BgReading {
+            let item = BgReading(timeStamp: base.addingTimeInterval(offset), sensor: sensor, calibration: calibration,
+                                 rawData: raw, deviceName: nil, nsManagedObjectContext: context)
+            item.calculatedValue = value
+            item.ageAdjustedRawValue = raw
+            return item
+        }
+        return RemovalFixture(
+            sensor: sensor, first: first, second: second,
+            beforeAny: reading(100, at: -60, calibration: nil, value: 100),
+            afterFirst: reading(100, at: 60, calibration: first, value: 110),
+            afterSecond: reading(100, at: 3660, calibration: second, value: 130),
+            lastReading: reading(110, at: 3720, calibration: second, value: 140)
+        )
+    }
+
+    func testRemovingTheLatestCalibrationFallsBackToTheEarlierOne() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        try context.save()
+
+        let outcome = Sibionics2CalibrationRemoval.remove(
+            ids: [fixture.second.id], in: context, sensor: fixture.sensor,
+            profile: Sibionics2CalibrationProfile(mode: .xDripPlus)
+        )
+        XCTAssertEqual(outcome.removedCount, 1)
+        XCTAssertEqual(outcome.recalculatedReadings.count, 2)
+        // The store refuses to delete a calibration that a reading still points at: this save is the check.
+        try context.save()
+
+        XCTAssertEqual(fixture.beforeAny.calculatedValue, 100)
+        XCTAssertEqual(fixture.afterFirst.calculatedValue, 110)
+        XCTAssertEqual(fixture.afterSecond.calculatedValue, 110, accuracy: 1e-9)
+        XCTAssertEqual(fixture.lastReading.calculatedValue, 120, accuracy: 1e-9)
+        XCTAssertEqual(fixture.afterSecond.calibration?.id, fixture.first.id)
+        XCTAssertEqual(fixture.lastReading.calibration?.id, fixture.first.id)
+        let stored = try context.fetch(NSFetchRequest<Calibration>(entityName: "Calibration"))
+        XCTAssertEqual(stored.map { $0.id }, [fixture.first.id])
+    }
+
+    func testRemovingTheFirstCalibrationReturnsEarlierReadingsToTheSensorValue() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        try context.save()
+
+        let outcome = Sibionics2CalibrationRemoval.remove(
+            ids: [fixture.first.id], in: context, sensor: fixture.sensor,
+            profile: Sibionics2CalibrationProfile(mode: .xDripPlus)
+        )
+        XCTAssertEqual(outcome.removedCount, 1)
+        try context.save()
+
+        // No calibration applied yet at this reading: it shows the sensor's own value again.
+        XCTAssertEqual(fixture.beforeAny.calculatedValue, 100)
+        XCTAssertEqual(fixture.afterFirst.calculatedValue, 100, accuracy: 1e-9)
+        XCTAssertNil(fixture.afterFirst.calibration)
+        // The second calibration alone is the offset 130 - 100.
+        XCTAssertEqual(fixture.second.slope, 1, accuracy: 1e-9)
+        XCTAssertEqual(fixture.second.intercept, 30, accuracy: 1e-9)
+        XCTAssertEqual(fixture.afterSecond.calculatedValue, 130, accuracy: 1e-9)
+        XCTAssertEqual(fixture.lastReading.calculatedValue, 140, accuracy: 1e-9)
+        XCTAssertEqual(fixture.afterSecond.calibration?.id, fixture.second.id)
+    }
+
+    func testRemovingOnlyPlaceholderRowsLeavesReadingsAlone() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let sensor = Sensor(startDate: sensorStartDate, nsManagedObjectContext: context)
+        let at = sensorStartDate.addingTimeInterval(7200)
+        let placeholder = calibrationRow(context, sensor: sensor, at: at, bg: 120, sensorValue: 120,
+                                         confidence: 0, slope: 0, intercept: 0)
+        XCTAssertTrue(placeholder.isNoCalibratorPlaceholder)
+        let reading = BgReading(timeStamp: at.addingTimeInterval(60), sensor: sensor, calibration: placeholder,
+                                rawData: 150, deviceName: nil, nsManagedObjectContext: context)
+        reading.calculatedValue = 150
+        try context.save()
+
+        let outcome = Sibionics2CalibrationRemoval.remove(
+            ids: [placeholder.id], in: context, sensor: sensor,
+            profile: Sibionics2CalibrationProfile(mode: .xDripPlus)
+        )
+        XCTAssertEqual(outcome.removedCount, 1)
+        XCTAssertTrue(outcome.recalculatedReadings.isEmpty)
+        try context.save()
+        XCTAssertEqual(reading.calculatedValue, 150)
+        XCTAssertNil(reading.calibration)
+        XCTAssertTrue(try context.fetch(NSFetchRequest<Calibration>(entityName: "Calibration")).isEmpty)
+    }
+
+    func testRemovalIgnoresCalibrationsOfAnotherSensor() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        let other = Sensor(startDate: sensorStartDate.addingTimeInterval(10), nsManagedObjectContext: context)
+        let foreign = calibrationRow(context, sensor: other, at: sensorStartDate.addingTimeInterval(90_000), bg: 100, sensorValue: 90)
+        try context.save()
+
+        let outcome = Sibionics2CalibrationRemoval.remove(
+            ids: [foreign.id], in: context, sensor: fixture.sensor,
+            profile: Sibionics2CalibrationProfile(mode: .xDripPlus)
+        )
+        XCTAssertEqual(outcome.removedCount, 0)
+        try context.save()
+        XCTAssertEqual(try context.fetch(NSFetchRequest<Calibration>(entityName: "Calibration")).count, 3)
+    }
+
+    func testCalibrationListAfterDeletionPromotesTheNewestValidCalibration() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let sensor = Sensor(startDate: sensorStartDate, nsManagedObjectContext: context)
+        func display(_ offset: TimeInterval, confidence: Double) -> SensorManagementCalibrationDisplay {
+            SensorManagementCalibrationDisplay(calibrationRow(
+                context, sensor: sensor, at: sensorStartDate.addingTimeInterval(offset), bg: 110, sensorValue: 100,
+                confidence: confidence
+            ))
+        }
+        let newest = display(3000, confidence: 1)
+        let middle = display(2000, confidence: 1)
+        let legacy = display(1000, confidence: 0)
+        let history = [middle, legacy]
+
+        let afterNewest = SensorManagementCalibrationList.removing([newest.id], current: newest, history: history)
+        XCTAssertEqual(afterNewest.current?.id, middle.id)
+        XCTAssertEqual(afterNewest.history.map { $0.id }, [legacy.id])
+
+        let afterMiddle = SensorManagementCalibrationList.removing([middle.id], current: newest, history: history)
+        XCTAssertEqual(afterMiddle.current?.id, newest.id)
+        XCTAssertEqual(afterMiddle.history.map { $0.id }, [legacy.id])
+
+        // A legacy row is never promoted to the current calibration.
+        let afterBoth = SensorManagementCalibrationList.removing([newest.id, middle.id], current: newest, history: history)
+        XCTAssertNil(afterBoth.current)
+        XCTAssertEqual(afterBoth.history.map { $0.id }, [legacy.id])
+    }
 }

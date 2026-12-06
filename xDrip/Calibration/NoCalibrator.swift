@@ -74,3 +74,12 @@ class NoCalibrator: Calibrator {
     }
     
 }
+
+extension Calibration {
+    /// True for a row written by `NoCalibrator`: it keeps the entered value for display and for transmitters that take the
+    /// fingerstick themselves, but carries no curve (slope, intercept and both confidences are zero).
+    /// A curve-fitting calibrator must never use such a row as an anchor.
+    var isNoCalibratorPlaceholder: Bool {
+        sensorConfidence == 0 && slopeConfidence == 0 && slope == 0 && intercept == 0
+    }
+}

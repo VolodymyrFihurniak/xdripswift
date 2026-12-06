@@ -182,7 +182,7 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
   and the first fill reaches back one day at most), the provisional start taken from the CGM-info
   window, the managed-sensor identity adapter, the native glucose mirror, the advertisement probe, and
   the registry (the material is a Keychain item instead).
-- Fingerstick calibration (`NoCalibrator`: the value is the vendor's expression applied to the current).
+- Fingerstick calibration inside the driver (the value is the vendor's expression applied to the current). A fingerstick entered in xDrip is applied by xDrip's own weighted calibration on top of it (`FactoryValueXDripCalibrator`).
 - Battery.
 
 ## Where the code is
@@ -199,7 +199,7 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
 
 The Core Data entity (`Ottai`, model `xdrip v43 Ottai` = v42 MQ + this entity) only links to its
 `BLEPeripheral`. The type is `BluetoothPeripheralType.ottaiType` and `CGMTransmitterType.ottai`
-(`NoCalibrator`; `isWebOOPEnabled()` is true, warm-up 0, one reading per minute). Persisted raw
+(`FactoryValueXDripCalibrator`; `isWebOOPEnabled()` is true, warm-up 0, one reading per minute). Persisted raw
 values (`OttaiLinkProblem`) are pinned by tests.
 
 ## Notes for the next driver

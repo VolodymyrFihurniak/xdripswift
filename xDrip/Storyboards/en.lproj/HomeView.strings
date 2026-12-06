@@ -297,3 +297,10 @@
 "bluetoothIsOff" = "Bluetooth is off";
 "bluetoothOffNotificationTitle" = "Bluetooth is off";
 "bluetoothOffNotificationBody" = "Glucose readings are not coming in. Turn Bluetooth back on so the sensor can reconnect.";
+"sensorManagementCalibrationNeedsReadings" = "Calibration needs at least two readings from the sensor. Wait for the next reading and try again.";
+"sensorManagementCalibrationDeleteUnavailable" = "This sensor handles calibration itself, so calibrations cannot be deleted here.";
+"sensorManagementDeleteCalibration" = "Delete Calibration";
+"sensorManagementDeleteAllCalibrations" = "Delete All Calibrations";
+"sensorManagementDeleteCalibrationMessage" = "Readings recorded since this calibration are recalculated without it.";
+"sensorManagementDeleteAllCalibrationsMessage" = "Readings recorded since the first calibration are recalculated without any calibration.";
+"sensorManagementDeleteCalibrationsFooter" = "Swipe a calibration to delete it. Readings recorded after it are recalculated without it.";

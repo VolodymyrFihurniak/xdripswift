@@ -430,3 +430,10 @@
 "bluetoothIsOff" = "Bluetooth вимкнено";
 "bluetoothOffNotificationTitle" = "Bluetooth вимкнено";
 "bluetoothOffNotificationBody" = "Показники глюкози не надходять. Увімкніть Bluetooth, щоб датчик міг підключитися знову.";
+"sensorManagementCalibrationNeedsReadings" = "Для калібрування потрібні щонайменше два показники сенсора. Зачекайте на наступний показник і спробуйте ще раз.";
+"sensorManagementCalibrationDeleteUnavailable" = "Цей сенсор калібрується сам, тому видалити калібрування тут не можна.";
+"sensorManagementDeleteCalibration" = "Видалити калібрування";
+"sensorManagementDeleteAllCalibrations" = "Видалити всі калібрування";
+"sensorManagementDeleteCalibrationMessage" = "Показники, записані після цього калібрування, буде перераховано без нього.";
+"sensorManagementDeleteAllCalibrationsMessage" = "Показники, записані після першого калібрування, буде перераховано без жодного калібрування.";
+"sensorManagementDeleteCalibrationsFooter" = "Проведіть пальцем по калібруванню, щоб видалити його. Показники після нього буде перераховано без нього.";
