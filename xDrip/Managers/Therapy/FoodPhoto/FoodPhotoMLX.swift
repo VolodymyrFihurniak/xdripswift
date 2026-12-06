@@ -449,7 +449,6 @@ final class FoodPhotoModelDownloader: NSObject, URLSessionDownloadDelegate, @unc
             task = session.downloadTask(with: request)
         }
         task.taskDescription = Self.description(modelId: modelId, path: file.path)
-        if file.size > 0 { task.countOfBytesClientExpectedToReceive = file.size }
         task.resume()
     }
 
