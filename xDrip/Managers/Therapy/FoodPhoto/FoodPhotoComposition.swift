@@ -640,6 +640,9 @@ enum FoodPhotoProvider: String, CaseIterable, Equatable {
         }
     }
 
+    /// Whether the list of models can be read only with the person's key. OpenRouter's list is public.
+    var listNeedsKey: Bool { self != .openRouter }
+
     /// The Keychain account of the key. Anthropic keeps the account the first version used.
     var keychainAccount: String {
         self == .anthropic ? "anthropic-api-key" : "api-key." + rawValue
@@ -845,13 +848,26 @@ enum FoodPhotoOpenAICodec {
 
 // MARK: - The list of models a service offers
 
-/// Reads the model names from a service ("Load models" in Settings), so that a renamed model is still found.
+/// One model of a service's list, as far as the list says.
+struct FoodPhotoCloudModel: Equatable, Identifiable {
+    var id: String
+    /// The service's display name ("OpenAI: GPT-5.4 Mini"), else the id.
+    var name: String
+    /// Costs nothing to use: OpenRouter prices of zero for the prompt and the answer, or an id ending in ":free".
+    var isFree: Bool
+    /// Whether the model reads photos; nil when the service does not say.
+    var seesPhotos: Bool?
+}
+
+/// Reads the model names from a service (the model list on the settings screen), so that a renamed model is still found.
 enum FoodPhotoCloudModelList {
-    static func request(provider: FoodPhotoProvider, apiKey: String, customBase: String) -> URLRequest? {
+    /// `apiKey` may be nil for a service whose list is public (OpenRouter).
+    static func request(provider: FoodPhotoProvider, apiKey: String?, customBase: String) -> URLRequest? {
         guard let url = FoodPhotoEndpoint.modelsURL(for: provider, customBase: customBase) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 30
+        guard let apiKey = apiKey else { return provider.listNeedsKey ? nil : request }
         switch provider.wire {
         case .anthropicMessages:
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
@@ -865,16 +881,17 @@ enum FoodPhotoCloudModelList {
     private static let notChatModels = ["embedding", "tts", "whisper", "dall-e", "moderation", "audio", "realtime", "transcribe",
                                         "image", "sora", "davinci", "babbage", "search", "codex", "live"]
 
-    /// The ids of the models that can answer about a photo, as far as the list says: OpenRouter names the input
-    /// kinds of each model; for OpenAI and Gemini the names of models that only make pictures, speech or vectors
-    /// are left out.
-    static func parse(_ data: Data, provider: FoodPhotoProvider) -> [String] {
-        guard let object = FoodPhotoOpenAICodec.object(from: data), let entries = object["data"] as? [[String: Any]] else { return [] }
-        var ids: [String] = []
-        for entry in entries {
+    /// The models that can answer with text, free ones first, then by id. OpenRouter names the input kinds and the
+    /// prices of each model; for OpenAI and Gemini the names of models that only make pictures, speech or vectors are
+    /// left out.
+    static func entries(_ data: Data, provider: FoodPhotoProvider) -> [FoodPhotoCloudModel] {
+        guard let object = FoodPhotoOpenAICodec.object(from: data), let list = object["data"] as? [[String: Any]] else { return [] }
+        var models: [FoodPhotoCloudModel] = []
+        for entry in list {
             guard var id = entry["id"] as? String, !id.isEmpty else { continue }
             if id.hasPrefix("models/") { id = String(id.dropFirst("models/".count)) }
             let lower = id.lowercased()
+            var sees: Bool?
             switch provider {
             case .anthropic, .custom:
                 break
@@ -886,15 +903,41 @@ enum FoodPhotoCloudModelList {
                 guard lower.contains("gemini"), !notChatModels.contains(where: { lower.contains($0) }) else { continue }
             case .openRouter:
                 if let architecture = entry["architecture"] as? [String: Any] {
-                    if let inputs = architecture["input_modalities"] as? [String], !inputs.contains("image") { continue }
+                    if let inputs = architecture["input_modalities"] as? [String] { sees = inputs.contains("image") }
                     if let outputs = architecture["output_modalities"] as? [String], !outputs.contains("text") { continue }
                 }
             }
-            ids.append(id)
+            let named = (entry["name"] as? String) ?? (entry["display_name"] as? String) ?? ""
+            let free = provider == .openRouter && isFree(entry, id: id)
+            models.append(FoodPhotoCloudModel(id: id, name: named.isEmpty ? id : named, isFree: free, seesPhotos: sees))
         }
         var seen = Set<String>()
-        let unique = ids.filter { seen.insert($0).inserted }
-        return Array(unique.sorted { $0.lowercased() < $1.lowercased() }.prefix(300))
+        let unique = models.filter { seen.insert($0.id).inserted }
+        let sorted = unique.sorted { first, second in
+            if first.isFree != second.isFree { return first.isFree }
+            return first.id.lowercased() < second.id.lowercased()
+        }
+        return Array(sorted.prefix(1000))
+    }
+
+    /// The ids of the models that can answer about a photo, as far as the list says (a model the list says cannot
+    /// read photos is left out).
+    static func parse(_ data: Data, provider: FoodPhotoProvider) -> [String] {
+        entries(data, provider: provider).filter { $0.seesPhotos != false }.map { $0.id }
+    }
+
+    /// OpenRouter prices are texts such as "0.0000025"; a free model has zero for the prompt and for the answer. A
+    /// variable price ("-1") is not free.
+    private static func isFree(_ entry: [String: Any], id: String) -> Bool {
+        if id.lowercased().hasSuffix(":free") { return true }
+        guard let pricing = entry["pricing"] as? [String: Any] else { return false }
+        func price(_ key: String) -> Double? {
+            if let text = pricing[key] as? String { return Double(text) }
+            if let number = pricing[key] as? NSNumber { return number.doubleValue }
+            return nil
+        }
+        guard let prompt = price("prompt"), let completion = price("completion") else { return false }
+        return prompt == 0 && completion == 0
     }
 }
 

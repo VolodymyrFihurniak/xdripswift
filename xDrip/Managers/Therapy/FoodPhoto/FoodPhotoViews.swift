@@ -54,7 +54,7 @@ struct FoodDepthFrame {
 }
 
 enum FoodDepthImage {
-    /// The coloured depth picture (turned upright, see `FoodDepthVisual.pixels`) as an image that can be drawn
+    /// The outline picture (turned upright, see `FoodDepthVisual.pixels`) as an image that can be drawn
     /// over the camera view.
     static func make(from frame: FoodDepthFrame) -> UIImage? {
         make(from: FoodDepthVisual.pixels(depth: frame.values, width: frame.width, height: frame.height))
@@ -379,7 +379,7 @@ struct FoodPhotoFlowView: View {
                             if let depth = camera.depthImage {
                                 Image(uiImage: depth)
                                     .resizable()
-                                    .interpolation(.none)
+                                    .interpolation(.high)
                                     .scaledToFill()
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     .clipped()
@@ -639,7 +639,7 @@ struct FoodPhotoScanView: View {
                 ZStack {
                     Image(uiImage: photo).resizable().scaledToFill()
                     if let depth = depth {
-                        Image(uiImage: depth).resizable().interpolation(.none).scaledToFill()
+                        Image(uiImage: depth).resizable().interpolation(.high).scaledToFill()
                     }
                     GeometryReader { proxy in
                         LinearGradient(colors: [.clear, Color.accentColor.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
@@ -757,10 +757,18 @@ struct FoodPhotoCallout: View {
 }
 
 private extension View {
-    /// A row of the settings form that carries its own background (a card, a button, a note).
+    /// A row of a settings section that holds only rows like it (the model cards, the download controls): no
+    /// background and no lines, so each is drawn by itself. Never mix such rows with ordinary ones in one section: the
+    /// form draws one rounded card per run of ordinary rows, and a clear row in the middle cuts the card in pieces.
     func foodPhotoPlainRow() -> some View {
         listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
             .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    /// A button or a note inside an ordinary card of the form: it keeps the card's background, so the card stays whole.
+    func foodPhotoInnerRow() -> some View {
+        listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 }
 
@@ -920,6 +928,164 @@ final class FoodPhotoMLXDownloadModel: ObservableObject {
     }
 }
 
+// MARK: - The list of a service's models
+
+/// The last list read from each service, so that the screen shows something at once while it reads the new one.
+enum FoodPhotoCloudModelCache {
+    static var models: [String: [FoodPhotoCloudModel]] = [:]
+}
+
+/// The models of the chosen service, read from the service each time this screen opens (OpenRouter's list needs no
+/// key; the other services need the saved key). Free models come first, then the rest, each in alphabetical order; the
+/// list can be searched.
+struct FoodPhotoCloudModelPicker: View {
+    let provider: FoodPhotoProvider
+    let customBase: String
+    let selected: String
+    let onSelect: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var models: [FoodPhotoCloudModel] = []
+    @State private var loading = false
+    @State private var message: String?
+    @State private var search = ""
+    @State private var showsTextOnly = false
+
+    var body: some View {
+        List {
+            if loading {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(ExperimentalTexts.text("foodPhoto.picker.loading", "Reading the list from the service…")).foregroundStyle(.secondary)
+                    }
+                    .foodPhotoPlainRow()
+                }
+            }
+            if let message = message {
+                Section {
+                    FoodPhotoCallout(text: message, tone: .info).foodPhotoPlainRow()
+                }
+            }
+            if hasTextOnlyModels {
+                Section(footer: Text(ExperimentalTexts.text("foodPhoto.picker.textOnly.note", "A model that cannot read photos cannot estimate a meal from one."))) {
+                    Toggle(ExperimentalTexts.text("foodPhoto.picker.textOnly", "Also show models that cannot read photos"), isOn: $showsTextOnly)
+                }
+            }
+            if !freeModels.isEmpty {
+                Section(header: Text(ExperimentalTexts.text("foodPhoto.picker.free", "Free"))) {
+                    ForEach(freeModels) { model in row(model) }
+                }
+            }
+            if !paidModels.isEmpty {
+                Section(header: Text(freeModels.isEmpty ? ExperimentalTexts.text("foodPhoto.picker.models", "Models") : ExperimentalTexts.text("foodPhoto.picker.paid", "Paid"))) {
+                    ForEach(paidModels) { model in row(model) }
+                }
+            }
+            if shown.isEmpty && !loading {
+                Section {
+                    Text(ExperimentalTexts.text("foodPhoto.picker.empty", "No model matches.")).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
+        .textInputAutocapitalization(.never)
+        .navigationTitle(provider.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    Task { await refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(loading)
+                .accessibilityLabel(ExperimentalTexts.text("foodPhoto.picker.reload", "Reload the list"))
+            }
+        }
+        .task { await refresh() }
+    }
+
+    /// Models the list says cannot read photos are hidden unless the person asks for them.
+    private var hasTextOnlyModels: Bool {
+        models.contains { $0.seesPhotos == false }
+    }
+
+    private var shown: [FoodPhotoCloudModel] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return models.filter { model in
+            if model.seesPhotos == false && !showsTextOnly { return false }
+            return query.isEmpty || model.id.lowercased().contains(query) || model.name.lowercased().contains(query)
+        }
+    }
+
+    private var freeModels: [FoodPhotoCloudModel] { shown.filter { $0.isFree } }
+    private var paidModels: [FoodPhotoCloudModel] { shown.filter { !$0.isFree } }
+
+    private func row(_ model: FoodPhotoCloudModel) -> some View {
+        Button {
+            onSelect(model.id)
+            dismiss()
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: model.name).foregroundStyle(.primary)
+                    if model.name != model.id {
+                        Text(verbatim: model.id).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if model.isFree {
+                    Text(ExperimentalTexts.text("foodPhoto.picker.freeBadge", "Free"))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.green.opacity(0.18)))
+                        .foregroundStyle(Color.green)
+                }
+                if model.id == selected {
+                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(model.id == selected ? .isSelected : [])
+    }
+
+    private var suggestions: [FoodPhotoCloudModel] {
+        provider.suggestedModels.map { FoodPhotoCloudModel(id: $0, name: $0, isFree: false, seesPhotos: nil) }
+    }
+
+    /// Reads the list again; what the last read found stays on the screen until the new list arrives.
+    @MainActor
+    private func refresh() async {
+        if models.isEmpty, provider != .custom { models = FoodPhotoCloudModelCache.models[provider.rawValue] ?? [] }
+        let key = FoodPhotoServices.keyStore(for: provider).apiKey()
+        if provider.listNeedsKey && key == nil {
+            message = ExperimentalTexts.text("foodPhoto.picker.needKey", "Save the API key first: the list is read from the service with it. Until then only the suggested names are shown.")
+            if models.isEmpty { models = suggestions }
+            return
+        }
+        loading = true
+        message = nil
+        do {
+            let list = try await FoodPhotoCloudEngine.loadModelEntries(provider: provider, apiKey: key, customBase: customBase)
+            if list.isEmpty {
+                message = ExperimentalTexts.text("foodPhoto.cloud.modelsNone", "The service listed no models that can read photos.")
+                if models.isEmpty { models = suggestions }
+            } else {
+                models = list
+                if provider != .custom { FoodPhotoCloudModelCache.models[provider.rawValue] = list }
+            }
+        } catch {
+            message = error.localizedDescription
+            if models.isEmpty { models = suggestions }
+        }
+        loading = false
+    }
+}
+
 struct FoodPhotoSettingsView: View {
     @State private var enabled = UserDefaults.standard.experimentalFoodPhotoEnabled
     @State private var useLocal = UserDefaults.standard.experimentalFoodPhotoLocal
@@ -931,9 +1097,8 @@ struct FoodPhotoSettingsView: View {
     @State private var hasKey = FoodPhotoServices.keyStore(for: UserDefaults.standard.experimentalFoodPhotoProvider).apiKey() != nil
     @State private var keyFailed = false
     @State private var asksAboutCloud = false
-    @State private var loadedModels: [String] = []
-    @State private var loadingModels = false
-    @State private var modelsMessage: String?
+    /// Changed to read Apple's availability again (the system does not announce when its model becomes ready).
+    @State private var statusToken = 0
     @State private var localEngine = UserDefaults.standard.experimentalFoodPhotoLocalEngine
     @State private var mlxModel = UserDefaults.standard.experimentalFoodPhotoMLXModel
     @State private var customModel = FoodPhotoSettingsView.customModelText(UserDefaults.standard.experimentalFoodPhotoMLXModel)
@@ -941,6 +1106,7 @@ struct FoodPhotoSettingsView: View {
     @State private var asksAboutDownload = false
     @State private var availableMemory: Int64 = 0
     @StateObject private var download = FoodPhotoMLXDownloadModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     /// The text of the "other model" field: the chosen id when it is not one of the catalog's.
     private static func customModelText(_ id: String) -> String {
@@ -954,8 +1120,10 @@ struct FoodPhotoSettingsView: View {
             if localEngine == .mlx {
                 mlxModelsSection
                 mlxDownloadSection
+                mlxCellularSection
             }
             cloudSection
+            cloudModelSection
         }
         .navigationTitle(ExperimentalTexts.text("foodPhoto.title", "Food photo"))
         .navigationBarTitleDisplayMode(.inline)
@@ -964,6 +1132,13 @@ struct FoodPhotoSettingsView: View {
             download.watch(mlxModel)
         }
         .onDisappear { download.stopWatching() }
+        .onChange(of: scenePhase) { _, phase in
+            // Back from the iPhone's Settings: Apple's model may be ready now.
+            if phase == .active {
+                statusToken += 1
+                availableMemory = FoodPhotoMemory.availableBytes()
+            }
+        }
         .alert(ExperimentalTexts.text("foodPhoto.mlx.confirm.title", "Download the model?"), isPresented: $asksAboutDownload) {
             Button(ExperimentalTexts.text("foodPhoto.mlx.confirm.download", "Download")) { download.start() }
             Button(Texts_Common.Cancel, role: .cancel) {}
@@ -998,7 +1173,7 @@ struct FoodPhotoSettingsView: View {
 
     private var localSection: some View {
         Section(header: Text(ExperimentalTexts.text("foodPhoto.local.header", "On this phone")),
-                footer: Text(ExperimentalTexts.text("foodPhoto.local.footer", "The volume comes from the depth camera (LiDAR on Pro iPhones). Apple Intelligence names the foods from what the phone's image classifier recognises in the photo, so it cannot see the photo itself, and it works only in the languages Apple Intelligence supports. A vision model is shown the photo itself. Nothing leaves the phone."))) {
+                footer: Text(ExperimentalTexts.text("foodPhoto.local.footer", "The volume comes from the depth camera (LiDAR on Pro iPhones). Apple Intelligence names the foods from what the phone's image classifier recognises in the photo, so it cannot see the photo itself. A vision model is shown the photo itself. If Apple Intelligence cannot answer and the vision model is downloaded, the vision model is used. Nothing leaves the phone."))) {
             Toggle(ExperimentalTexts.text("foodPhoto.local.toggle", "Use the on-device model"), isOn: Binding(
                 get: { useLocal },
                 set: { value in
@@ -1017,18 +1192,41 @@ struct FoodPhotoSettingsView: View {
                 Text(ExperimentalTexts.text("foodPhoto.engine", "Model on this phone"))
             }
             .pickerStyle(.segmented)
-            localStatusRow
-                .foodPhotoPlainRow()
+            Group {
+                localStatusRows
+            }
+            .id(statusToken)
         }
     }
 
+    /// What the chosen model can do now; when it is Apple's and it cannot answer, how to check again or move to the
+    /// vision model. Ordinary rows of the card above (see `foodPhotoInnerRow`).
     @ViewBuilder
-    private var localStatusRow: some View {
+    private var localStatusRows: some View {
         let availability = FoodPhotoLocalModel.availability()
-        if availability.available {
+        let appleOff = localEngine == .apple && !FoodPhotoLocalModel.appleAvailability().available
+        if appleOff && availability.available {
+            FoodPhotoCallout(text: ExperimentalTexts.text("foodPhoto.local.fallback", "Apple Intelligence cannot answer now, so the downloaded vision model is used."), tone: .info)
+                .foodPhotoInnerRow()
+        } else if availability.available {
             FoodPhotoCallout(text: ExperimentalTexts.text("foodPhoto.local.ready", "Ready"), tone: .success)
+                .foodPhotoInnerRow()
         } else {
             FoodPhotoCallout(text: availability.reason ?? ExperimentalTexts.text("foodPhoto.local.notAvailable", "Not available"), tone: .warning)
+                .foodPhotoInnerRow()
+        }
+        if appleOff {
+            Button(ExperimentalTexts.text("foodPhoto.local.checkAgain", "Check again")) { statusToken += 1 }
+                .buttonStyle(FoodPhotoButtonStyle(kind: .secondary))
+                .foodPhotoInnerRow()
+            if !availability.available {
+                Button(ExperimentalTexts.text("foodPhoto.local.useVision", "Use the vision model instead")) {
+                    localEngine = .mlx
+                    UserDefaults.standard.experimentalFoodPhotoLocalEngine = .mlx
+                }
+                .buttonStyle(FoodPhotoButtonStyle(kind: .primary))
+                .foodPhotoInnerRow()
+            }
         }
     }
 
@@ -1067,9 +1265,15 @@ struct FoodPhotoSettingsView: View {
         }
     }
 
+    /// Only rows without a background (see `foodPhotoPlainRow`), so that no card is cut.
     private var mlxDownloadSection: some View {
         Section {
             downloadControls
+        }
+    }
+
+    private var mlxCellularSection: some View {
+        Section {
             Toggle(ExperimentalTexts.text("foodPhoto.mlx.cellular", "Download over mobile data too"), isOn: Binding(
                 get: { allowsCellular },
                 set: { value in
@@ -1135,8 +1339,7 @@ struct FoodPhotoSettingsView: View {
     }
 
     private var cloudSection: some View {
-        Section(header: Text(ExperimentalTexts.text("foodPhoto.cloud.header", "Cloud model (optional)")),
-                footer: Text(ExperimentalTexts.text("foodPhoto.cloud.footer", "Used only when the on-device model cannot answer. It sends the photo itself to the service you choose, with your own API key, after you confirm each photo. A photo of a meal can show more than the meal. Each service has its own key, kept in the Keychain of this phone and not part of backups. The service bills the usage to your account."))) {
+        Section(header: Text(ExperimentalTexts.text("foodPhoto.cloud.header", "Cloud model (optional)"))) {
             Toggle(ExperimentalTexts.text("foodPhoto.cloud.toggle", "Cloud fallback"), isOn: Binding(
                 get: { useCloud },
                 set: { value in
@@ -1161,8 +1364,6 @@ struct FoodPhotoSettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
                         .onChange(of: customBase) { value in
                             UserDefaults.standard.experimentalFoodPhotoCustomBase = value
                         }
@@ -1173,10 +1374,9 @@ struct FoodPhotoSettingsView: View {
                         FoodPhotoCallout(text: FoodPhotoEngineError.invalidEndpoint.localizedDescription, tone: .error)
                     }
                 }
-                .foodPhotoPlainRow()
+                .foodPhotoInnerRow()
             }
             keyRows
-            modelRows
         }
     }
 
@@ -1198,9 +1398,9 @@ struct FoodPhotoSettingsView: View {
         }
         .buttonStyle(FoodPhotoButtonStyle(kind: .primary))
         .disabled(newKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        .foodPhotoPlainRow()
+        .foodPhotoInnerRow()
         if keyFailed {
-            FoodPhotoCallout(text: ExperimentalTexts.text("foodPhoto.cloud.keyFailed", "The key could not be saved."), tone: .error).foodPhotoPlainRow()
+            FoodPhotoCallout(text: ExperimentalTexts.text("foodPhoto.cloud.keyFailed", "The key could not be saved."), tone: .error).foodPhotoInnerRow()
         }
         if hasKey {
             Button(ExperimentalTexts.text("foodPhoto.cloud.removeKey", "Remove key"), role: .destructive) {
@@ -1208,55 +1408,31 @@ struct FoodPhotoSettingsView: View {
                 hasKey = false
             }
             .buttonStyle(FoodPhotoButtonStyle(kind: .destructive))
-            .foodPhotoPlainRow()
+            .foodPhotoInnerRow()
         }
     }
 
-    @ViewBuilder
-    private var modelRows: some View {
-        TextField(provider.defaultModel.isEmpty ? ExperimentalTexts.text("foodPhoto.cloud.model", "Model name") : provider.defaultModel, text: $model)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .onChange(of: model) { value in
-                // The provider's default is not stored, so that a better default of a later version still reaches the person.
-                UserDefaults.standard.setFoodPhotoModel(value == provider.defaultModel ? "" : value, for: provider)
-            }
-        let choices = (provider.suggestedModels + loadedModels).reduce(into: [String]()) { list, id in
-            if !list.contains(id) { list.append(id) }
-        }
-        if !choices.isEmpty {
-            Menu {
-                ForEach(choices, id: \.self) { id in
-                    Button(id) { chooseCloudModel(id) }
+    /// The model: its name, and the list of the service's models (read from the service each time it is opened).
+    private var cloudModelSection: some View {
+        Section(footer: VStack(alignment: .leading, spacing: 10) {
+            Text(ExperimentalTexts.text("foodPhoto.cloud.modelNote", "The suggested names may be out of date, because services rename their models. Open the list to read the current models from the service, or type a name."))
+            Text(ExperimentalTexts.text("foodPhoto.cloud.footer", "Used only when the on-device model cannot answer. It sends the photo itself to the service you choose, with your own API key, after you confirm each photo. A photo of a meal can show more than the meal. Each service has its own key, kept in the Keychain of this phone and not part of backups. The service bills the usage to your account."))
+        }) {
+            TextField(provider.defaultModel.isEmpty ? ExperimentalTexts.text("foodPhoto.cloud.model", "Model name") : provider.defaultModel, text: $model)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onChange(of: model) { value in
+                    // The provider's default is not stored, so that a better default of a later version still reaches the person.
+                    UserDefaults.standard.setFoodPhotoModel(value == provider.defaultModel ? "" : value, for: provider)
+                }
+            NavigationLink {
+                FoodPhotoCloudModelPicker(provider: provider, customBase: customBase, selected: model) { id in
+                    chooseCloudModel(id)
                 }
             } label: {
-                Label(ExperimentalTexts.text("foodPhoto.cloud.chooseModel", "Choose a model"), systemImage: "list.bullet")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.12)))
-            }
-            .foodPhotoPlainRow()
-        }
-        Button {
-            loadModels()
-        } label: {
-            if loadingModels {
-                ProgressView()
-            } else {
-                Text(ExperimentalTexts.text("foodPhoto.cloud.loadModels", "Load the models from the service"))
+                Text(ExperimentalTexts.text("foodPhoto.cloud.chooseModel", "Choose from the list of models"))
             }
         }
-        .buttonStyle(FoodPhotoButtonStyle(kind: .secondary))
-        .disabled(!hasKey || loadingModels)
-        .foodPhotoPlainRow()
-        if let message = modelsMessage {
-            FoodPhotoCallout(text: message, tone: .info).foodPhotoPlainRow()
-        }
-        Text(ExperimentalTexts.text("foodPhoto.cloud.modelNote", "The suggested names may be out of date, because services rename their models. Load the list from the service, or type a name."))
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .foodPhotoPlainRow()
     }
 
     // MARK: Actions
@@ -1280,33 +1456,10 @@ struct FoodPhotoSettingsView: View {
         hasKey = FoodPhotoServices.keyStore(for: value).apiKey() != nil
         newKey = ""
         keyFailed = false
-        loadedModels = []
-        modelsMessage = nil
     }
 
     private func chooseCloudModel(_ id: String) {
         model = id
         UserDefaults.standard.setFoodPhotoModel(id == provider.defaultModel ? "" : id, for: provider)
-    }
-
-    private func loadModels() {
-        guard let key = FoodPhotoServices.keyStore(for: provider).apiKey() else { return }
-        let chosen = provider
-        let base = customBase
-        loadingModels = true
-        modelsMessage = nil
-        Task {
-            do {
-                let ids = try await FoodPhotoCloudEngine.loadModels(provider: chosen, apiKey: key, customBase: base)
-                guard chosen == provider else { return }
-                loadedModels = ids
-                modelsMessage = ids.isEmpty
-                    ? ExperimentalTexts.text("foodPhoto.cloud.modelsNone", "The service listed no models that can read photos.")
-                    : String(format: ExperimentalTexts.text("foodPhoto.cloud.modelsLoaded", "%d models found. Choose one from the menu."), Int32(ids.count))
-            } catch {
-                if chosen == provider { modelsMessage = error.localizedDescription }
-            }
-            loadingModels = false
-        }
     }
 }
