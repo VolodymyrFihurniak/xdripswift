@@ -42,10 +42,28 @@ enum FoodPhotoMLXSupport {
         guard isLinked else {
             return (false, ExperimentalTexts.text("foodPhoto.mlx.notBuilt", "This build has no MLX support"))
         }
-        guard defaults.experimentalFoodPhotoMLXReady == defaults.experimentalFoodPhotoMLXModel else {
+        guard defaults.experimentalFoodPhotoMLXReady == defaults.experimentalFoodPhotoMLXModel,
+              hasDownloadedFiles(modelId: defaults.experimentalFoodPhotoMLXModel) else {
             return (false, ExperimentalTexts.text("foodPhoto.mlx.notDownloaded", "Not downloaded"))
         }
         return (true, nil)
+    }
+
+    /// Replaces the look at the files in tests (the test host has no downloaded model); nil in the app.
+    static var filesCheckForTests: ((String) -> Bool)?
+
+    /// The model's snapshot folder still holds files. The ready marker lives in UserDefaults while the files are in
+    /// Library/Caches, which iOS may empty when storage runs short, so the marker alone is not proof.
+    static func hasDownloadedFiles(modelId: String) -> Bool {
+        if let check = filesCheckForTests { return check(modelId) }
+        #if canImport(MLXVLM) && canImport(MLXLMCommon) && canImport(HuggingFace) && canImport(Tokenizers)
+        guard let repo = HuggingFace.Repo.ID(rawValue: modelId) else { return false }
+        let snapshots = HuggingFace.HubCache.default.repoDirectory(repo: repo, kind: .model).appendingPathComponent("snapshots")
+        let entries = try? FileManager.default.contentsOfDirectory(atPath: snapshots.path)
+        return !(entries ?? []).isEmpty
+        #else
+        return false
+        #endif
     }
 
     static func makeEngine(modelId: String) -> FoodPhotoEngine? {
@@ -193,6 +211,11 @@ struct FoodPhotoMLXEngine: FoodPhotoEngine {
         do {
             container = try await FoodPhotoMLXLoader.container(modelId: modelId, useLatest: false, progress: { _ in })
         } catch {
+            // iOS may have emptied Library/Caches: forget the ready marker so Settings asks for a new download.
+            if !FoodPhotoMLXSupport.hasDownloadedFiles(modelId: modelId) {
+                UserDefaults.standard.experimentalFoodPhotoMLXReady = nil
+                throw FoodPhotoEngineError.mlxNotReady
+            }
             throw FoodPhotoEngineError.mlx(error.localizedDescription)
         }
         let session = ChatSession(container, instructions: FoodPhotoPrompt.cloudSystem,

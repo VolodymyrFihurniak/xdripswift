@@ -391,10 +391,13 @@ struct FoodPhotoFlowView: View {
                 stage = .failed([ExperimentalTexts.text("foodPhoto.error.noEngine", "Nothing can analyse the photo. Turn on the on-device model (Apple Intelligence on iOS 26, or a downloaded MLX model) or the cloud fallback in Settings > Experimental features > Food photo.")])
                 return
             }
-            let outcome = await FoodPhotoPipeline.run(engines: engines, input: input) { await askCloud() }
+            let source = FoodPhotoLibrary.matching()
+            let volumeMl = measurement?.volumeMl
+            let outcome = await FoodPhotoPipeline.run(engines: engines, input: input, confirmCloud: { await askCloud() }, isUsable: { list in
+                !FoodPhotoMealBuilder.build(list, volumeMl: volumeMl, library: source.library, display: source.display).lines.isEmpty
+            })
             switch outcome {
             case let .success(analysis):
-                let source = FoodPhotoLibrary.matching()
                 let meal = FoodPhotoMealBuilder.build(analysis.list, volumeMl: measurement?.volumeMl, library: source.library, display: source.display)
                 if meal.lines.isEmpty {
                     stage = .failed(analysis.problems + [ExperimentalTexts.text("foodPhoto.error.nothingUsable", "The model named no food that could be used. Try again, or add the foods from the food library.")])
@@ -605,7 +608,7 @@ struct FoodPhotoSettingsView: View {
 
     private var mlxIsDownloaded: Bool {
         _ = download.revision
-        return UserDefaults.standard.experimentalFoodPhotoMLXReady == mlxModel
+        return UserDefaults.standard.experimentalFoodPhotoMLXReady == mlxModel && FoodPhotoMLXSupport.hasDownloadedFiles(modelId: mlxModel)
     }
 
     private var mlxSection: some View {

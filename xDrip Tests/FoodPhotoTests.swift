@@ -447,6 +447,29 @@ final class FoodPhotoTests: XCTestCase {
         XCTAssertEqual((try? outcome.get())?.engine, .cloud)
     }
 
+    func testAnAnswerThatMakesNoMealFallsThroughToTheCloud() async {
+        let useless = FoodPhotoGuessList(items: [FoodPhotoGuess(name: "xylophone", share: 1)], note: nil)
+        let rice = FoodPhotoGuessList(items: [FoodPhotoGuess(name: "rice", share: 1)], note: nil)
+        let library = english
+        let outcome = await FoodPhotoPipeline.run(engines: [FakeEngine(kind: .local, result: .success(useless)), FakeEngine(kind: .cloud, result: .success(rice))],
+                                                  input: sampleInput, confirmCloud: { true },
+                                                  isUsable: { !FoodPhotoMealBuilder.build($0, volumeMl: nil, library: library).lines.isEmpty })
+        XCTAssertEqual((try? outcome.get())?.engine, .cloud)
+        XCTAssertEqual((try? outcome.get())?.problems.count, 1)
+    }
+
+    func testAnAnswerThatMakesNoMealIsAFailureWhenNothingElseCanAnswer() async {
+        let useless = FoodPhotoGuessList(items: [FoodPhotoGuess(name: "xylophone", share: 1)], note: nil)
+        let library = english
+        let outcome = await FoodPhotoPipeline.run(engines: [FakeEngine(kind: .local, result: .success(useless))],
+                                                  input: sampleInput, confirmCloud: { true },
+                                                  isUsable: { !FoodPhotoMealBuilder.build($0, volumeMl: nil, library: library).lines.isEmpty })
+        switch outcome {
+        case .success: XCTFail("no meal can be made from the answer")
+        case let .failure(failure): XCTAssertEqual(failure.problems.count, 1)
+        }
+    }
+
     func testNoEnginesIsAFailureWithoutProblems() async {
         let outcome = await FoodPhotoPipeline.run(engines: [], input: sampleInput) { true }
         switch outcome {
@@ -494,6 +517,11 @@ final class FoodPhotoTests: XCTestCase {
         defaults.experimentalFoodPhotoMLXReady = FoodPhotoSettings.largeMLXModel
         XCTAssertFalse(FoodPhotoMLXSupport.availability(defaults: defaults).available)
         defaults.experimentalFoodPhotoMLXReady = FoodPhotoSettings.smallMLXModel
+        defer { FoodPhotoMLXSupport.filesCheckForTests = nil }
+        // The marker alone is not proof: iOS may have emptied Library/Caches since the download.
+        FoodPhotoMLXSupport.filesCheckForTests = { _ in false }
+        XCTAssertFalse(FoodPhotoMLXSupport.availability(defaults: defaults).available)
+        FoodPhotoMLXSupport.filesCheckForTests = { _ in true }
         XCTAssertEqual(FoodPhotoMLXSupport.availability(defaults: defaults).available, FoodPhotoMLXSupport.isLinked)
         XCTAssertEqual(FoodPhotoMLXSupport.makeEngine(modelId: FoodPhotoSettings.smallMLXModel) != nil, FoodPhotoMLXSupport.isLinked)
 

@@ -372,8 +372,11 @@ enum FoodPhotoPipeline {
     }
 
     /// Asks the engines in order and returns the first usable answer. Before a cloud engine runs, `confirmCloud` is
-    /// asked, every time: the photo leaves the phone only when the person says so for that photo.
-    static func run(engines: [FoodPhotoEngine], input: FoodPhotoEngineInput, confirmCloud: () async -> Bool) async -> Result<FoodPhotoAnalysis, FoodPhotoFailure> {
+    /// asked, every time: the photo leaves the phone only when the person says so for that photo. An answer with
+    /// items is still passed over when `isUsable` says no meal can be made from it (for instance every food is
+    /// unknown and has no nutrition values), so the next engine, the cloud fallback, gets its turn.
+    static func run(engines: [FoodPhotoEngine], input: FoodPhotoEngineInput, confirmCloud: () async -> Bool,
+                    isUsable: (FoodPhotoGuessList) -> Bool = { _ in true }) async -> Result<FoodPhotoAnalysis, FoodPhotoFailure> {
         var problems: [String] = []
         for engine in engines {
             if engine.kind == .cloud {
@@ -387,6 +390,10 @@ enum FoodPhotoPipeline {
                 let list = try await engine.identify(input).sanitised()
                 if list.items.isEmpty {
                     problems.append(FoodPhotoEngineError.noAnswer.localizedDescription)
+                    continue
+                }
+                if !isUsable(list) {
+                    problems.append(ExperimentalTexts.text("foodPhoto.error.nothingUsable", "The model named no food that could be used. Try again, or add the foods from the food library."))
                     continue
                 }
                 return .success(FoodPhotoAnalysis(list: list, engine: engine.kind, problems: problems))
