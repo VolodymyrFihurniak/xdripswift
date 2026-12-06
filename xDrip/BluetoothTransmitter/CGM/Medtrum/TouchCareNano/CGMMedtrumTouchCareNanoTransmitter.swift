@@ -134,6 +134,9 @@ class CGMMedtrumTouchCareNanoTransmitter: BluetoothTransmitter, CGMTransmitter {
     override func centralManagerDidUpdateState(_ central: CBCentralManager) {
         trace("in centralManagerDidUpdateState, for Medtrum peripheral with name %{public}@, new state is %{public}@", log: log, category: ConstantsLog.categoryCGMMedtrumTouchCareNano, type: .info, deviceName ?? "'unknown'", central.state.toString())
 
+        // This override does not call super, so refresh the copied Bluetooth state (Home's "Bluetooth is off") here
+        updateSignalStrengthConnection()
+
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.bluetoothTransmitterDelegate?.deviceDidUpdateBluetoothState(state: central.state, bluetoothTransmitter: self)

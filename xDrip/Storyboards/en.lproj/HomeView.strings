@@ -294,3 +294,6 @@
 "postProcessingDecrease" = "Decrease %@";
 "postProcessingIncrease" = "Increase %@";
 "postProcessingCurveShape" = "Shape";
+"bluetoothIsOff" = "Bluetooth is off";
+"bluetoothOffNotificationTitle" = "Bluetooth is off";
+"bluetoothOffNotificationBody" = "Glucose readings are not coming in. Turn Bluetooth back on so the sensor can reconnect.";

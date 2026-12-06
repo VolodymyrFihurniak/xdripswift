@@ -183,3 +183,15 @@ lost, no readings while connected, sensor not responding, sensor refused every a
 failed) and when. It stays until the next reading arrives. On Home, the reading age turns amber and adds
 **no signal** once a one-minute sensor (Sibionics, Libre 2, Libre 3) has not been heard for 3 minutes,
 or any other sensor for 11 minutes.
+
+## Bluetooth is off
+
+If the phone's Bluetooth is switched off (Settings, Control Center, a Focus or an automation), no sensor can be
+heard and no reading arrives, and iOS gives the app no other sign than the Bluetooth state `poweredOff` in the
+trace (`centralManagerDidUpdateState ... new state is poweredOff`, no `poweredOn` after it). While it is off and a
+Bluetooth CGM is the master source, Home shows **Bluetooth is off** in place of the reading age (also when no
+reading is recent enough to show, where it used to show only `---`), the sensor row at the bottom says the same,
+and a notification is sent at once (also with the app in the background, because the app is woken for the state
+change). The notification goes away when Bluetooth is back on and the sensor reconnects by itself; the missed
+minutes are filled in from the sensor's history. If Bluetooth is on in Settings but the app still reports
+`poweredOff`, restart the phone.

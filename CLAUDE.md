@@ -118,6 +118,11 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
 - **Last link problem** (`Sibionics2DeviceStatus.lastLinkProblem`, JugglucoNG "Last BLE status"): set by
   `noteLinkProblem` on lost links, refusals, stalls and auth failures, cleared by a reading; shown on the
   device screen. Home says "no signal" after 3 min for 1-minute sensors (`RootHomeSensorReach`).
+- **Bluetooth off** (any Bluetooth CGM, master mode): `BluetoothTransmitter.isBluetoothPoweredOff` (lock-copied in
+  `updateSignalStrengthConnection`, false until the first state update). Home shows "Bluetooth is off" instead of the reading age
+  (also when `get2LatestBgReadings`' 45-minute window is empty and Home would only say `---`) and in the sensor row;
+  `BluetoothPeripheralManager.updateBluetoothOffNotification` posts one notification (fixed identifier) on `.poweredOff` for the
+  current CGM transmitter and removes it on `.poweredOn`. Never compiled.
 - **Reset**: manual for all variants (S2 encrypted `0x10`, EU/Hematonix `24 E7 6F 34`,
   Chinese `AA 55 10 F1`); automatic only for Sibionics 2. The post-reset session probe is one-shot.
   `Sibionics2ResetReminder` (JugglucoNG `SibionicsResetReminder`, S2 only): scheduled UNNotification 4 h
