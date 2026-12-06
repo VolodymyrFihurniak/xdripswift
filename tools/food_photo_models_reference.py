@@ -7,7 +7,8 @@ It mirrors, step for step:
   * `FoodPhotoMemory` and the catalogue sizes (xDrip/Managers/Therapy/FoodPhoto/FoodPhotoMLX.swift),
   * `FoodPhotoModelListing.plan` (the Hub listing read as a download plan),
   * `FoodPhotoPlainListCodec` (FoodPhotoComposition.swift): the same three regular expressions, the same order,
-  * `FoodDepthVisual.rgba` / `pixels` / `centerDistance` (FoodPhotoVolume.swift), with Float32 depth like the app.
+  * `FoodDepthVisual.rgba` / `edges` / `pixels` / `centerDistance` (FoodPhotoVolume.swift), with Float32 depth like the app,
+  * `FoodPhotoCloudModelList.entries` (OpenRouter pricing, free first) and `FoodPhotoLocalModel` wording is not numeric.
 
 Swift `Double` and Python `float` are both IEEE doubles; Swift `.rounded()` rounds halves away from zero, which
 `round_half_away` does. The printed values are the expected values of the matching tests in FoodPhotoTests.swift.
@@ -149,6 +150,8 @@ def parse_list(text):
 # ---------------------------------------------------------------- depth colours
 
 NEAR, FAR, OPACITY = 0.20, 0.80, 140.0
+EDGE_OPACITY = 235.0
+EDGE_STEP = np.float32(0.04)
 
 
 def hsv(hue, saturation, value):
@@ -165,7 +168,7 @@ def is_measured(distance):
     return np.isfinite(distance) and distance > np.float32(0.05) and distance < np.float32(6)
 
 
-def rgba(distance):
+def rgba(distance, alpha=OPACITY):
     d = np.float32(distance)
     if not is_measured(d):
         return (0, 0, 0, 0)
@@ -173,18 +176,67 @@ def rgba(distance):
     r, g, b = hsv(t * 0.62, 0.85, 1.0)
 
     def premultiplied(component):
-        return round_half_away(round_half_away(component * 255) * OPACITY / 255)
+        return round_half_away(round_half_away(component * 255) * alpha / 255)
 
-    return (premultiplied(r), premultiplied(g), premultiplied(b), int(OPACITY))
+    return (premultiplied(r), premultiplied(g), premultiplied(b), int(alpha))
+
+
+def edges(depth, width, height):
+    """Of two neighbours (right, below) whose distances differ by more than EDGE_STEP of the nearer, the nearer is an
+    edge; an edge pixel with fewer than two edge pixels around it is dropped."""
+    d = [np.float32(v) for v in depth]
+    raw = [False] * (width * height)
+
+    def compare(first, second):
+        a, b = d[first], d[second]
+        if not (is_measured(a) and is_measured(b)):
+            return
+        if abs(a - b) > EDGE_STEP * min(a, b):
+            raw[first if a <= b else second] = True
+
+    for y in range(height):
+        for x in range(width):
+            index = y * width + x
+            if x + 1 < width:
+                compare(index, index + 1)
+            if y + 1 < height:
+                compare(index, index + width)
+    kept = [False] * (width * height)
+    for y in range(height):
+        for x in range(width):
+            if not raw[y * width + x]:
+                continue
+            around = 0
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if (dx or dy) and 0 <= x + dx < width and 0 <= y + dy < height and raw[(y + dy) * width + x + dx]:
+                        around += 1
+            kept[y * width + x] = around >= 2
+    return kept
 
 
 def pixels(depth, width, height):
+    """The outline picture turned a quarter turn clockwise; each edge pixel also paints its right and lower neighbour
+    underneath the edge pixels themselves."""
+    mask = edges(depth, width, height)
     out = [0] * (width * height * 4)
+
+    def paint(x, y, p):
+        if x >= width or y >= height:
+            return
+        target = (x * height + (height - 1 - y)) * 4
+        out[target:target + 4] = p
+
     for y in range(height):
         for x in range(width):
-            p = rgba(depth[y * width + x])
-            target = (x * height + (height - 1 - y)) * 4
-            out[target:target + 4] = p
+            if mask[y * width + x]:
+                p = rgba(depth[y * width + x], EDGE_OPACITY)
+                paint(x + 1, y, p)
+                paint(x, y + 1, p)
+    for y in range(height):
+        for x in range(width):
+            if mask[y * width + x]:
+                paint(x, y, rgba(depth[y * width + x], EDGE_OPACITY))
     return height, width, out
 
 
@@ -258,12 +310,43 @@ def main():
     for d in [0.2, 0.25, 0.5, 0.75, 0.8, 1.5, 0.1, 0.05, 0.0, float("nan"), 7.0]:
         print(d, rgba(d))
 
-    print("== rotation: width 3, height 2, row-major [0.25, 0.5, 0.75, 0.0, 0.25, 0.5]")
-    depth = [0.25, 0.5, 0.75, 0.0, 0.25, 0.5]
-    w, h, out = pixels(depth, 3, 2)
-    print(w, h)
-    for index in range(w * h):
-        print(index, out[index * 4:index * 4 + 4])
+    print("== edge colour (0.3 m at alpha 235)")
+    print(rgba(0.3, EDGE_OPACITY))
+
+    def block(width, height, left, top, size, near=0.3, far=0.4):
+        depth = [far] * (width * height)
+        for y in range(top, top + size):
+            for x in range(left, left + size):
+                depth[y * width + x] = near
+        return depth
+
+    def show(mask, width, height):
+        return [index for index in range(width * height) if mask[index]]
+
+    print("== edges: 5x5, 3x3 block of 0.3 at (1,1) in 0.4 -> the ring of eight")
+    print(show(edges(block(5, 5, 1, 1, 3), 5, 5), 5, 5))
+    print("== edges: one near pixel in the middle of 5x5 -> noise, none")
+    lone = [0.4] * 25
+    lone[12] = 0.2
+    print(show(edges(lone, 5, 5), 5, 5))
+    print("== edges: wall, 6 wide 4 high, columns 0-2 at 0.4, 3-5 at 0.5 -> column 2, rows 1 and 2 only")
+    wall = [0.4 if x < 3 else 0.5 for y in range(4) for x in range(6)]
+    print(show(edges(wall, 6, 4), 6, 4))
+    print("== edges: tilted table, 0.30 to 0.50 over 20 columns -> none")
+    ramp = [0.30 + 0.20 * x / 19 for y in range(6) for x in range(20)]
+    print(show(edges(ramp, 20, 6), 20, 6))
+    print("== edges: a hole (0) next to a surface is no edge -> none")
+    hole = [0.4, 0.4, 0.0, 0.0, 0.4, 0.4] * 4
+    print(show(edges(hole, 6, 4), 6, 4))
+    print("== edges: a step of 3 % is below the threshold, of 5 % above (3 wide, 4 high, column 0 near)")
+    low = [0.40, 0.412, 0.412] * 4
+    high = [0.40, 0.42, 0.42] * 4
+    print(show(edges(low, 3, 4), 3, 4), show(edges(high, 3, 4), 3, 4))
+
+    print("== outline picture, 6 wide 5 high, block of 3x3 at (1,1) -> 5 wide 6 high; indices with the edge colour")
+    w, h, out = pixels(block(6, 5, 1, 1, 3), 6, 5)
+    print(w, h, [i for i in range(w * h) if out[i * 4 + 3]], set(tuple(out[i * 4:i * 4 + 4]) for i in range(w * h) if out[i * 4 + 3]))
+    print("a map that is not width x height: handled in Swift by returning an empty picture")
 
     print("== centre distance")
     flat = [0.4] * (20 * 20)

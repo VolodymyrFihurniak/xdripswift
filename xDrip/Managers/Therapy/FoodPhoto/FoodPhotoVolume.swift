@@ -227,15 +227,21 @@ enum FoodVolumeEstimator {
 
 // MARK: - Showing the depth
 
-/// How the depth is drawn over the camera view (and over the photo while it is analysed): near is warm, far is cool,
-/// what was not measured stays clear. Pure, so the colours and the rotation are tested (`FoodPhotoTests`, values from
-/// `tools/food_photo_visual_reference.py`).
+/// How the depth is drawn over the camera view (and over the photo while it is analysed): only the outlines of
+/// objects, coloured by distance (near is warm, far is cool); a full-frame wash of colour looked like it floated
+/// over the picture. Pure, so the edges, the colours and the rotation are tested (`FoodPhotoTests`, values from
+/// `tools/food_photo_models_reference.py`).
 enum FoodDepthVisual {
     /// The distances the colour scale runs over; closer is red, farther is blue.
     static let nearMetres = 0.20
     static let farMetres = 0.80
-    /// Opacity of a measured pixel, 0...255.
+    /// Opacity of the colour scale in `rgba(distance:alpha:)` by default, 0...255.
     static let opacity = 140.0
+    /// Opacity of an outline pixel, 0...255.
+    static let edgeOpacity = 235.0
+    /// Two neighbouring pixels are an edge when their distances differ by more than this share of the nearer one:
+    /// 4 % is 1.6 cm at 40 cm, above the sensor's noise and the slope of a tilted table.
+    static let edgeStep: Float = 0.04
     /// The distance from which the plate fills the ring in the camera view (the tip says "about 40 cm").
     static let goodRangeMetres: ClosedRange<Double> = 0.30 ... 0.55
 
@@ -258,14 +264,14 @@ enum FoodDepthVisual {
     }
 
     /// Premultiplied RGBA of one pixel; clear when the distance was not measured.
-    static func rgba(distance: Float) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+    static func rgba(distance: Float, alpha: Double = FoodDepthVisual.opacity) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
         guard isMeasured(distance) else { return (0, 0, 0, 0) }
         let t = min(max((Double(distance) - nearMetres) / (farMetres - nearMetres), 0), 1)
         let rgb = hsv(hue: t * 0.62, saturation: 0.85, value: 1)
         func premultiplied(_ component: Double) -> UInt8 {
-            UInt8(((component * 255).rounded() * opacity / 255).rounded())
+            UInt8(((component * 255).rounded() * alpha / 255).rounded())
         }
-        return (premultiplied(rgb.r), premultiplied(rgb.g), premultiplied(rgb.b), UInt8(opacity))
+        return (premultiplied(rgb.r), premultiplied(rgb.g), premultiplied(rgb.b), UInt8(alpha))
     }
 
     private static func hsv(hue: Double, saturation: Double, value: Double) -> (r: Double, g: Double, b: Double) {
@@ -285,19 +291,68 @@ enum FoodDepthVisual {
         }
     }
 
-    /// The depth as an RGBA picture turned a quarter turn clockwise: the sensor is landscape and the screen is
-    /// portrait. A source pixel (column x, row y) lands at column `height - 1 - y`, row `x`.
-    static func pixels(depth: [Float], width: Int, height: Int) -> (width: Int, height: Int, rgba: [UInt8]) {
-        guard width > 0, height > 0, depth.count >= width * height else { return (0, 0, []) }
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    /// The outline pixels of a depth map: of two neighbouring pixels (left/right, up/down) whose distances differ by more
+    /// than `edgeStep` of the nearer one, the nearer one is an edge, so the line runs along the object's own side of its
+    /// silhouette. A pixel with fewer than two edge pixels around it is noise and is dropped. Row by row, like the map.
+    static func edges(depth: [Float], width: Int, height: Int) -> [Bool] {
+        guard width > 0, height > 0, depth.count >= width * height else { return [] }
+        var raw = [Bool](repeating: false, count: width * height)
+        func compare(_ first: Int, _ second: Int) {
+            let a = depth[first]
+            let b = depth[second]
+            guard isMeasured(a), isMeasured(b) else { return }
+            if abs(a - b) > edgeStep * min(a, b) { raw[a <= b ? first : second] = true }
+        }
         for y in 0 ..< height {
             for x in 0 ..< width {
-                let pixel = rgba(distance: depth[y * width + x])
-                let target = (x * height + (height - 1 - y)) * 4
-                bytes[target] = pixel.r
-                bytes[target + 1] = pixel.g
-                bytes[target + 2] = pixel.b
-                bytes[target + 3] = pixel.a
+                let index = y * width + x
+                if x + 1 < width { compare(index, index + 1) }
+                if y + 1 < height { compare(index, index + width) }
+            }
+        }
+        var kept = [Bool](repeating: false, count: raw.count)
+        for y in 0 ..< height {
+            for x in 0 ..< width where raw[y * width + x] {
+                var around = 0
+                for dy in -1 ... 1 {
+                    for dx in -1 ... 1 where dx != 0 || dy != 0 {
+                        let nx = x + dx
+                        let ny = y + dy
+                        if nx >= 0, nx < width, ny >= 0, ny < height, raw[ny * width + nx] { around += 1 }
+                    }
+                }
+                kept[y * width + x] = around >= 2
+            }
+        }
+        return kept
+    }
+
+    /// The outlines as an RGBA picture turned a quarter turn clockwise: the sensor is landscape and the screen is
+    /// portrait. A source pixel (column x, row y) lands at column `height - 1 - y`, row `x`. Each outline pixel is
+    /// coloured by its own distance and drawn two pixels wide (it also paints its right and lower neighbour, under
+    /// the outline pixels themselves) so that it stays visible when the picture is scaled to the screen.
+    static func pixels(depth: [Float], width: Int, height: Int) -> (width: Int, height: Int, rgba: [UInt8]) {
+        guard width > 0, height > 0, depth.count >= width * height else { return (0, 0, []) }
+        let mask = edges(depth: depth, width: width, height: height)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        func paint(_ x: Int, _ y: Int, _ pixel: (r: UInt8, g: UInt8, b: UInt8, a: UInt8)) {
+            guard x < width, y < height else { return }
+            let target = (x * height + (height - 1 - y)) * 4
+            bytes[target] = pixel.r
+            bytes[target + 1] = pixel.g
+            bytes[target + 2] = pixel.b
+            bytes[target + 3] = pixel.a
+        }
+        for y in 0 ..< height {
+            for x in 0 ..< width where mask[y * width + x] {
+                let pixel = rgba(distance: depth[y * width + x], alpha: edgeOpacity)
+                paint(x + 1, y, pixel)
+                paint(x, y + 1, pixel)
+            }
+        }
+        for y in 0 ..< height {
+            for x in 0 ..< width where mask[y * width + x] {
+                paint(x, y, rgba(distance: depth[y * width + x], alpha: edgeOpacity))
             }
         }
         return (height, width, bytes)

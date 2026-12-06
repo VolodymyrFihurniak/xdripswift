@@ -536,6 +536,104 @@ final class FoodPhotoTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
+    func testAppleNotReadyNamesTheLanguageWhenItIsNotSupported() {
+        let ready = FoodPhotoLocalModel.notReadyReason(languageSupported: true)
+        let language = FoodPhotoLocalModel.notReadyReason(languageSupported: false)
+        XCTAssertNotEqual(ready, language)
+        // The language wording names the language the phone is set to, so that the person can see what to change.
+        XCTAssertTrue(language.contains(FoodPhotoLocalModel.languageDescription()))
+        XCTAssertFalse(ready.contains(FoodPhotoLocalModel.languageDescription()))
+    }
+
+    func testTheSystemsLanguageRefusalIsRecognised() {
+        struct Refusal: Error, CustomStringConvertible { var description: String { "unsupportedLanguageOrLocale(Context(debugDescription: \"x\"))" } }
+        struct Other: Error, CustomStringConvertible { var description: String { "exceededContextWindowSize" } }
+        XCTAssertTrue(FoodPhotoLocalModel.isLanguageError(Refusal()))
+        XCTAssertFalse(FoodPhotoLocalModel.isLanguageError(Other()))
+    }
+
+    func testAppleFallsBackToTheDownloadedVisionModel() {
+        let suite = "FoodPhotoTests.appleFallback"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer {
+            FoodPhotoMLXSupport.filesCheckForTests = nil
+            FoodPhotoLocalModel.appleAvailabilityForTests = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        defaults.experimentalFoodPhotoEnabled = true
+        defaults.experimentalFoodPhotoLocal = true
+        defaults.experimentalFoodPhotoCloud = false
+        XCTAssertEqual(defaults.experimentalFoodPhotoLocalEngine, .apple)
+
+        // Apple cannot answer and no vision model is on the phone: still Apple, with Apple's reason and no engine.
+        FoodPhotoLocalModel.appleAvailabilityForTests = { (false, "not ready") }
+        FoodPhotoMLXSupport.filesCheckForTests = { _ in false }
+        XCTAssertEqual(FoodPhotoLocalModel.effectiveEngine(defaults: defaults), .apple)
+        XCTAssertFalse(FoodPhotoLocalModel.availability(defaults: defaults).available)
+        XCTAssertEqual(FoodPhotoLocalModel.availability(defaults: defaults).reason, "not ready")
+        XCTAssertTrue(FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: FoodPhotoMemoryKeyStore()).isEmpty)
+
+        // The vision model is on the phone: it is used, and the engine list has the local engine.
+        FoodPhotoMLXSupport.filesCheckForTests = { _ in true }
+        XCTAssertEqual(FoodPhotoLocalModel.effectiveEngine(defaults: defaults), FoodPhotoMLXSupport.isLinked ? .mlx : .apple)
+        XCTAssertEqual(FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: FoodPhotoMemoryKeyStore()).map(\.kind),
+                       FoodPhotoMLXSupport.isLinked ? [.local] : [])
+
+        // Apple can answer: Apple stays, even with the vision model on the phone.
+        FoodPhotoLocalModel.appleAvailabilityForTests = { (true, nil) }
+        XCTAssertEqual(FoodPhotoLocalModel.effectiveEngine(defaults: defaults), .apple)
+        XCTAssertTrue(FoodPhotoLocalModel.availability(defaults: defaults).available)
+
+        // A person who chose the vision model keeps it whatever Apple says.
+        defaults.experimentalFoodPhotoLocalEngine = .mlx
+        FoodPhotoLocalModel.appleAvailabilityForTests = { (false, "not ready") }
+        XCTAssertEqual(FoodPhotoLocalModel.effectiveEngine(defaults: defaults), .mlx)
+    }
+
+    func testTheVisionModelFollowsAppleAsTheSecondLocalEngine() async {
+        func choices(_ chosen: FoodPhotoLocalEngineChoice, apple: Bool, mlx: Bool) -> [FoodPhotoLocalEngineChoice] {
+            FoodPhotoLocalModel.localChoices(chosen: chosen, appleAvailable: apple, mlxAvailable: mlx)
+        }
+        // Apple chosen and answering: Apple first, the vision model behind it when it is on the phone.
+        XCTAssertEqual(choices(.apple, apple: true, mlx: true), [.apple, .mlx])
+        XCTAssertEqual(choices(.apple, apple: true, mlx: false), [.apple])
+        // Apple chosen but not answering: the vision model alone, or nothing.
+        XCTAssertEqual(choices(.apple, apple: false, mlx: true), [.mlx])
+        XCTAssertEqual(choices(.apple, apple: false, mlx: false), [])
+        // The vision model chosen: only it, whatever Apple says.
+        XCTAssertEqual(choices(.mlx, apple: true, mlx: true), [.mlx])
+        XCTAssertEqual(choices(.mlx, apple: true, mlx: false), [])
+
+        // The engine list carries the vision model last, so a refused Apple request reaches it.
+        let suite = "FoodPhotoTests.secondLocalEngine"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer {
+            FoodPhotoMLXSupport.filesCheckForTests = nil
+            FoodPhotoLocalModel.appleAvailabilityForTests = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        defaults.experimentalFoodPhotoLocal = true
+        defaults.experimentalFoodPhotoCloud = false
+        FoodPhotoLocalModel.appleAvailabilityForTests = { (true, nil) }
+        FoodPhotoMLXSupport.filesCheckForTests = { _ in true }
+        let engines = FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: FoodPhotoMemoryKeyStore())
+        XCTAssertTrue(engines.allSatisfy { $0.kind == .local })
+        if FoodPhotoMLXSupport.isLinked {
+            XCTAssertEqual(engines.last?.title, FoodPhotoMLXCatalog.name(for: FoodPhotoSettings.defaultMLXModel))
+        }
+
+        // A refusing first local engine does not stop the pipeline: the second local engine answers, no cloud question.
+        var asked = false
+        let outcome = await FoodPhotoPipeline.run(engines: [FakeEngine(kind: .local, result: .failure(.noAnswer)), FakeEngine(kind: .local, result: .success(oneEgg))],
+                                                  input: sampleInput) { asked = true; return true }
+        XCTAssertFalse(asked)
+        let analysis = try? outcome.get()
+        XCTAssertEqual(analysis?.engine, .local)
+        XCTAssertEqual(analysis?.problems.count, 1)
+    }
+
     func testTheCloudEngineIsNamedAfterTheChosenService() {
         let suite = "FoodPhotoTests.cloudEngine"
         let defaults = UserDefaults(suiteName: suite)!
@@ -862,23 +960,71 @@ final class FoodPhotoModelsTests: XCTestCase {
         XCTAssertEqual(colour(7), [0, 0, 0, 0])
     }
 
-    func testTheDepthPictureIsTurnedAQuarterClockwise() {
-        // 3 wide and 2 high, row by row; the result is 2 wide and 3 high.
-        let depth: [Float] = [0.25, 0.5, 0.75, 0, 0.25, 0.5]
-        let picture = FoodDepthVisual.pixels(depth: depth, width: 3, height: 2)
-        XCTAssertEqual(picture.width, 2)
-        XCTAssertEqual(picture.height, 3)
-        XCTAssertEqual(picture.rgba.count, 2 * 3 * 4)
-        func pixel(_ index: Int) -> [UInt8] { Array(picture.rgba[index * 4 ..< index * 4 + 4]) }
-        XCTAssertEqual(pixel(0), [0, 0, 0, 0])
-        XCTAssertEqual(pixel(1), [140, 58, 21, 140])
-        XCTAssertEqual(pixel(2), [140, 58, 21, 140])
-        XCTAssertEqual(pixel(3), [38, 140, 21, 140])
-        XCTAssertEqual(pixel(4), [38, 140, 21, 140])
-        XCTAssertEqual(pixel(5), [21, 91, 140, 140])
+    /// A map `width` x `height` of `far`, with a square of `near` whose top left pixel is (left, top).
+    private func depthBlock(width: Int, height: Int, left: Int, top: Int, size: Int, near: Float = 0.3, far: Float = 0.4) -> [Float] {
+        var depth = [Float](repeating: far, count: width * height)
+        for y in top ..< top + size {
+            for x in left ..< left + size { depth[y * width + x] = near }
+        }
+        return depth
+    }
+
+    private func edgeIndices(_ depth: [Float], _ width: Int, _ height: Int) -> [Int] {
+        FoodDepthVisual.edges(depth: depth, width: width, height: height).enumerated().filter { $0.element }.map { $0.offset }
+    }
+
+    func testTheEdgesOfAnObject() {
+        // A 3 x 3 block that is 10 cm nearer than the table: its ring of eight pixels is the outline, the middle is not.
+        XCTAssertEqual(edgeIndices(depthBlock(width: 5, height: 5, left: 1, top: 1, size: 3), 5, 5), [6, 7, 8, 11, 13, 16, 17, 18])
+        // One pixel alone is noise.
+        var lone = [Float](repeating: 0.4, count: 25)
+        lone[12] = 0.2
+        XCTAssertEqual(edgeIndices(lone, 5, 5), [])
+        // A wall: the nearer side is the edge, and the two ends of a short line are dropped as too lonely.
+        let wall: [Float] = (0 ..< 4).flatMap { _ in (0 ..< 6).map { $0 < 3 ? Float(0.4) : Float(0.5) } }
+        XCTAssertEqual(edgeIndices(wall, 6, 4), [8, 14])
+        // A tilted table is a slope, not an edge.
+        let ramp: [Float] = (0 ..< 6).flatMap { _ in (0 ..< 20).map { Float(0.30 + 0.20 * Double($0) / 19) } }
+        XCTAssertEqual(edgeIndices(ramp, 20, 6), [])
+        // Holes in the measurement are not edges.
+        let holes: [Float] = (0 ..< 4).flatMap { _ in [0.4, 0.4, 0, 0, 0.4, 0.4] }
+        XCTAssertEqual(edgeIndices(holes, 6, 4), [])
+        // The step has to be more than 4 % of the nearer distance.
+        let low: [Float] = (0 ..< 4).flatMap { _ in [0.40, 0.412, 0.412] }
+        let high: [Float] = (0 ..< 4).flatMap { _ in [0.40, 0.42, 0.42] }
+        XCTAssertEqual(edgeIndices(low, 3, 4), [])
+        XCTAssertEqual(edgeIndices(high, 3, 4), [3, 6])
+        // A map that does not hold width x height values has no edges.
+        XCTAssertEqual(FoodDepthVisual.edges(depth: [0.5], width: 3, height: 2), [])
+    }
+
+    func testTheOutlinePictureIsTurnedAQuarterClockwise() {
+        // 6 wide and 5 high, row by row; the result is 5 wide and 6 high. Each outline pixel also paints its right
+        // and lower neighbour, so the ring of the block at (1, 1) becomes the fifteen pixels below, all one colour
+        // (0.3 m at 235 of 255).
+        let picture = FoodDepthVisual.pixels(depth: depthBlock(width: 6, height: 5, left: 1, top: 1, size: 3), width: 6, height: 5)
+        XCTAssertEqual(picture.width, 5)
+        XCTAssertEqual(picture.height, 6)
+        XCTAssertEqual(picture.rgba.count, 5 * 6 * 4)
+        var painted: [Int] = []
+        for index in 0 ..< picture.width * picture.height {
+            let pixel = Array(picture.rgba[index * 4 ..< index * 4 + 4])
+            if pixel == [0, 0, 0, 0] { continue }
+            XCTAssertEqual(pixel, [235, 159, 35, 235])
+            painted.append(index)
+        }
+        XCTAssertEqual(painted, [5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 18, 21, 22, 23])
+        // A flat map has no outline at all: the picture is clear.
+        let flat = FoodDepthVisual.pixels(depth: [Float](repeating: 0.4, count: 12), width: 4, height: 3)
+        XCTAssertEqual(flat.rgba.filter { $0 != 0 }.count, 0)
         // A map that does not hold width x height values makes no picture.
         XCTAssertEqual(FoodDepthVisual.pixels(depth: [0.5], width: 3, height: 2).rgba.count, 0)
         XCTAssertEqual(FoodDepthVisual.pixels(depth: [], width: 0, height: 0).width, 0)
+    }
+
+    func testTheEdgeColourIsTheScaleAtEdgeOpacity() {
+        let pixel = FoodDepthVisual.rgba(distance: 0.3, alpha: FoodDepthVisual.edgeOpacity)
+        XCTAssertEqual([pixel.r, pixel.g, pixel.b, pixel.a], [235, 159, 35, 235])
     }
 
     func testTheDistanceAtTheMiddle() {
@@ -1168,6 +1314,53 @@ final class FoodPhotoProviderTests: XCTestCase {
         {"id":"y/no-architecture"}]}
         """
         XCTAssertEqual(models(text, .openRouter), ["openai/gpt-5.4-mini", "y/no-architecture"])
+    }
+
+    func testTheFreeModelsOfOpenRouterComeFirst() {
+        let text = """
+        {"data":[
+        {"id":"openai/gpt-5.4-mini","name":"OpenAI: GPT-5.4 Mini","pricing":{"prompt":"0.00000075","completion":"0.0000045"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},
+        {"id":"google/gemma-4-27b-it:free","name":"Google: Gemma 4 27B (free)","pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},
+        {"id":"zeta/free-by-price","pricing":{"prompt":"0","completion":"0","image":"0"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},
+        {"id":"alpha/text-only-free:free","pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text"],"output_modalities":["text"]}},
+        {"id":"openrouter/auto","pricing":{"prompt":"-1","completion":"-1"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},
+        {"id":"x/image-maker","architecture":{"input_modalities":["text","image"],"output_modalities":["image"]}},
+        {"id":"b/numeric-prices","pricing":{"prompt":0,"completion":0}}]}
+        """
+        let entries = FoodPhotoCloudModelList.entries(Data(text.utf8), provider: .openRouter)
+        // Free first, each group by id; a model that makes pictures is not in the list; "-1" is a variable price, not free.
+        XCTAssertEqual(entries.map(\.id), ["alpha/text-only-free:free", "b/numeric-prices", "google/gemma-4-27b-it:free", "zeta/free-by-price",
+                                           "openai/gpt-5.4-mini", "openrouter/auto"])
+        XCTAssertEqual(entries.map(\.isFree), [true, true, true, true, false, false])
+        // The list says whether a model reads photos; no architecture means it does not say.
+        XCTAssertEqual(entries.map(\.seesPhotos), [false, nil, true, true, true, true])
+        XCTAssertEqual(entries[2].name, "Google: Gemma 4 27B (free)")
+        XCTAssertEqual(entries[3].name, "zeta/free-by-price")
+        // The ids that can answer about a photo leave out the model the list says cannot.
+        XCTAssertEqual(models(text, .openRouter), ["b/numeric-prices", "google/gemma-4-27b-it:free", "zeta/free-by-price", "openai/gpt-5.4-mini", "openrouter/auto"])
+        // Only OpenRouter has prices: the same entry from another service is not marked free.
+        XCTAssertEqual(FoodPhotoCloudModelList.entries(Data(#"{"data":[{"id":"gpt-5.4-mini","pricing":{"prompt":"0","completion":"0"}}]}"#.utf8), provider: .openAI).map(\.isFree), [false])
+    }
+
+    func testTheNamesOfTheListedModels() {
+        let anthropic = FoodPhotoCloudModelList.entries(Data(#"{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5"},{"id":"claude-x"}]}"#.utf8), provider: .anthropic)
+        XCTAssertEqual(anthropic.map(\.name), ["Claude Opus 5.5", "claude-x"])
+        XCTAssertEqual(anthropic.map(\.seesPhotos), [nil, nil])
+        // The list is not cut at three hundred models.
+        let many = "{\"data\":[" + (0 ..< 450).map { "{\"id\":\"vendor/model-\(String(format: "%03d", $0))\"}" }.joined(separator: ",") + "]}"
+        XCTAssertEqual(FoodPhotoCloudModelList.entries(Data(many.utf8), provider: .openRouter).count, 450)
+    }
+
+    func testOpenRouterListNeedsNoKey() throws {
+        XCTAssertFalse(FoodPhotoProvider.openRouter.listNeedsKey)
+        for provider in [FoodPhotoProvider.anthropic, .openAI, .gemini, .custom] { XCTAssertTrue(provider.listNeedsKey, provider.rawValue) }
+        let open = try XCTUnwrap(FoodPhotoCloudModelList.request(provider: .openRouter, apiKey: nil, customBase: ""))
+        XCTAssertEqual(open.url?.absoluteString, "https://openrouter.ai/api/v1/models")
+        XCTAssertNil(open.value(forHTTPHeaderField: "authorization"))
+        let withKey = try XCTUnwrap(FoodPhotoCloudModelList.request(provider: .openRouter, apiKey: "k", customBase: ""))
+        XCTAssertEqual(withKey.value(forHTTPHeaderField: "authorization"), "Bearer k")
+        XCTAssertNil(FoodPhotoCloudModelList.request(provider: .openAI, apiKey: nil, customBase: ""))
+        XCTAssertNil(FoodPhotoCloudModelList.request(provider: .anthropic, apiKey: nil, customBase: ""))
     }
 
     func testTheModelsOfTheOthersAreKept() {
