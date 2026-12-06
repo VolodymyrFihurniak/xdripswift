@@ -277,6 +277,23 @@ enum FoodPhotoPrompt {
         return parts.joined(separator: "\n")
     }
 
+    /// For the small vision models that run on the phone: they cannot fill a form with six numbers per food, so they
+    /// are only asked for the names and their shares. The nutrition then comes from the food library.
+    static let listSystem = """
+    You look at a photo of a meal and name the foods on the plate.
+    Write one line per food in this form: food name | percent of all the food on the plate
+    Use short, common English food names, for example: rice | 50
+    The percentages add up to 100. Ignore the plate, cutlery, glasses and the table. If there is no food, write: none
+    Write nothing else.
+    """
+
+    static func listUser(_ input: FoodPhotoEngineInput) -> String {
+        var parts = ["List the foods on this plate."]
+        let hint = cleanedHint(input.hint)
+        if !hint.isEmpty { parts.append("The person says the meal is: \(hint)") }
+        return parts.joined(separator: "\n")
+    }
+
     static let localInstructions = """
     You help a person who counts carbohydrates. You are given the labels an image classifier found in a photo of a meal, the measured volume of the food and sometimes the person's own words.
     Name the foods that are really on the plate with generic English food-table names such as "rice, white, cooked". Ignore labels that are not food (plate, table, cutlery, kitchen, person).
@@ -314,6 +331,18 @@ enum FoodPhotoEngineError: Error, Equatable, LocalizedError {
     case invalidResponse
     case mlx(String)
     case mlxNotReady
+    /// The model needs more memory than the app can have right now (megabytes).
+    case mlxMemory(requiredMB: Int, availableMB: Int)
+    /// The vision model needs the graphics processor, which iOS does not give to an app that is not on screen.
+    case appInBackground
+    case missingModel
+    case invalidEndpoint
+    /// Apple's model failed while answering; the text is what the system reported.
+    case apple(String)
+    /// Apple's model does not support the language set on this phone (the text names it).
+    case appleLanguage(String)
+    /// Apple's model reads only the classifier's labels, and there were none and no words from the person.
+    case appleNeedsWords
 
     var errorDescription: String? {
         switch self {
@@ -341,13 +370,39 @@ enum FoodPhotoEngineError: Error, Equatable, LocalizedError {
             return String(format: ExperimentalTexts.text("foodPhoto.error.mlx", "The vision model on this phone failed: %@"), text)
         case .mlxNotReady:
             return ExperimentalTexts.text("foodPhoto.error.mlxNotReady", "The vision model is not downloaded yet. Download it in Settings > Experimental features > Food photo.")
+        case let .mlxMemory(required, available):
+            return String(format: ExperimentalTexts.text("foodPhoto.error.mlxMemory", "This model needs about %d MB of free memory and the app can use about %d MB now. Close other apps, or choose a smaller model."),
+                          Int32(required), Int32(available))
+        case .appInBackground:
+            return ExperimentalTexts.text("foodPhoto.error.background", "The vision model works only while the app is on screen. Keep the screen on and try again.")
+        case .missingModel:
+            return ExperimentalTexts.text("foodPhoto.error.missingModel", "No model name is set for this service.")
+        case .invalidEndpoint:
+            return ExperimentalTexts.text("foodPhoto.error.endpoint", "The service address is not valid. Use an address that starts with https://.")
+        case let .apple(text):
+            return String(format: ExperimentalTexts.text("foodPhoto.error.apple", "Apple Intelligence could not answer: %@"), text)
+        case let .appleLanguage(language):
+            return String(format: ExperimentalTexts.text("foodPhoto.apple.language", "Apple Intelligence does not support the language of this iPhone (%@). Use the MLX vision model or the cloud instead."), language)
+        case .appleNeedsWords:
+            return ExperimentalTexts.text("foodPhoto.error.appleNeedsWords", "Apple's model reads only labels, and the phone found none in this photo. Type what the meal is in the field above and try again.")
         }
     }
 }
 
 protocol FoodPhotoEngine {
     var kind: FoodPhotoEngineKind { get }
+    /// Names the engine in the list of problems, so that a person can tell which one failed.
+    var title: String { get }
     func identify(_ input: FoodPhotoEngineInput) async throws -> FoodPhotoGuessList
+}
+
+extension FoodPhotoEngine {
+    var title: String {
+        switch kind {
+        case .local: return ExperimentalTexts.text("foodPhoto.local.header", "On this phone")
+        case .cloud: return ExperimentalTexts.text("foodPhoto.engineTitle.cloud", "Cloud")
+        }
+    }
 }
 
 struct FoodPhotoAnalysis: Equatable {
@@ -371,6 +426,11 @@ enum FoodPhotoPipeline {
         return kinds
     }
 
+    /// "Engine: what went wrong".
+    private static func problem(_ engine: FoodPhotoEngine, _ text: String) -> String {
+        engine.title + ": " + text
+    }
+
     /// Asks the engines in order and returns the first usable answer. Before a cloud engine runs, `confirmCloud` is
     /// asked, every time: the photo leaves the phone only when the person says so for that photo. An answer with
     /// items is still passed over when `isUsable` says no meal can be made from it (for instance every food is
@@ -389,16 +449,16 @@ enum FoodPhotoPipeline {
             do {
                 let list = try await engine.identify(input).sanitised()
                 if list.items.isEmpty {
-                    problems.append(FoodPhotoEngineError.noAnswer.localizedDescription)
+                    problems.append(problem(engine, FoodPhotoEngineError.noAnswer.localizedDescription))
                     continue
                 }
                 if !isUsable(list) {
-                    problems.append(ExperimentalTexts.text("foodPhoto.error.nothingUsable", "The model named no food that could be used. Try again, or add the foods from the food library."))
+                    problems.append(problem(engine, ExperimentalTexts.text("foodPhoto.error.nothingUsable", "The model named no food that could be used. Try again, or add the foods from the food library.")))
                     continue
                 }
                 return .success(FoodPhotoAnalysis(list: list, engine: engine.kind, problems: problems))
             } catch {
-                problems.append(error.localizedDescription)
+                problems.append(problem(engine, error.localizedDescription))
             }
         }
         return .failure(FoodPhotoFailure(problems: problems))
@@ -520,21 +580,423 @@ enum FoodPhotoCloudCodec {
     }
 }
 
+// MARK: - Cloud providers
+
+/// The services the photo can be sent to, after the person has switched the cloud fallback on and saved a key.
+/// Anthropic is asked in its own Messages format, OpenAI in the Responses format, the others (and any address the
+/// person types) in the chat-completions format that most services understand.
+enum FoodPhotoProvider: String, CaseIterable, Equatable {
+    case anthropic
+    case openAI
+    case openRouter
+    case gemini
+    case custom
+
+    /// How the request is written.
+    enum Wire: Equatable {
+        case anthropicMessages
+        case openAIResponses
+        case chatCompletions
+    }
+
+    var wire: Wire {
+        switch self {
+        case .anthropic: return .anthropicMessages
+        case .openAI: return .openAIResponses
+        case .openRouter, .gemini, .custom: return .chatCompletions
+        }
+    }
+
+    /// Product names are the same in every language.
+    var displayName: String {
+        switch self {
+        case .anthropic: return "Anthropic"
+        case .openAI: return "OpenAI"
+        case .openRouter: return "OpenRouter"
+        case .gemini: return "Google Gemini"
+        case .custom: return ExperimentalTexts.text("foodPhoto.provider.custom", "Other (OpenAI-compatible)")
+        }
+    }
+
+    /// Asked unless the person types another model. The names come from each service's own pages in December 2026
+    /// and services rename models often, so Settings can also read the exact list from the service ("Load models").
+    var defaultModel: String {
+        switch self {
+        case .anthropic: return "claude-opus-5-5"
+        case .openAI: return "gpt-5.4-mini"
+        case .openRouter: return "openai/gpt-5.4-mini"
+        case .gemini: return "gemini-3.8-flash"
+        case .custom: return ""
+        }
+    }
+
+    var suggestedModels: [String] {
+        switch self {
+        case .anthropic: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+        case .openAI: return ["gpt-5.4-mini", "gpt-6.2-sol"]
+        case .openRouter: return ["openai/gpt-5.4-mini"]
+        case .gemini: return ["gemini-3.8-flash"]
+        case .custom: return []
+        }
+    }
+
+    /// The Keychain account of the key. Anthropic keeps the account the first version used.
+    var keychainAccount: String {
+        self == .anthropic ? "anthropic-api-key" : "api-key." + rawValue
+    }
+}
+
+/// The addresses the providers are reached at. A typed address must be a plain https address: the key and the
+/// photo are never sent over an unencrypted connection.
+enum FoodPhotoEndpoint {
+    /// "https://host/v1": no address without https, no login in it, no query and no trailing slash.
+    static func baseURL(from text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("https://"), var components = URLComponents(string: trimmed),
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil, components.query == nil, components.fragment == nil else { return nil }
+        while components.path.hasSuffix("/") { components.path.removeLast() }
+        return components.url
+    }
+
+    /// The address of the typed service: its base address plus `/chat/completions`, unless that is already there.
+    static func chatCompletionsURL(base text: String) -> URL? {
+        guard let base = baseURL(from: text) else { return nil }
+        if base.path.hasSuffix("/chat/completions") { return base }
+        return base.appendingPathComponent("chat").appendingPathComponent("completions")
+    }
+
+    static func modelsURL(base text: String) -> URL? {
+        guard var base = baseURL(from: text) else { return nil }
+        if base.path.hasSuffix("/chat/completions") {
+            base = base.deletingLastPathComponent().deletingLastPathComponent()
+        }
+        return base.appendingPathComponent("models")
+    }
+
+    static func requestURL(for provider: FoodPhotoProvider, customBase: String) -> URL? {
+        switch provider {
+        case .anthropic: return URL(string: "https://api.anthropic.com/v1/messages")
+        case .openAI: return URL(string: "https://api.openai.com/v1/responses")
+        case .openRouter: return URL(string: "https://openrouter.ai/api/v1/chat/completions")
+        case .gemini: return URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+        case .custom: return chatCompletionsURL(base: customBase)
+        }
+    }
+
+    static func modelsURL(for provider: FoodPhotoProvider, customBase: String) -> URL? {
+        switch provider {
+        case .anthropic: return URL(string: "https://api.anthropic.com/v1/models?limit=100")
+        case .openAI: return URL(string: "https://api.openai.com/v1/models")
+        case .openRouter: return URL(string: "https://openrouter.ai/api/v1/models")
+        case .gemini: return URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/models")
+        case .custom: return modelsURL(base: customBase)
+        }
+    }
+
+    /// Where the photo goes, for the question that is asked before it is sent.
+    static func hostName(for provider: FoodPhotoProvider, customBase: String) -> String {
+        requestURL(for: provider, customBase: customBase)?.host ?? provider.displayName
+    }
+}
+
+// MARK: - OpenAI-style requests and answers
+
+/// The JSON of a request to the OpenAI Responses API or to a chat-completions service and the reading of its answer.
+/// Raw HTTP like the Anthropic codec; the key is added as a bearer token and never reaches a log or an error text.
+enum FoodPhotoOpenAICodec {
+    /// Reasoning models count their thinking towards this limit.
+    static let maximumTokens = 6000
+
+    static func dataURL(_ jpeg: Data) -> String {
+        "data:image/jpeg;base64," + jpeg.base64EncodedString()
+    }
+
+    /// `structured` asks the Responses API for the JSON schema; chat-completions services are not sent a schema,
+    /// because not every one of them takes it, and the answer is read from the first `{` to the last `}` anyway.
+    static func requestBody(wire: FoodPhotoProvider.Wire, model: String, jpeg: Data, input: FoodPhotoEngineInput, structured: Bool) -> Data? {
+        var body: [String: Any]
+        switch wire {
+        case .anthropicMessages:
+            return nil
+        case .openAIResponses:
+            body = [
+                "model": model,
+                "instructions": FoodPhotoPrompt.cloudSystem,
+                "max_output_tokens": maximumTokens,
+                "store": false,
+                "input": [[
+                    "role": "user",
+                    "content": [
+                        ["type": "input_text", "text": FoodPhotoPrompt.cloudUser(input)],
+                        ["type": "input_image", "image_url": dataURL(jpeg)]
+                    ]
+                ]]
+            ]
+            if structured {
+                body["text"] = ["format": ["type": "json_schema", "name": "food_photo", "strict": true, "schema": FoodPhotoCloudCodec.schema]]
+            }
+        case .chatCompletions:
+            body = [
+                "model": model,
+                "max_tokens": maximumTokens,
+                "messages": [
+                    ["role": "system", "content": FoodPhotoPrompt.cloudSystem],
+                    ["role": "user", "content": [
+                        ["type": "text", "text": FoodPhotoPrompt.cloudUser(input)],
+                        ["type": "image_url", "image_url": ["url": dataURL(jpeg)]]
+                    ]]
+                ]
+            ]
+        }
+        return try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+    }
+
+    static func request(url: URL, apiKey: String, body: Data) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue("Bearer " + apiKey, forHTTPHeaderField: "authorization")
+        return request
+    }
+
+    /// A 400 that complains about the output format: the Responses request is repeated without the schema.
+    static func rejectsStructuredOutput(status: Int, data: Data) -> Bool {
+        guard status == 400, let text = String(data: data, encoding: .utf8)?.lowercased() else { return false }
+        return ["json_schema", "text.format", "response_format", "structured", "schema"].contains { text.contains($0) }
+    }
+
+    /// The first JSON object of an answer; some services wrap an error in an array.
+    static func object(from data: Data) -> [String: Any]? {
+        let parsed = try? JSONSerialization.jsonObject(with: data)
+        if let dictionary = parsed as? [String: Any] { return dictionary }
+        return (parsed as? [Any])?.first as? [String: Any]
+    }
+
+    static func errorMessage(_ object: [String: Any]?) -> String? {
+        guard let error = object?["error"] else { return nil }
+        if let text = error as? String { return text }
+        return (error as? [String: Any])?["message"] as? String
+    }
+
+    static func parseResponse(_ data: Data, status: Int, wire: FoodPhotoProvider.Wire) throws -> FoodPhotoGuessList {
+        let parsed = object(from: data)
+        guard status == 200 else { throw FoodPhotoEngineError.http(status: status, message: errorMessage(parsed)) }
+        guard let parsed = parsed else { throw FoodPhotoEngineError.invalidResponse }
+        // OpenRouter reports some failures of the model behind it with status 200 and only an error object.
+        if parsed["error"] != nil, parsed["choices"] == nil, parsed["output"] == nil {
+            throw FoodPhotoEngineError.http(status: 502, message: errorMessage(parsed))
+        }
+        let answer = wire == .openAIResponses ? responsesAnswer(parsed) : chatAnswer(parsed)
+        if let list = FoodPhotoCloudCodec.parseGuesses(from: answer.text) { return list }
+        if answer.refused { throw FoodPhotoEngineError.refused }
+        if answer.truncated { throw FoodPhotoEngineError.truncated }
+        throw FoodPhotoEngineError.invalidResponse
+    }
+
+    private struct Answer {
+        var text = ""
+        var refused = false
+        var truncated = false
+    }
+
+    private static func responsesAnswer(_ object: [String: Any]) -> Answer {
+        var answer = Answer()
+        var texts: [String] = []
+        for item in (object["output"] as? [[String: Any]]) ?? [] where (item["type"] as? String) == "message" {
+            for part in (item["content"] as? [[String: Any]]) ?? [] {
+                switch part["type"] as? String {
+                case "output_text":
+                    if let text = part["text"] as? String { texts.append(text) }
+                case "refusal":
+                    answer.refused = true
+                default:
+                    break
+                }
+            }
+        }
+        answer.text = texts.joined(separator: "\n")
+        if (object["status"] as? String) == "incomplete" {
+            let reason = (object["incomplete_details"] as? [String: Any])?["reason"] as? String
+            if reason == "max_output_tokens" { answer.truncated = true }
+            if reason == "content_filter" { answer.refused = true }
+        }
+        return answer
+    }
+
+    private static func chatAnswer(_ object: [String: Any]) -> Answer {
+        var answer = Answer()
+        let choice = (object["choices"] as? [[String: Any]])?.first
+        let message = choice?["message"] as? [String: Any]
+        if let text = message?["content"] as? String {
+            answer.text = text
+        } else if let parts = message?["content"] as? [[String: Any]] {
+            answer.text = parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        }
+        let refusal = (message?["refusal"] as? String) ?? ""
+        let finish = choice?["finish_reason"] as? String
+        answer.refused = (!refusal.isEmpty && answer.text.isEmpty) || finish == "content_filter"
+        answer.truncated = finish == "length"
+        return answer
+    }
+}
+
+// MARK: - The list of models a service offers
+
+/// Reads the model names from a service ("Load models" in Settings), so that a renamed model is still found.
+enum FoodPhotoCloudModelList {
+    static func request(provider: FoodPhotoProvider, apiKey: String, customBase: String) -> URLRequest? {
+        guard let url = FoodPhotoEndpoint.modelsURL(for: provider, customBase: customBase) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 30
+        switch provider.wire {
+        case .anthropicMessages:
+            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            request.setValue(FoodPhotoCloudCodec.apiVersion, forHTTPHeaderField: "anthropic-version")
+        case .openAIResponses, .chatCompletions:
+            request.setValue("Bearer " + apiKey, forHTTPHeaderField: "authorization")
+        }
+        return request
+    }
+
+    private static let notChatModels = ["embedding", "tts", "whisper", "dall-e", "moderation", "audio", "realtime", "transcribe",
+                                        "image", "sora", "davinci", "babbage", "search", "codex", "live"]
+
+    /// The ids of the models that can answer about a photo, as far as the list says: OpenRouter names the input
+    /// kinds of each model; for OpenAI and Gemini the names of models that only make pictures, speech or vectors
+    /// are left out.
+    static func parse(_ data: Data, provider: FoodPhotoProvider) -> [String] {
+        guard let object = FoodPhotoOpenAICodec.object(from: data), let entries = object["data"] as? [[String: Any]] else { return [] }
+        var ids: [String] = []
+        for entry in entries {
+            guard var id = entry["id"] as? String, !id.isEmpty else { continue }
+            if id.hasPrefix("models/") { id = String(id.dropFirst("models/".count)) }
+            let lower = id.lowercased()
+            switch provider {
+            case .anthropic, .custom:
+                break
+            case .openAI:
+                let isGPT = lower.hasPrefix("gpt-")
+                let isO = lower.count > 1 && lower.hasPrefix("o") && (lower.dropFirst().first?.isNumber ?? false)
+                guard isGPT || isO, !notChatModels.contains(where: { lower.contains($0) }) else { continue }
+            case .gemini:
+                guard lower.contains("gemini"), !notChatModels.contains(where: { lower.contains($0) }) else { continue }
+            case .openRouter:
+                if let architecture = entry["architecture"] as? [String: Any] {
+                    if let inputs = architecture["input_modalities"] as? [String], !inputs.contains("image") { continue }
+                    if let outputs = architecture["output_modalities"] as? [String], !outputs.contains("text") { continue }
+                }
+            }
+            ids.append(id)
+        }
+        var seen = Set<String>()
+        let unique = ids.filter { seen.insert($0).inserted }
+        return Array(unique.sorted { $0.lowercased() < $1.lowercased() }.prefix(300))
+    }
+}
+
+// MARK: - A model's answer as a plain list
+
+/// Small vision models are asked for lines like `rice | 50`. This reads those lines, and also what such a model
+/// writes instead: `- Rice: 50%`, `1. rice (about 50 %)`, `50% rice` or a bare name per line. Prose and headings
+/// are skipped. Nothing here knows the food's nutrition: the library gives that.
+enum FoodPhotoPlainListCodec {
+    private static let notFood: Set<String> = ["none", "n/a", "no food", "nothing", "food", "foods", "list", "meal", "plate", "ingredients", "image", "photo"]
+    private static let proseStarts = ["here", "the image", "the photo", "this image", "this photo", "i ", "sorry", "there ", "in the", "it "]
+
+    private static let percentFirst = #"^(\d+(?:[.,]\d+)?)\s*%\s*[-:|–—]?\s*(.+)$"#
+    private static let numberAfterSeparator = #"^(.*?)\s*(?:[|:;,=(–—-]|\babout\b|\bapprox(?:imately)?\b|~)\s*(\d+(?:[.,]\d+)?)\s*%?\s*\)?\s*\.?\s*$"#
+    private static let numberWithPercent = #"^(.*?)\s*(\d+(?:[.,]\d+)?)\s*%\s*\)?\s*\.?\s*$"#
+
+    static func parse(_ text: String) -> FoodPhotoGuessList? {
+        // A JSON answer that did not parse is not a list.
+        guard !text.contains("{"), !text.contains("[") else { return nil }
+        var entries: [(name: String, share: Double?)] = []
+        var seen = Set<String>()
+        for line in text.components(separatedBy: .newlines) {
+            guard let entry = entry(from: line), seen.insert(FoodLibrary.normalized(entry.name)).inserted else { continue }
+            entries.append(entry)
+            if entries.count == FoodPhotoGuessList.maximumItems { break }
+        }
+        guard !entries.isEmpty else { return nil }
+        // A line without a number gets the mean of the others; no numbers at all means equal shares.
+        let known = entries.compactMap { $0.share }
+        let fallback = known.isEmpty ? 1.0 : known.reduce(0, +) / Double(known.count)
+        return FoodPhotoGuessList(items: entries.map { FoodPhotoGuess(name: $0.name, share: $0.share ?? fallback) }, note: nil)
+    }
+
+    static func entry(from raw: String) -> (name: String, share: Double?)? {
+        var line = raw.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+        line = line.replacingOccurrences(of: #"^\s*(?:[-*•·#>]+|\d{1,2}[.)])\s+"#, with: "", options: .regularExpression)
+        line = line.trimmingCharacters(in: .whitespaces)
+        guard !line.isEmpty, !line.hasSuffix(":") else { return nil }
+        var name = line
+        var share: Double?
+        if let groups = captures(percentFirst, in: line) {
+            share = percent(groups[1])
+            name = groups[2] ?? ""
+        } else if let groups = captures(numberAfterSeparator, in: line) {
+            share = percent(groups[2])
+            name = groups[1] ?? ""
+        } else if let groups = captures(numberWithPercent, in: line) {
+            share = percent(groups[2])
+            name = groups[1] ?? ""
+        }
+        name = name.trimmingCharacters(in: CharacterSet(charactersIn: " \t.,:;|-–—()\"'*_"))
+        let lower = name.lowercased()
+        guard !name.isEmpty, name.rangeOfCharacter(from: .letters) != nil, name.count <= 60,
+              name.split(separator: " ").count <= 6, !name.contains(". "),
+              !notFood.contains(lower), !proseStarts.contains(where: { lower.hasPrefix($0) }) else { return nil }
+        return (name, share)
+    }
+
+    private static func percent(_ text: String?) -> Double? {
+        guard let text = text, let value = Double(text.replacingOccurrences(of: ",", with: ".")), value > 0, value <= 100 else { return nil }
+        return value
+    }
+
+    private static func captures(_ pattern: String, in text: String) -> [String?]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, options: [], range: NSRange(text.startIndex..., in: text)) else { return nil }
+        return (0 ..< match.numberOfRanges).map { index in
+            let range = match.range(at: index)
+            guard range.location != NSNotFound, let swiftRange = Range(range, in: text) else { return nil }
+            return String(text[swiftRange])
+        }
+    }
+}
+
+/// What a vision model on the phone answered, read as the JSON the cloud models give or, failing that, as a plain list.
+enum FoodPhotoLocalAnswerReader {
+    static func read(_ text: String) -> FoodPhotoGuessList? {
+        FoodPhotoCloudCodec.parseGuesses(from: text) ?? FoodPhotoPlainListCodec.parse(text)
+    }
+}
+
 // MARK: - Settings
 
 enum FoodPhotoSettings {
     static let enabledKey = "experimentalFoodPhotoEnabled"
     static let localKey = "experimentalFoodPhotoLocal"
     static let cloudKey = "experimentalFoodPhotoCloud"
+    /// The Anthropic model (the key of the first version); the other services have `modelKey(for:)`.
     static let modelKey = "experimentalFoodPhotoModel"
     static let localEngineKey = "experimentalFoodPhotoLocalEngine"
     static let mlxModelKey = "experimentalFoodPhotoMLXModel"
-    static let mlxReadyKey = "experimentalFoodPhotoMLXReady"
-    /// The model the cloud fallback asks unless the person types another one.
+    static let providerKey = "experimentalFoodPhotoProvider"
+    static let customBaseKey = "experimentalFoodPhotoCustomBase"
+    static let mlxCellularKey = "experimentalFoodPhotoMLXCellular"
+    /// The model the Anthropic fallback asks unless the person types another one.
     static let defaultModel = "claude-opus-5-5"
-    /// MLX vision models that MLXVLM lists as tried (Hugging Face ids). The small one is the default.
-    static let smallMLXModel = "HuggingFaceTB/SmolVLM2-500M-Video-Instruct-mlx"
-    static let largeMLXModel = "mlx-community/Qwen2.5-VL-3B-Instruct-4bit"
+    /// The vision model on the phone when none was chosen: the smallest one that still tells dishes apart.
+    static let defaultMLXModel = "mlx-community/Qwen2-VL-2B-Instruct-4bit"
+
+    static func modelKey(for provider: FoodPhotoProvider) -> String {
+        provider == .anthropic ? modelKey : modelKey + "." + provider.rawValue
+    }
 }
 
 /// Which model runs on the phone: Apple's (text only, reads the classifier labels) or an MLX vision model that
@@ -564,11 +1026,36 @@ extension UserDefaults {
     }
 
     var experimentalFoodPhotoModel: String {
-        get {
-            let stored = (string(forKey: FoodPhotoSettings.modelKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return stored.isEmpty ? FoodPhotoSettings.defaultModel : stored
-        }
-        set { set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: FoodPhotoSettings.modelKey) }
+        get { foodPhotoModel(for: .anthropic) }
+        set { setFoodPhotoModel(newValue, for: .anthropic) }
+    }
+
+    /// The model asked at a provider: what the person typed or chose, else the provider's default.
+    func foodPhotoModel(for provider: FoodPhotoProvider) -> String {
+        let stored = (string(forKey: FoodPhotoSettings.modelKey(for: provider)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return stored.isEmpty ? provider.defaultModel : stored
+    }
+
+    func setFoodPhotoModel(_ value: String, for provider: FoodPhotoProvider) {
+        set(value.trimmingCharacters(in: .whitespacesAndNewlines), forKey: FoodPhotoSettings.modelKey(for: provider))
+    }
+
+    /// The service the cloud fallback uses. Anthropic by default, as in the first version.
+    var experimentalFoodPhotoProvider: FoodPhotoProvider {
+        get { FoodPhotoProvider(rawValue: string(forKey: FoodPhotoSettings.providerKey) ?? "") ?? .anthropic }
+        set { set(newValue.rawValue, forKey: FoodPhotoSettings.providerKey) }
+    }
+
+    /// The https address of the "other" service (for example `https://example.com/v1`).
+    var experimentalFoodPhotoCustomBase: String {
+        get { (string(forKey: FoodPhotoSettings.customBaseKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        set { set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: FoodPhotoSettings.customBaseKey) }
+    }
+
+    /// Download the vision model over mobile data too. Off by default: the files are over a gigabyte.
+    var experimentalFoodPhotoMLXCellular: Bool {
+        get { bool(forKey: FoodPhotoSettings.mlxCellularKey) }
+        set { set(newValue, forKey: FoodPhotoSettings.mlxCellularKey) }
     }
 
     /// The model used when "on this phone" is switched on. Apple's by default: it needs no download.
@@ -581,18 +1068,9 @@ extension UserDefaults {
     var experimentalFoodPhotoMLXModel: String {
         get {
             let stored = (string(forKey: FoodPhotoSettings.mlxModelKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return stored.isEmpty ? FoodPhotoSettings.smallMLXModel : stored
+            return stored.isEmpty ? FoodPhotoSettings.defaultMLXModel : stored
         }
         set { set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: FoodPhotoSettings.mlxModelKey) }
-    }
-
-    /// The id of the MLX model that was downloaded and loaded once on this phone, if any. A photo is analysed
-    /// without any network use only for that model.
-    var experimentalFoodPhotoMLXReady: String? {
-        get { string(forKey: FoodPhotoSettings.mlxReadyKey) }
-        set {
-            if let value = newValue { set(value, forKey: FoodPhotoSettings.mlxReadyKey) } else { removeObject(forKey: FoodPhotoSettings.mlxReadyKey) }
-        }
     }
 }
 

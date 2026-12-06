@@ -12,6 +12,7 @@
 import AVFoundation
 import PhotosUI
 import SwiftUI
+import UIKit
 import simd
 
 /// What the camera (or the photo picker) hands to the flow.
@@ -20,6 +21,54 @@ struct FoodPhotoCapture {
     var depth: FoodDepthMap?
     /// The phone has a camera that can deliver depth (the photo may still have none).
     var hasDepthHardware: Bool
+    /// The depth picture that was on the camera view when the photo was taken, for the analysis screen.
+    var depthPreview: UIImage?
+}
+
+/// The depth map of one live frame, read as metres. The frames of the preview carry no calibration data, so this is
+/// not a `FoodDepthMap`: it is only drawn.
+struct FoodDepthFrame {
+    let width: Int
+    let height: Int
+    let values: [Float]
+
+    init?(depthData: AVDepthData) {
+        let converted = depthData.depthDataType == kCVPixelFormatType_DepthFloat32
+            ? depthData : depthData.converting(toDepthDataType: kCVPixelFormatType_DepthFloat32)
+        let buffer = converted.depthDataMap
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let columns = CVPixelBufferGetWidth(buffer)
+        let rows = CVPixelBufferGetHeight(buffer)
+        guard columns > 0, rows > 0, let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
+        var metres = [Float](repeating: 0, count: columns * rows)
+        for row in 0 ..< rows {
+            let pointer = base.advanced(by: row * rowBytes).assumingMemoryBound(to: Float32.self)
+            for column in 0 ..< columns { metres[row * columns + column] = pointer[column] }
+        }
+        width = columns
+        height = rows
+        values = metres
+    }
+}
+
+enum FoodDepthImage {
+    /// The coloured depth picture (turned upright, see `FoodDepthVisual.pixels`) as an image that can be drawn
+    /// over the camera view.
+    static func make(from frame: FoodDepthFrame) -> UIImage? {
+        make(from: FoodDepthVisual.pixels(depth: frame.values, width: frame.width, height: frame.height))
+    }
+
+    static func make(from picture: (width: Int, height: Int, rgba: [UInt8])) -> UIImage? {
+        guard picture.width > 0, picture.height > 0, picture.rgba.count >= picture.width * picture.height * 4,
+              let provider = CGDataProvider(data: Data(picture.rgba) as CFData) else { return nil }
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        guard let image = CGImage(width: picture.width, height: picture.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: picture.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info,
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        return UIImage(cgImage: image)
+    }
 }
 
 extension FoodDepthMap {
@@ -54,7 +103,7 @@ extension FoodDepthMap {
 
 // MARK: - Camera
 
-final class FoodPhotoCameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
+final class FoodPhotoCameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, AVCaptureDepthDataOutputDelegate {
     enum State: Equatable {
         case starting
         case running
@@ -65,9 +114,24 @@ final class FoodPhotoCameraModel: NSObject, ObservableObject, AVCapturePhotoCapt
     @Published private(set) var state: State = .starting
     @Published private(set) var hasDepth = false
     @Published private(set) var isCapturing = false
+    /// What measures the distance: the LiDAR scanner, another depth camera, or nothing.
+    @Published private(set) var depthKind: DepthKind = .none
+    /// The live depth picture, drawn over the camera view; nil without a depth camera.
+    @Published private(set) var depthImage: UIImage?
+    /// The measured distance to what is at the middle of the view, in metres.
+    @Published private(set) var centerDistance: Double?
+
+    enum DepthKind: Equatable {
+        case none
+        case lidar
+        case camera
+    }
 
     let session = AVCaptureSession()
     private let output = AVCapturePhotoOutput()
+    private let depthOutput = AVCaptureDepthDataOutput()
+    private let depthQueue = DispatchQueue(label: "xdrip.foodphoto.depth")
+    private var lastDepthFrame: CFTimeInterval = 0
     private let queue = DispatchQueue(label: "xdrip.foodphoto.camera")
     private var configured = false
     private var completion: ((FoodPhotoCapture?) -> Void)?
@@ -95,6 +159,12 @@ final class FoodPhotoCameraModel: NSObject, ObservableObject, AVCapturePhotoCapt
         queue.async { [weak self] in
             guard let self = self, self.session.isRunning else { return }
             self.session.stopRunning()
+        }
+        depthQueue.async { [weak self] in
+            DispatchQueue.main.async {
+                self?.depthImage = nil
+                self?.centerDistance = nil
+            }
         }
     }
 
@@ -130,8 +200,22 @@ final class FoodPhotoCameraModel: NSObject, ObservableObject, AVCapturePhotoCapt
         let depth = output.isDepthDataDeliverySupported
         output.isDepthDataDeliveryEnabled = depth
         if let connection = output.connection(with: .video) { Self.rotateToPortrait(connection) }
+        // The live depth picture is only a view of what the sensor measures: when the session cannot have it, the
+        // photo is taken without it.
+        var live = false
+        if depth, session.canAddOutput(depthOutput) {
+            session.addOutput(depthOutput)
+            depthOutput.isFilteringEnabled = true
+            depthOutput.setDelegate(self, callbackQueue: depthQueue)
+            depthOutput.connection(with: .depthData)?.isEnabled = true
+            live = true
+        }
+        let kind: DepthKind = !depth ? .none : (camera.deviceType == .builtInLiDARDepthCamera ? .lidar : .camera)
         configured = true
-        DispatchQueue.main.async { self.hasDepth = depth }
+        DispatchQueue.main.async {
+            self.hasDepth = depth
+            self.depthKind = live ? kind : .none
+        }
         return true
     }
 
@@ -168,13 +252,30 @@ final class FoodPhotoCameraModel: NSObject, ObservableObject, AVCapturePhotoCapt
         if error == nil, let data = photo.fileDataRepresentation(), let jpeg = FoodPhotoImage.prepared(from: data) {
             var map: FoodDepthMap?
             if let depthData = photo.depthData { map = FoodDepthMap(depthData: depthData) }
-            capture = FoodPhotoCapture(jpeg: jpeg, depth: map, hasDepthHardware: output.isDepthDataDeliveryEnabled)
+            capture = FoodPhotoCapture(jpeg: jpeg, depth: map, hasDepthHardware: output.isDepthDataDeliveryEnabled, depthPreview: nil)
         }
         DispatchQueue.main.async {
             self.isCapturing = false
+            capture?.depthPreview = self.depthImage
             let done = self.completion
             self.completion = nil
             done?(capture)
+        }
+    }
+
+    // MARK: Live depth
+
+    func depthDataOutput(_ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData, timestamp: CMTime, connection: AVCaptureConnection) {
+        // About eight pictures a second are enough to follow the hand, and cost little.
+        let now = CACurrentMediaTime()
+        guard now - lastDepthFrame >= 0.12 else { return }
+        lastDepthFrame = now
+        guard let frame = FoodDepthFrame(depthData: depthData) else { return }
+        let distance = FoodDepthVisual.centerDistance(depth: frame.values, width: frame.width, height: frame.height)
+        let image = FoodDepthImage.make(from: frame)
+        DispatchQueue.main.async {
+            self.depthImage = image
+            self.centerDistance = distance
         }
     }
 }
@@ -223,9 +324,15 @@ struct FoodPhotoFlowView: View {
         var notice: String
     }
 
+    /// The photo, and the depth picture over it, shown while the engines work.
+    struct ScanPreview {
+        var photo: UIImage
+        var depth: UIImage?
+    }
+
     enum Stage {
         case capture
-        case analysing
+        case analysing(ScanPreview?)
         case review(Review)
         case failed([String])
     }
@@ -243,8 +350,8 @@ struct FoodPhotoFlowView: View {
             switch stage {
             case .capture:
                 captureView
-            case .analysing:
-                analysingView
+            case let .analysing(preview):
+                analysingView(preview)
             case let .review(review):
                 FoodPickerView(initialMeal: review.ingredients, notice: review.notice, onDone: onDone)
             case let .failed(problems):
@@ -255,7 +362,7 @@ struct FoodPhotoFlowView: View {
             Button(ExperimentalTexts.text("foodPhoto.cloudAsk.send", "Send")) { decision.resolve(true) }
             Button(Texts_Common.Cancel, role: .cancel) { decision.resolve(false) }
         } message: {
-            Text(ExperimentalTexts.text("foodPhoto.cloudAsk.message", "The photo, and what you typed about it, go to the Anthropic cloud service to be analysed. Nothing else leaves the phone."))
+            Text(String(format: ExperimentalTexts.text("foodPhoto.cloudAsk.message", "The photo, and what you typed about it, go to %@ to be analysed. Nothing else leaves the phone."), cloudDestination))
         }
     }
 
@@ -269,16 +376,34 @@ struct FoodPhotoFlowView: View {
                         Color.black
                         if camera.state == .running {
                             FoodPhotoPreviewView(session: camera.session)
+                            if let depth = camera.depthImage {
+                                Image(uiImage: depth)
+                                    .resizable()
+                                    .interpolation(.none)
+                                    .scaledToFill()
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .clipped()
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
                         } else {
                             Text(cameraStatusText).foregroundStyle(.white).multilineTextAlignment(.center).padding()
                         }
                         GeometryReader { proxy in
                             Circle()
                                 .stroke(style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                                .foregroundColor(.white)
+                                .foregroundColor(ringColor)
                                 .frame(width: 2 * FoodVolumeEstimator.regionRadiusFraction * proxy.size.width,
                                        height: 2 * FoodVolumeEstimator.regionRadiusFraction * proxy.size.width)
                                 .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                        }
+                        if camera.state == .running && camera.depthKind != .none {
+                            VStack {
+                                FoodPhotoDepthBadge(kind: camera.depthKind, distance: camera.centerDistance)
+                                Spacer()
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
                         }
                     }
                     .aspectRatio(3.0 / 4.0, contentMode: .fit)
@@ -342,6 +467,11 @@ struct FoodPhotoFlowView: View {
         }
     }
 
+    /// Green when the plate is at a distance that gives a good measurement.
+    private var ringColor: Color {
+        FoodDepthVisual.guidance(distance: camera.centerDistance) == .good ? .green : .white
+    }
+
     private var cameraStatusText: String {
         switch camera.state {
         case .starting: return ExperimentalTexts.text("foodPhoto.camera.starting", "Starting the camera…")
@@ -353,12 +483,25 @@ struct FoodPhotoFlowView: View {
 
     // MARK: Analysis
 
-    private var analysingView: some View {
+    private func analysingView(_ preview: ScanPreview?) -> some View {
         VStack(spacing: 16) {
-            ProgressView()
+            if let preview = preview {
+                FoodPhotoScanView(photo: preview.photo, depth: preview.depth)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal)
+            } else {
+                ProgressView()
+            }
             Text(ExperimentalTexts.text("foodPhoto.analysing", "Looking at the photo…")).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Where the photo would go, named in the question that is asked before it is sent.
+    private var cloudDestination: String {
+        let defaults = UserDefaults.standard
+        let provider = defaults.experimentalFoodPhotoProvider
+        return provider == .custom ? FoodPhotoEndpoint.hostName(for: provider, customBase: defaults.experimentalFoodPhotoCustomBase) : provider.displayName
     }
 
     @MainActor
@@ -371,9 +514,12 @@ struct FoodPhotoFlowView: View {
 
     @MainActor
     private func analyse(_ capture: FoodPhotoCapture) {
-        stage = .analysing
+        stage = .analysing(UIImage(data: capture.jpeg).map { ScanPreview(photo: $0, depth: capture.depthPreview) })
         let typed = hint
+        // The vision model works on the graphics processor, which iOS takes away when the screen locks.
+        UIApplication.shared.isIdleTimerDisabled = true
         Task {
+            defer { UIApplication.shared.isIdleTimerDisabled = false }
             var measurement: FoodVolumeMeasurement?
             var volumeFailure: FoodVolumeFailure?
             if let map = capture.depth {
@@ -388,7 +534,13 @@ struct FoodPhotoFlowView: View {
                                              languageCode: Locale.preferredLanguages.first ?? "en")
             let engines = FoodPhotoEngines.make(hasPhoto: true)
             guard !engines.isEmpty else {
-                stage = .failed([ExperimentalTexts.text("foodPhoto.error.noEngine", "Nothing can analyse the photo. Turn on the on-device model (Apple Intelligence on iOS 26, or a downloaded MLX model) or the cloud fallback in Settings > Experimental features > Food photo.")])
+                var reasons = [ExperimentalTexts.text("foodPhoto.error.noEngine", "Nothing can analyse the photo. Turn on the on-device model (Apple Intelligence on iOS 26, or a downloaded MLX model) or the cloud fallback in Settings > Experimental features > Food photo.")]
+                // Say why the model on the phone cannot be used, when it is switched on.
+                let local = FoodPhotoLocalModel.availability()
+                if UserDefaults.standard.experimentalFoodPhotoLocal, !local.available, let reason = local.reason {
+                    reasons.append(reason)
+                }
+                stage = .failed(reasons)
                 return
             }
             let source = FoodPhotoLibrary.matching()
@@ -433,42 +585,338 @@ struct FoodPhotoFlowView: View {
     }
 }
 
-// MARK: - Settings
+// MARK: - The camera's depth badge and the analysis picture
 
-/// Runs the MLX model download for the settings screen and keeps its progress and message.
-@MainActor
-final class FoodPhotoMLXDownloadModel: ObservableObject {
-    /// 0...1 while a download runs, nil otherwise.
-    @Published var fraction: Double?
-    @Published var message: String?
-    /// Bumped when the files changed, so that the screen reads the status again.
-    @Published var revision = 0
+/// "LiDAR  42 cm" and a word on the distance, over the camera view.
+struct FoodPhotoDepthBadge: View {
+    let kind: FoodPhotoCameraModel.DepthKind
+    let distance: Double?
 
-    func start(modelId: String) {
-        guard fraction == nil else { return }
-        fraction = 0
-        message = nil
-        Task {
-            do {
-                try await FoodPhotoMLXSupport.download(modelId: modelId) { [weak self] value in
-                    Task { @MainActor in self?.fraction = value }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                if kind == .lidar {
+                    Text(verbatim: "LiDAR").font(.caption.weight(.semibold))
+                } else {
+                    Text(ExperimentalTexts.text("foodPhoto.depth.camera", "Depth camera")).font(.caption.weight(.semibold))
                 }
-            } catch {
-                message = error.localizedDescription
+                if let distance = distance {
+                    Text(String(format: ExperimentalTexts.text("foodPhoto.depth.cm", "%d cm"), Int32((distance * 100).rounded())))
+                        .font(.caption.monospacedDigit())
+                }
             }
-            fraction = nil
-            revision += 1
+            Text(message).font(.caption2)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.55)))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var message: String {
+        switch FoodDepthVisual.guidance(distance: distance) {
+        case .unknown: return ExperimentalTexts.text("foodPhoto.depth.point", "Point the phone at the plate")
+        case .tooClose: return ExperimentalTexts.text("foodPhoto.depth.tooClose", "Move the phone back")
+        case .tooFar: return ExperimentalTexts.text("foodPhoto.depth.tooFar", "Move the phone closer")
+        case .good: return ExperimentalTexts.text("foodPhoto.depth.good", "Good distance")
+        }
+    }
+}
+
+/// The photo with the depth picture over it and a light sweeping up and down while the engines work.
+struct FoodPhotoScanView: View {
+    let photo: UIImage
+    let depth: UIImage?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sweep: CGFloat = 0
+
+    var body: some View {
+        Color.black
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+            .overlay {
+                ZStack {
+                    Image(uiImage: photo).resizable().scaledToFill()
+                    if let depth = depth {
+                        Image(uiImage: depth).resizable().interpolation(.none).scaledToFill()
+                    }
+                    GeometryReader { proxy in
+                        LinearGradient(colors: [.clear, Color.accentColor.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 72)
+                            .offset(y: sweep * (proxy.size.height - 72))
+                    }
+                }
+            }
+            .clipped()
+            .onAppear {
+                if reduceMotion {
+                    sweep = 0.5
+                } else {
+                    withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) { sweep = 1 }
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Settings: buttons and boxes
+
+/// The buttons of the settings screen: a full-width rounded button instead of blue text in a row.
+struct FoodPhotoButtonStyle: ButtonStyle {
+    enum Kind {
+        case primary
+        case secondary
+        case destructive
+    }
+
+    let kind: Kind
+
+    func makeBody(configuration: Configuration) -> some View {
+        FoodPhotoButtonBody(configuration: configuration, kind: kind)
+    }
+}
+
+private struct FoodPhotoButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let kind: FoodPhotoButtonStyle.Kind
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, 12)
+            .foregroundStyle(foreground)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill))
+            .opacity(isEnabled ? 1 : 0.45)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var foreground: Color {
+        switch kind {
+        case .primary: return .white
+        case .secondary: return .accentColor
+        case .destructive: return .red
         }
     }
 
-    func remove(modelId: String) {
-        do {
-            try FoodPhotoMLXSupport.removeDownload(modelId: modelId)
-            message = nil
-        } catch {
-            message = error.localizedDescription
+    private var fill: Color {
+        switch kind {
+        case .primary: return .accentColor
+        case .secondary: return Color.accentColor.opacity(0.12)
+        case .destructive: return Color.red.opacity(0.12)
         }
-        revision += 1
+    }
+}
+
+/// A coloured note: what is wrong, what is fine, what to know.
+struct FoodPhotoCallout: View {
+    enum Tone {
+        case info
+        case success
+        case warning
+        case error
+    }
+
+    let text: String
+    let tone: Tone
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(color)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(color.opacity(0.12)))
+    }
+
+    private var symbol: String {
+        switch tone {
+        case .info: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.octagon.fill"
+        }
+    }
+
+    private var color: Color {
+        switch tone {
+        case .info: return .accentColor
+        case .success: return .green
+        case .warning: return .orange
+        case .error: return .red
+        }
+    }
+}
+
+private extension View {
+    /// A row of the settings form that carries its own background (a card, a button, a note).
+    func foodPhotoPlainRow() -> some View {
+        listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            .listRowBackground(Color.clear)
+    }
+}
+
+enum FoodPhotoSizeText {
+    static func file(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .file)
+    }
+
+    static func memory(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .memory)
+    }
+}
+
+/// One model of the catalog: its name, what it costs in storage and memory, and whether it is on the phone.
+private struct FoodPhotoModelCard: View {
+    let info: FoodPhotoMLXModelInfo
+    let isSelected: Bool
+    let isReady: Bool
+    /// 0...1 while this model is being downloaded, nil otherwise.
+    let progress: Double?
+    /// What the app may still allocate; 0 when unknown.
+    let availableBytes: Int64
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(verbatim: info.name).font(.headline).foregroundStyle(.primary)
+                    if info.isRecommended {
+                        Text(ExperimentalTexts.text("foodPhoto.mlx.recommended", "Recommended"))
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                }
+                Text(String(format: ExperimentalTexts.text("foodPhoto.mlx.card.size", "%@ to download, needs about %@ of free memory"),
+                            FoodPhotoSizeText.file(info.weightsBytes), FoodPhotoSizeText.memory(info.requiredMemoryBytes)))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let warning = warning {
+                    Text(warning).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                statusLine
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var warning: String? {
+        guard availableBytes > 0, info.requiredMemoryBytes > availableBytes else { return nil }
+        return String(format: ExperimentalTexts.text("foodPhoto.mlx.card.tooBig", "May not fit: the app can use about %@ of memory now"),
+                      FoodPhotoSizeText.memory(availableBytes))
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        if isReady {
+            Label(ExperimentalTexts.text("foodPhoto.mlx.card.ready", "Downloaded"), systemImage: "checkmark.circle.fill")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.green)
+        } else if let progress = progress {
+            Label(String(format: ExperimentalTexts.text("foodPhoto.mlx.card.downloading", "Downloading, %d %%"), Int32((progress * 100).rounded())),
+                  systemImage: "arrow.down.circle")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+        } else {
+            Text(ExperimentalTexts.text("foodPhoto.mlx.notDownloaded", "Not downloaded"))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Settings
+
+/// Starts, stops and watches the download of the model chosen on the settings screen. The download itself belongs
+/// to the system (`FoodPhotoModelDownloader`); this reads its state about once a second while the screen is open.
+@MainActor
+final class FoodPhotoMLXDownloadModel: ObservableObject {
+    @Published private(set) var status = FoodPhotoModelDownloadStatus()
+    /// What went wrong when the download could not be started.
+    @Published var message: String?
+
+    private var modelId = ""
+    private var watcher: Task<Void, Never>?
+
+    func watch(_ modelId: String) {
+        self.modelId = modelId
+        message = nil
+        status = FoodPhotoModelDownloadStatus()
+        watcher?.cancel()
+        watcher = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let model = self else { return }
+                let current = await FoodPhotoModelDownloader.shared.status(modelId: model.modelId)
+                model.status = current
+                // The phone stays awake while the files come in; the system goes on without us, but this is the sure way.
+                UIApplication.shared.isIdleTimerDisabled = current.phase == .downloading || current.phase == .preparing
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    func stopWatching() {
+        watcher?.cancel()
+        watcher = nil
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    func start() {
+        let id = modelId
+        let cellular = UserDefaults.standard.experimentalFoodPhotoMLXCellular
+        message = nil
+        status = FoodPhotoModelDownloadStatus(phase: .preparing, receivedBytes: status.receivedBytes, totalBytes: status.totalBytes)
+        Task {
+            do {
+                try await FoodPhotoModelDownloader.shared.start(modelId: id, allowsCellular: cellular)
+            } catch {
+                message = error.localizedDescription
+            }
+            if id == modelId { status = await FoodPhotoModelDownloader.shared.status(modelId: id) }
+        }
+    }
+
+    func stop() {
+        let id = modelId
+        Task {
+            await FoodPhotoModelDownloader.shared.cancel(modelId: id)
+            if id == modelId { status = await FoodPhotoModelDownloader.shared.status(modelId: id) }
+        }
+    }
+
+    func remove() {
+        let id = modelId
+        Task {
+            do {
+                try await FoodPhotoMLXSupport.removeDownload(modelId: id)
+                message = nil
+            } catch {
+                message = error.localizedDescription
+            }
+            if id == modelId { status = await FoodPhotoModelDownloader.shared.status(modelId: id) }
+        }
     }
 }
 
@@ -476,101 +924,52 @@ struct FoodPhotoSettingsView: View {
     @State private var enabled = UserDefaults.standard.experimentalFoodPhotoEnabled
     @State private var useLocal = UserDefaults.standard.experimentalFoodPhotoLocal
     @State private var useCloud = UserDefaults.standard.experimentalFoodPhotoCloud
-    @State private var model = UserDefaults.standard.experimentalFoodPhotoModel
+    @State private var provider = UserDefaults.standard.experimentalFoodPhotoProvider
+    @State private var model = UserDefaults.standard.foodPhotoModel(for: UserDefaults.standard.experimentalFoodPhotoProvider)
+    @State private var customBase = UserDefaults.standard.experimentalFoodPhotoCustomBase
     @State private var newKey = ""
-    @State private var hasKey = FoodPhotoServices.keyStore.apiKey() != nil
+    @State private var hasKey = FoodPhotoServices.keyStore(for: UserDefaults.standard.experimentalFoodPhotoProvider).apiKey() != nil
     @State private var keyFailed = false
     @State private var asksAboutCloud = false
+    @State private var loadedModels: [String] = []
+    @State private var loadingModels = false
+    @State private var modelsMessage: String?
     @State private var localEngine = UserDefaults.standard.experimentalFoodPhotoLocalEngine
     @State private var mlxModel = UserDefaults.standard.experimentalFoodPhotoMLXModel
+    @State private var customModel = FoodPhotoSettingsView.customModelText(UserDefaults.standard.experimentalFoodPhotoMLXModel)
+    @State private var allowsCellular = UserDefaults.standard.experimentalFoodPhotoMLXCellular
     @State private var asksAboutDownload = false
+    @State private var availableMemory: Int64 = 0
     @StateObject private var download = FoodPhotoMLXDownloadModel()
+
+    /// The text of the "other model" field: the chosen id when it is not one of the catalog's.
+    private static func customModelText(_ id: String) -> String {
+        FoodPhotoMLXCatalog.info(for: id) == nil ? id : ""
+    }
 
     var body: some View {
         Form {
-            Section(footer: Text(ExperimentalTexts.text("foodPhoto.footer.main", "Adds an \"Estimate from a photo\" button to the carb entry. The result is only an estimate, often 20 to 30 % off or more, and it always opens in the meal editor so that you check every amount before it is used."))) {
-                Toggle(ExperimentalTexts.text("foodPhoto.enable", "Estimate carbs from a photo"), isOn: Binding(
-                    get: { enabled },
-                    set: { value in
-                        enabled = value
-                        UserDefaults.standard.experimentalFoodPhotoEnabled = value
-                    }))
-            }
-            Section(header: Text(ExperimentalTexts.text("foodPhoto.local.header", "On this phone")),
-                    footer: Text(ExperimentalTexts.text("foodPhoto.local.footer", "The volume comes from the depth camera (LiDAR on Pro iPhones). Apple's on-device model names the foods from what the phone's image classifier recognises in the photo, so it cannot see the photo itself: type what the meal is if the result is wrong. It needs iOS 26 and Apple Intelligence. An MLX vision model is shown the photo itself. Nothing leaves the phone."))) {
-                Toggle(ExperimentalTexts.text("foodPhoto.local.toggle", "Use the on-device model"), isOn: Binding(
-                    get: { useLocal },
-                    set: { value in
-                        useLocal = value
-                        UserDefaults.standard.experimentalFoodPhotoLocal = value
-                    }))
-                Picker(ExperimentalTexts.text("foodPhoto.engine", "Model on this phone"), selection: Binding(
-                    get: { localEngine },
-                    set: { value in
-                        localEngine = value
-                        UserDefaults.standard.experimentalFoodPhotoLocalEngine = value
-                    })) {
-                    Text(ExperimentalTexts.text("foodPhoto.engine.apple", "Apple Intelligence (reads labels)")).tag(FoodPhotoLocalEngineChoice.apple)
-                    Text(ExperimentalTexts.text("foodPhoto.engine.mlx", "MLX vision model (sees the photo)")).tag(FoodPhotoLocalEngineChoice.mlx)
-                }
-                LabeledContent(ExperimentalTexts.text("foodPhoto.local.status", "Status"), value: localStatus)
-            }
+            enableSection
+            localSection
             if localEngine == .mlx {
-                mlxSection
+                mlxModelsSection
+                mlxDownloadSection
             }
-            Section(header: Text(ExperimentalTexts.text("foodPhoto.cloud.header", "Cloud model (optional)")),
-                    footer: Text(ExperimentalTexts.text("foodPhoto.cloud.footer", "Used only when the on-device model cannot answer. It sends the photo itself to the Anthropic cloud service with your own API key, after you confirm each photo. A photo of a meal can show more than the meal. The key is kept in the Keychain of this phone and is not part of backups. Usage is billed to your Anthropic account."))) {
-                Toggle(ExperimentalTexts.text("foodPhoto.cloud.toggle", "Cloud fallback"), isOn: Binding(
-                    get: { useCloud },
-                    set: { value in
-                        if value {
-                            asksAboutCloud = true
-                        } else {
-                            useCloud = false
-                            UserDefaults.standard.experimentalFoodPhotoCloud = false
-                        }
-                    }))
-                LabeledContent(ExperimentalTexts.text("foodPhoto.cloud.keyStatus", "API key"),
-                               value: hasKey ? ExperimentalTexts.text("foodPhoto.cloud.keySaved", "Saved") : ExperimentalTexts.text("foodPhoto.cloud.keyMissing", "Not saved"))
-                SecureField(ExperimentalTexts.text("foodPhoto.cloud.keyField", "Paste an Anthropic API key"), text: $newKey)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button(ExperimentalTexts.text("foodPhoto.cloud.saveKey", "Save key")) {
-                    if FoodPhotoServices.keyStore.save(apiKey: newKey) {
-                        hasKey = true
-                        keyFailed = false
-                        newKey = ""
-                    } else {
-                        keyFailed = true
-                    }
-                }
-                .disabled(newKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if keyFailed {
-                    Text(ExperimentalTexts.text("foodPhoto.cloud.keyFailed", "The key could not be saved.")).font(.footnote).foregroundStyle(.red)
-                }
-                if hasKey {
-                    Button(ExperimentalTexts.text("foodPhoto.cloud.removeKey", "Remove key"), role: .destructive) {
-                        FoodPhotoServices.keyStore.deleteKey()
-                        hasKey = false
-                    }
-                }
-                TextField(FoodPhotoSettings.defaultModel, text: $model)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .onChange(of: model) { value in
-                        UserDefaults.standard.experimentalFoodPhotoModel = value
-                    }
-            }
+            cloudSection
         }
         .navigationTitle(ExperimentalTexts.text("foodPhoto.title", "Food photo"))
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            availableMemory = FoodPhotoMemory.availableBytes()
+            download.watch(mlxModel)
+        }
+        .onDisappear { download.stopWatching() }
         .alert(ExperimentalTexts.text("foodPhoto.mlx.confirm.title", "Download the model?"), isPresented: $asksAboutDownload) {
-            Button(ExperimentalTexts.text("foodPhoto.mlx.confirm.download", "Download")) {
-                download.start(modelId: mlxModel)
-            }
+            Button(ExperimentalTexts.text("foodPhoto.mlx.confirm.download", "Download")) { download.start() }
             Button(Texts_Common.Cancel, role: .cancel) {}
         } message: {
-            Text(ExperimentalTexts.text("foodPhoto.mlx.confirm.message", "The files come from Hugging Face (huggingface.co) and can take a lot of space and mobile data, so use Wi-Fi. No photo is sent. The model is loaded once to check that it works."))
+            Text(String(format: ExperimentalTexts.text("foodPhoto.mlx.confirm.message", "The files come from Hugging Face (huggingface.co) and take about %@ of space. Wi-Fi is used unless you allow mobile data below. The download goes on with the screen locked. No photo is sent."),
+                        FoodPhotoSizeText.file(selectedWeights)))
         }
         .alert(ExperimentalTexts.text("foodPhoto.cloud.confirm.title", "Allow the cloud fallback?"), isPresented: $asksAboutCloud) {
             Button(ExperimentalTexts.text("foodPhoto.cloud.confirm.enable", "Allow")) {
@@ -579,70 +978,335 @@ struct FoodPhotoSettingsView: View {
             }
             Button(Texts_Common.Cancel, role: .cancel) {}
         } message: {
-            Text(ExperimentalTexts.text("foodPhoto.cloud.confirm.message", "When the on-device model cannot answer, the app can offer to send the photo to the Anthropic cloud service. You are asked again for every photo."))
+            Text(String(format: ExperimentalTexts.text("foodPhoto.cloud.confirm.message", "When the on-device model cannot answer, the app can offer to send the photo to %@. You are asked again for every photo."),
+                        provider.displayName))
         }
     }
 
-    private var localStatus: String {
-        _ = download.revision
+    // MARK: Sections
+
+    private var enableSection: some View {
+        Section(footer: Text(ExperimentalTexts.text("foodPhoto.footer.main", "Adds an \"Estimate from a photo\" button to the carb entry. The result is only an estimate, often 20 to 30 % off or more, and it always opens in the meal editor so that you check every amount before it is used."))) {
+            Toggle(ExperimentalTexts.text("foodPhoto.enable", "Estimate carbs from a photo"), isOn: Binding(
+                get: { enabled },
+                set: { value in
+                    enabled = value
+                    UserDefaults.standard.experimentalFoodPhotoEnabled = value
+                }))
+        }
+    }
+
+    private var localSection: some View {
+        Section(header: Text(ExperimentalTexts.text("foodPhoto.local.header", "On this phone")),
+                footer: Text(ExperimentalTexts.text("foodPhoto.local.footer", "The volume comes from the depth camera (LiDAR on Pro iPhones). Apple Intelligence names the foods from what the phone's image classifier recognises in the photo, so it cannot see the photo itself, and it works only in the languages Apple Intelligence supports. A vision model is shown the photo itself. Nothing leaves the phone."))) {
+            Toggle(ExperimentalTexts.text("foodPhoto.local.toggle", "Use the on-device model"), isOn: Binding(
+                get: { useLocal },
+                set: { value in
+                    useLocal = value
+                    UserDefaults.standard.experimentalFoodPhotoLocal = value
+                }))
+            Picker(selection: Binding(
+                get: { localEngine },
+                set: { value in
+                    localEngine = value
+                    UserDefaults.standard.experimentalFoodPhotoLocalEngine = value
+                })) {
+                Text(ExperimentalTexts.text("foodPhoto.engine.apple", "Apple Intelligence")).tag(FoodPhotoLocalEngineChoice.apple)
+                Text(ExperimentalTexts.text("foodPhoto.engine.mlx", "Vision model")).tag(FoodPhotoLocalEngineChoice.mlx)
+            } label: {
+                Text(ExperimentalTexts.text("foodPhoto.engine", "Model on this phone"))
+            }
+            .pickerStyle(.segmented)
+            localStatusRow
+                .foodPhotoPlainRow()
+        }
+    }
+
+    @ViewBuilder
+    private var localStatusRow: some View {
         let availability = FoodPhotoLocalModel.availability()
-        if availability.available { return ExperimentalTexts.text("foodPhoto.local.ready", "Ready") }
-        return availability.reason ?? ExperimentalTexts.text("foodPhoto.local.notAvailable", "Not available")
+        if availability.available {
+            FoodPhotoCallout(text: ExperimentalTexts.text("foodPhoto.local.ready", "Ready"), tone: .success)
+        } else {
+            FoodPhotoCallout(text: availability.reason ?? ExperimentalTexts.text("foodPhoto.local.notAvailable", "Not available"), tone: .warning)
+        }
     }
 
-    private static let customModelTag = ""
-
-    /// The two models MLXVLM lists as tried, or "Other" for any other Hugging Face id.
-    private var mlxPreset: Binding<String> {
-        Binding(
-            get: {
-                if mlxModel == FoodPhotoSettings.smallMLXModel || mlxModel == FoodPhotoSettings.largeMLXModel { return mlxModel }
-                return Self.customModelTag
-            },
-            set: { value in
-                guard value != Self.customModelTag else { return }
-                mlxModel = value
-                UserDefaults.standard.experimentalFoodPhotoMLXModel = value
-            })
-    }
-
-    private var mlxIsDownloaded: Bool {
-        _ = download.revision
-        return UserDefaults.standard.experimentalFoodPhotoMLXReady == mlxModel && FoodPhotoMLXSupport.hasDownloadedFiles(modelId: mlxModel)
-    }
-
-    private var mlxSection: some View {
-        Section(header: Text(ExperimentalTexts.text("foodPhoto.mlx.header", "MLX vision model")),
-                footer: Text(ExperimentalTexts.text("foodPhoto.mlx.footer", "A vision-language model that runs on this phone and is shown the photo itself, so it can tell dishes apart better than the classifier labels. The files are downloaded once from Hugging Face (huggingface.co) when you tap Download; analysing a photo then makes no network request. The small model is the safe choice: the larger one needs a phone with plenty of free memory, and iOS may close the app while it loads. The answers are only as good as the model is small."))) {
-            Picker(ExperimentalTexts.text("foodPhoto.mlx.model", "Model"), selection: mlxPreset) {
-                Text(ExperimentalTexts.text("foodPhoto.mlx.small", "SmolVLM2 500M (small)")).tag(FoodPhotoSettings.smallMLXModel)
-                Text(ExperimentalTexts.text("foodPhoto.mlx.large", "Qwen2.5-VL 3B 4-bit (larger)")).tag(FoodPhotoSettings.largeMLXModel)
-                Text(ExperimentalTexts.text("foodPhoto.mlx.custom", "Other")).tag(Self.customModelTag)
+    private var mlxModelsSection: some View {
+        Section(header: Text(ExperimentalTexts.text("foodPhoto.mlx.header", "Vision model")),
+                footer: Text(ExperimentalTexts.text("foodPhoto.mlx.footer", "A vision-language model that runs on this phone and is shown the photo itself, so it can tell dishes apart better than the classifier labels. The files are downloaded once from Hugging Face (huggingface.co); analysing a photo then makes no network request. Choose a model that fits the memory of your phone: iOS ends an app that uses more than it is allowed, so a model that would not fit is refused instead of loaded. A smaller model gives rougher answers."))) {
+            if availableMemory > 0 {
+                Text(String(format: ExperimentalTexts.text("foodPhoto.mlx.memoryNow", "This iPhone lets the app use about %@ of memory right now."), FoodPhotoSizeText.memory(availableMemory)))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .foodPhotoPlainRow()
             }
-            TextField(ExperimentalTexts.text("foodPhoto.mlx.idField", "Hugging Face model id (owner/name)"), text: $mlxModel)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .onChange(of: mlxModel) { value in
-                    UserDefaults.standard.experimentalFoodPhotoMLXModel = value
+            ForEach(FoodPhotoMLXCatalog.models) { info in
+                FoodPhotoModelCard(info: info, isSelected: info.id == mlxModel, isReady: FoodPhotoMLXSupport.hasDownloadedFiles(modelId: info.id),
+                                   progress: info.id == mlxModel && download.status.phase == .downloading ? download.status.fraction : nil,
+                                   availableBytes: availableMemory) {
+                    choose(info.id)
                 }
-            if let fraction = download.fraction {
-                ProgressView(value: fraction) {
-                    Text(ExperimentalTexts.text("foodPhoto.mlx.downloading", "Downloading…"))
+                .foodPhotoPlainRow()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                TextField(ExperimentalTexts.text("foodPhoto.mlx.idField", "Hugging Face model id (owner/name)"), text: $customModel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+                    .onChange(of: customModel) { value in
+                        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { choose(trimmed, keepsCustomText: true) }
+                    }
+                Text(ExperimentalTexts.text("foodPhoto.mlx.other.note", "Another MLX vision model from Hugging Face. It is asked for a plain list of foods."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .foodPhotoPlainRow()
+        }
+    }
+
+    private var mlxDownloadSection: some View {
+        Section {
+            downloadControls
+            Toggle(ExperimentalTexts.text("foodPhoto.mlx.cellular", "Download over mobile data too"), isOn: Binding(
+                get: { allowsCellular },
+                set: { value in
+                    allowsCellular = value
+                    UserDefaults.standard.experimentalFoodPhotoMLXCellular = value
+                }))
+        }
+    }
+
+    /// What can be done with the chosen model right now: download it, watch the download, delete it.
+    @ViewBuilder
+    private var downloadControls: some View {
+        let status = download.status
+        let isReady = status.phase == .ready || FoodPhotoMLXSupport.hasDownloadedFiles(modelId: mlxModel)
+        if let message = download.message {
+            FoodPhotoCallout(text: message, tone: .error).foodPhotoPlainRow()
+        }
+        if !FoodPhotoMLXSupport.isLinked {
+            FoodPhotoCallout(text: ExperimentalTexts.text("foodPhoto.mlx.notBuilt", "This build has no MLX support"), tone: .warning).foodPhotoPlainRow()
+        } else if isReady {
+            FoodPhotoCallout(text: ExperimentalTexts.text("foodPhoto.mlx.readyNote", "Ready: the model works from the files on this phone."), tone: .success).foodPhotoPlainRow()
+            Button(ExperimentalTexts.text("foodPhoto.mlx.remove", "Delete the downloaded model"), role: .destructive) { download.remove() }
+                .buttonStyle(FoodPhotoButtonStyle(kind: .destructive))
+                .foodPhotoPlainRow()
+        } else {
+            switch status.phase {
+            case .preparing:
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(ExperimentalTexts.text("foodPhoto.mlx.preparing", "Reading the list of files…")).foregroundStyle(.secondary)
                 }
+                .foodPhotoPlainRow()
+            case .downloading:
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(value: status.fraction)
+                    Text(String(format: ExperimentalTexts.text("foodPhoto.mlx.progress", "%@ of %@ (%d %%)"), FoodPhotoSizeText.file(status.receivedBytes),
+                                FoodPhotoSizeText.file(status.totalBytes), Int32((status.fraction * 100).rounded())))
+                        .font(.footnote.monospacedDigit())
+                    Text(ExperimentalTexts.text("foodPhoto.mlx.keepOn", "The download goes on while the screen is locked."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .foodPhotoPlainRow()
+                Button(ExperimentalTexts.text("foodPhoto.mlx.stop", "Stop")) { download.stop() }
+                    .buttonStyle(FoodPhotoButtonStyle(kind: .secondary))
+                    .foodPhotoPlainRow()
+            case let .failed(reason):
+                FoodPhotoCallout(text: String(format: ExperimentalTexts.text("foodPhoto.mlx.error.stopped", "The download stopped: %@"), reason), tone: .error).foodPhotoPlainRow()
+                downloadButton(status).foodPhotoPlainRow()
+            case .idle, .ready:
+                downloadButton(status).foodPhotoPlainRow()
+            }
+        }
+    }
+
+    private func downloadButton(_ status: FoodPhotoModelDownloadStatus) -> some View {
+        let left = max(0, (status.totalBytes > 0 ? status.totalBytes : selectedWeights) - status.receivedBytes)
+        let title = status.receivedBytes > 0
+            ? String(format: ExperimentalTexts.text("foodPhoto.mlx.action.resume", "Continue the download (%@ left)"), FoodPhotoSizeText.file(left))
+            : String(format: ExperimentalTexts.text("foodPhoto.mlx.action.download", "Download (%@)"), FoodPhotoSizeText.file(left))
+        return Button(title) { asksAboutDownload = true }
+            .buttonStyle(FoodPhotoButtonStyle(kind: .primary))
+    }
+
+    private var cloudSection: some View {
+        Section(header: Text(ExperimentalTexts.text("foodPhoto.cloud.header", "Cloud model (optional)")),
+                footer: Text(ExperimentalTexts.text("foodPhoto.cloud.footer", "Used only when the on-device model cannot answer. It sends the photo itself to the service you choose, with your own API key, after you confirm each photo. A photo of a meal can show more than the meal. Each service has its own key, kept in the Keychain of this phone and not part of backups. The service bills the usage to your account."))) {
+            Toggle(ExperimentalTexts.text("foodPhoto.cloud.toggle", "Cloud fallback"), isOn: Binding(
+                get: { useCloud },
+                set: { value in
+                    if value {
+                        asksAboutCloud = true
+                    } else {
+                        useCloud = false
+                        UserDefaults.standard.experimentalFoodPhotoCloud = false
+                    }
+                }))
+            Picker(ExperimentalTexts.text("foodPhoto.provider", "Service"), selection: Binding(
+                get: { provider },
+                set: { value in selectProvider(value) })) {
+                ForEach(FoodPhotoProvider.allCases, id: \.self) { item in
+                    Text(item.displayName).tag(item)
+                }
+            }
+            .pickerStyle(.menu)
+            if provider == .custom {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("https://example.com/v1", text: $customBase)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+                        .onChange(of: customBase) { value in
+                            UserDefaults.standard.experimentalFoodPhotoCustomBase = value
+                        }
+                    Text(ExperimentalTexts.text("foodPhoto.cloud.base.note", "The address of an OpenAI-compatible service, up to /v1. Only https addresses are accepted."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if !customBase.trimmingCharacters(in: .whitespaces).isEmpty, FoodPhotoEndpoint.baseURL(from: customBase) == nil {
+                        FoodPhotoCallout(text: FoodPhotoEngineError.invalidEndpoint.localizedDescription, tone: .error)
+                    }
+                }
+                .foodPhotoPlainRow()
+            }
+            keyRows
+            modelRows
+        }
+    }
+
+    @ViewBuilder
+    private var keyRows: some View {
+        LabeledContent(ExperimentalTexts.text("foodPhoto.cloud.keyStatus", "API key"),
+                       value: hasKey ? ExperimentalTexts.text("foodPhoto.cloud.keySaved", "Saved") : ExperimentalTexts.text("foodPhoto.cloud.keyMissing", "Not saved"))
+        SecureField(String(format: ExperimentalTexts.text("foodPhoto.cloud.keyField", "Paste the %@ API key"), provider.displayName), text: $newKey)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        Button(ExperimentalTexts.text("foodPhoto.cloud.saveKey", "Save key")) {
+            if FoodPhotoServices.keyStore(for: provider).save(apiKey: newKey) {
+                hasKey = true
+                keyFailed = false
+                newKey = ""
             } else {
-                Button(ExperimentalTexts.text("foodPhoto.mlx.download", "Download and test the model")) {
-                    asksAboutDownload = true
+                keyFailed = true
+            }
+        }
+        .buttonStyle(FoodPhotoButtonStyle(kind: .primary))
+        .disabled(newKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .foodPhotoPlainRow()
+        if keyFailed {
+            FoodPhotoCallout(text: ExperimentalTexts.text("foodPhoto.cloud.keyFailed", "The key could not be saved."), tone: .error).foodPhotoPlainRow()
+        }
+        if hasKey {
+            Button(ExperimentalTexts.text("foodPhoto.cloud.removeKey", "Remove key"), role: .destructive) {
+                FoodPhotoServices.keyStore(for: provider).deleteKey()
+                hasKey = false
+            }
+            .buttonStyle(FoodPhotoButtonStyle(kind: .destructive))
+            .foodPhotoPlainRow()
+        }
+    }
+
+    @ViewBuilder
+    private var modelRows: some View {
+        TextField(provider.defaultModel.isEmpty ? ExperimentalTexts.text("foodPhoto.cloud.model", "Model name") : provider.defaultModel, text: $model)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .onChange(of: model) { value in
+                // The provider's default is not stored, so that a better default of a later version still reaches the person.
+                UserDefaults.standard.setFoodPhotoModel(value == provider.defaultModel ? "" : value, for: provider)
+            }
+        let choices = (provider.suggestedModels + loadedModels).reduce(into: [String]()) { list, id in
+            if !list.contains(id) { list.append(id) }
+        }
+        if !choices.isEmpty {
+            Menu {
+                ForEach(choices, id: \.self) { id in
+                    Button(id) { chooseCloudModel(id) }
                 }
-                .disabled(!FoodPhotoMLXSupport.isLinked)
+            } label: {
+                Label(ExperimentalTexts.text("foodPhoto.cloud.chooseModel", "Choose a model"), systemImage: "list.bullet")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.12)))
             }
-            if mlxIsDownloaded && download.fraction == nil {
-                Button(ExperimentalTexts.text("foodPhoto.mlx.remove", "Delete the downloaded model"), role: .destructive) {
-                    download.remove(modelId: mlxModel)
-                }
+            .foodPhotoPlainRow()
+        }
+        Button {
+            loadModels()
+        } label: {
+            if loadingModels {
+                ProgressView()
+            } else {
+                Text(ExperimentalTexts.text("foodPhoto.cloud.loadModels", "Load the models from the service"))
             }
-            if let message = download.message {
-                Text(message).font(.footnote).foregroundStyle(.red)
+        }
+        .buttonStyle(FoodPhotoButtonStyle(kind: .secondary))
+        .disabled(!hasKey || loadingModels)
+        .foodPhotoPlainRow()
+        if let message = modelsMessage {
+            FoodPhotoCallout(text: message, tone: .info).foodPhotoPlainRow()
+        }
+        Text(ExperimentalTexts.text("foodPhoto.cloud.modelNote", "The suggested names may be out of date, because services rename their models. Load the list from the service, or type a name."))
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .foodPhotoPlainRow()
+    }
+
+    // MARK: Actions
+
+    private var selectedWeights: Int64 {
+        FoodPhotoMLXCatalog.weightsBytes(for: mlxModel) ?? 0
+    }
+
+    private func choose(_ id: String, keepsCustomText: Bool = false) {
+        guard id != mlxModel else { return }
+        mlxModel = id
+        if !keepsCustomText { customModel = FoodPhotoSettingsView.customModelText(id) }
+        UserDefaults.standard.experimentalFoodPhotoMLXModel = id
+        download.watch(id)
+    }
+
+    private func selectProvider(_ value: FoodPhotoProvider) {
+        provider = value
+        UserDefaults.standard.experimentalFoodPhotoProvider = value
+        model = UserDefaults.standard.foodPhotoModel(for: value)
+        hasKey = FoodPhotoServices.keyStore(for: value).apiKey() != nil
+        newKey = ""
+        keyFailed = false
+        loadedModels = []
+        modelsMessage = nil
+    }
+
+    private func chooseCloudModel(_ id: String) {
+        model = id
+        UserDefaults.standard.setFoodPhotoModel(id == provider.defaultModel ? "" : id, for: provider)
+    }
+
+    private func loadModels() {
+        guard let key = FoodPhotoServices.keyStore(for: provider).apiKey() else { return }
+        let chosen = provider
+        let base = customBase
+        loadingModels = true
+        modelsMessage = nil
+        Task {
+            do {
+                let ids = try await FoodPhotoCloudEngine.loadModels(provider: chosen, apiKey: key, customBase: base)
+                guard chosen == provider else { return }
+                loadedModels = ids
+                modelsMessage = ids.isEmpty
+                    ? ExperimentalTexts.text("foodPhoto.cloud.modelsNone", "The service listed no models that can read photos.")
+                    : String(format: ExperimentalTexts.text("foodPhoto.cloud.modelsLoaded", "%d models found. Choose one from the menu."), Int32(ids.count))
+            } catch {
+                if chosen == provider { modelsMessage = error.localizedDescription }
             }
+            loadingModels = false
         }
     }
 }
