@@ -498,6 +498,35 @@ final class FoodPhotoTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
+    /// A phone that downloaded the previous default without choosing a card saved no id and must keep using that model.
+    func testPreviousDefaultModelIsKeptWhenItIsTheOneDownloaded() {
+        let suite = "FoodPhotoTests.mlxPrevious"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer {
+            FoodPhotoMLXSupport.filesCheckForTests = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let previous = FoodPhotoSettings.previousDefaultMLXModel
+        let current = FoodPhotoSettings.defaultMLXModel
+        XCTAssertEqual(previous, "mlx-community/Qwen2-VL-2B-Instruct-4bit")
+        XCTAssertNotNil(FoodPhotoMLXCatalog.models.first { $0.id == previous })
+
+        // Only the previous default is on the phone: it stays the model, and is usable.
+        FoodPhotoMLXSupport.filesCheckForTests = { $0 == previous }
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, previous)
+        XCTAssertEqual(FoodPhotoMLXSupport.availability(defaults: defaults).available, FoodPhotoMLXSupport.isLinked)
+        // Both on the phone, or neither: the new default.
+        FoodPhotoMLXSupport.filesCheckForTests = { $0 == previous || $0 == current }
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, current)
+        FoodPhotoMLXSupport.filesCheckForTests = { _ in false }
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, current)
+        // A card the person chose wins over everything.
+        FoodPhotoMLXSupport.filesCheckForTests = { $0 == previous }
+        defaults.experimentalFoodPhotoMLXModel = "mlx-community/Qwen2.5-VL-3B-Instruct-4bit"
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, "mlx-community/Qwen2.5-VL-3B-Instruct-4bit")
+    }
+
     func testMLXSettingsAndAvailability() {
         let suite = "FoodPhotoTests.mlx"
         let defaults = UserDefaults(suiteName: suite)!

@@ -1090,6 +1090,9 @@ enum FoodPhotoSettings {
     static let defaultModel = "claude-opus-5-5"
     /// The vision model on the phone when none was chosen: the smallest one that still tells dishes apart.
     static let defaultMLXModel = "mlx-community/Qwen3.5-2B-MLX-4bit"
+    /// The default of the builds before Qwen3.5. A phone that downloaded it without ever tapping another card
+    /// saved no id, so it keeps being used while its files are there (see `experimentalFoodPhotoMLXModel`).
+    static let previousDefaultMLXModel = "mlx-community/Qwen2-VL-2B-Instruct-4bit"
 
     static func modelKey(for provider: FoodPhotoProvider) -> String {
         provider == .anthropic ? modelKey : modelKey + "." + provider.rawValue
@@ -1165,7 +1168,14 @@ extension UserDefaults {
     var experimentalFoodPhotoMLXModel: String {
         get {
             let stored = (string(forKey: FoodPhotoSettings.mlxModelKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return stored.isEmpty ? FoodPhotoSettings.defaultMLXModel : stored
+            if !stored.isEmpty { return stored }
+            // Nothing chosen: the new default, unless the previous default is the one that was downloaded.
+            let previous = FoodPhotoSettings.previousDefaultMLXModel
+            if FoodPhotoMLXSupport.hasDownloadedFiles(modelId: previous),
+               !FoodPhotoMLXSupport.hasDownloadedFiles(modelId: FoodPhotoSettings.defaultMLXModel) {
+                return previous
+            }
+            return FoodPhotoSettings.defaultMLXModel
         }
         set { set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: FoodPhotoSettings.mlxModelKey) }
     }
