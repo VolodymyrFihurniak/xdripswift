@@ -318,7 +318,7 @@ final class RootHomeStateModel: ObservableObject {
         }
 
         var newState = state
-        newState.glucose = glucoseState(from: latestReadings)
+        newState.glucose = glucoseState(from: latestReadings, bluetoothIsOff: bluetoothIsOffForMasterCGM)
         newState.pump = pumpState(deviceStatus: deviceStatus, latestSiteChangeDate: latestSiteChangeDate)
         if dataFlowPolicy.importsTherapyFromCareLink {
             newState.loop = careLinkLoopState(snapshot: careLinkSnapshot)
@@ -534,13 +534,31 @@ final class RootHomeStateModel: ObservableObject {
     func landscapeGlucoseState() -> RootHomeGlucoseState {
         let latestReadings = bgReadingsAccessor?.get2LatestBgReadings(minimumTimeIntervalInMinutes: 4) ?? []
 
-        return glucoseState(from: latestReadings)
+        return glucoseState(from: latestReadings, bluetoothIsOff: bluetoothIsOffForMasterCGM)
     }
 
     // MARK: - Glucose
 
-    private func glucoseState(from latestReadings: [BgReading]) -> RootHomeGlucoseState {
-        guard let latestReading = latestReadings.first else { return RootHomeGlucoseState() }
+    /// The phone's Bluetooth is switched off while a Bluetooth CGM is the master data source.
+    private var bluetoothIsOffForMasterCGM: Bool {
+        guard UserDefaults.standard.isMaster,
+              let transmitter = bluetoothPeripheralManager?.getCGMTransmitter() as? BluetoothTransmitter
+        else { return false }
+
+        return transmitter.isBluetoothPoweredOff
+    }
+
+    /// `bluetoothIsOff`: the phone's Bluetooth is switched off while a Bluetooth CGM is the master source. Home says so
+    /// instead of leaving "---" (or an old reading) without a reason; the reading itself is not touched.
+    private func glucoseState(from latestReadings: [BgReading], bluetoothIsOff: Bool = false) -> RootHomeGlucoseState {
+        guard let latestReading = latestReadings.first else {
+            var noReading = RootHomeGlucoseState()
+            if bluetoothIsOff {
+                noReading.minutesText = "⚠️ " + Texts_HomeView.bluetoothIsOff
+                noReading.minutesColor = ConstantsAppColors.warning
+            }
+            return noReading
+        }
 
         let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
         let isStale = latestReading.timeStamp < Date(timeIntervalSinceNow: -60 * 11)
@@ -580,8 +598,8 @@ final class RootHomeStateModel: ObservableObject {
             valueColor: valueColor,
             valueHasStrikethrough: isStale,
             minutesText: String(minutesAgo),
-            minutesAgoText: outOfReach ? agoText + " · " + Texts_HomeView.sensorOutOfReach : agoText,
-            minutesColor: outOfReach ? ConstantsAppColors.warning : ConstantsAppColors.primaryText,
+            minutesAgoText: bluetoothIsOff ? agoText + " · " + Texts_HomeView.bluetoothIsOff : (outOfReach ? agoText + " · " + Texts_HomeView.sensorOutOfReach : agoText),
+            minutesColor: (outOfReach || bluetoothIsOff) ? ConstantsAppColors.warning : ConstantsAppColors.primaryText,
             deltaText: latestReading.unitizedDeltaString(previousBgReading: previousReading, showUnit: false, highGranularity: true, mgDl: isMgDl),
             deltaUnitText: isMgDl ? Texts_Common.mgdl : Texts_Common.mmol,
             deltaColor: ConstantsAppColors.primaryText
@@ -938,6 +956,17 @@ final class RootHomeStateModel: ObservableObject {
                         detailColor = snapshot.status.indicatorColor
                     }
                 }
+            }
+        }
+
+        // The phone's Bluetooth is off: say so in the data source row too, replacing the sensor age
+        // (and the misleading "connecting" wording) until Bluetooth is back on.
+        if isMaster, let transmitter = cgmTransmitter as? BluetoothTransmitter, transmitter.isBluetoothPoweredOff {
+            if sensorState.title.isEmpty {
+                title = " ⚠️  " + Texts_HomeView.bluetoothIsOff
+            } else {
+                detail = "⚠️ " + Texts_HomeView.bluetoothIsOff
+                detailColor = ConstantsAppColors.urgent
             }
         }
 

@@ -1,6 +1,7 @@
 import CoreBluetooth
 import AVFoundation
 import AudioToolbox
+import UserNotifications
 
 extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
 
@@ -17,6 +18,9 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
     
     /// constant for key in ApplicationManager.shared.addClosureToRunWhenAppWillEnterForeground - initiate pairing
     static let applicationManagerKeyInitiatePairing = "RootViewController-InitiatePairing"
+
+    /// identifier of the notification that says the phone's Bluetooth is off (one at a time, replaced rather than repeated)
+    static let bluetoothOffNotificationIdentifier = "BluetoothPeripheralManager-BluetoothOff"
     
     /// Persists a genuine standard BLE Battery Level against the exact active heartbeat peripheral.
     func didUpdateBatteryLevel(_ batteryLevel: Int, bluetoothTransmitter: BluetoothTransmitter) {
@@ -376,6 +380,33 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
         }
         
         coreDataManager.saveChanges()
+        
+        updateBluetoothOffNotification(state: state, bluetoothTransmitter: bluetoothTransmitter)
+        
+    }
+    
+    /// When the phone's Bluetooth is switched off while this transmitter is the master CGM, readings stop without any sign
+    /// (the app is only woken for the state change), so tell the user at once. The notification is removed when Bluetooth is back on.
+    private func updateBluetoothOffNotification(state: CBManagerState, bluetoothTransmitter: BluetoothTransmitter) {
+        
+        guard UserDefaults.standard.isMaster,
+              (getCGMTransmitter() as? BluetoothTransmitter) === bluetoothTransmitter else { return }
+        
+        let center = UNUserNotificationCenter.current()
+        
+        switch state {
+        case .poweredOff:
+            let content = UNMutableNotificationContent()
+            content.title = Texts_HomeView.bluetoothOffNotificationTitle
+            content.body = Texts_HomeView.bluetoothOffNotificationBody
+            content.sound = .default
+            center.add(UNNotificationRequest(identifier: BluetoothPeripheralManager.bluetoothOffNotificationIdentifier, content: content, trigger: nil), withCompletionHandler: nil)
+            trace("in updateBluetoothOffNotification, Bluetooth is off, notification added", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .info)
+        case .poweredOn:
+            center.removeDeliveredNotifications(withIdentifiers: [BluetoothPeripheralManager.bluetoothOffNotificationIdentifier])
+        default:
+            break
+        }
         
     }
     

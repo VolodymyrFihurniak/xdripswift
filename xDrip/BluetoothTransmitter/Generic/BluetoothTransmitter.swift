@@ -24,6 +24,7 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var latestSignalStrength: BluetoothSignalStrength?
     private var signalStrengthRequestStartedAt: Date?
     private var signalStrengthConnected = false
+    private var bluetoothPoweredOff = false
     // Queue-owned and in memory only. Keep the budgets across reconnects to avoid trace bursts.
     // UI sampling also satisfies the activity-driven request cadence.
     private var signalStrengthTraceCadence = BluetoothSignalStrengthTraceCadence()
@@ -42,10 +43,20 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         return signalStrengthConnected
     }
 
+    /// True while Core Bluetooth reports the phone's Bluetooth as switched off (copied value, safe to read on main).
+    /// It stays false until the first state update, so an unknown state is never shown as "off".
+    var isBluetoothPoweredOff: Bool {
+        signalStrengthLock.lock()
+        defer { signalStrengthLock.unlock() }
+        return bluetoothPoweredOff
+    }
+
     private func updateSignalStrengthConnection() {
         let connected = centralManager?.state == .poweredOn && peripheral?.state == .connected
+        let poweredOff = centralManager?.state == .poweredOff
         signalStrengthLock.lock()
         signalStrengthConnected = connected
+        bluetoothPoweredOff = poweredOff
         signalStrengthLock.unlock()
     }
 

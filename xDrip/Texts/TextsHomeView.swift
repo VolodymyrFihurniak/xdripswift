@@ -707,6 +707,18 @@ enum Texts_HomeView {
         return NSLocalizedString("sensorOutOfReach", tableName: filename, bundle: Bundle.main, value: "no signal", comment: "Home, after the reading age when the sensor has not been heard for a while")
     }()
 
+    static let bluetoothIsOff: String = {
+        return NSLocalizedString("bluetoothIsOff", tableName: filename, bundle: Bundle.main, value: "Bluetooth is off", comment: "Home, shown instead of the reading age when the phone's Bluetooth is switched off and the CGM cannot be heard")
+    }()
+
+    static let bluetoothOffNotificationTitle: String = {
+        return NSLocalizedString("bluetoothOffNotificationTitle", tableName: filename, bundle: Bundle.main, value: "Bluetooth is off", comment: "Title of the notification sent when the phone's Bluetooth is switched off while a CGM is the data source")
+    }()
+
+    static let bluetoothOffNotificationBody: String = {
+        return NSLocalizedString("bluetoothOffNotificationBody", tableName: filename, bundle: Bundle.main, value: "Glucose readings are not coming in. Turn Bluetooth back on so the sensor can reconnect.", comment: "Body of the notification sent when the phone's Bluetooth is switched off while a CGM is the data source")
+    }()
+
     static let ago:String = {
         return NSLocalizedString("ago", tableName: filename, bundle: Bundle.main, value: "ago", comment: "for home view, where it say how old the reading is, 'x minutes ago', literaly translation of 'ago'")
     }()

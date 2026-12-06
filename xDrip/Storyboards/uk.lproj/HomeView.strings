@@ -427,3 +427,6 @@
 "postProcessingCurveShape" = "Форма";
 "postProcessingOffsetBgCheckHint" = "Рекомендовано один нещодавній вимір глюкози крові";
 "postProcessingScaleBgCheckHint" = "Рекомендовано два нещодавні виміри глюкози крові";
+"bluetoothIsOff" = "Bluetooth вимкнено";
+"bluetoothOffNotificationTitle" = "Bluetooth вимкнено";
+"bluetoothOffNotificationBody" = "Показники глюкози не надходять. Увімкніть Bluetooth, щоб датчик міг підключитися знову.";
