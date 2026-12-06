@@ -39,7 +39,8 @@ behaves. Expect to find problems, and expect the estimate itself to be rough (se
 ## The two models
 
 Both sit behind the `FoodPhotoEngine` protocol in `FoodPhotoEngines.swift`, so another engine can be
-added without touching the rest.
+added without touching the rest. A failed engine is named in the problem list ("Apple Intelligence: ...",
+"OpenAI: ..."), so it is clear which one gave up.
 
 - **On this phone** (on by default once the feature is on). Two engines can sit here, chosen by the
   **Model on this phone** picker (`experimentalFoodPhotoLocalEngine`); nothing leaves the phone with either.
@@ -47,33 +48,70 @@ added without touching the rest.
     generation. In the iOS 26 SDK that framework takes text only, so it does **not see the photo**: it is
     given the labels of Vision's image classifier, the measured volume and the text you typed. It is good
     at turning "pasta, tomato, cheese" into amounts and weak at recognising a dish by itself; type what
-    the meal is when it guesses wrong.
-  - **MLX vision model** (`FoodPhotoMLX.swift`): an open vision-language model that **does see the photo**,
-    run by Apple's MLX on the phone's GPU. The weights are not part of the app: tap **Download** once
-    (Wi-Fi advised, the files are large) and they are fetched from Hugging Face into the app's
-    `Library/Caches/huggingface/hub` (not backed up, iOS may clear it when space is short; **Delete
-    download** removes it). Analysing a photo then makes no network request at all (`useLatest: false`
-    loads local files only), and a model that is not downloaded gives a clear message instead of a
-    silent download. Presets: `HuggingFaceTB/SmolVLM2-500M-Video-Instruct-mlx` (small, default) and
-    `mlx-community/Qwen2.5-VL-3B-Instruct-4bit` (larger, better, needs more memory: the app has no
-    increased-memory entitlement, so iOS may end it on a phone with little RAM); any other
-    MLX-converted vision model id can be typed. It is asked for the same JSON answer as the cloud model
-    (`FoodPhotoCloudCodec.parseGuesses`, so a fenced or chatty answer still parses) and reports as a
-    local engine.
+    the meal is when it guesses wrong. It answers only in the languages Apple Intelligence supports, which
+    follow the language set on the phone: a phone set to Ukrainian is refused with a message that names the
+    language (`supportsLocale`), and the settings status says why it is unavailable (phone not eligible,
+    switched off, still downloading, language). A photo with no label and no typed words is refused with a hint
+    to type the meal (`appleNeedsWords`). The system's own error text is shown, with its kind.
+  - **Vision model** (`FoodPhotoMLX.swift`): an open vision-language model that **does see the photo**,
+    run by Apple's MLX on the phone's GPU. Settings lists seven models as cards with the download size
+    (read from the Hub on 2026-12-06) and the memory each needs; one is recommended
+    (`mlx-community/Qwen2-VL-2B-Instruct-4bit`, about 1.2 GB of weights) and any other MLX vision model id can be
+    typed. Stable above all, so the three large ones (Gemma 3 4B, Qwen2.5-VL 3B, Qwen3-VL 4B, about 3 GB of
+    weights) are listed but refused on a phone that cannot hold them.
+    - **Download** (`FoodPhotoModelDownloader`): the Hub's listing (`/api/models/<id>?blobs=true`) becomes a plan
+      (`FoodPhotoModelListing.plan`: `*.safetensors`, `*.json`, `*.jinja`; needs `config.json` and weights), the free
+      space is checked, and every file is fetched by a **background `URLSession`**, so the download goes on with the
+      screen locked, after a lost connection (6 retries, resuming where the connection broke) and after the app was
+      closed (`handleEventsForBackgroundURLSession`). Wi-Fi only unless **Download over mobile data too** is on.
+      The screen is kept awake while the download screen is open. **Stop** keeps the files that came in; **Download**
+      continues from there.
+    - **Where the files live**: Application Support/`FoodPhotoModels/<owner>--<name>` (not backed up, not emptied by
+      iOS the way Library/Caches is). Models downloaded by the first version (Library/Caches/huggingface) are not
+      reused: download again; iOS clears the old copy when it needs the space.
+    - **Memory guard** (`FoodPhotoMemory`): before loading, `os_proc_available_memory()` is compared with the weights
+      plus a third of them (at least 512 MB). A model that would not fit is refused with a message naming both numbers
+      instead of being loaded, because iOS ends an app that goes over its limit without a word. MLX's buffer cache is
+      limited to 32 MB and cleared after each photo. The GPU refuses work in the background, so analysing needs the app
+      on screen (the screen is kept awake while a photo is analysed).
+    - **Prompt**: the small models cannot fill a form with numbers, so they are asked for lines `food | percent`
+      (`FoodPhotoPrompt.listSystem`) and the nutrition comes from the food library. `FoodPhotoPlainListCodec` also reads
+      what such a model writes instead (`- Rice: 50%`, `1. rice (about 50 %)`, `50% rice`, a bare name per line) and skips
+      prose and headings. Large models and typed ids of the JSON kind are asked for the cloud JSON; either answer is read
+      by `FoodPhotoLocalAnswerReader`. Stop tokens the model's configuration lacks (`<|im_end|>`, `<end_of_turn>`) are
+      named by the catalogue.
 - **Cloud** (off by default, optional fallback). Used only when the on-device model cannot answer.
-  It sends the photo itself to the Anthropic Messages API with **your own API key**. Details:
-  - The key is typed into the settings screen and kept in the Keychain of this phone
+  It sends the photo itself to the service you pick, with **your own API key**:
+  **Anthropic** (Messages API), **OpenAI** (Responses API, structured output, repeated once without the schema if the
+  model rejects it), **OpenRouter** and **Google Gemini** (their OpenAI-compatible chat-completions endpoints) or **another
+  OpenAI-compatible service** at an https address you type (up to `/v1`; the address must start with https, carry no
+  login, query or fragment). Details:
+  - The key is typed into the settings screen and kept in the Keychain of this phone, one item per service
     (`WhenUnlockedThisDeviceOnly`; it is never written to UserDefaults, so the app's own backups do not carry it).
-  - **Every photo is confirmed on a prompt** before it is sent. Allowing the feature once does not
-    allow any later photo.
+    Anthropic keeps the item of the first version.
+  - **Every photo is confirmed on a prompt** before it is sent, and the prompt names the service (or the host of your
+    own address). Allowing the feature once does not allow any later photo.
   - The picture is drawn again before sending (at most 1568 px on the long edge, JPEG), so location
     and date metadata are not included. What you typed in the hint field is sent with it.
-  - The model name is editable; the default is `claude-opus-5-5`. For that default the request
-    also asks the service for its server-side fallback; if the service rejects that parameter the
-    request is repeated once without it.
-  - Usage is billed to your Anthropic account.
+  - Each service has its own model name. The defaults and suggestions (`FoodPhotoProvider.defaultModel`,
+    `suggestedModels`) are the names found on the services' pages in December 2026 and services rename models often, so
+    **Load models from the service** reads the real list with your key (`FoodPhotoCloudModelList`: OpenAI keeps the chat
+    models, Gemini the `gemini` ones, OpenRouter those whose input kinds include images) and the field accepts any name.
+  - For Anthropic's default model the request also asks the service for its server-side fallback; if the service
+    rejects that parameter the request is repeated once without it.
+  - Usage is billed to your account at the service.
 
-If neither engine is usable the screen says what to turn on.
+If neither engine is usable the screen says what to turn on and why the on-device model is unavailable.
+
+## What the camera shows
+
+On a phone with a depth sensor the preview carries a live **depth overlay**: every measured pixel is coloured by its
+distance (red 20 cm, through green and cyan, to blue 80 cm, `FoodDepthVisual`), turned a quarter turn to the portrait
+screen, with a badge naming the sensor (LiDAR or the dual camera), the distance at the middle of the view (median of a
+9 x 9 block) and advice: *Move the phone closer / back* until it is 30 to 55 cm, when the ring turns green. While the photo
+is analysed the screen shows the photo with the depth overlay and a sweeping light (still when Reduce Motion is on). A phone
+without a depth camera shows neither and says that the amount will not be measured. The overlay is drawn from the same
+`AVCaptureDepthDataOutput` frames the volume uses, at about 8 frames a second.
 
 ### How the MLX packages are linked (and why it looks unusual)
 
@@ -90,9 +128,12 @@ The app links four Swift packages (`xdrip.xcodeproj`, "Package Dependencies"): `
   Raise the pins only together with the CI's Xcode (26.4 or later).
 - **The package macros are not used.** mlx-swift-lm's `#hubDownloader()` and
   `#huggingFaceTokenizerLoader()` pull in swift-syntax and need macro trust on CI. `FoodPhotoMLX.swift`
-  contains the same few lines by hand (`FoodPhotoHubDownloader`, `FoodPhotoTokenizerLoader`), and loads
-  the model through `VLMModelFactory.shared.loadContainer` directly, so no registry lookup by class
-  name (which the linker could strip) is involved.
+  contains the tokenizer bridge by hand (`FoodPhotoTokenizerLoader`) and loads the model **from a folder**
+  (`ModelConfiguration(directory:extraEOSTokens:)`) through `VLMModelFactory.shared.loadContainer`, with a
+  downloader that refuses to download anything (`FoodPhotoNoDownloader`): the files are fetched by
+  `FoodPhotoModelDownloader`, so no registry lookup by class name (which the linker could strip) is involved.
+  The `HuggingFace` package product (`swift-huggingface`) is therefore no longer imported by any file; it is still
+  linked (removing it needs hand edits to `project.pbxproj`) and does no harm.
 - The whole file sits behind `#if canImport(MLXVLM) && ...`, so a build without the packages still
   compiles and the picker says the model is not built in (`FoodPhotoMLXSupport.isLinked`).
 - **No increased-memory-limit entitlement was added**: it would need the fastlane `identifiers`
@@ -100,19 +141,24 @@ The app links four Swift packages (`xdrip.xcodeproj`, "Package Dependencies"): `
 
 ## What was not verified
 
-- The cloud request: the `anthropic-version` value, the structured-output field, the fallback beta
-  header and the response handling follow the API documentation as read while writing this and are covered
-  only by tests against fixed example responses. No request has been sent.
+- The cloud requests: the `anthropic-version` value, the structured-output field, the fallback beta
+  header, the OpenAI Responses request (`input_text` / `input_image`, `text.format`, `store: false`), the
+  chat-completions request and the response handling follow the API documentation as read while writing this and are
+  covered only by tests against fixed example responses. No request has been sent to any service, and the model names
+  are suggestions (see "Load models from the service").
 - The LiDAR depth path: unit and orientation of `AVDepthData` after conversion to Float32 metres,
   the mapping from the depth map to the photo's intrinsics, and portrait rotation are untested.
-  A wrong unit would show as an absurd volume, so look at the first numbers.
-- The Foundation Models guided generation and its availability check.
+  A wrong unit would show as an absurd volume, so look at the first numbers. The live overlay is the quickest check:
+  a flat table should show one colour, and the distance badge should match a ruler. The overlay's quarter turn
+  (`FoodDepthVisual.pixels`) is also unverified on a device.
+- The Foundation Models guided generation, its availability check and the language check (`supportsLocale`).
+  The most likely reason Apple Intelligence "does nothing" on a phone set to Ukrainian is that Apple Intelligence
+  does not support that language.
 - **The MLX engine** was written against the 3.31.4 sources of the packages read from a clone, never
-  built: package resolution, the Cmlx (C++/Metal) compile and every API call (`VLMModelFactory.loadContainer`,
-  `ChatSession`, `UserInput.Image.ciImage`, `HubClient.downloadSnapshot`) are first checked by the CI.
-  Download sizes of the two presets were not looked up (Hugging Face was not reachable from the
-  session that wrote this), so the screen does not state them. Memory use of the larger model, where
-  the weights land on a real phone, and the quality of either model on food photos are unknown.
+  built or run: package resolution, the Cmlx (C++/Metal) compile and every API call (`VLMModelFactory.loadContainer`,
+  `ChatSession`, `UserInput.Image.ciImage`) are first checked by the CI. The memory rule (weights plus a third) is
+  a guess calibrated on nothing; the quality of any model on food photos is unknown. The background download
+  (`URLSessionConfiguration.background`, resume data, `handleEventsForBackgroundURLSession`) was never run.
 - The camera session (depth delivery, preview, capture) and the permission flow.
 - Anything about accuracy: no photo has been compared with a weighed meal.
 
@@ -125,27 +171,33 @@ never dose insulin from it without checking the amounts.
 
 ## Privacy
 
-- With only an on-device model, nothing leaves the phone. The MLX model's one network use is the
+- With only an on-device model, nothing leaves the phone. The vision model's one network use is the
   download you start yourself (Hugging Face; no photo or setting is sent).
-- The cloud fallback sends the photo (re-encoded, without metadata) and the typed hint to
-  `api.anthropic.com`, only after you confirm that photo. No other data (glucose, treatments, name)
-  is included.
+- The cloud fallback sends the photo (re-encoded, without metadata) and the typed hint to the service you chose
+  (`api.anthropic.com`, `api.openai.com`, `openrouter.ai`, `generativelanguage.googleapis.com` or your own https host),
+  only after you confirm that photo. No other data (glucose, treatments, name) is included. "Load models" sends only
+  the key, to the same service.
 - Nothing is stored: the photo and depth map exist in memory while the screen is open.
   Settings keys are `experimentalFoodPhotoEnabled`, `experimentalFoodPhotoLocal`,
-  `experimentalFoodPhotoLocalEngine`, `experimentalFoodPhotoMLXModel`, `experimentalFoodPhotoMLXReady`,
-  `experimentalFoodPhotoCloud` and `experimentalFoodPhotoModel`; the API key is the only Keychain item.
+  `experimentalFoodPhotoLocalEngine`, `experimentalFoodPhotoMLXModel`, `experimentalFoodPhotoMLXCellular`,
+  `experimentalFoodPhotoCloud`, `experimentalFoodPhotoProvider`, `experimentalFoodPhotoCustomBase`,
+  `experimentalFoodPhotoModel` (Anthropic) and `experimentalFoodPhotoModel.<provider>`; the API keys are the only
+  Keychain items (`api-key.<provider>`, Anthropic's `anthropic-api-key`).
 
 ## Files
 
-- `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoVolume.swift`: depth map, plane fit, volume.
+- `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoVolume.swift`: depth map, plane fit, volume, and `FoodDepthVisual` (colours, quarter turn, distance advice of the live overlay).
 - `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoComposition.swift`: answer sanitising, food matching,
-  density, prompts, the pipeline policy, the cloud request/response codec, settings keys.
+  density, prompts, the pipeline policy, the Anthropic codec, the providers (`FoodPhotoProvider`, `FoodPhotoEndpoint`,
+  `FoodPhotoOpenAICodec`, `FoodPhotoCloudModelList`), `FoodPhotoPlainListCodec`, settings keys.
 - `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoEngines.swift`: Keychain key store, the cloud and
   on-device engines, Vision labels, image preparation.
-- `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoMLX.swift`: the MLX vision model engine, its download and cache handling.
-- `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoViews.swift`: camera, flow screen, settings screen
-  (including the MLX download model).
+- `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoMLX.swift`: the model catalogue, the memory guard, the Hub listing and file store, the background downloader and the MLX engine.
+- `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoViews.swift`: camera with the depth overlay, flow screen with the scan view,
+  settings screen (model cards, download, providers) and the button style used there.
 - `xDrip/SwiftUIViews/Treatments/FoodLibrary.swift`: `FoodPickerView` takes an initial meal and a
   notice, which is how the result is reviewed.
-- `xDrip Tests/FoodPhotoTests.swift` and `tools/food_photo_reference.py`: tests and the Python
-  reference that produced their numbers (`python3 tools/food_photo_reference.py` prints them again).
+- `xDrip Tests/FoodPhotoTests.swift` and the Python references that produced the numbers of its tests:
+  `tools/food_photo_reference.py` (volume, matching, grams) and `tools/food_photo_models_reference.py` (memory rule, download
+  plan, plain-list answers, depth colours, quarter turn, distance at the middle); run them to print the values again.
+- `AppDelegate.swift` reconnects a running download at launch and hands the system's background events to the downloader.

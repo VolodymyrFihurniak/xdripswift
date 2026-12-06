@@ -224,3 +224,97 @@ enum FoodVolumeEstimator {
         return Plane(p0: p0, p1: p1, p2: p2)
     }
 }
+
+// MARK: - Showing the depth
+
+/// How the depth is drawn over the camera view (and over the photo while it is analysed): near is warm, far is cool,
+/// what was not measured stays clear. Pure, so the colours and the rotation are tested (`FoodPhotoTests`, values from
+/// `tools/food_photo_visual_reference.py`).
+enum FoodDepthVisual {
+    /// The distances the colour scale runs over; closer is red, farther is blue.
+    static let nearMetres = 0.20
+    static let farMetres = 0.80
+    /// Opacity of a measured pixel, 0...255.
+    static let opacity = 140.0
+    /// The distance from which the plate fills the ring in the camera view (the tip says "about 40 cm").
+    static let goodRangeMetres: ClosedRange<Double> = 0.30 ... 0.55
+
+    enum Guidance: Equatable {
+        case unknown
+        case tooClose
+        case good
+        case tooFar
+    }
+
+    static func guidance(distance: Double?) -> Guidance {
+        guard let distance = distance, distance.isFinite, distance > 0 else { return .unknown }
+        if distance < goodRangeMetres.lowerBound { return .tooClose }
+        if distance > goodRangeMetres.upperBound { return .tooFar }
+        return .good
+    }
+
+    static func isMeasured(_ distance: Float) -> Bool {
+        distance.isFinite && distance > 0.05 && distance < 6
+    }
+
+    /// Premultiplied RGBA of one pixel; clear when the distance was not measured.
+    static func rgba(distance: Float) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        guard isMeasured(distance) else { return (0, 0, 0, 0) }
+        let t = min(max((Double(distance) - nearMetres) / (farMetres - nearMetres), 0), 1)
+        let rgb = hsv(hue: t * 0.62, saturation: 0.85, value: 1)
+        func premultiplied(_ component: Double) -> UInt8 {
+            UInt8(((component * 255).rounded() * opacity / 255).rounded())
+        }
+        return (premultiplied(rgb.r), premultiplied(rgb.g), premultiplied(rgb.b), UInt8(opacity))
+    }
+
+    private static func hsv(hue: Double, saturation: Double, value: Double) -> (r: Double, g: Double, b: Double) {
+        let scaled = hue * 6
+        let sector = Int(scaled.rounded(.down))
+        let fraction = scaled - Double(sector)
+        let p = value * (1 - saturation)
+        let q = value * (1 - fraction * saturation)
+        let t = value * (1 - (1 - fraction) * saturation)
+        switch sector % 6 {
+        case 0: return (value, t, p)
+        case 1: return (q, value, p)
+        case 2: return (p, value, t)
+        case 3: return (p, q, value)
+        case 4: return (t, p, value)
+        default: return (value, p, q)
+        }
+    }
+
+    /// The depth as an RGBA picture turned a quarter turn clockwise: the sensor is landscape and the screen is
+    /// portrait. A source pixel (column x, row y) lands at column `height - 1 - y`, row `x`.
+    static func pixels(depth: [Float], width: Int, height: Int) -> (width: Int, height: Int, rgba: [UInt8]) {
+        guard width > 0, height > 0, depth.count >= width * height else { return (0, 0, []) }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                let pixel = rgba(distance: depth[y * width + x])
+                let target = (x * height + (height - 1 - y)) * 4
+                bytes[target] = pixel.r
+                bytes[target + 1] = pixel.g
+                bytes[target + 2] = pixel.b
+                bytes[target + 3] = pixel.a
+            }
+        }
+        return (height, width, bytes)
+    }
+
+    /// The distance at the middle of the view: the median of the measured pixels in the 9 x 9 block there, or nil
+    /// when fewer than ten of them were measured.
+    static func centerDistance(depth: [Float], width: Int, height: Int) -> Double? {
+        guard width > 0, height > 0, depth.count >= width * height else { return nil }
+        var values: [Float] = []
+        for y in max(0, height / 2 - 4) ... min(height - 1, height / 2 + 4) {
+            for x in max(0, width / 2 - 4) ... min(width - 1, width / 2 + 4) where isMeasured(depth[y * width + x]) {
+                values.append(depth[y * width + x])
+            }
+        }
+        guard values.count >= 10 else { return nil }
+        values.sort()
+        return Double(values[values.count / 2])
+    }
+}

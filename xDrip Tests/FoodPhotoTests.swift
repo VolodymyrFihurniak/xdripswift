@@ -505,35 +505,90 @@ final class FoodPhotoTests: XCTestCase {
         defaults.set("something else", forKey: FoodPhotoSettings.localEngineKey)
         XCTAssertEqual(defaults.experimentalFoodPhotoLocalEngine, .apple)
 
-        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, FoodPhotoSettings.smallMLXModel)
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, FoodPhotoSettings.defaultMLXModel)
         defaults.experimentalFoodPhotoMLXModel = "  mlx-community/Qwen2.5-VL-3B-Instruct-4bit\n"
-        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, FoodPhotoSettings.largeMLXModel)
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, "mlx-community/Qwen2.5-VL-3B-Instruct-4bit")
         defaults.experimentalFoodPhotoMLXModel = ""
-        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, FoodPhotoSettings.smallMLXModel)
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, FoodPhotoSettings.defaultMLXModel)
+        XCTAssertFalse(defaults.experimentalFoodPhotoMLXCellular)
+        defaults.experimentalFoodPhotoMLXCellular = true
+        XCTAssertTrue(defaults.experimentalFoodPhotoMLXCellular)
 
-        // Usable only after this model was downloaded; without the packages never.
-        XCTAssertNil(defaults.experimentalFoodPhotoMLXReady)
-        XCTAssertFalse(FoodPhotoMLXSupport.availability(defaults: defaults).available)
-        defaults.experimentalFoodPhotoMLXReady = FoodPhotoSettings.largeMLXModel
-        XCTAssertFalse(FoodPhotoMLXSupport.availability(defaults: defaults).available)
-        defaults.experimentalFoodPhotoMLXReady = FoodPhotoSettings.smallMLXModel
+        // Usable only when every file of the chosen model is on the phone; without the packages never.
         defer { FoodPhotoMLXSupport.filesCheckForTests = nil }
-        // The marker alone is not proof: iOS may have emptied Library/Caches since the download.
         FoodPhotoMLXSupport.filesCheckForTests = { _ in false }
         XCTAssertFalse(FoodPhotoMLXSupport.availability(defaults: defaults).available)
-        FoodPhotoMLXSupport.filesCheckForTests = { _ in true }
+        // The files of another model do not count.
+        FoodPhotoMLXSupport.filesCheckForTests = { $0 == "mlx-community/Qwen2.5-VL-3B-Instruct-4bit" }
+        XCTAssertFalse(FoodPhotoMLXSupport.availability(defaults: defaults).available)
+        FoodPhotoMLXSupport.filesCheckForTests = { $0 == FoodPhotoSettings.defaultMLXModel }
         XCTAssertEqual(FoodPhotoMLXSupport.availability(defaults: defaults).available, FoodPhotoMLXSupport.isLinked)
-        XCTAssertEqual(FoodPhotoMLXSupport.makeEngine(modelId: FoodPhotoSettings.smallMLXModel) != nil, FoodPhotoMLXSupport.isLinked)
+        XCTAssertEqual(FoodPhotoMLXSupport.makeEngine(modelId: FoodPhotoSettings.defaultMLXModel) != nil, FoodPhotoMLXSupport.isLinked)
 
-        // The engine list follows the choice: MLX chosen and ready gives the local engine, not ready gives none.
+        // The engine list follows the choice: MLX chosen and its files present gives the local engine, absent gives none.
         defaults.experimentalFoodPhotoEnabled = true
         defaults.experimentalFoodPhotoLocalEngine = .mlx
         defaults.experimentalFoodPhotoCloud = false
         let engines = FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: FoodPhotoMemoryKeyStore())
         XCTAssertEqual(engines.map(\.kind), FoodPhotoMLXSupport.isLinked ? [.local] : [])
-        defaults.experimentalFoodPhotoMLXReady = nil
+        FoodPhotoMLXSupport.filesCheckForTests = { _ in false }
         XCTAssertTrue(FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: FoodPhotoMemoryKeyStore()).isEmpty)
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testTheCloudEngineIsNamedAfterTheChosenService() {
+        let suite = "FoodPhotoTests.cloudEngine"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defaults.experimentalFoodPhotoLocal = false
+        defaults.experimentalFoodPhotoCloud = true
+        let keys = FoodPhotoMemoryKeyStore()
+        XCTAssertTrue(FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: keys).isEmpty, "no key, no cloud engine")
+        keys.save(apiKey: "sk-test")
+        XCTAssertEqual(FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: keys).first?.title, "Anthropic")
+        defaults.experimentalFoodPhotoProvider = .openRouter
+        let engines = FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: keys)
+        XCTAssertEqual(engines.map(\.kind), [.cloud])
+        XCTAssertEqual(engines.first?.title, "OpenRouter")
+        XCTAssertTrue(FoodPhotoEngines.make(defaults: defaults, hasPhoto: false, keys: keys).isEmpty, "nothing to send")
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testTheCloudEngineRefusesWhatCannotBeSent() async {
+        func problem(_ engine: FoodPhotoCloudEngine, photo: Bool = true) async -> FoodPhotoEngineError? {
+            let input = FoodPhotoEngineInput(jpeg: photo ? Data([1]) : nil, labels: [], volumeMl: nil, hint: "", languageCode: "en")
+            do {
+                _ = try await engine.identify(input)
+                return nil
+            } catch {
+                return error as? FoodPhotoEngineError
+            }
+        }
+        let withKey = FoodPhotoMemoryKeyStore()
+        withKey.save(apiKey: "k")
+        let noPhoto = await problem(FoodPhotoCloudEngine(provider: .openAI, keys: withKey, model: "m", customBase: ""), photo: false)
+        XCTAssertEqual(noPhoto, .noPhoto)
+        let noKey = await problem(FoodPhotoCloudEngine(provider: .openAI, keys: FoodPhotoMemoryKeyStore(), model: "m", customBase: ""))
+        XCTAssertEqual(noKey, .missingKey)
+        let noModel = await problem(FoodPhotoCloudEngine(provider: .custom, keys: withKey, model: "", customBase: "https://example.com/v1"))
+        XCTAssertEqual(noModel, .missingModel)
+        // An address without https is refused before anything is sent.
+        let plainHttp = await problem(FoodPhotoCloudEngine(provider: .custom, keys: withKey, model: "m", customBase: "http://example.com/v1"))
+        XCTAssertEqual(plainHttp, .invalidEndpoint)
+        let nothing = await problem(FoodPhotoCloudEngine(provider: .custom, keys: withKey, model: "m", customBase: ""))
+        XCTAssertEqual(nothing, .invalidEndpoint)
+    }
+
+    func testProblemsNameTheEngineThatFailed() async {
+        let local = FakeEngine(kind: .local, result: .failure(.noAnswer))
+        let cloud = FakeEngine(kind: .cloud, result: .failure(.refused))
+        let outcome = await FoodPhotoPipeline.run(engines: [local, cloud], input: sampleInput) { true }
+        switch outcome {
+        case .success: XCTFail("both engines failed")
+        case let .failure(failure):
+            XCTAssertEqual(failure.problems, [local.title + ": " + FoodPhotoEngineError.noAnswer.localizedDescription,
+                                              cloud.title + ": " + FoodPhotoEngineError.refused.localizedDescription])
+        }
     }
 
     func testMLXErrorsAndAnswers() {
@@ -583,5 +638,556 @@ final class FoodPhotoTests: XCTestCase {
         XCTAssertTrue(text.contains("520"))
         XCTAssertTrue(text.contains("first problem"))
         XCTAssertTrue(text.contains("estimate"))
+    }
+}
+
+// MARK: - Models, downloads, depth view
+
+/// The vision-model catalogue, the memory guard, the download plan, the plain-list answers and the depth overlay.
+/// Expected values come from `tools/food_photo_models_reference.py` (run it to see them again).
+final class FoodPhotoModelsTests: XCTestCase {
+    private let qwen2 = "mlx-community/Qwen2-VL-2B-Instruct-4bit"
+
+    // MARK: Catalogue and memory
+
+    func testTheCatalogue() {
+        let models = FoodPhotoMLXCatalog.models
+        XCTAssertEqual(models.count, 7)
+        XCTAssertTrue(models.allSatisfy { FoodPhotoModelListing.isValid(modelId: $0.id) })
+        XCTAssertEqual(Set(models.map(\.id)).count, models.count)
+        XCTAssertEqual(models.filter(\.isRecommended).map(\.id), [FoodPhotoSettings.defaultMLXModel])
+        // The small models cannot fill a form with numbers and are asked for a list; the three large ones are asked for JSON.
+        XCTAssertTrue(models.allSatisfy { ($0.weightsBytes < 2_000_000_000) == ($0.promptStyle == .list) })
+        XCTAssertEqual(FoodPhotoMLXCatalog.name(for: qwen2), "Qwen2-VL 2B")
+        XCTAssertEqual(FoodPhotoMLXCatalog.name(for: "someone/own-model-4bit"), "own-model-4bit")
+        XCTAssertEqual(FoodPhotoMLXCatalog.promptStyle(for: "someone/own-model-4bit"), .list)
+        XCTAssertEqual(FoodPhotoMLXCatalog.extraEOSTokens(for: qwen2), ["<|im_end|>"])
+        XCTAssertEqual(FoodPhotoMLXCatalog.extraEOSTokens(for: "someone/own-model-4bit"), [])
+    }
+
+    func testTheMemoryEveryModelNeeds() {
+        XCTAssertEqual(FoodPhotoMLXCatalog.models.map(\.requiredMemoryBytes),
+                       [1_551_894_905, 1_782_739_819, 1_782_384_786, 1_994_688_455, 3_993_802_418, 4_098_293_948, 4_125_023_358])
+        // A small model gets the half gigabyte floor, a large one a third of its weights.
+        XCTAssertEqual(FoodPhotoMemory.requiredBytes(weights: 300 * FoodPhotoMemory.megabyte), 851_443_712)
+    }
+
+    func testMemoryVerdicts() throws {
+        let gibibyte: Int64 = 1024 * FoodPhotoMemory.megabyte
+        let small = try XCTUnwrap(FoodPhotoMLXCatalog.info(for: qwen2)).weightsBytes
+        let large = try XCTUnwrap(FoodPhotoMLXCatalog.info(for: "mlx-community/Qwen2.5-VL-3B-Instruct-4bit")).weightsBytes
+        XCTAssertEqual(FoodPhotoMemory.verdict(weights: small, availableBytes: 4 * gibibyte), FoodPhotoMemory.Verdict(fits: true, requiredMB: 1701, availableMB: 4096))
+        XCTAssertEqual(FoodPhotoMemory.verdict(weights: small, availableBytes: gibibyte + gibibyte / 2), FoodPhotoMemory.Verdict(fits: false, requiredMB: 1701, availableMB: 1536))
+        // The system could not say how much is left (the simulator): nothing is refused.
+        XCTAssertEqual(FoodPhotoMemory.verdict(weights: small, availableBytes: 0), FoodPhotoMemory.Verdict(fits: true, requiredMB: 1701, availableMB: 0))
+        XCTAssertEqual(FoodPhotoMemory.verdict(weights: small, availableBytes: -1), FoodPhotoMemory.Verdict(fits: true, requiredMB: 1701, availableMB: 0))
+        XCTAssertEqual(FoodPhotoMemory.verdict(weights: large, availableBytes: 2 * gibibyte + gibibyte / 2), FoodPhotoMemory.Verdict(fits: false, requiredMB: 3909, availableMB: 2560))
+        XCTAssertEqual(FoodPhotoMemory.verdict(weights: large, availableBytes: 6 * gibibyte), FoodPhotoMemory.Verdict(fits: true, requiredMB: 3909, availableMB: 6144))
+        XCTAssertTrue(FoodPhotoEngineError.mlxMemory(requiredMB: 3909, availableMB: 2560).localizedDescription.contains("3909"))
+    }
+
+    // MARK: Hub listing, plan and folder
+
+    func testTheModelNamesAndAddresses() {
+        for valid in ["a/b", "mlx-community/Qwen2-VL-2B-Instruct-4bit", "mlx-community/SmolVLM2-500M-Video-Instruct-mlx", "o_w.n/n_a.m-e"] {
+            XCTAssertTrue(FoodPhotoModelListing.isValid(modelId: valid), valid)
+        }
+        for invalid in ["", "a", "a/b/c", "../b", "a/..", "a/.", "a//b", "/b", "a/", "a/b c", "a/b?x=1", "a/b#x", "a/b\\c", "a/ü"] {
+            XCTAssertFalse(FoodPhotoModelListing.isValid(modelId: invalid), invalid)
+        }
+        XCTAssertEqual(FoodPhotoModelListing.listingURL(modelId: "a/b")?.absoluteString, "https://huggingface.co/api/models/a/b?blobs=true")
+        XCTAssertEqual(FoodPhotoModelListing.fileURL(modelId: "a/b", path: "config.json")?.absoluteString, "https://huggingface.co/a/b/resolve/main/config.json")
+        XCTAssertNil(FoodPhotoModelListing.listingURL(modelId: "a/b/c"))
+        XCTAssertNil(FoodPhotoModelListing.fileURL(modelId: "a/b", path: "../x"))
+        XCTAssertNil(FoodPhotoModelListing.fileURL(modelId: "a/b", path: "dir/x.json"))
+        XCTAssertNil(FoodPhotoModelListing.fileURL(modelId: "../b", path: "config.json"))
+    }
+
+    func testWhichFilesAreWanted() {
+        for wanted in ["model.safetensors", "model-00001-of-00002.safetensors", "config.json", "tokenizer.json", "chat_template.jinja", "model.safetensors.index.json"] {
+            XCTAssertTrue(FoodPhotoModelListing.wantsFile(wanted), wanted)
+        }
+        for skipped in ["README.md", ".gitattributes", "trainer_state.json", "model.bin", "sub/config.json", "", "x y.json"] {
+            XCTAssertFalse(FoodPhotoModelListing.wantsFile(skipped), skipped)
+        }
+    }
+
+    func testTheHubListingBecomesAPlan() throws {
+        let listing = """
+        {"siblings":[{"rfilename":".gitattributes","size":1519},{"rfilename":"README.md","size":4000},{"rfilename":"config.json","size":1200},
+        {"rfilename":"model.safetensors","size":1245000000},{"rfilename":"model.safetensors.index.json","size":90000},
+        {"rfilename":"tokenizer.json","size":7000000},{"rfilename":"chat_template.jinja","size":800},
+        {"rfilename":"trainer_state.json","size":55000},{"rfilename":"sub/folder.json","size":10}]}
+        """
+        let plan = try XCTUnwrap(FoodPhotoModelListing.plan(modelId: qwen2, from: Data(listing.utf8)))
+        XCTAssertEqual(plan.modelId, qwen2)
+        XCTAssertEqual(plan.files.map(\.path), ["chat_template.jinja", "config.json", "model.safetensors", "model.safetensors.index.json", "tokenizer.json"])
+        XCTAssertEqual(plan.files.map(\.size), [800, 1200, 1_245_000_000, 90_000, 7_000_000])
+        XCTAssertEqual(plan.totalBytes, 1_252_092_000)
+        XCTAssertEqual(plan.weightsBytes, 1_245_000_000)
+        // A repository without a config or without weights is not an MLX model, and a listing that is no JSON is nothing.
+        XCTAssertNil(FoodPhotoModelListing.plan(modelId: qwen2, from: Data(#"{"siblings":[{"rfilename":"model.safetensors","size":5}]}"#.utf8)))
+        XCTAssertNil(FoodPhotoModelListing.plan(modelId: qwen2, from: Data(#"{"siblings":[{"rfilename":"config.json","size":5}]}"#.utf8)))
+        XCTAssertNil(FoodPhotoModelListing.plan(modelId: qwen2, from: Data("not json".utf8)))
+        XCTAssertNil(FoodPhotoModelListing.plan(modelId: qwen2, from: Data(#"{"error":"Repository not found"}"#.utf8)))
+    }
+
+    func testTheModelStoreKnowsWhatIsOnThePhone() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("FoodPhotoTests-" + UUID().uuidString, isDirectory: true)
+        FoodPhotoModelStore.rootForTests = root
+        defer {
+            FoodPhotoModelStore.rootForTests = nil
+            try? FileManager.default.removeItem(at: root)
+        }
+        XCTAssertEqual(FoodPhotoModelStore.folderName(qwen2), "mlx-community--Qwen2-VL-2B-Instruct-4bit")
+        XCTAssertFalse(FoodPhotoModelStore.isComplete(modelId: qwen2))
+        XCTAssertNil(FoodPhotoModelStore.loadPlan(modelId: qwen2))
+        XCTAssertEqual(FoodPhotoModelStore.incompleteModelIds(), [])
+
+        let plan = FoodPhotoModelPlan(modelId: qwen2, files: [FoodPhotoModelFile(path: "config.json", size: 4), FoodPhotoModelFile(path: "model.safetensors", size: 6)])
+        try FoodPhotoModelStore.save(plan: plan)
+        XCTAssertEqual(FoodPhotoModelStore.loadPlan(modelId: qwen2), plan)
+        XCTAssertFalse(FoodPhotoModelStore.isComplete(modelId: qwen2))
+        XCTAssertEqual(FoodPhotoModelStore.incompleteModelIds(), [qwen2])
+        XCTAssertEqual(FoodPhotoMLXCatalog.weightsBytes(for: qwen2), 6)
+
+        try Data(count: 4).write(to: FoodPhotoModelStore.fileURL(modelId: qwen2, path: "config.json"))
+        XCTAssertEqual(FoodPhotoModelStore.presentBytes(of: plan), 4)
+        XCTAssertEqual(FoodPhotoModelStore.missingFiles(of: plan).map(\.path), ["model.safetensors"])
+        // A file that is shorter than the plan says is not there yet.
+        try Data(count: 5).write(to: FoodPhotoModelStore.fileURL(modelId: qwen2, path: "model.safetensors"))
+        XCTAssertFalse(FoodPhotoModelStore.isComplete(modelId: qwen2))
+        try Data(count: 6).write(to: FoodPhotoModelStore.fileURL(modelId: qwen2, path: "model.safetensors"))
+        XCTAssertTrue(FoodPhotoModelStore.isComplete(modelId: qwen2))
+        XCTAssertTrue(FoodPhotoMLXSupport.hasDownloadedFiles(modelId: qwen2))
+        XCTAssertEqual(FoodPhotoModelStore.incompleteModelIds(), [])
+
+        try FoodPhotoModelStore.remove(modelId: qwen2)
+        XCTAssertFalse(FoodPhotoModelStore.isComplete(modelId: qwen2))
+        XCTAssertNil(FoodPhotoModelStore.loadPlan(modelId: qwen2))
+    }
+
+    func testTheDownloadFraction() {
+        XCTAssertEqual(FoodPhotoModelDownloadStatus(phase: .downloading, receivedBytes: 250, totalBytes: 1000).fraction, 0.25)
+        XCTAssertEqual(FoodPhotoModelDownloadStatus(phase: .downloading, receivedBytes: 5, totalBytes: 0).fraction, 0)
+        XCTAssertEqual(FoodPhotoModelDownloadStatus(phase: .downloading, receivedBytes: 2000, totalBytes: 1000).fraction, 1)
+        XCTAssertEqual(FoodPhotoModelDownloadStatus().phase, .idle)
+    }
+
+    // MARK: A plain list as the answer
+
+    private func read(_ text: String) -> [String: Double]? {
+        guard let list = FoodPhotoPlainListCodec.parse(text) else { return nil }
+        var result: [String: Double] = [:]
+        for item in list.items { result[item.name] = item.share }
+        return result
+    }
+
+    private func names(_ text: String) -> [String]? {
+        FoodPhotoPlainListCodec.parse(text)?.items.map(\.name)
+    }
+
+    func testPlainListLines() {
+        XCTAssertEqual(read("rice | 50\nchicken | 30\nsalad | 20"), ["rice": 50, "chicken": 30, "salad": 20])
+        XCTAssertEqual(read("- Rice: 50%\n- Chicken: 30%\n- Salad 20%"), ["Rice": 50, "Chicken": 30, "Salad": 20])
+        XCTAssertEqual(read("1. rice (about 50 %)\n2. chicken (approx 30)\n3) salad ~ 20"), ["rice": 50, "chicken": 30, "salad": 20])
+        XCTAssertEqual(read("50% rice\n30 % chicken\n20% - salad"), ["rice": 50, "chicken": 30, "salad": 20])
+        XCTAssertEqual(read("**Rice**: 70\n`Beans`: 30"), ["Rice": 70, "Beans": 30])
+        XCTAssertEqual(read("1. Ham and cheese sandwich, 60\n2. Orange juice, 40"), ["Ham and cheese sandwich": 60, "Orange juice": 40])
+        XCTAssertEqual(names("1. Ham and cheese sandwich, 60\n2. Orange juice, 40"), ["Ham and cheese sandwich", "Orange juice"])
+    }
+
+    func testPlainListLinesWithoutNumbers() {
+        // No numbers at all: equal shares. Some numbers: the missing ones get the mean of the others.
+        XCTAssertEqual(read("rice\nchicken"), ["rice": 1, "chicken": 1])
+        XCTAssertEqual(read("rice | 60\nchicken"), ["rice": 60, "chicken": 60])
+        // A percentage over 100 is not a share.
+        XCTAssertEqual(read("rice | 150\nbeans | 0\nsoup | 40"), ["rice": 40, "beans": 40, "soup": 40])
+    }
+
+    func testPlainListThingsThatAreNotAList() {
+        XCTAssertNil(FoodPhotoPlainListCodec.parse("none"))
+        XCTAssertNil(FoodPhotoPlainListCodec.parse(""))
+        XCTAssertNil(FoodPhotoPlainListCodec.parse("The image shows a plate of rice."))
+        XCTAssertNil(FoodPhotoPlainListCodec.parse("Sorry, I cannot tell."))
+        // JSON that did not parse is not read as lines.
+        XCTAssertNil(FoodPhotoPlainListCodec.parse(#"{"items": []}"#))
+        // Too long for a food name.
+        XCTAssertNil(FoodPhotoPlainListCodec.parse("pasta carbonara with bacon and cheese on top of a plate | 100"))
+        // A heading is skipped, the line under it is read.
+        XCTAssertEqual(read("Here is the list:\nrice | 100"), ["rice": 100])
+        // The same food twice (any case) is one line.
+        XCTAssertEqual(names("rice | 50\nRICE | 30\nbeans | 20"), ["rice", "beans"])
+        XCTAssertEqual(read("rice | 50\nRICE | 30\nbeans | 20"), ["rice": 50, "beans": 20])
+    }
+
+    func testAtMostTwelveLinesAreRead() {
+        let text = (1 ... 20).map { "food\($0) | 5" }.joined(separator: "\n")
+        XCTAssertEqual(FoodPhotoPlainListCodec.parse(text)?.items.count, FoodPhotoGuessList.maximumItems)
+    }
+
+    func testALocalAnswerIsReadAsJSONFirstThenAsAList() {
+        let json = #"{"items":[{"name":"egg","share":1,"carbs_per_100g":1}],"note":"An egg."}"#
+        XCTAssertEqual(FoodPhotoLocalAnswerReader.read(json)?.items.first?.carbsPer100, 1)
+        XCTAssertEqual(FoodPhotoLocalAnswerReader.read("egg | 100")?.items.map(\.name), ["egg"])
+        XCTAssertNil(FoodPhotoLocalAnswerReader.read("I do not know."))
+        // The prompt for a list tells the model the form of a line and how to say there is no food.
+        XCTAssertTrue(FoodPhotoPrompt.listSystem.contains("food name | percent"))
+        XCTAssertTrue(FoodPhotoPrompt.listSystem.contains("none"))
+        let input = FoodPhotoEngineInput(jpeg: nil, labels: [], volumeMl: nil, hint: "  soup\n", languageCode: "en")
+        XCTAssertTrue(FoodPhotoPrompt.listUser(input).contains("soup"))
+        XCTAssertFalse(FoodPhotoPrompt.listUser(FoodPhotoEngineInput(jpeg: nil, labels: [], volumeMl: nil, hint: "", languageCode: "en")).contains("person says"))
+    }
+
+    // MARK: The depth overlay
+
+    private func colour(_ distance: Float) -> [UInt8] {
+        let pixel = FoodDepthVisual.rgba(distance: distance)
+        return [pixel.r, pixel.g, pixel.b, pixel.a]
+    }
+
+    func testDepthColours() {
+        XCTAssertEqual(colour(0.2), [140, 21, 21, 140])
+        XCTAssertEqual(colour(0.25), [140, 58, 21, 140])
+        XCTAssertEqual(colour(0.5), [38, 140, 21, 140])
+        XCTAssertEqual(colour(0.75), [21, 91, 140, 140])
+        // Closer than the near end and farther than the far end keep the colour of the end.
+        XCTAssertEqual(colour(0.1), [140, 21, 21, 140])
+        XCTAssertEqual(colour(0.8), [21, 54, 140, 140])
+        XCTAssertEqual(colour(1.5), [21, 54, 140, 140])
+        // Nothing measured: clear.
+        XCTAssertEqual(colour(0), [0, 0, 0, 0])
+        XCTAssertEqual(colour(.nan), [0, 0, 0, 0])
+        XCTAssertEqual(colour(.infinity), [0, 0, 0, 0])
+        XCTAssertEqual(colour(7), [0, 0, 0, 0])
+    }
+
+    func testTheDepthPictureIsTurnedAQuarterClockwise() {
+        // 3 wide and 2 high, row by row; the result is 2 wide and 3 high.
+        let depth: [Float] = [0.25, 0.5, 0.75, 0, 0.25, 0.5]
+        let picture = FoodDepthVisual.pixels(depth: depth, width: 3, height: 2)
+        XCTAssertEqual(picture.width, 2)
+        XCTAssertEqual(picture.height, 3)
+        XCTAssertEqual(picture.rgba.count, 2 * 3 * 4)
+        func pixel(_ index: Int) -> [UInt8] { Array(picture.rgba[index * 4 ..< index * 4 + 4]) }
+        XCTAssertEqual(pixel(0), [0, 0, 0, 0])
+        XCTAssertEqual(pixel(1), [140, 58, 21, 140])
+        XCTAssertEqual(pixel(2), [140, 58, 21, 140])
+        XCTAssertEqual(pixel(3), [38, 140, 21, 140])
+        XCTAssertEqual(pixel(4), [38, 140, 21, 140])
+        XCTAssertEqual(pixel(5), [21, 91, 140, 140])
+        // A map that does not hold width x height values makes no picture.
+        XCTAssertEqual(FoodDepthVisual.pixels(depth: [0.5], width: 3, height: 2).rgba.count, 0)
+        XCTAssertEqual(FoodDepthVisual.pixels(depth: [], width: 0, height: 0).width, 0)
+    }
+
+    func testTheDistanceAtTheMiddle() {
+        XCTAssertEqual(FoodDepthVisual.centerDistance(depth: [Float](repeating: 0.4, count: 400), width: 20, height: 20), Double(Float(0.4)))
+        // Fewer than ten measured pixels in the middle block: no answer.
+        var holes = [Float](repeating: 0, count: 400)
+        for y in 9 ... 11 {
+            for x in 9 ... 11 { holes[y * 20 + x] = 0.5 }
+        }
+        XCTAssertNil(FoodDepthVisual.centerDistance(depth: holes, width: 20, height: 20))
+        holes[10 * 20 + 12] = 0.75
+        XCTAssertEqual(FoodDepthVisual.centerDistance(depth: holes, width: 20, height: 20), 0.5)
+        // The median, not the mean: 41 pixels of 0.25 and 40 of 0.5 give 0.25.
+        var checker = [Float](repeating: 0, count: 21 * 21)
+        for y in 0 ..< 21 {
+            for x in 0 ..< 21 { checker[y * 21 + x] = (x + y) % 2 == 0 ? 0.25 : 0.5 }
+        }
+        XCTAssertEqual(FoodDepthVisual.centerDistance(depth: checker, width: 21, height: 21), 0.25)
+        XCTAssertNil(FoodDepthVisual.centerDistance(depth: [Float](repeating: 0.5, count: 9), width: 3, height: 3))
+        XCTAssertNil(FoodDepthVisual.centerDistance(depth: [], width: 0, height: 0))
+    }
+
+    func testTheDistanceAdvice() {
+        XCTAssertEqual(FoodDepthVisual.guidance(distance: nil), .unknown)
+        XCTAssertEqual(FoodDepthVisual.guidance(distance: 0), .unknown)
+        XCTAssertEqual(FoodDepthVisual.guidance(distance: .nan), .unknown)
+        XCTAssertEqual(FoodDepthVisual.guidance(distance: 0.2), .tooClose)
+        XCTAssertEqual(FoodDepthVisual.guidance(distance: 0.3), .good)
+        XCTAssertEqual(FoodDepthVisual.guidance(distance: 0.4), .good)
+        XCTAssertEqual(FoodDepthVisual.guidance(distance: 0.55), .good)
+        XCTAssertEqual(FoodDepthVisual.guidance(distance: 0.56), .tooFar)
+    }
+}
+
+// MARK: - Cloud services
+
+/// The services the photo can go to: settings, addresses, requests, answers and the lists of models.
+final class FoodPhotoProviderTests: XCTestCase {
+    private let input = FoodPhotoEngineInput(jpeg: Data([1, 2, 3]), labels: [], volumeMl: 400, hint: "pasta", languageCode: "en")
+
+    private func json(_ data: Data?) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(data)) as? [String: Any])
+    }
+
+    // MARK: Settings
+
+    func testTheServices() {
+        XCTAssertEqual(FoodPhotoProvider.allCases.map(\.rawValue), ["anthropic", "openAI", "openRouter", "gemini", "custom"])
+        XCTAssertEqual(FoodPhotoProvider.allCases.map(\.wire), [.anthropicMessages, .openAIResponses, .chatCompletions, .chatCompletions, .chatCompletions])
+        XCTAssertEqual(FoodPhotoProvider.allCases.map(\.keychainAccount),
+                       ["anthropic-api-key", "api-key.openAI", "api-key.openRouter", "api-key.gemini", "api-key.custom"])
+        XCTAssertEqual(Array(FoodPhotoProvider.allCases.prefix(4)).map(\.displayName), ["Anthropic", "OpenAI", "OpenRouter", "Google Gemini"])
+        XCTAssertEqual(FoodPhotoProvider.anthropic.defaultModel, FoodPhotoSettings.defaultModel)
+        XCTAssertEqual(FoodPhotoProvider.custom.defaultModel, "")
+        for provider in FoodPhotoProvider.allCases where provider != .custom {
+            XCTAssertFalse(provider.defaultModel.isEmpty)
+            XCTAssertTrue(provider.suggestedModels.contains(provider.defaultModel), provider.rawValue)
+        }
+    }
+
+    func testEveryServiceKeepsItsOwnModelAndKey() {
+        let suite = "FoodPhotoTests.providers"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertEqual(defaults.experimentalFoodPhotoProvider, .anthropic)
+        defaults.experimentalFoodPhotoProvider = .openAI
+        XCTAssertEqual(defaults.experimentalFoodPhotoProvider, .openAI)
+        defaults.set("nonsense", forKey: FoodPhotoSettings.providerKey)
+        XCTAssertEqual(defaults.experimentalFoodPhotoProvider, .anthropic)
+
+        XCTAssertEqual(FoodPhotoSettings.modelKey(for: .anthropic), "experimentalFoodPhotoModel")
+        XCTAssertEqual(FoodPhotoSettings.modelKey(for: .openAI), "experimentalFoodPhotoModel.openAI")
+        XCTAssertEqual(defaults.foodPhotoModel(for: .openAI), FoodPhotoProvider.openAI.defaultModel)
+        defaults.setFoodPhotoModel("  gpt-test \n", for: .openAI)
+        XCTAssertEqual(defaults.foodPhotoModel(for: .openAI), "gpt-test")
+        XCTAssertEqual(defaults.foodPhotoModel(for: .openRouter), FoodPhotoProvider.openRouter.defaultModel)
+        XCTAssertEqual(defaults.experimentalFoodPhotoModel, "claude-opus-5-5")
+        defaults.setFoodPhotoModel("   ", for: .openAI)
+        XCTAssertEqual(defaults.foodPhotoModel(for: .openAI), FoodPhotoProvider.openAI.defaultModel)
+        XCTAssertEqual(defaults.foodPhotoModel(for: .custom), "")
+
+        XCTAssertEqual(defaults.experimentalFoodPhotoCustomBase, "")
+        defaults.experimentalFoodPhotoCustomBase = "  https://example.com/v1 \n"
+        XCTAssertEqual(defaults.experimentalFoodPhotoCustomBase, "https://example.com/v1")
+        defaults.removePersistentDomain(forName: suite)
+
+        // A test can put its own key store in the place of a service's Keychain item.
+        let memory = FoodPhotoMemoryKeyStore()
+        FoodPhotoServices.setKeyStore(memory, for: .gemini)
+        defer { FoodPhotoServices.setKeyStore(nil, for: .gemini) }
+        XCTAssertTrue(FoodPhotoServices.keyStore(for: .gemini) === memory)
+        XCTAssertFalse(FoodPhotoServices.keyStore(for: .openAI) === memory)
+    }
+
+    // MARK: Addresses
+
+    func testTypedAddresses() {
+        XCTAssertEqual(FoodPhotoEndpoint.baseURL(from: " https://example.com/v1/ ")?.absoluteString, "https://example.com/v1")
+        XCTAssertEqual(FoodPhotoEndpoint.baseURL(from: "https://example.com")?.absoluteString, "https://example.com")
+        for refused in ["", "https://", "http://example.com/v1", "example.com/v1", "ftp://example.com", "https://user:secret@example.com/v1",
+                        "https://user@example.com/v1", "https://example.com/v1?key=1", "https://example.com/v1#top"] {
+            XCTAssertNil(FoodPhotoEndpoint.baseURL(from: refused), refused)
+        }
+        XCTAssertEqual(FoodPhotoEndpoint.chatCompletionsURL(base: "https://example.com/v1")?.absoluteString, "https://example.com/v1/chat/completions")
+        XCTAssertEqual(FoodPhotoEndpoint.chatCompletionsURL(base: "https://example.com/v1/chat/completions/")?.absoluteString, "https://example.com/v1/chat/completions")
+        XCTAssertEqual(FoodPhotoEndpoint.modelsURL(base: "https://example.com/v1")?.absoluteString, "https://example.com/v1/models")
+        XCTAssertEqual(FoodPhotoEndpoint.modelsURL(base: "https://example.com/v1/chat/completions")?.absoluteString, "https://example.com/v1/models")
+        XCTAssertNil(FoodPhotoEndpoint.chatCompletionsURL(base: "http://example.com/v1"))
+        XCTAssertNil(FoodPhotoEndpoint.modelsURL(base: "http://example.com/v1"))
+    }
+
+    func testTheAddressOfEveryService() {
+        XCTAssertEqual(FoodPhotoEndpoint.requestURL(for: .anthropic, customBase: "")?.absoluteString, "https://api.anthropic.com/v1/messages")
+        XCTAssertEqual(FoodPhotoEndpoint.requestURL(for: .openAI, customBase: "")?.absoluteString, "https://api.openai.com/v1/responses")
+        XCTAssertEqual(FoodPhotoEndpoint.requestURL(for: .openRouter, customBase: "")?.absoluteString, "https://openrouter.ai/api/v1/chat/completions")
+        XCTAssertEqual(FoodPhotoEndpoint.requestURL(for: .gemini, customBase: "")?.absoluteString,
+                       "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+        XCTAssertEqual(FoodPhotoEndpoint.requestURL(for: .custom, customBase: "https://llm.example.com/v1")?.absoluteString, "https://llm.example.com/v1/chat/completions")
+        XCTAssertNil(FoodPhotoEndpoint.requestURL(for: .custom, customBase: ""))
+        XCTAssertEqual(FoodPhotoEndpoint.modelsURL(for: .anthropic, customBase: "")?.absoluteString, "https://api.anthropic.com/v1/models?limit=100")
+        XCTAssertEqual(FoodPhotoEndpoint.modelsURL(for: .openAI, customBase: "")?.absoluteString, "https://api.openai.com/v1/models")
+        XCTAssertEqual(FoodPhotoEndpoint.modelsURL(for: .openRouter, customBase: "")?.absoluteString, "https://openrouter.ai/api/v1/models")
+        XCTAssertEqual(FoodPhotoEndpoint.modelsURL(for: .gemini, customBase: "")?.absoluteString, "https://generativelanguage.googleapis.com/v1beta/openai/models")
+        XCTAssertEqual(FoodPhotoEndpoint.modelsURL(for: .custom, customBase: "https://llm.example.com/v1")?.absoluteString, "https://llm.example.com/v1/models")
+        // The question before a photo is sent names the host.
+        XCTAssertEqual(FoodPhotoEndpoint.hostName(for: .openAI, customBase: ""), "api.openai.com")
+        XCTAssertEqual(FoodPhotoEndpoint.hostName(for: .custom, customBase: "https://llm.example.com/v1"), "llm.example.com")
+        XCTAssertEqual(FoodPhotoEndpoint.hostName(for: .custom, customBase: "http://llm.example.com"), FoodPhotoProvider.custom.displayName)
+    }
+
+    // MARK: Requests
+
+    func testAResponsesRequest() throws {
+        let object = try json(FoodPhotoOpenAICodec.requestBody(wire: .openAIResponses, model: "gpt-5.4-mini", jpeg: Data([1, 2, 3]), input: input, structured: true))
+        XCTAssertEqual(object["model"] as? String, "gpt-5.4-mini")
+        XCTAssertEqual(object["store"] as? Bool, false)
+        XCTAssertEqual(object["max_output_tokens"] as? Int, FoodPhotoOpenAICodec.maximumTokens)
+        XCTAssertFalse((object["instructions"] as? String ?? "").isEmpty)
+        let messages = try XCTUnwrap(object["input"] as? [[String: Any]])
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(messages[0]["role"] as? String, "user")
+        let content = try XCTUnwrap(messages[0]["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["input_text", "input_image"])
+        XCTAssertTrue((content[0]["text"] as? String ?? "").contains("about 400 mL"))
+        XCTAssertEqual(content[1]["image_url"] as? String, "data:image/jpeg;base64,AQID")
+        let format = try XCTUnwrap((object["text"] as? [String: Any])?["format"] as? [String: Any])
+        XCTAssertEqual(format["type"] as? String, "json_schema")
+        XCTAssertEqual(format["name"] as? String, "food_photo")
+        XCTAssertEqual(format["strict"] as? Bool, true)
+        XCTAssertNotNil(format["schema"])
+        let plain = try json(FoodPhotoOpenAICodec.requestBody(wire: .openAIResponses, model: "m", jpeg: Data([1]), input: input, structured: false))
+        XCTAssertNil(plain["text"])
+    }
+
+    func testAChatRequest() throws {
+        let object = try json(FoodPhotoOpenAICodec.requestBody(wire: .chatCompletions, model: "openai/gpt-5.4-mini", jpeg: Data([1, 2, 3]), input: input, structured: true))
+        XCTAssertEqual(object["model"] as? String, "openai/gpt-5.4-mini")
+        XCTAssertEqual(object["max_tokens"] as? Int, FoodPhotoOpenAICodec.maximumTokens)
+        // Not every service takes a schema: the answer is read from the text.
+        XCTAssertNil(object["response_format"])
+        let messages = try XCTUnwrap(object["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages.map { $0["role"] as? String }, ["system", "user"])
+        let content = try XCTUnwrap(messages[1]["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["text", "image_url"])
+        XCTAssertTrue((content[0]["text"] as? String ?? "").contains("pasta"))
+        XCTAssertEqual((content[1]["image_url"] as? [String: Any])?["url"] as? String, "data:image/jpeg;base64,AQID")
+        // Anthropic has its own codec.
+        XCTAssertNil(FoodPhotoOpenAICodec.requestBody(wire: .anthropicMessages, model: "m", jpeg: Data([1]), input: input, structured: false))
+    }
+
+    func testTheKeyIsABearerHeaderAndNotInTheBody() throws {
+        let body = try XCTUnwrap(FoodPhotoOpenAICodec.requestBody(wire: .chatCompletions, model: "m", jpeg: Data([1]), input: input, structured: false))
+        let url = try XCTUnwrap(URL(string: "https://example.com/v1/chat/completions"))
+        let request = FoodPhotoOpenAICodec.request(url: url, apiKey: "sk-test", body: body)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url, url)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "authorization"), "Bearer sk-test")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "content-type"), "application/json")
+        XCTAssertFalse(String(data: request.httpBody ?? Data(), encoding: .utf8)?.contains("sk-test") ?? true)
+    }
+
+    func testAStructuredOutputRejectionIsRecognised() {
+        let complaint = Data(#"{"error":{"message":"Invalid parameter: 'text.format' of type json_schema is not supported with this model."}}"#.utf8)
+        XCTAssertTrue(FoodPhotoOpenAICodec.rejectsStructuredOutput(status: 400, data: complaint))
+        XCTAssertFalse(FoodPhotoOpenAICodec.rejectsStructuredOutput(status: 500, data: complaint))
+        XCTAssertFalse(FoodPhotoOpenAICodec.rejectsStructuredOutput(status: 400, data: Data(#"{"error":{"message":"The model `x` does not exist."}}"#.utf8)))
+    }
+
+    // MARK: Answers
+
+    private func read(_ text: String, status: Int = 200, wire: FoodPhotoProvider.Wire) throws -> FoodPhotoGuessList {
+        try FoodPhotoOpenAICodec.parseResponse(Data(text.utf8), status: status, wire: wire)
+    }
+
+    func testAResponsesAnswerIsRead() throws {
+        let answer = #"{"id":"resp_1","object":"response","status":"completed","output":[{"type":"reasoning","summary":[]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"items\":[{\"name\":\"rice\",\"share\":0.7,\"carbs_per_100g\":28},{\"name\":\"egg\",\"share\":0.3}],\"note\":\"Rice and egg.\"}"}]}]}"#
+        let list = try read(answer, wire: .openAIResponses)
+        XCTAssertEqual(list.items.map(\.name), ["rice", "egg"])
+        XCTAssertEqual(list.items[0].share, 0.7)
+        XCTAssertEqual(list.items[0].carbsPer100, 28)
+        XCTAssertNil(list.items[1].carbsPer100)
+        XCTAssertEqual(list.note, "Rice and egg.")
+    }
+
+    func testResponsesAnswersThatSayNo() {
+        func fails(_ text: String) -> FoodPhotoEngineError? {
+            do {
+                _ = try read(text, wire: .openAIResponses)
+                return nil
+            } catch {
+                return error as? FoodPhotoEngineError
+            }
+        }
+        XCTAssertEqual(fails(#"{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"No."}]}]}"#), .refused)
+        XCTAssertEqual(fails(#"{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}"#), .truncated)
+        XCTAssertEqual(fails(#"{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}"#), .refused)
+        XCTAssertEqual(fails(#"{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"sorry"}]}]}"#), .invalidResponse)
+        XCTAssertEqual(fails("not json"), .invalidResponse)
+    }
+
+    func testAChatAnswerIsRead() throws {
+        let fenced = #"{"choices":[{"index":0,"message":{"role":"assistant","content":"```json\n{\"items\":[{\"name\":\"egg\",\"share\":1}]}\n```"},"finish_reason":"stop"}]}"#
+        XCTAssertEqual(try read(fenced, wire: .chatCompletions).items.map(\.name), ["egg"])
+        let parts = #"{"choices":[{"message":{"content":[{"type":"text","text":"{\"items\":[{\"name\":\"soup\",\"share\":1}]}"}]},"finish_reason":"stop"}]}"#
+        XCTAssertEqual(try read(parts, wire: .chatCompletions).items.map(\.name), ["soup"])
+    }
+
+    func testChatAnswersThatSayNo() {
+        func fails(_ text: String) -> FoodPhotoEngineError? {
+            do {
+                _ = try read(text, wire: .chatCompletions)
+                return nil
+            } catch {
+                return error as? FoodPhotoEngineError
+            }
+        }
+        XCTAssertEqual(fails(#"{"choices":[{"message":{"content":"{\"items\":[{\"name\":\"eg"},"finish_reason":"length"}]}"#), .truncated)
+        XCTAssertEqual(fails(#"{"choices":[{"message":{"content":null,"refusal":"I cannot help with that."},"finish_reason":"stop"}]}"#), .refused)
+        XCTAssertEqual(fails(#"{"choices":[{"message":{"content":""},"finish_reason":"content_filter"}]}"#), .refused)
+        XCTAssertEqual(fails(#"{"choices":[{"message":{"content":"I see rice."},"finish_reason":"stop"}]}"#), .invalidResponse)
+        XCTAssertEqual(fails(#"{"choices":[]}"#), .invalidResponse)
+    }
+
+    func testServiceErrorsAreNamed() {
+        func fails(_ text: String, status: Int, wire: FoodPhotoProvider.Wire = .chatCompletions) -> FoodPhotoEngineError? {
+            do {
+                _ = try read(text, status: status, wire: wire)
+                return nil
+            } catch {
+                return error as? FoodPhotoEngineError
+            }
+        }
+        XCTAssertEqual(fails(#"{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}"#, status: 401, wire: .openAIResponses),
+                       .http(status: 401, message: "Incorrect API key provided"))
+        XCTAssertEqual(fails(#"{"error":"Unauthorized"}"#, status: 401), .http(status: 401, message: "Unauthorized"))
+        // Gemini wraps its error in an array.
+        XCTAssertEqual(fails(#"[{"error":{"code":400,"message":"API key not valid."}}]"#, status: 400), .http(status: 400, message: "API key not valid."))
+        XCTAssertEqual(fails("<html>bad gateway</html>", status: 502), .http(status: 502, message: nil))
+        // OpenRouter reports a failure of the model behind it with status 200.
+        XCTAssertEqual(fails(#"{"error":{"message":"Provider returned error","code":502}}"#, status: 200), .http(status: 502, message: "Provider returned error"))
+        XCTAssertEqual(FoodPhotoEngineError.http(status: 401, message: "x").localizedDescription, FoodPhotoEngineError.http(status: 403, message: nil).localizedDescription)
+    }
+
+    // MARK: The lists of models
+
+    private func models(_ text: String, _ provider: FoodPhotoProvider) -> [String] {
+        FoodPhotoCloudModelList.parse(Data(text.utf8), provider: provider)
+    }
+
+    func testTheModelsOfOpenAI() {
+        let ids = ["gpt-5.4-mini", "gpt-6.2-sol", "text-embedding-3-large", "whisper-1", "dall-e-3", "o3", "omni-moderation-latest", "gpt-image-1",
+                   "gpt-5.4-mini", "tts-1", "gpt-4o-realtime-preview", "chatgpt-4o-latest", "o1-pro"]
+        let text = "{\"data\":[" + ids.map { "{\"id\":\"\($0)\"}" }.joined(separator: ",") + "]}"
+        XCTAssertEqual(models(text, .openAI), ["gpt-5.4-mini", "gpt-6.2-sol", "o1-pro", "o3"])
+    }
+
+    func testTheModelsOfGemini() {
+        let text = #"{"data":[{"id":"models/gemini-3.8-flash"},{"id":"models/gemini-3.8-pro"},{"id":"models/text-embedding-004"},{"id":"models/imagen-4"},{"id":"models/gemini-3.8-flash-image"},{"id":"models/gemini-live-3.8"}]}"#
+        XCTAssertEqual(models(text, .gemini), ["gemini-3.8-flash", "gemini-3.8-pro"])
+    }
+
+    func testTheModelsOfOpenRouterThatReadPhotos() {
+        let text = """
+        {"data":[{"id":"openai/gpt-5.4-mini","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},
+        {"id":"x/text-only","architecture":{"input_modalities":["text"],"output_modalities":["text"]}},
+        {"id":"x/image-maker","architecture":{"input_modalities":["text","image"],"output_modalities":["image"]}},
+        {"id":"y/no-architecture"}]}
+        """
+        XCTAssertEqual(models(text, .openRouter), ["openai/gpt-5.4-mini", "y/no-architecture"])
+    }
+
+    func testTheModelsOfTheOthersAreKept() {
+        let text = #"{"data":[{"id":"claude-sonnet-5-5"},{"id":"claude-haiku-5-5"},{"id":"claude-opus-5-5"},{"id":""},{"name":"no id"}]}"#
+        XCTAssertEqual(models(text, .anthropic), ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"])
+        XCTAssertEqual(models(#"{"data":[{"id":"Local-7B"},{"id":"embedding-x"}]}"#, .custom), ["embedding-x", "Local-7B"])
+        XCTAssertEqual(models("not json", .openAI), [])
+        XCTAssertEqual(models(#"{"object":"list"}"#, .openAI), [])
+    }
+
+    func testTheRequestForAListOfModels() throws {
+        let anthropic = try XCTUnwrap(FoodPhotoCloudModelList.request(provider: .anthropic, apiKey: "k", customBase: ""))
+        XCTAssertEqual(anthropic.httpMethod, "GET")
+        XCTAssertEqual(anthropic.value(forHTTPHeaderField: "x-api-key"), "k")
+        XCTAssertEqual(anthropic.value(forHTTPHeaderField: "anthropic-version"), FoodPhotoCloudCodec.apiVersion)
+        XCTAssertNil(anthropic.value(forHTTPHeaderField: "authorization"))
+        let openAI = try XCTUnwrap(FoodPhotoCloudModelList.request(provider: .openAI, apiKey: "k", customBase: ""))
+        XCTAssertEqual(openAI.value(forHTTPHeaderField: "authorization"), "Bearer k")
+        XCTAssertNil(openAI.value(forHTTPHeaderField: "x-api-key"))
+        XCTAssertEqual(FoodPhotoCloudModelList.request(provider: .custom, apiKey: "k", customBase: "https://llm.example.com/v1")?.url?.absoluteString, "https://llm.example.com/v1/models")
+        XCTAssertNil(FoodPhotoCloudModelList.request(provider: .custom, apiKey: "k", customBase: "http://llm.example.com/v1"))
     }
 }

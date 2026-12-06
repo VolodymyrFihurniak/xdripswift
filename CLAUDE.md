@@ -224,21 +224,32 @@ no JugglucoNG counterpart; **uncompiled, never tried on a phone, a LiDAR frame, 
 by histogram mode → food above plate → mL; fixed ±30 % band), `FoodPhotoComposition.swift` (`FoodPhotoGuessList.sanitised`, `FoodPhotoMealBuilder` matching to
 the food-library staples + custom foods, grams = volume × share × density from the library's cup/tbsp/tsp, default 1.0 g/mL flagged; `FoodPhotoPipeline` policy;
 `FoodPhotoCloudCodec`), `FoodPhotoEngines.swift` (`FoodPhotoEngine` protocol; on-device engine = Apple Foundation Models, **text only in the iOS 26 SDK**, fed
-Vision classifier labels + volume + hint, so it never sees the photo; cloud engine = Anthropic Messages API over URLSession, user's own key in the Keychain
-(`FoodPhotoKeychainKeyStore`), default model `claude-opus-5-5`) and `FoodPhotoViews.swift` (AVFoundation camera with depth, flow screen, settings screen).
+Vision classifier labels + volume + hint, so it never sees the photo; cloud engine `FoodPhotoCloudEngine` over URLSession, one of `FoodPhotoProvider` anthropic (Messages API, default `claude-opus-5-5`) / openAI (Responses API) /
+openRouter / gemini (chat completions) / custom https address, the user's own key per service in the Keychain (`FoodPhotoKeychainKeyStore(account:)`), the model per
+service in UserDefaults, a "Load models" button reading the service's list) and `FoodPhotoViews.swift` (AVFoundation camera with depth, flow screen, settings screen).
 The cloud is an optional fallback only and **every photo is confirmed on a prompt** (`confirmCloud`) before it leaves the phone; the image is re-encoded without
 metadata. The result opens in `FoodPickerView(initialMeal:notice:)` and reaches the treatment only after Use. Tests (`FoodPhotoTests`) use numbers from
 `tools/food_photo_reference.py` (Python port, synthetic depth scenes with an LCG and Float32). A vision-language engine (MLX VLM, or image attachments in a newer
 SDK) would be a new `FoodPhotoEngine`; unverified: the `anthropic-version`/fallback-beta values, depth unit/orientation on a real device, Foundation Models availability.
-Second on-device engine **MLX vision model** (`FoodPhotoMLX.swift`, picker `experimentalFoodPhotoLocalEngine` apple/mlx, default apple; reads the photo itself, same JSON answer as the
-cloud via `FoodPhotoCloudCodec.parseGuesses`, kind `.local`): the user taps Download once (weights from Hugging Face into `Library/Caches/huggingface/hub`, `experimentalFoodPhotoMLXReady`
-remembers which model id finished), analysing makes no network request (`useLatest: false` = local files only). Presets `HuggingFaceTB/SmolVLM2-500M-Video-Instruct-mlx` and
-`mlx-community/Qwen2.5-VL-3B-Instruct-4bit` (sizes never looked up), any MLX VLM id can be typed. **The app now links four Swift packages and its minimum is iOS 17.0** (widget 16.2,
-notification extension 17.4 unchanged): `mlx-swift-lm` upToNextMinor 3.31.4, `mlx-swift` exact 0.31.4, `swift-huggingface` upToNextMajor 0.9.0, `swift-transformers` upToNextMajor 1.3.0, no
-`Package.resolved`. Pinned low because `mlx-swift` ≥ 0.31.5 is swift-tools-version 6.3 and the CI's Xcode 26.2 cannot read it (raise only with the CI Xcode ≥ 26.4). The package macros
-(`#hubDownloader()`, `#huggingFaceTokenizerLoader()`) are written out by hand (`FoodPhotoHubDownloader`, `FoodPhotoTokenizerLoader`) to avoid swift-syntax/macro trust, the model loads
-through `VLMModelFactory.shared.loadContainer`, and the file is behind `#if canImport(MLXVLM) && …` (`FoodPhotoMLXSupport.isLinked`). No increased-memory entitlement (it needs the fastlane
-`identifiers`/profile setup), so the large preset may be ended by iOS on a small phone. Written against package sources read from a clone, **never built**: package resolution, the Cmlx compile and every MLX API call are first checked by the CI.
+Second on-device engine **vision model** (`FoodPhotoMLX.swift`, picker `experimentalFoodPhotoLocalEngine` apple/mlx, default apple; reads the photo itself, kind `.local`):
+`FoodPhotoMLXCatalog` lists seven MLX vision models with their Hub sizes (default `mlx-community/Qwen2-VL-2B-Instruct-4bit`, any id can be typed) and how each is asked: the small
+ones for lines `food | percent` (`FoodPhotoPrompt.listSystem`, read by `FoodPhotoPlainListCodec`), the large ones for the cloud JSON, both through `FoodPhotoLocalAnswerReader`.
+The files are fetched by `FoodPhotoModelDownloader` (Hub listing `?blobs=true` -> `FoodPhotoModelPlan`, **background `URLSession`** so it survives a locked screen, a lost connection
+and a closed app; `AppDelegate` forwards `handleEventsForBackgroundURLSession`) into Application Support/`FoodPhotoModels/<owner>--<name>` (`FoodPhotoModelStore`); analysing makes no network
+request and loads the folder (`ModelConfiguration(directory:extraEOSTokens:)`, `FoodPhotoNoDownloader`). `FoodPhotoMemory` refuses a model whose weights + max(512 MB, a third) exceed
+`os_proc_available_memory()` (iOS ends an app over its limit silently; the three ~3 GB models are refused on most phones); MLX's cache is limited to 32 MB and cleared after each photo; the
+GPU refuses background work, so analysing needs the app on screen. **The app links four Swift packages and its minimum is iOS 17.0** (widget 16.2, notification extension 17.4 unchanged):
+`mlx-swift-lm` upToNextMinor 3.31.4, `mlx-swift` exact 0.31.4, `swift-huggingface` upToNextMajor 0.9.0 (**linked but no longer imported**), `swift-transformers` upToNextMajor 1.3.0, no
+`Package.resolved`. Pinned low because `mlx-swift` >= 0.31.5 is swift-tools-version 6.3 and the CI's Xcode 26.2 cannot read it (raise only with the CI Xcode >= 26.4). The package macros are not
+used (no swift-syntax/macro trust): the tokenizer bridge is written out (`FoodPhotoTokenizerLoader`) and the file is behind `#if canImport(MLXVLM) && ...` (`FoodPhotoMLXSupport.isLinked`). No
+increased-memory entitlement (needs the fastlane `identifiers`/profile setup). Written against package sources read from a clone, **never built**: package resolution, the Cmlx compile and every MLX API
+call are first checked by the CI. **Apple Intelligence** answers only in the languages Apple supports (`supportsLocale`), so a phone set to Ukrainian is refused with a named reason; its availability
+reasons and the system's error text are shown. Failures are named by engine in the problem list (`FoodPhotoEngine.title`).
+
+Camera depth overlay and scan view (`FoodDepthVisual` at the end of `FoodPhotoVolume.swift`, `FoodDepthFrame`/`FoodPhotoDepthBadge`/`FoodPhotoScanView` in `FoodPhotoViews.swift`): the preview gets a live
+distance-coloured overlay (red 20 cm to blue 80 cm, turned a quarter turn clockwise for the portrait screen), a badge with the sensor (LiDAR/dual camera), the median distance of the middle block
+and advice (good 30 to 55 cm turns the ring green); while analysing, the photo with the overlay and a sweeping light (still with Reduce Motion). Frames come from `AVCaptureDepthDataOutput` at
+about 8 fps. Settings buttons use `FoodPhotoButtonStyle` (primary/secondary/destructive) and model cards instead of blue text links. Python reference for the new tests: `tools/food_photo_models_reference.py`.
 
 Amount assist (`TreatmentAmountAssist`, JugglucoNG `JournalAmountAssist`, no setting): stepper step and
 usual amount in `TreatmentEditorViewModel` from xDrip-typed entries (`enteredBy` nil or the app name).

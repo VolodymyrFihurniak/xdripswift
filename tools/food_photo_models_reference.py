@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Reference port of the food-photo pieces added with the model catalogue, the downloader and the depth view.
+
+Usage: python3 tools/food_photo_models_reference.py
+
+It mirrors, step for step:
+  * `FoodPhotoMemory` and the catalogue sizes (xDrip/Managers/Therapy/FoodPhoto/FoodPhotoMLX.swift),
+  * `FoodPhotoModelListing.plan` (the Hub listing read as a download plan),
+  * `FoodPhotoPlainListCodec` (FoodPhotoComposition.swift): the same three regular expressions, the same order,
+  * `FoodDepthVisual.rgba` / `pixels` / `centerDistance` (FoodPhotoVolume.swift), with Float32 depth like the app.
+
+Swift `Double` and Python `float` are both IEEE doubles; Swift `.rounded()` rounds halves away from zero, which
+`round_half_away` does. The printed values are the expected values of the matching tests in FoodPhotoTests.swift.
+When the Swift code changes, change this file first and copy the printed values into the tests.
+"""
+import json
+import re
+
+import numpy as np
+
+MEGABYTE = 1_048_576
+
+
+def round_half_away(value):
+    magnitude = abs(value)
+    whole = int(magnitude)
+    rounded = whole + (1 if magnitude - whole >= 0.5 else 0)
+    return rounded if value >= 0 else -rounded
+
+
+# ---------------------------------------------------------------- memory
+
+CATALOGUE = [
+    ("mlx-community/SmolVLM2-500M-Video-Instruct-mlx", 1_015_023_993),
+    ("mlx-community/Qwen2-VL-2B-Instruct-4bit", 1_245_868_907),
+    ("mlx-community/FastVLM-0.5B-bf16", 1_245_513_874),
+    ("mlx-community/SmolVLM-Instruct-4bit", 1_457_817_543),
+    ("mlx-community/gemma-3-4b-it-qat-4bit", 2_995_351_814),
+    ("mlx-community/Qwen2.5-VL-3B-Instruct-4bit", 3_073_720_461),
+    ("lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit", 3_093_767_519),
+]
+
+
+def required_bytes(weights):
+    return weights + max(512 * MEGABYTE, weights // 3)
+
+
+def verdict(weights, available):
+    required = required_bytes(weights)
+    fits = available <= 0 or available >= required
+    required_mb = (required + MEGABYTE - 1) // MEGABYTE
+    available_mb = max(available, 0) // MEGABYTE
+    return fits, required_mb, available_mb
+
+
+# ---------------------------------------------------------------- download plan
+
+def is_safe_component(text):
+    return bool(text) and len(text) <= 120 and not text.startswith(".") and re.fullmatch(r"[A-Za-z0-9._-]+", text) is not None
+
+
+def wants_file(path):
+    if not is_safe_component(path) or path in {"trainer_state.json"}:
+        return False
+    return path.endswith(".safetensors") or path.endswith(".json") or path.endswith(".jinja")
+
+
+def plan(listing):
+    files = []
+    for sibling in listing["siblings"]:
+        path = sibling["rfilename"]
+        if not wants_file(path):
+            continue
+        files.append((path, max(0, sibling.get("size", 0))))
+    files.sort(key=lambda f: f[0])
+    if not any(p == "config.json" for p, _ in files) or not any(p.endswith(".safetensors") for p, _ in files):
+        return None
+    total = sum(s for _, s in files)
+    weights = sum(s for p, s in files if p.endswith(".safetensors"))
+    return files, total, weights
+
+
+# ---------------------------------------------------------------- plain list
+
+NOT_FOOD = {"none", "n/a", "no food", "nothing", "food", "foods", "list", "meal", "plate", "ingredients", "image", "photo"}
+PROSE_STARTS = ["here", "the image", "the photo", "this image", "this photo", "i ", "sorry", "there ", "in the", "it "]
+PERCENT_FIRST = re.compile(r"^(\d+(?:[.,]\d+)?)\s*%\s*[-:|–—]?\s*(.+)$", re.I)
+NUMBER_AFTER_SEPARATOR = re.compile(r"^(.*?)\s*(?:[|:;,=(–—-]|\babout\b|\bapprox(?:imately)?\b|~)\s*(\d+(?:[.,]\d+)?)\s*%?\s*\)?\s*\.?\s*$", re.I)
+NUMBER_WITH_PERCENT = re.compile(r"^(.*?)\s*(\d+(?:[.,]\d+)?)\s*%\s*\)?\s*\.?\s*$", re.I)
+NAME_TRIM = " \t.,:;|-–—()\"'*_"
+
+
+def percent(text):
+    if text is None:
+        return None
+    value = float(text.replace(",", "."))
+    return value if 0 < value <= 100 else None
+
+
+def entry(raw):
+    line = raw.replace("**", "").replace("`", "")
+    line = re.sub(r"^\s*(?:[-*•·#>]+|\d{1,2}[.)])\s+", "", line)
+    line = line.strip(" \t")
+    if not line or line.endswith(":"):
+        return None
+    name = line
+    share = None
+    m = PERCENT_FIRST.match(line)
+    if m:
+        share, name = percent(m.group(1)), m.group(2)
+    else:
+        m = NUMBER_AFTER_SEPARATOR.match(line)
+        if m:
+            share, name = percent(m.group(2)), m.group(1)
+        else:
+            m = NUMBER_WITH_PERCENT.match(line)
+            if m:
+                share, name = percent(m.group(2)), m.group(1)
+    name = name.strip(NAME_TRIM)
+    lower = name.lower()
+    if (not name or not any(c.isalpha() for c in name) or len(name) > 60 or len(name.split(" ")) > 6 or ". " in name
+            or lower in NOT_FOOD or any(lower.startswith(p) for p in PROSE_STARTS)):
+        return None
+    return name, share
+
+
+def parse_list(text):
+    if "{" in text or "[" in text:
+        return None
+    entries, seen = [], set()
+    for line in re.split(r"\r\n|\n|\r", text):
+        e = entry(line)
+        if e is None:
+            continue
+        key = e[0].lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append(e)
+        if len(entries) == 12:
+            break
+    if not entries:
+        return None
+    known = [s for _, s in entries if s is not None]
+    fallback = 1.0 if not known else sum(known) / len(known)
+    return [(n, s if s is not None else fallback) for n, s in entries]
+
+
+# ---------------------------------------------------------------- depth colours
+
+NEAR, FAR, OPACITY = 0.20, 0.80, 140.0
+
+
+def hsv(hue, saturation, value):
+    scaled = hue * 6
+    sector = int(np.floor(scaled))
+    fraction = scaled - sector
+    p = value * (1 - saturation)
+    q = value * (1 - fraction * saturation)
+    t = value * (1 - (1 - fraction) * saturation)
+    return [(value, t, p), (q, value, p), (p, value, t), (p, q, value), (t, p, value), (value, p, q)][sector % 6]
+
+
+def is_measured(distance):
+    return np.isfinite(distance) and distance > np.float32(0.05) and distance < np.float32(6)
+
+
+def rgba(distance):
+    d = np.float32(distance)
+    if not is_measured(d):
+        return (0, 0, 0, 0)
+    t = min(max((float(d) - NEAR) / (FAR - NEAR), 0.0), 1.0)
+    r, g, b = hsv(t * 0.62, 0.85, 1.0)
+
+    def premultiplied(component):
+        return round_half_away(round_half_away(component * 255) * OPACITY / 255)
+
+    return (premultiplied(r), premultiplied(g), premultiplied(b), int(OPACITY))
+
+
+def pixels(depth, width, height):
+    out = [0] * (width * height * 4)
+    for y in range(height):
+        for x in range(width):
+            p = rgba(depth[y * width + x])
+            target = (x * height + (height - 1 - y)) * 4
+            out[target:target + 4] = p
+    return height, width, out
+
+
+def center_distance(depth, width, height):
+    values = []
+    for y in range(max(0, height // 2 - 4), min(height - 1, height // 2 + 4) + 1):
+        for x in range(max(0, width // 2 - 4), min(width - 1, width // 2 + 4) + 1):
+            d = np.float32(depth[y * width + x])
+            if is_measured(d):
+                values.append(d)
+    if len(values) < 10:
+        return None
+    values.sort()
+    return float(values[len(values) // 2])
+
+
+def main():
+    print("== memory (weights -> required bytes, required MB)")
+    for model, weights in CATALOGUE:
+        print(model, weights, required_bytes(weights), (required_bytes(weights) + MEGABYTE - 1) // MEGABYTE)
+    qwen2 = CATALOGUE[1][1]
+    big = CATALOGUE[5][1]
+    for label, weights, available in [("qwen2 @4 GiB", qwen2, 4 * 1024 * MEGABYTE), ("qwen2 @1.5 GiB", qwen2, 1536 * MEGABYTE),
+                                      ("qwen2 @unknown", qwen2, 0), ("qwen2 @-1", qwen2, -1),
+                                      ("qwen2.5 3B @2.5 GiB", big, 2560 * MEGABYTE), ("qwen2.5 3B @6 GiB", big, 6 * 1024 * MEGABYTE),
+                                      ("small weights 300 MB", 300 * MEGABYTE, 10 * 1024 * MEGABYTE)]:
+        print(label, verdict(weights, available), "required bytes", required_bytes(weights))
+
+    print("== plan")
+    listing = {"siblings": [
+        {"rfilename": ".gitattributes", "size": 1_519},
+        {"rfilename": "README.md", "size": 4_000},
+        {"rfilename": "config.json", "size": 1_200},
+        {"rfilename": "model.safetensors", "size": 1_245_000_000},
+        {"rfilename": "model.safetensors.index.json", "size": 90_000},
+        {"rfilename": "tokenizer.json", "size": 7_000_000},
+        {"rfilename": "chat_template.jinja", "size": 800},
+        {"rfilename": "trainer_state.json", "size": 55_000},
+        {"rfilename": "sub/folder.json", "size": 10},
+    ]}
+    result = plan(listing)
+    print(result)
+    print("no config:", plan({"siblings": [{"rfilename": "model.safetensors", "size": 5}]}))
+    print("no weights:", plan({"siblings": [{"rfilename": "config.json", "size": 5}]}))
+
+    print("== plain list")
+    cases = [
+        "rice | 50\nchicken | 30\nsalad | 20",
+        "- Rice: 50%\n- Chicken: 30%\n- Salad 20%",
+        "1. rice (about 50 %)\n2. chicken (approx 30)\n3) salad ~ 20",
+        "50% rice\n30 % chicken\n20% - salad",
+        "rice\nchicken",
+        "rice | 60\nchicken",
+        "**Rice**: 70\n`Beans`: 30",
+        "none",
+        "Here is the list:\nrice | 100",
+        "The image shows a plate of rice.",
+        "{\"items\": []}",
+        "rice | 50\nRICE | 30\nbeans | 20",
+        "rice | 150\nbeans | 0\nsoup | 40",
+        "Sorry, I cannot tell.",
+        "1. Ham and cheese sandwich, 60\n2. Orange juice, 40",
+        "",
+        "pasta carbonara with bacon and cheese on top of a plate | 100",
+    ]
+    for case in cases:
+        print(repr(case), "->", parse_list(case))
+    print("entry('50 %% x'):", entry("   "))
+
+    print("== colours (distance -> rgba)")
+    for d in [0.2, 0.25, 0.5, 0.75, 0.8, 1.5, 0.1, 0.05, 0.0, float("nan"), 7.0]:
+        print(d, rgba(d))
+
+    print("== rotation: width 3, height 2, row-major [0.25, 0.5, 0.75, 0.0, 0.25, 0.5]")
+    depth = [0.25, 0.5, 0.75, 0.0, 0.25, 0.5]
+    w, h, out = pixels(depth, 3, 2)
+    print(w, h)
+    for index in range(w * h):
+        print(index, out[index * 4:index * 4 + 4])
+
+    print("== centre distance")
+    flat = [0.4] * (20 * 20)
+    print("all 0.4:", center_distance(flat, 20, 20))
+    holes = [0.0] * (20 * 20)
+    for y in range(20):
+        for x in range(20):
+            if abs(x - 10) <= 1 and abs(y - 10) <= 1:
+                holes[y * 20 + x] = 0.5
+    print("only 9 measured:", center_distance(holes, 20, 20))
+    holes[10 * 20 + 12] = 0.75
+    print("ten measured:", center_distance(holes, 20, 20))
+    ramp = [0.25 if (x + y) % 2 == 0 else 0.5 for y in range(21) for x in range(21)]
+    print("checker:", center_distance(ramp, 21, 21))
+    print("tiny map:", center_distance([0.5] * 9, 3, 3))
+
+
+if __name__ == "__main__":
+    main()
