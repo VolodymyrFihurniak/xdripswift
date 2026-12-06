@@ -58,7 +58,9 @@ added without touching the rest. A failed engine is named in the problem list ("
     language can stay "not ready" for good. So the message names the phone's language when `supportsLocale` is false
     and points to Settings > Apple Intelligence & Siri, the card has **Check again** (also read again when the app comes
     back to the front) and **Use the vision model instead**, and when Apple cannot answer while the chosen vision
-    model is on the phone, that model is used (`FoodPhotoLocalModel.effectiveEngine`, the status says so). A photo
+    model is on the phone, that model is used (`FoodPhotoLocalModel.effectiveEngine`, the status says so). When Apple says
+    "available" but its request is then refused, the downloaded vision model is the second local engine of the list
+    (`FoodPhotoLocalModel.localChoices`) and answers instead, without a cloud question. A photo
     with no label and no typed words is refused with a hint to type the meal (`appleNeedsWords`). The system's own
     error text is shown, with its kind.
   - **Vision model** (`FoodPhotoMLX.swift`): an open vision-language model that **does see the photo**,

@@ -305,10 +305,30 @@ enum FoodPhotoLocalModel {
         }
     }
 
-    static func makeEngine(defaults: UserDefaults = .standard) -> FoodPhotoEngine? {
-        switch effectiveEngine(defaults: defaults) {
-        case .apple: return makeAppleEngine()
-        case .mlx: return FoodPhotoMLXSupport.makeEngine(modelId: defaults.experimentalFoodPhotoMLXModel)
+    /// The on-device models to ask, in order. Apple's availability is only what the system says before the request;
+    /// the request itself can still be refused (its language, its model going away), so when Apple is chosen and
+    /// answers "available", the downloaded vision model follows it as the second local engine and takes over if Apple
+    /// fails. A person who chose the vision model gets only it. Nothing usable gives an empty list.
+    static func localChoices(chosen: FoodPhotoLocalEngineChoice, appleAvailable: Bool, mlxAvailable: Bool) -> [FoodPhotoLocalEngineChoice] {
+        switch chosen {
+        case .mlx:
+            return mlxAvailable ? [.mlx] : []
+        case .apple:
+            var choices: [FoodPhotoLocalEngineChoice] = []
+            if appleAvailable { choices.append(.apple) }
+            if mlxAvailable { choices.append(.mlx) }
+            return choices
+        }
+    }
+
+    static func makeEngines(defaults: UserDefaults = .standard) -> [FoodPhotoEngine] {
+        let choices = localChoices(chosen: defaults.experimentalFoodPhotoLocalEngine, appleAvailable: appleAvailability().available,
+                                   mlxAvailable: FoodPhotoMLXSupport.availability(defaults: defaults).available)
+        return choices.compactMap { choice -> FoodPhotoEngine? in
+            switch choice {
+            case .apple: return makeAppleEngine()
+            case .mlx: return FoodPhotoMLXSupport.makeEngine(modelId: defaults.experimentalFoodPhotoMLXModel)
+            }
         }
     }
 
@@ -390,13 +410,13 @@ enum FoodPhotoEngines {
         let store = keys ?? FoodPhotoServices.keyStore(for: provider)
         let order = FoodPhotoPipeline.order(localEnabled: defaults.experimentalFoodPhotoLocal, localAvailable: FoodPhotoLocalModel.availability(defaults: defaults).available,
                                             cloudEnabled: defaults.experimentalFoodPhotoCloud, hasKey: store.apiKey() != nil, hasPhoto: hasPhoto)
-        return order.compactMap { kind -> FoodPhotoEngine? in
+        return order.flatMap { kind -> [FoodPhotoEngine] in
             switch kind {
             case .local:
-                return FoodPhotoLocalModel.makeEngine(defaults: defaults)
+                return FoodPhotoLocalModel.makeEngines(defaults: defaults)
             case .cloud:
-                return FoodPhotoCloudEngine(provider: provider, keys: store, model: defaults.foodPhotoModel(for: provider),
-                                            customBase: defaults.experimentalFoodPhotoCustomBase)
+                return [FoodPhotoCloudEngine(provider: provider, keys: store, model: defaults.foodPhotoModel(for: provider),
+                                             customBase: defaults.experimentalFoodPhotoCustomBase)]
             }
         }
     }

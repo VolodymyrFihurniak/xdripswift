@@ -591,6 +591,49 @@ final class FoodPhotoTests: XCTestCase {
         XCTAssertEqual(FoodPhotoLocalModel.effectiveEngine(defaults: defaults), .mlx)
     }
 
+    func testTheVisionModelFollowsAppleAsTheSecondLocalEngine() async {
+        func choices(_ chosen: FoodPhotoLocalEngineChoice, apple: Bool, mlx: Bool) -> [FoodPhotoLocalEngineChoice] {
+            FoodPhotoLocalModel.localChoices(chosen: chosen, appleAvailable: apple, mlxAvailable: mlx)
+        }
+        // Apple chosen and answering: Apple first, the vision model behind it when it is on the phone.
+        XCTAssertEqual(choices(.apple, apple: true, mlx: true), [.apple, .mlx])
+        XCTAssertEqual(choices(.apple, apple: true, mlx: false), [.apple])
+        // Apple chosen but not answering: the vision model alone, or nothing.
+        XCTAssertEqual(choices(.apple, apple: false, mlx: true), [.mlx])
+        XCTAssertEqual(choices(.apple, apple: false, mlx: false), [])
+        // The vision model chosen: only it, whatever Apple says.
+        XCTAssertEqual(choices(.mlx, apple: true, mlx: true), [.mlx])
+        XCTAssertEqual(choices(.mlx, apple: true, mlx: false), [])
+
+        // The engine list carries the vision model last, so a refused Apple request reaches it.
+        let suite = "FoodPhotoTests.secondLocalEngine"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer {
+            FoodPhotoMLXSupport.filesCheckForTests = nil
+            FoodPhotoLocalModel.appleAvailabilityForTests = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        defaults.experimentalFoodPhotoLocal = true
+        defaults.experimentalFoodPhotoCloud = false
+        FoodPhotoLocalModel.appleAvailabilityForTests = { (true, nil) }
+        FoodPhotoMLXSupport.filesCheckForTests = { _ in true }
+        let engines = FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: FoodPhotoMemoryKeyStore())
+        XCTAssertTrue(engines.allSatisfy { $0.kind == .local })
+        if FoodPhotoMLXSupport.isLinked {
+            XCTAssertEqual(engines.last?.title, FoodPhotoMLXCatalog.name(for: FoodPhotoSettings.defaultMLXModel))
+        }
+
+        // A refusing first local engine does not stop the pipeline: the second local engine answers, no cloud question.
+        var asked = false
+        let outcome = await FoodPhotoPipeline.run(engines: [FakeEngine(kind: .local, result: .failure(.noAnswer)), FakeEngine(kind: .local, result: .success(oneEgg))],
+                                                  input: sampleInput) { asked = true; return true }
+        XCTAssertFalse(asked)
+        let analysis = try? outcome.get()
+        XCTAssertEqual(analysis?.engine, .local)
+        XCTAssertEqual(analysis?.problems.count, 1)
+    }
+
     func testTheCloudEngineIsNamedAfterTheChosenService() {
         let suite = "FoodPhotoTests.cloudEngine"
         let defaults = UserDefaults(suiteName: suite)!
