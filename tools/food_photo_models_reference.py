@@ -32,12 +32,16 @@ def round_half_away(value):
 # ---------------------------------------------------------------- memory
 
 CATALOGUE = [
+    ("mlx-community/Qwen3.5-0.8B-MLX-4bit", 625_229_487),
     ("mlx-community/SmolVLM2-500M-Video-Instruct-mlx", 1_015_023_993),
     ("mlx-community/Qwen2-VL-2B-Instruct-4bit", 1_245_868_907),
-    ("mlx-community/FastVLM-0.5B-bf16", 1_245_513_874),
-    ("mlx-community/SmolVLM-Instruct-4bit", 1_457_817_543),
+    ("mlx-community/LFM2.5-VL-1.6B-4bit", 1_491_575_838),
+    ("mlx-community/Qwen3.5-2B-MLX-4bit", 1_722_271_785),
+    ("mlx-community/Qwen3-VL-2B-Instruct-4bit", 1_782_040_921),
+    ("mlx-community/Qwen3.5-4B-3bit", 2_508_701_687),
+    ("mlx-community/Ministral-3-3B-Instruct-2512-4bit", 2_745_210_934),
     ("mlx-community/gemma-3-4b-it-qat-4bit", 2_995_351_814),
-    ("mlx-community/Qwen2.5-VL-3B-Instruct-4bit", 3_073_720_461),
+    ("mlx-community/Qwen3.5-4B-MLX-4bit", 3_034_300_695),
     ("lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit", 3_093_767_519),
 ]
 
@@ -83,7 +87,7 @@ def plan(listing):
 
 # ---------------------------------------------------------------- plain list
 
-NOT_FOOD = {"none", "n/a", "no food", "nothing", "food", "foods", "list", "meal", "plate", "ingredients", "image", "photo"}
+NOT_FOOD = {"none", "n/a", "no food", "nothing", "food", "foods", "list", "meal", "plate", "ingredients", "image", "photo", "food name", "name", "percent"}
 PROSE_STARTS = ["here", "the image", "the photo", "this image", "this photo", "i ", "sorry", "there ", "in the", "it "]
 PERCENT_FIRST = re.compile(r"^(\d+(?:[.,]\d+)?)\s*%\s*[-:|–—]?\s*(.+)$", re.I)
 NUMBER_AFTER_SEPARATOR = re.compile(r"^(.*?)\s*(?:[|:;,=(–—-]|\babout\b|\bapprox(?:imately)?\b|~)\s*(\d+(?:[.,]\d+)?)\s*%?\s*\)?\s*\.?\s*$", re.I)
@@ -120,9 +124,28 @@ def entry(raw):
     name = name.strip(NAME_TRIM)
     lower = name.lower()
     if (not name or not any(c.isalpha() for c in name) or len(name) > 60 or len(name.split(" ")) > 6 or ". " in name
-            or lower in NOT_FOOD or any(lower.startswith(p) for p in PROSE_STARTS)):
+            or "|" in name or lower in NOT_FOOD or any(lower.startswith(p) for p in PROSE_STARTS)):
         return None
     return name, share
+
+
+def without_thinking(text):
+    result = text
+    while True:
+        open_at = result.find("<think>")
+        if open_at < 0:
+            break
+        close_at = result.find("</think>", open_at + len("<think>"))
+        if close_at < 0:
+            break
+        result = result[:open_at] + result[close_at + len("</think>"):]
+    open_at = result.find("<think>")
+    if open_at >= 0:
+        result = result[:open_at]
+    close_at = result.rfind("</think>")
+    if close_at >= 0:
+        result = result[close_at + len("</think>"):]
+    return result.strip()
 
 
 def parse_list(text):
@@ -257,11 +280,11 @@ def main():
     print("== memory (weights -> required bytes, required MB)")
     for model, weights in CATALOGUE:
         print(model, weights, required_bytes(weights), (required_bytes(weights) + MEGABYTE - 1) // MEGABYTE)
-    qwen2 = CATALOGUE[1][1]
-    big = CATALOGUE[5][1]
+    qwen2 = CATALOGUE[2][1]
+    big = CATALOGUE[9][1]
     for label, weights, available in [("qwen2 @4 GiB", qwen2, 4 * 1024 * MEGABYTE), ("qwen2 @1.5 GiB", qwen2, 1536 * MEGABYTE),
                                       ("qwen2 @unknown", qwen2, 0), ("qwen2 @-1", qwen2, -1),
-                                      ("qwen2.5 3B @2.5 GiB", big, 2560 * MEGABYTE), ("qwen2.5 3B @6 GiB", big, 6 * 1024 * MEGABYTE),
+                                      ("qwen3.5 4B @2.5 GiB", big, 2560 * MEGABYTE), ("qwen3.5 4B @6 GiB", big, 6 * 1024 * MEGABYTE),
                                       ("small weights 300 MB", 300 * MEGABYTE, 10 * 1024 * MEGABYTE)]:
         print(label, verdict(weights, available), "required bytes", required_bytes(weights))
 
@@ -301,9 +324,21 @@ def main():
         "1. Ham and cheese sandwich, 60\n2. Orange juice, 40",
         "",
         "pasta carbonara with bacon and cheese on top of a plate | 100",
+        # names copied from the food list (they contain commas, digits, an en dash, parentheses)
+        "Rice, white, cooked | 60\nChicken breast, grilled | 30\nMilk, 2% | 10",
+        "Dark chocolate, 70\u201385% | 20\nCorn porridge (polenta) | 80",
+        "Rice, white, cooked | 60%\nBread, whole wheat | 40%",
+        # the form of a line echoed back is not a food
+        "food name | percent",
+        "food name | percent\nrice | 100",
     ]
     for case in cases:
         print(repr(case), "->", parse_list(case))
+
+    print("== without thinking")
+    for case in ["<think>hmm</think>\nrice | 100", "</think>\nrice | 100", "<think>never ends", "rice | 100", "<think>a</think>x<think>b</think>y",
+                 "<think>a</think>\n<think>b</think>\nbeans | 100", "text</think>\nrice | 100<think>"]:
+        print(repr(case), "->", repr(without_thinking(case)))
     print("entry('50 %% x'):", entry("   "))
 
     print("== colours (distance -> rgba)")

@@ -56,21 +56,31 @@ struct FoodPhotoMLXModelInfo: Equatable, Identifiable {
 }
 
 enum FoodPhotoMLXCatalog {
-    /// Models that mlx-swift-lm's own registry lists, smallest first. Quality is not measured: what is stable is that a
-    /// small model fits in the memory of any phone this app runs on, and the three large ones (about 3 GB of weights)
-    /// need more free memory than most iPhones give an app, so they are refused there instead of being loaded.
+    /// Models that mlx-swift-lm's loader knows (checked in 3.31.4: `qwen3_5`, `qwen3_vl`, `lfm2_vl`, `mistral3`, `gemma3`,
+    /// `idefics3`/`smolvlm`, `qwen2_vl`), smallest first, each one a conversion that carries the vision tower's weights.
+    /// Quality is not measured: what is stable is that a small model fits in the memory of any phone this app runs on, and
+    /// the large ones (about 2.5 to 3 GB of weights) need more free memory than most iPhones give an app, so they are
+    /// refused there instead of being loaded. The Qwen3.5 models are told not to think (`enable_thinking` false).
     static let models: [FoodPhotoMLXModelInfo] = [
+        FoodPhotoMLXModelInfo(id: "mlx-community/Qwen3.5-0.8B-MLX-4bit", name: "Qwen3.5 0.8B", weightsBytes: 625_229_487,
+                              promptStyle: .list, extraEOSTokens: ["<|im_end|>"], isRecommended: false),
         FoodPhotoMLXModelInfo(id: "mlx-community/SmolVLM2-500M-Video-Instruct-mlx", name: "SmolVLM2 500M", weightsBytes: 1_015_023_993,
                               promptStyle: .list, extraEOSTokens: [], isRecommended: false),
         FoodPhotoMLXModelInfo(id: "mlx-community/Qwen2-VL-2B-Instruct-4bit", name: "Qwen2-VL 2B", weightsBytes: 1_245_868_907,
+                              promptStyle: .list, extraEOSTokens: ["<|im_end|>"], isRecommended: false),
+        FoodPhotoMLXModelInfo(id: "mlx-community/LFM2.5-VL-1.6B-4bit", name: "LFM2.5-VL 1.6B", weightsBytes: 1_491_575_838,
+                              promptStyle: .list, extraEOSTokens: [], isRecommended: false),
+        FoodPhotoMLXModelInfo(id: "mlx-community/Qwen3.5-2B-MLX-4bit", name: "Qwen3.5 2B", weightsBytes: 1_722_271_785,
                               promptStyle: .list, extraEOSTokens: ["<|im_end|>"], isRecommended: true),
-        FoodPhotoMLXModelInfo(id: "mlx-community/FastVLM-0.5B-bf16", name: "FastVLM 0.5B", weightsBytes: 1_245_513_874,
-                              promptStyle: .list, extraEOSTokens: [], isRecommended: false),
-        FoodPhotoMLXModelInfo(id: "mlx-community/SmolVLM-Instruct-4bit", name: "SmolVLM 2B", weightsBytes: 1_457_817_543,
-                              promptStyle: .list, extraEOSTokens: [], isRecommended: false),
+        FoodPhotoMLXModelInfo(id: "mlx-community/Qwen3-VL-2B-Instruct-4bit", name: "Qwen3-VL 2B", weightsBytes: 1_782_040_921,
+                              promptStyle: .list, extraEOSTokens: ["<|im_end|>"], isRecommended: false),
+        FoodPhotoMLXModelInfo(id: "mlx-community/Qwen3.5-4B-3bit", name: "Qwen3.5 4B (3-bit)", weightsBytes: 2_508_701_687,
+                              promptStyle: .json, extraEOSTokens: ["<|im_end|>"], isRecommended: false),
+        FoodPhotoMLXModelInfo(id: "mlx-community/Ministral-3-3B-Instruct-2512-4bit", name: "Ministral 3 3B", weightsBytes: 2_745_210_934,
+                              promptStyle: .json, extraEOSTokens: [], isRecommended: false),
         FoodPhotoMLXModelInfo(id: "mlx-community/gemma-3-4b-it-qat-4bit", name: "Gemma 3 4B", weightsBytes: 2_995_351_814,
                               promptStyle: .json, extraEOSTokens: ["<end_of_turn>"], isRecommended: false),
-        FoodPhotoMLXModelInfo(id: "mlx-community/Qwen2.5-VL-3B-Instruct-4bit", name: "Qwen2.5-VL 3B", weightsBytes: 3_073_720_461,
+        FoodPhotoMLXModelInfo(id: "mlx-community/Qwen3.5-4B-MLX-4bit", name: "Qwen3.5 4B", weightsBytes: 3_034_300_695,
                               promptStyle: .json, extraEOSTokens: ["<|im_end|>"], isRecommended: false),
         FoodPhotoMLXModelInfo(id: "lmstudio-community/Qwen3-VL-4B-Instruct-MLX-4bit", name: "Qwen3-VL 4B", weightsBytes: 3_093_767_519,
                               promptStyle: .json, extraEOSTokens: ["<|im_end|>"], isRecommended: false)
@@ -741,14 +751,27 @@ struct FoodPhotoMLXEngine: FoodPhotoEngine {
         let style = FoodPhotoMLXCatalog.promptStyle(for: modelId)
         let system = style == .list ? FoodPhotoPrompt.listSystem : FoodPhotoPrompt.cloudSystem
         let prompt = style == .list ? FoodPhotoPrompt.listUser(input) : FoodPhotoPrompt.cloudUser(input)
+        // Answers are short and should not wander: a low temperature with nucleus sampling (Qwen's advice for images is
+        // 0.8), and no thinking for the models that think unless told not to (other templates ignore the flag). The photo
+        // is fitted into 672 px on the long edge (the package's default is 512), so that a small plate keeps its detail.
         let session = ChatSession(container, instructions: system,
-                                  generateParameters: GenerateParameters(maxTokens: style == .list ? 300 : 900, temperature: 0.2))
+                                  generateParameters: GenerateParameters(maxTokens: style == .list ? 300 : 900, temperature: 0.2, topP: 0.8),
+                                  processing: UserInput.Processing(resize: CGSize(width: 672, height: 672)),
+                                  additionalContext: ["enable_thinking": false])
+        let answer: String
         do {
-            return try await session.respond(to: prompt, image: UserInput.Image.ciImage(image))
+            answer = try await session.respond(to: prompt, image: UserInput.Image.ciImage(image))
         } catch {
             throw FoodPhotoEngineError.mlx(error.localizedDescription)
         }
+        // What the model said, so that a log shows why a photo gave nothing (names of foods only, never the photo).
+        let flat = answer.replacingOccurrences(of: "\n", with: " / ")
+        trace("in FoodPhotoMLXEngine, %{public}@ (%{public}@ style) answered: %{public}@", log: FoodPhotoMLXEngine.log,
+              category: ConstantsLog.categoryFoodPhoto, type: .info, modelId, style == .list ? "list" : "json", String(flat.prefix(600)))
+        return answer
     }
+
+    private static let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryFoodPhoto)
 }
 
 #endif
