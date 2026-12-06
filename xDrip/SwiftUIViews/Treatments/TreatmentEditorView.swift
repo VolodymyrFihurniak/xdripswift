@@ -141,6 +141,7 @@ struct TreatmentEditorView: View {
     let onDelete: (() -> Void)?
 
     @State private var showsFoodLibrary = false
+    @State private var showsFoodPhoto = false
 
     // MARK: - SwiftUI views
 
@@ -157,6 +158,15 @@ struct TreatmentEditorView: View {
                 Text("g").foregroundStyle(Color(.colorTertiary))
             }
             .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    /// Puts a meal's carbs (and protein and fat when those are logged) into the entry.
+    private func applyMealTotals(_ totals: MealTotals) {
+        viewModel.enteredValue = ExperimentalPredictionModel.compact(totals.carbs.rounded())
+        if viewModel.showsExperimentalMacros {
+            viewModel.enteredProtein = ExperimentalPredictionModel.compact(totals.protein.rounded())
+            viewModel.enteredFat = ExperimentalPredictionModel.compact(totals.fat.rounded())
         }
     }
 
@@ -245,12 +255,18 @@ struct TreatmentEditorView: View {
                         Label(ExperimentalTexts.text("food.library", "Food library"), systemImage: "fork.knife")
                     }
                     .sheet(isPresented: $showsFoodLibrary) {
-                        FoodPickerView { totals in
-                            viewModel.enteredValue = ExperimentalPredictionModel.compact(totals.carbs.rounded())
-                            if viewModel.showsExperimentalMacros {
-                                viewModel.enteredProtein = ExperimentalPredictionModel.compact(totals.protein.rounded())
-                                viewModel.enteredFat = ExperimentalPredictionModel.compact(totals.fat.rounded())
-                            }
+                        FoodPickerView { totals in applyMealTotals(totals) }
+                    }
+
+                    // Food photo: depth camera and a model estimate the meal; the person checks it in the meal editor.
+                    if UserDefaults.standard.experimentalFoodPhotoEnabled {
+                        Button {
+                            showsFoodPhoto = true
+                        } label: {
+                            Label(ExperimentalTexts.text("foodPhoto.button", "Estimate from a photo"), systemImage: "camera.viewfinder")
+                        }
+                        .fullScreenCover(isPresented: $showsFoodPhoto) {
+                            FoodPhotoFlowView { totals in applyMealTotals(totals) }
                         }
                     }
                 }

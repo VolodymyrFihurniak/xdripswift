@@ -48,7 +48,7 @@ Sensor support depends on the exact model, region, transmitter firmware and whet
 
 ## Requirements
 
-- An iPhone or iPad running iOS/iPadOS 16.2 or later
+- An iPhone or iPad running iOS/iPadOS 17.0 or later
 - Apple Watch Series 4 or newer running watchOS 10 or later for Watch features
 - An internet connection for follower modes and cloud services
 - A compatible CGM setup for Master mode
@@ -59,7 +59,7 @@ Some extensions and system features require newer hardware or iOS versions.
 
 xDrip4iOS is primarily a do-it-yourself app and does not have an open public TestFlight. The supported installation paths are building from source with Xcode on a Mac or creating a personal TestFlight build with GitHub Actions and Fastlane.
 
-The current project is configured for Xcode 26, Swift 5, iOS 16.2 and watchOS 10. Stable releases are maintained on `master`, while ongoing development is merged through `develop`.
+The current project is configured for Xcode 26, Swift 5, iOS 17.0 and watchOS 10. Stable releases are maintained on `master`, while ongoing development is merged through `develop`.
 
 The maintained [installation documentation](https://xdrip4ios.readthedocs.io/en/latest/install/install/) describes the available options and requirements. The repository also contains the supporting [personal TestFlight documentation](fastlane/testflight.md).
 

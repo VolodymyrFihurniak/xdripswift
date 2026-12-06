@@ -14,7 +14,7 @@ section and a footer that explains it in full:
 - **Trend (Sibionics)**: Trend engine and its causal filter;
 - **Glucose prediction** (with Dose hints);
 - **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
-  through Nightscout;
+  through Nightscout, Food photo;
 - **Alarms** (with Quiet window), **Restricted mode**, **Power saving**.
 
 The Settings search finds every one of these rows and opens the screen that holds it.
@@ -431,6 +431,17 @@ only the totals; the amount last used for a food is remembered.
 Nothing is sent anywhere until you search or scan: a search sends the typed words, a scan sends the
 barcode, to `openfoodfacts.org`. Open Food Facts is filled in by volunteers — check the figures
 against the package.
+
+## Food photo
+
+Settings → Experimental features → Treatments and devices → **Meals** → **Food photo** adds an **Estimate from a photo**
+button to the carbs entry of the treatment editor. The depth camera measures how much food is on the plate, a model
+says what it is, and the result opens in the meal editor (like the Food library) so every amount is checked before
+**Use** fills in the carbs. The model runs on the phone by default and you choose which: Apple Intelligence (iOS 26; it
+reads the image classifier's labels, not the photo itself) or an **MLX vision model** that does look at the photo and
+is downloaded once from Hugging Face (needs iOS 17, which is now the app's minimum; a larger download for a better
+answer). A cloud model with your own API key is an optional fallback that asks before every photo. It is rough (20 to 30 % off or more) and **has not been compiled or tried on a phone**; see
+`docs/food-photo.md`.
 
 ## Glucose meters (Bluetooth)
 

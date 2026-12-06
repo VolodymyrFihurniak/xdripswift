@@ -276,10 +276,12 @@ enum OpenFoodFacts {
 /// Builds a meal from the library and hands back its carbs, protein and fat.
 struct FoodPickerView: View {
     let onDone: (MealTotals) -> Void
+    /// A note shown above the meal, e.g. how a photo estimate was made.
+    let notice: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var meal: [MealIngredient] = []
+    @State private var meal: [MealIngredient]
     @State private var custom = FoodLibrary.custom()
     @State private var online: [FoodItem] = []
     @State private var isSearchingOnline = false
@@ -291,9 +293,21 @@ struct FoodPickerView: View {
     private var results: [FoodItem] { Array(FoodLibrary.search(query, in: custom + FoodLibrary.staples, recent: recent).prefix(60)) }
     private var totals: MealTotals { MealTotals(meal) }
 
+    /// `initialMeal` starts the meal with those foods (the photo estimate); the person edits it like any other meal.
+    init(initialMeal: [MealIngredient] = [], notice: String? = nil, onDone: @escaping (MealTotals) -> Void) {
+        self.onDone = onDone
+        self.notice = notice
+        _meal = State(initialValue: initialMeal)
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                if let notice = notice {
+                    Section {
+                        Text(notice).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 if !meal.isEmpty {
                     Section(header: Text(ExperimentalTexts.text("food.meal", "Meal")), footer: Text(totalsText)) {
                         ForEach($meal) { $ingredient in
@@ -349,7 +363,8 @@ struct FoodPickerView: View {
                 ToolbarItem(placement: .cancellationAction) { Button(Texts_Common.Cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(ExperimentalTexts.text("food.use", "Use")) {
-                        FoodLibrary.remember(meal)
+                        // A food a photo estimate made up (not in the library) is not kept in the recent foods.
+                        FoodLibrary.remember(meal.filter { !$0.food.key.hasPrefix("photo:") })
                         onDone(totals)
                         dismiss()
                     }

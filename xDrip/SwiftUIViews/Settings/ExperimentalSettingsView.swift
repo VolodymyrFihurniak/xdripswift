@@ -65,7 +65,7 @@ extension SettingsViewGroupedSettingsViewModel {
 }
 
 struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
-    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters }
+    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, foodPhoto }
     let group: Group
 
     /// How the Home chart draws glucose, and what Home shows about the sensor.
@@ -92,7 +92,9 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                                                 rows: [ExperimentalSettingsViewModel.insulinsGroupedRow(), ExperimentalSettingsViewModel.pensGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsGlucose", "Glucose"),
                                                                 rows: [ExperimentalSettingsViewModel.metersGroupedRow()]),
-                           SettingsViewGroupedSettingsViewModel(title: "Nightscout", rows: [ExperimentalSettingsViewModel.nightscoutIobGroupedRow()])
+                           SettingsViewGroupedSettingsViewModel(title: "Nightscout", rows: [ExperimentalSettingsViewModel.nightscoutIobGroupedRow()]),
+                           SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsMeals", "Meals"),
+                                                                rows: [ExperimentalSettingsViewModel.foodPhotoGroupedRow()])
                        ] })
     }
 
@@ -120,6 +122,15 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
             detail: { GlucoseMeterStore.meter()?.name ?? "" },
             settingsScreen: { ExperimentalSettingsViewModel.metersScreen }
+        )
+    }
+
+    private static func foodPhotoGroupedRow() -> SettingsGroupedRow {
+        SettingsGroupedRow(
+            id: "experimental.foodPhoto",
+            title: ExperimentalTexts.text("foodPhoto.title", "Food photo"),
+            detail: { UserDefaults.standard.experimentalFoodPhotoEnabled ? Texts_Common.on : Texts_Common.off },
+            settingsScreen: { ExperimentalSettingsViewModel.foodPhotoScreen }
         )
     }
 
@@ -158,6 +169,12 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         SettingsScreen(title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
                        introduction: { ExperimentalTexts.text("meter.introduction", "Experimental and not yet confirmed on a real meter. Reads finger-stick readings from a Bluetooth glucose meter (the standard Glucose Profile: Contour Next One, Accu-Chek Guide and Instant, CareSens and others; or OneTouch Verio) and logs them as BG checks.") },
                        providers: { [ExperimentalSettingsViewModel(group: .meters)] })
+    }
+
+    static var foodPhotoScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("foodPhoto.title", "Food photo"),
+                       introduction: { ExperimentalTexts.text("foodPhoto.introduction", "Experimental and not yet tried on a real phone. Estimates the carbs of a meal from a photo: the depth camera measures how much food there is and a model says what it is. You always check the result before it is used.") },
+                       providers: { [ExperimentalSettingsViewModel(group: .foodPhoto)] })
     }
 
     static var pensScreen: SettingsScreen {
@@ -443,6 +460,13 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                 AnyView(NavigationLink(ExperimentalTexts.text("meter.open", "Meter and readings")) { GlucoseMeterSettingsView() })
                             }))
             ]
+        case .foodPhoto:
+            return [
+                SettingsRow(id: "experimental.foodPhoto.open", title: ExperimentalTexts.text("foodPhoto.open", "Food photo settings"),
+                            control: .custom(content: {
+                                AnyView(NavigationLink(ExperimentalTexts.text("foodPhoto.open", "Food photo settings")) { FoodPhotoSettingsView() })
+                            }))
+            ]
         case .pens:
             return [
                 SettingsRow(id: "experimental.pens.open", title: ExperimentalTexts.text("pensOpen", "Pens and scanning"),
@@ -708,7 +732,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
 
     func sectionTitle() -> String? {
         switch group {
-        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .nightscoutIob, .trend: return nil
+        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .foodPhoto, .nightscoutIob, .trend: return nil
         case .chartMain: return ExperimentalTexts.text("chartSection", "Main chart")
         case .chartRibbon: return ExperimentalTexts.text("ribbonSection", "Sibionics Adaptive V2")
         case .homeSensor: return ExperimentalTexts.text("sensorSection", "Sensor")
@@ -752,7 +776,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         case .nightscoutIob:
             return ExperimentalTexts.text("nightscoutIobFooter", "Upload sends the insulin on board (IOB), how much of it is acting now (eIOB) and the carbs on board (COB) every five minutes while insulin is on board or a value changes, and every ten minutes while everything is zero. They come from the treatments logged on this phone and its insulin curves, only while a rapid insulin dose of the last 24 hours is logged. Not available while xDrip follows an AID's status from Nightscout.")
                 + "\n\n" + ExperimentalTexts.text("nightscoutIobFollowFooter", "Show the main phone's IOB and COB is for a phone that follows Nightscout and has no treatments of its own to work them out from. It shows the newest upload that is under 15 minutes old, labelled Remote, on the Home screen only. A phone that has its own treatments keeps its own numbers, and remote and local values are never shown together.")
-        case .restricted, .pens, .meters: return nil
+        case .restricted, .pens, .meters, .foodPhoto: return nil
         case .quietWindow:
             return ExperimentalTexts.text("quietFooter", "For the cinema or a lecture: alarms are still raised and shown, only their sound (and, with Notification only, vibration) is held back. The window always ends, after 24 hours at the most. An alarm that stays raised for the break-through time sounds anyway: a low always, the other alarms as chosen above. Snoozes and thresholds work as usual.")
         case .doseHints:

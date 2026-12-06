@@ -56,7 +56,7 @@ extension Swift.Double: Swift.RawRepresentable {
     
     /// returns the value rounded to fractionDigits
     func round(toDecimalPlaces: Int) -> Double {
-        let multiplier = pow(10, Double(toDecimalPlaces))
+        let multiplier = Darwin.pow(10, Double(toDecimalPlaces))
         return Darwin.round(self * multiplier) / multiplier
     }
     

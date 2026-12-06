@@ -213,6 +213,28 @@ editor, no setting): JugglucoNG staples embedded as a `key|carbs|protein|fat|por
 custom foods and recents as UserDefaults JSON, Open Food Facts search/barcode (network only on
 request). It fills the editor's carbs/protein/fat; the meal itself is not stored.
 
+Food photo (`docs/food-photo.md`, Settings → Experimental features → Treatments and devices → Meals, key `experimentalFoodPhotoEnabled`, off;
+no JugglucoNG counterpart; **uncompiled, never tried on a phone, a LiDAR frame, Apple Intelligence or the real API**):
+`xDrip/Managers/Therapy/FoodPhoto/` = `FoodPhotoVolume.swift` (`FoodVolumeEstimator`: depth map → table-ring plane fit with robust trimming → plate level
+by histogram mode → food above plate → mL; fixed ±30 % band), `FoodPhotoComposition.swift` (`FoodPhotoGuessList.sanitised`, `FoodPhotoMealBuilder` matching to
+the food-library staples + custom foods, grams = volume × share × density from the library's cup/tbsp/tsp, default 1.0 g/mL flagged; `FoodPhotoPipeline` policy;
+`FoodPhotoCloudCodec`), `FoodPhotoEngines.swift` (`FoodPhotoEngine` protocol; on-device engine = Apple Foundation Models, **text only in the iOS 26 SDK**, fed
+Vision classifier labels + volume + hint, so it never sees the photo; cloud engine = Anthropic Messages API over URLSession, user's own key in the Keychain
+(`FoodPhotoKeychainKeyStore`), default model `claude-opus-5-5`) and `FoodPhotoViews.swift` (AVFoundation camera with depth, flow screen, settings screen).
+The cloud is an optional fallback only and **every photo is confirmed on a prompt** (`confirmCloud`) before it leaves the phone; the image is re-encoded without
+metadata. The result opens in `FoodPickerView(initialMeal:notice:)` and reaches the treatment only after Use. Tests (`FoodPhotoTests`) use numbers from
+`tools/food_photo_reference.py` (Python port, synthetic depth scenes with an LCG and Float32). A vision-language engine (MLX VLM, or image attachments in a newer
+SDK) would be a new `FoodPhotoEngine`; unverified: the `anthropic-version`/fallback-beta values, depth unit/orientation on a real device, Foundation Models availability.
+Second on-device engine **MLX vision model** (`FoodPhotoMLX.swift`, picker `experimentalFoodPhotoLocalEngine` apple/mlx, default apple; reads the photo itself, same JSON answer as the
+cloud via `FoodPhotoCloudCodec.parseGuesses`, kind `.local`): the user taps Download once (weights from Hugging Face into `Library/Caches/huggingface/hub`, `experimentalFoodPhotoMLXReady`
+remembers which model id finished), analysing makes no network request (`useLatest: false` = local files only). Presets `HuggingFaceTB/SmolVLM2-500M-Video-Instruct-mlx` and
+`mlx-community/Qwen2.5-VL-3B-Instruct-4bit` (sizes never looked up), any MLX VLM id can be typed. **The app now links four Swift packages and its minimum is iOS 17.0** (widget 16.2,
+notification extension 17.4 unchanged): `mlx-swift-lm` upToNextMinor 3.31.4, `mlx-swift` exact 0.31.4, `swift-huggingface` upToNextMajor 0.9.0, `swift-transformers` upToNextMajor 1.3.0, no
+`Package.resolved`. Pinned low because `mlx-swift` ≥ 0.31.5 is swift-tools-version 6.3 and the CI's Xcode 26.2 cannot read it (raise only with the CI Xcode ≥ 26.4). The package macros
+(`#hubDownloader()`, `#huggingFaceTokenizerLoader()`) are written out by hand (`FoodPhotoHubDownloader`, `FoodPhotoTokenizerLoader`) to avoid swift-syntax/macro trust, the model loads
+through `VLMModelFactory.shared.loadContainer`, and the file is behind `#if canImport(MLXVLM) && …` (`FoodPhotoMLXSupport.isLinked`). No increased-memory entitlement (it needs the fastlane
+`identifiers`/profile setup), so the large preset may be ended by iOS on a small phone. Written against package sources read from a clone, **never built**: package resolution, the Cmlx compile and every MLX API call are first checked by the CI.
+
 Amount assist (`TreatmentAmountAssist`, JugglucoNG `JournalAmountAssist`, no setting): stepper step and
 usual amount in `TreatmentEditorViewModel` from xDrip-typed entries (`enteredBy` nil or the app name).
 
