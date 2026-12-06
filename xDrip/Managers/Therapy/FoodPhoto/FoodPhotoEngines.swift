@@ -162,6 +162,8 @@ struct FoodPhotoLocalItem {
     var proteinPer100: Double
     @Guide(description: "Grams of fat in 100 g of the food as served")
     var fatPer100: Double
+    @Guide(description: "Weight of this food on the plate in grams when the volume was not measured, otherwise 0")
+    var grams: Double
 }
 
 @available(iOS 26.0, *)
@@ -183,7 +185,7 @@ struct FoodPhotoLocalModelEngine: FoodPhotoEngine {
         let response = try await session.respond(to: FoodPhotoPrompt.localPrompt(input), generating: FoodPhotoLocalAnswer.self)
         let items = response.content.items.map { item in
             FoodPhotoGuess(name: item.name, share: item.share, carbsPer100: item.carbsPer100, proteinPer100: item.proteinPer100,
-                           fatPer100: item.fatPer100, grams: nil)
+                           fatPer100: item.fatPer100, grams: item.grams)
         }
         return FoodPhotoGuessList(items: items, note: nil)
     }
@@ -191,8 +193,23 @@ struct FoodPhotoLocalModelEngine: FoodPhotoEngine {
 #endif
 
 enum FoodPhotoLocalModel {
-    /// Whether Apple's on-device model can be used on this phone right now, and if not, why.
-    static func availability() -> (available: Bool, reason: String?) {
+    /// Whether the chosen on-device model can be used on this phone right now, and if not, why.
+    static func availability(defaults: UserDefaults = .standard) -> (available: Bool, reason: String?) {
+        switch defaults.experimentalFoodPhotoLocalEngine {
+        case .apple: return appleAvailability()
+        case .mlx: return FoodPhotoMLXSupport.availability(defaults: defaults)
+        }
+    }
+
+    static func makeEngine(defaults: UserDefaults = .standard) -> FoodPhotoEngine? {
+        switch defaults.experimentalFoodPhotoLocalEngine {
+        case .apple: return makeAppleEngine()
+        case .mlx: return FoodPhotoMLXSupport.makeEngine(modelId: defaults.experimentalFoodPhotoMLXModel)
+        }
+    }
+
+    /// Apple's Foundation Models: iOS 26 with Apple Intelligence.
+    static func appleAvailability() -> (available: Bool, reason: String?) {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             switch SystemLanguageModel.default.availability {
@@ -208,7 +225,7 @@ enum FoodPhotoLocalModel {
         return (false, ExperimentalTexts.text("foodPhoto.localNeedsIOS26", "Needs iOS 26 and Apple Intelligence"))
     }
 
-    static func makeEngine() -> FoodPhotoEngine? {
+    private static func makeAppleEngine() -> FoodPhotoEngine? {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) { return FoodPhotoLocalModelEngine() }
         #endif
@@ -220,11 +237,11 @@ enum FoodPhotoLocalModel {
 
 enum FoodPhotoEngines {
     static func make(defaults: UserDefaults = .standard, hasPhoto: Bool, keys: FoodPhotoKeyStoring = FoodPhotoServices.keyStore) -> [FoodPhotoEngine] {
-        let order = FoodPhotoPipeline.order(localEnabled: defaults.experimentalFoodPhotoLocal, localAvailable: FoodPhotoLocalModel.availability().available,
+        let order = FoodPhotoPipeline.order(localEnabled: defaults.experimentalFoodPhotoLocal, localAvailable: FoodPhotoLocalModel.availability(defaults: defaults).available,
                                             cloudEnabled: defaults.experimentalFoodPhotoCloud, hasKey: keys.apiKey() != nil, hasPhoto: hasPhoto)
         return order.compactMap { kind -> FoodPhotoEngine? in
             switch kind {
-            case .local: return FoodPhotoLocalModel.makeEngine()
+            case .local: return FoodPhotoLocalModel.makeEngine(defaults: defaults)
             case .cloud: return FoodPhotoCloudEngine(keys: keys, model: defaults.experimentalFoodPhotoModel)
             }
         }

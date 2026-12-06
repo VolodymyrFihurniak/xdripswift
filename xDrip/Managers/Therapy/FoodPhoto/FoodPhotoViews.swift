@@ -388,7 +388,7 @@ struct FoodPhotoFlowView: View {
                                              languageCode: Locale.preferredLanguages.first ?? "en")
             let engines = FoodPhotoEngines.make(hasPhoto: true)
             guard !engines.isEmpty else {
-                stage = .failed([ExperimentalTexts.text("foodPhoto.error.noEngine", "Nothing can analyse the photo. Turn on the on-device model (it needs iOS 26 and Apple Intelligence) or the cloud fallback in Settings > Experimental features > Food photo.")])
+                stage = .failed([ExperimentalTexts.text("foodPhoto.error.noEngine", "Nothing can analyse the photo. Turn on the on-device model (Apple Intelligence on iOS 26, or a downloaded MLX model) or the cloud fallback in Settings > Experimental features > Food photo.")])
                 return
             }
             let outcome = await FoodPhotoPipeline.run(engines: engines, input: input) { await askCloud() }
@@ -432,6 +432,43 @@ struct FoodPhotoFlowView: View {
 
 // MARK: - Settings
 
+/// Runs the MLX model download for the settings screen and keeps its progress and message.
+@MainActor
+final class FoodPhotoMLXDownloadModel: ObservableObject {
+    /// 0...1 while a download runs, nil otherwise.
+    @Published var fraction: Double?
+    @Published var message: String?
+    /// Bumped when the files changed, so that the screen reads the status again.
+    @Published var revision = 0
+
+    func start(modelId: String) {
+        guard fraction == nil else { return }
+        fraction = 0
+        message = nil
+        Task {
+            do {
+                try await FoodPhotoMLXSupport.download(modelId: modelId) { [weak self] value in
+                    Task { @MainActor in self?.fraction = value }
+                }
+            } catch {
+                message = error.localizedDescription
+            }
+            fraction = nil
+            revision += 1
+        }
+    }
+
+    func remove(modelId: String) {
+        do {
+            try FoodPhotoMLXSupport.removeDownload(modelId: modelId)
+            message = nil
+        } catch {
+            message = error.localizedDescription
+        }
+        revision += 1
+    }
+}
+
 struct FoodPhotoSettingsView: View {
     @State private var enabled = UserDefaults.standard.experimentalFoodPhotoEnabled
     @State private var useLocal = UserDefaults.standard.experimentalFoodPhotoLocal
@@ -441,6 +478,10 @@ struct FoodPhotoSettingsView: View {
     @State private var hasKey = FoodPhotoServices.keyStore.apiKey() != nil
     @State private var keyFailed = false
     @State private var asksAboutCloud = false
+    @State private var localEngine = UserDefaults.standard.experimentalFoodPhotoLocalEngine
+    @State private var mlxModel = UserDefaults.standard.experimentalFoodPhotoMLXModel
+    @State private var asksAboutDownload = false
+    @StateObject private var download = FoodPhotoMLXDownloadModel()
 
     var body: some View {
         Form {
@@ -453,14 +494,26 @@ struct FoodPhotoSettingsView: View {
                     }))
             }
             Section(header: Text(ExperimentalTexts.text("foodPhoto.local.header", "On this phone")),
-                    footer: Text(ExperimentalTexts.text("foodPhoto.local.footer", "The volume comes from the depth camera (LiDAR on Pro iPhones). Apple's on-device model then names the foods from what the phone's image classifier recognises in the photo, so it cannot see the photo itself: type what the meal is if the result is wrong. Needs iOS 26 and Apple Intelligence. Nothing leaves the phone."))) {
+                    footer: Text(ExperimentalTexts.text("foodPhoto.local.footer", "The volume comes from the depth camera (LiDAR on Pro iPhones). Apple's on-device model names the foods from what the phone's image classifier recognises in the photo, so it cannot see the photo itself: type what the meal is if the result is wrong. It needs iOS 26 and Apple Intelligence. An MLX vision model is shown the photo itself. Nothing leaves the phone."))) {
                 Toggle(ExperimentalTexts.text("foodPhoto.local.toggle", "Use the on-device model"), isOn: Binding(
                     get: { useLocal },
                     set: { value in
                         useLocal = value
                         UserDefaults.standard.experimentalFoodPhotoLocal = value
                     }))
+                Picker(ExperimentalTexts.text("foodPhoto.engine", "Model on this phone"), selection: Binding(
+                    get: { localEngine },
+                    set: { value in
+                        localEngine = value
+                        UserDefaults.standard.experimentalFoodPhotoLocalEngine = value
+                    })) {
+                    Text(ExperimentalTexts.text("foodPhoto.engine.apple", "Apple Intelligence (reads labels)")).tag(FoodPhotoLocalEngineChoice.apple)
+                    Text(ExperimentalTexts.text("foodPhoto.engine.mlx", "MLX vision model (sees the photo)")).tag(FoodPhotoLocalEngineChoice.mlx)
+                }
                 LabeledContent(ExperimentalTexts.text("foodPhoto.local.status", "Status"), value: localStatus)
+            }
+            if localEngine == .mlx {
+                mlxSection
             }
             Section(header: Text(ExperimentalTexts.text("foodPhoto.cloud.header", "Cloud model (optional)")),
                     footer: Text(ExperimentalTexts.text("foodPhoto.cloud.footer", "Used only when the on-device model cannot answer. It sends the photo itself to the Anthropic cloud service with your own API key, after you confirm each photo. A photo of a meal can show more than the meal. The key is kept in the Keychain of this phone and is not part of backups. Usage is billed to your Anthropic account."))) {
@@ -508,6 +561,14 @@ struct FoodPhotoSettingsView: View {
         }
         .navigationTitle(ExperimentalTexts.text("foodPhoto.title", "Food photo"))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(ExperimentalTexts.text("foodPhoto.mlx.confirm.title", "Download the model?"), isPresented: $asksAboutDownload) {
+            Button(ExperimentalTexts.text("foodPhoto.mlx.confirm.download", "Download")) {
+                download.start(modelId: mlxModel)
+            }
+            Button(Texts_Common.Cancel, role: .cancel) {}
+        } message: {
+            Text(ExperimentalTexts.text("foodPhoto.mlx.confirm.message", "The files come from Hugging Face (huggingface.co) and can take a lot of space and mobile data, so use Wi-Fi. No photo is sent. The model is loaded once to check that it works."))
+        }
         .alert(ExperimentalTexts.text("foodPhoto.cloud.confirm.title", "Allow the cloud fallback?"), isPresented: $asksAboutCloud) {
             Button(ExperimentalTexts.text("foodPhoto.cloud.confirm.enable", "Allow")) {
                 useCloud = true
@@ -520,8 +581,65 @@ struct FoodPhotoSettingsView: View {
     }
 
     private var localStatus: String {
+        _ = download.revision
         let availability = FoodPhotoLocalModel.availability()
         if availability.available { return ExperimentalTexts.text("foodPhoto.local.ready", "Ready") }
         return availability.reason ?? ExperimentalTexts.text("foodPhoto.local.notAvailable", "Not available")
+    }
+
+    private static let customModelTag = ""
+
+    /// The two models MLXVLM lists as tried, or "Other" for any other Hugging Face id.
+    private var mlxPreset: Binding<String> {
+        Binding(
+            get: {
+                if mlxModel == FoodPhotoSettings.smallMLXModel || mlxModel == FoodPhotoSettings.largeMLXModel { return mlxModel }
+                return Self.customModelTag
+            },
+            set: { value in
+                guard value != Self.customModelTag else { return }
+                mlxModel = value
+                UserDefaults.standard.experimentalFoodPhotoMLXModel = value
+            })
+    }
+
+    private var mlxIsDownloaded: Bool {
+        _ = download.revision
+        return UserDefaults.standard.experimentalFoodPhotoMLXReady == mlxModel
+    }
+
+    private var mlxSection: some View {
+        Section(header: Text(ExperimentalTexts.text("foodPhoto.mlx.header", "MLX vision model")),
+                footer: Text(ExperimentalTexts.text("foodPhoto.mlx.footer", "A vision-language model that runs on this phone and is shown the photo itself, so it can tell dishes apart better than the classifier labels. The files are downloaded once from Hugging Face (huggingface.co) when you tap Download; analysing a photo then makes no network request. The small model is the safe choice: the larger one needs a phone with plenty of free memory, and iOS may close the app while it loads. The answers are only as good as the model is small."))) {
+            Picker(ExperimentalTexts.text("foodPhoto.mlx.model", "Model"), selection: mlxPreset) {
+                Text(ExperimentalTexts.text("foodPhoto.mlx.small", "SmolVLM2 500M (small)")).tag(FoodPhotoSettings.smallMLXModel)
+                Text(ExperimentalTexts.text("foodPhoto.mlx.large", "Qwen2.5-VL 3B 4-bit (larger)")).tag(FoodPhotoSettings.largeMLXModel)
+                Text(ExperimentalTexts.text("foodPhoto.mlx.custom", "Other")).tag(Self.customModelTag)
+            }
+            TextField(ExperimentalTexts.text("foodPhoto.mlx.idField", "Hugging Face model id (owner/name)"), text: $mlxModel)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onChange(of: mlxModel) { value in
+                    UserDefaults.standard.experimentalFoodPhotoMLXModel = value
+                }
+            if let fraction = download.fraction {
+                ProgressView(value: fraction) {
+                    Text(ExperimentalTexts.text("foodPhoto.mlx.downloading", "Downloading…"))
+                }
+            } else {
+                Button(ExperimentalTexts.text("foodPhoto.mlx.download", "Download and test the model")) {
+                    asksAboutDownload = true
+                }
+                .disabled(!FoodPhotoMLXSupport.isLinked)
+            }
+            if mlxIsDownloaded && download.fraction == nil {
+                Button(ExperimentalTexts.text("foodPhoto.mlx.remove", "Delete the downloaded model"), role: .destructive) {
+                    download.remove(modelId: mlxModel)
+                }
+            }
+            if let message = download.message {
+                Text(message).font(.footnote).foregroundStyle(.red)
+            }
+        }
     }
 }

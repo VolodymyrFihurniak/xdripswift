@@ -225,6 +225,15 @@ The cloud is an optional fallback only and **every photo is confirmed on a promp
 metadata. The result opens in `FoodPickerView(initialMeal:notice:)` and reaches the treatment only after Use. Tests (`FoodPhotoTests`) use numbers from
 `tools/food_photo_reference.py` (Python port, synthetic depth scenes with an LCG and Float32). A vision-language engine (MLX VLM, or image attachments in a newer
 SDK) would be a new `FoodPhotoEngine`; unverified: the `anthropic-version`/fallback-beta values, depth unit/orientation on a real device, Foundation Models availability.
+Second on-device engine **MLX vision model** (`FoodPhotoMLX.swift`, picker `experimentalFoodPhotoLocalEngine` apple/mlx, default apple; reads the photo itself, same JSON answer as the
+cloud via `FoodPhotoCloudCodec.parseGuesses`, kind `.local`): the user taps Download once (weights from Hugging Face into `Library/Caches/huggingface/hub`, `experimentalFoodPhotoMLXReady`
+remembers which model id finished), analysing makes no network request (`useLatest: false` = local files only). Presets `HuggingFaceTB/SmolVLM2-500M-Video-Instruct-mlx` and
+`mlx-community/Qwen2.5-VL-3B-Instruct-4bit` (sizes never looked up), any MLX VLM id can be typed. **The app now links four Swift packages and its minimum is iOS 17.0** (widget 16.2,
+notification extension 17.4 unchanged): `mlx-swift-lm` upToNextMinor 3.31.4, `mlx-swift` exact 0.31.4, `swift-huggingface` upToNextMajor 0.9.0, `swift-transformers` upToNextMajor 1.3.0, no
+`Package.resolved`. Pinned low because `mlx-swift` ≥ 0.31.5 is swift-tools-version 6.3 and the CI's Xcode 26.2 cannot read it (raise only with the CI Xcode ≥ 26.4). The package macros
+(`#hubDownloader()`, `#huggingFaceTokenizerLoader()`) are written out by hand (`FoodPhotoHubDownloader`, `FoodPhotoTokenizerLoader`) to avoid swift-syntax/macro trust, the model loads
+through `VLMModelFactory.shared.loadContainer`, and the file is behind `#if canImport(MLXVLM) && …` (`FoodPhotoMLXSupport.isLinked`). No increased-memory entitlement (it needs the fastlane
+`identifiers`/profile setup), so the large preset may be ended by iOS on a small phone. Written against package sources read from a clone, **never built**: package resolution, the Cmlx compile and every MLX API call are first checked by the CI.
 
 Amount assist (`TreatmentAmountAssist`, JugglucoNG `JournalAmountAssist`, no setting): stepper step and
 usual amount in `TreatmentEditorViewModel` from xDrip-typed entries (`enteredBy` nil or the app name).

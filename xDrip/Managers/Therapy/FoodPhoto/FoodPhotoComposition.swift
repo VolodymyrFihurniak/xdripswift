@@ -280,7 +280,7 @@ enum FoodPhotoPrompt {
     static let localInstructions = """
     You help a person who counts carbohydrates. You are given the labels an image classifier found in a photo of a meal, the measured volume of the food and sometimes the person's own words.
     Name the foods that are really on the plate with generic English food-table names such as "rice, white, cooked". Ignore labels that are not food (plate, table, cutlery, kitchen, person).
-    For each food give its share of the food volume (the shares add up to 1) and its carbohydrate, protein and fat in grams per 100 g of the food as served.
+    For each food give its share of the food volume (the shares add up to 1), its carbohydrate, protein and fat in grams per 100 g of the food as served, and grams, its weight on the plate when the volume was not measured (otherwise 0).
     If the labels do not say what the food is, return fewer foods instead of inventing them.
     """
 
@@ -312,6 +312,8 @@ enum FoodPhotoEngineError: Error, Equatable, LocalizedError {
     case refused
     case truncated
     case invalidResponse
+    case mlx(String)
+    case mlxNotReady
 
     var errorDescription: String? {
         switch self {
@@ -335,6 +337,10 @@ enum FoodPhotoEngineError: Error, Equatable, LocalizedError {
             return ExperimentalTexts.text("foodPhoto.error.truncated", "The cloud model's answer was cut off.")
         case .invalidResponse:
             return ExperimentalTexts.text("foodPhoto.error.invalid", "The cloud model's answer could not be read.")
+        case let .mlx(text):
+            return String(format: ExperimentalTexts.text("foodPhoto.error.mlx", "The vision model on this phone failed: %@"), text)
+        case .mlxNotReady:
+            return ExperimentalTexts.text("foodPhoto.error.mlxNotReady", "The vision model is not downloaded yet. Download it in Settings > Experimental features > Food photo.")
         }
     }
 }
@@ -514,8 +520,21 @@ enum FoodPhotoSettings {
     static let localKey = "experimentalFoodPhotoLocal"
     static let cloudKey = "experimentalFoodPhotoCloud"
     static let modelKey = "experimentalFoodPhotoModel"
+    static let localEngineKey = "experimentalFoodPhotoLocalEngine"
+    static let mlxModelKey = "experimentalFoodPhotoMLXModel"
+    static let mlxReadyKey = "experimentalFoodPhotoMLXReady"
     /// The model the cloud fallback asks unless the person types another one.
     static let defaultModel = "claude-opus-5-5"
+    /// MLX vision models that MLXVLM lists as tried (Hugging Face ids). The small one is the default.
+    static let smallMLXModel = "HuggingFaceTB/SmolVLM2-500M-Video-Instruct-mlx"
+    static let largeMLXModel = "mlx-community/Qwen2.5-VL-3B-Instruct-4bit"
+}
+
+/// Which model runs on the phone: Apple's (text only, reads the classifier labels) or an MLX vision model that
+/// reads the photo itself and has to be downloaded once.
+enum FoodPhotoLocalEngineChoice: String, CaseIterable, Equatable {
+    case apple
+    case mlx
 }
 
 extension UserDefaults {
@@ -543,6 +562,30 @@ extension UserDefaults {
             return stored.isEmpty ? FoodPhotoSettings.defaultModel : stored
         }
         set { set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: FoodPhotoSettings.modelKey) }
+    }
+
+    /// The model used when "on this phone" is switched on. Apple's by default: it needs no download.
+    var experimentalFoodPhotoLocalEngine: FoodPhotoLocalEngineChoice {
+        get { FoodPhotoLocalEngineChoice(rawValue: string(forKey: FoodPhotoSettings.localEngineKey) ?? "") ?? .apple }
+        set { set(newValue.rawValue, forKey: FoodPhotoSettings.localEngineKey) }
+    }
+
+    /// The Hugging Face id of the MLX vision model (`owner/name`).
+    var experimentalFoodPhotoMLXModel: String {
+        get {
+            let stored = (string(forKey: FoodPhotoSettings.mlxModelKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return stored.isEmpty ? FoodPhotoSettings.smallMLXModel : stored
+        }
+        set { set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: FoodPhotoSettings.mlxModelKey) }
+    }
+
+    /// The id of the MLX model that was downloaded and loaded once on this phone, if any. A photo is analysed
+    /// without any network use only for that model.
+    var experimentalFoodPhotoMLXReady: String? {
+        get { string(forKey: FoodPhotoSettings.mlxReadyKey) }
+        set {
+            if let value = newValue { set(value, forKey: FoodPhotoSettings.mlxReadyKey) } else { removeObject(forKey: FoodPhotoSettings.mlxReadyKey) }
+        }
     }
 }
 

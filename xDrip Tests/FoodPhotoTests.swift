@@ -361,6 +361,13 @@ final class FoodPhotoTests: XCTestCase {
         }
     }
 
+    func testZeroGramsMeansNotGiven() {
+        let list = FoodPhotoGuessList(items: [FoodPhotoGuess(name: "rice", share: 0.5, carbsPer100: 28, proteinPer100: 2.7, fatPer100: 0.3, grams: 0)], note: nil)
+        let clean = list.sanitised()
+        XCTAssertEqual(clean.items.count, 1)
+        XCTAssertNil(clean.items[0].grams)
+    }
+
     // MARK: Prompts
 
     func testPrompts() {
@@ -373,6 +380,9 @@ final class FoodPhotoTests: XCTestCase {
         let prompt = FoodPhotoPrompt.localPrompt(input)
         XCTAssertTrue(prompt.contains("fried rice 0.62"))
         XCTAssertTrue(prompt.contains("plate 0.30"))
+        XCTAssertTrue(prompt.contains("not measured"))
+        // The on-device answer has a grams field too, so a photo without depth gets weights and not only typical portions.
+        XCTAssertTrue(FoodPhotoPrompt.localInstructions.contains("grams, its weight on the plate"))
         XCTAssertEqual(FoodPhotoPrompt.languageName(code: "uk-UA"), "Ukrainian")
         XCTAssertEqual(FoodPhotoPrompt.languageName(code: "de"), "English")
     }
@@ -460,6 +470,53 @@ final class FoodPhotoTests: XCTestCase {
         defaults.experimentalFoodPhotoModel = "   "
         XCTAssertEqual(defaults.experimentalFoodPhotoModel, "claude-opus-5-5")
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testMLXSettingsAndAvailability() {
+        let suite = "FoodPhotoTests.mlx"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertEqual(defaults.experimentalFoodPhotoLocalEngine, .apple)
+        defaults.experimentalFoodPhotoLocalEngine = .mlx
+        XCTAssertEqual(defaults.experimentalFoodPhotoLocalEngine, .mlx)
+        defaults.set("something else", forKey: FoodPhotoSettings.localEngineKey)
+        XCTAssertEqual(defaults.experimentalFoodPhotoLocalEngine, .apple)
+
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, FoodPhotoSettings.smallMLXModel)
+        defaults.experimentalFoodPhotoMLXModel = "  mlx-community/Qwen2.5-VL-3B-Instruct-4bit\n"
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, FoodPhotoSettings.largeMLXModel)
+        defaults.experimentalFoodPhotoMLXModel = ""
+        XCTAssertEqual(defaults.experimentalFoodPhotoMLXModel, FoodPhotoSettings.smallMLXModel)
+
+        // Usable only after this model was downloaded; without the packages never.
+        XCTAssertNil(defaults.experimentalFoodPhotoMLXReady)
+        XCTAssertFalse(FoodPhotoMLXSupport.availability(defaults: defaults).available)
+        defaults.experimentalFoodPhotoMLXReady = FoodPhotoSettings.largeMLXModel
+        XCTAssertFalse(FoodPhotoMLXSupport.availability(defaults: defaults).available)
+        defaults.experimentalFoodPhotoMLXReady = FoodPhotoSettings.smallMLXModel
+        XCTAssertEqual(FoodPhotoMLXSupport.availability(defaults: defaults).available, FoodPhotoMLXSupport.isLinked)
+        XCTAssertEqual(FoodPhotoMLXSupport.makeEngine(modelId: FoodPhotoSettings.smallMLXModel) != nil, FoodPhotoMLXSupport.isLinked)
+
+        // The engine list follows the choice: MLX chosen and ready gives the local engine, not ready gives none.
+        defaults.experimentalFoodPhotoEnabled = true
+        defaults.experimentalFoodPhotoLocalEngine = .mlx
+        defaults.experimentalFoodPhotoCloud = false
+        let engines = FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: FoodPhotoMemoryKeyStore())
+        XCTAssertEqual(engines.map(\.kind), FoodPhotoMLXSupport.isLinked ? [.local] : [])
+        defaults.experimentalFoodPhotoMLXReady = nil
+        XCTAssertTrue(FoodPhotoEngines.make(defaults: defaults, hasPhoto: true, keys: FoodPhotoMemoryKeyStore()).isEmpty)
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testMLXErrorsAndAnswers() {
+        XCTAssertTrue(FoodPhotoEngineError.mlx("out of memory").localizedDescription.contains("out of memory"))
+        XCTAssertFalse(FoodPhotoEngineError.mlxNotReady.localizedDescription.isEmpty)
+        // A vision model often wraps its JSON in a code fence and a sentence; the object inside is still read.
+        let answer = "Here is the meal:\n```json\n{\"items\": [{\"name\": \"rice, white, cooked\", \"share\": 0.6, \"carbs_per_100g\": 28, \"protein_per_100g\": 2.7, \"fat_per_100g\": 0.3, \"grams\": 0}], \"note\": \"Rice.\"}\n```"
+        let list = FoodPhotoCloudCodec.parseGuesses(from: answer)
+        XCTAssertEqual(list?.items.count, 1)
+        XCTAssertEqual(list?.items.first?.name, "rice, white, cooked")
+        XCTAssertNil(FoodPhotoCloudCodec.parseGuesses(from: "I cannot tell what this is."))
     }
 
     func testTheMemoryKeyStore() {
