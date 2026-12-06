@@ -21,7 +21,7 @@ final class BackupService: @unchecked Sendable {
         // Outbound API destinations: their tokens live in the Keychain and cannot move, and the delivery state is local.
         "outboundApiDestinations", "outboundApiState",
         // Sign in with ChatGPT (food photo): the host id and the issued client belong to this phone; the tokens are in the Keychain.
-        "foodPhotoChatGPTHostID", "foodPhotoChatGPTClientID", "foodPhotoChatGPTWelcomeShown",
+        "foodPhotoChatGPTHostID", "foodPhotoChatGPTAccounts", "foodPhotoChatGPTWelcomeShown",
         UserDefaults.Key.nightscoutFollowerGapFillLastAuditEndDate.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillSite.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillCoverage.rawValue,

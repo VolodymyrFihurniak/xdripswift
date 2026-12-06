@@ -1542,6 +1542,7 @@
 
 /* Food photo: Sign in with ChatGPT (Plus or Pro plan) */
 "experimental.foodPhoto.chatGPT.account" = "Акаунт ChatGPT";
+"experimental.foodPhoto.chatGPT.differentAccount" = "Використати інший акаунт ChatGPT";
 "experimental.foodPhoto.chatGPT.error.notEligible" = "ChatGPT не дозволяє цьому акаунту використовувати свій план тут. Потрібна підписка ChatGPT Plus або Pro, і ваш робочий простір має це дозволяти.";
 "experimental.foodPhoto.chatGPT.error.other" = "ChatGPT відповів помилкою (HTTP %d, %@).";
 "experimental.foodPhoto.chatGPT.error.planUsageOff" = "ChatGPT не дозволив використання вашого плану. Увійдіть знову й підтвердьте дозвіл.";
@@ -1560,6 +1561,7 @@
 "experimental.foodPhoto.chatGPT.requires" = "Увійдіть через ChatGPT, щоб використовувати свій план замість ключа API. Потрібна підписка ChatGPT Plus або Pro: безкоштовний акаунт не підійде. Діє ліміт використання вашого плану.";
 "experimental.foodPhoto.chatGPT.returnPage" = "Тепер можна повернутися до застосунку.";
 "experimental.foodPhoto.chatGPT.signIn" = "Продовжити через ChatGPT";
+"experimental.foodPhoto.chatGPT.signInAs" = "Увійти як %@";
 "experimental.foodPhoto.chatGPT.signInError.browser" = "Не вдалося відкрити сторінку входу.";
 "experimental.foodPhoto.chatGPT.signInError.cancelled" = "Вхід скасовано.";
 "experimental.foodPhoto.chatGPT.signInError.denied" = "Вхід через ChatGPT відхилено.";
@@ -1569,6 +1571,7 @@
 "experimental.foodPhoto.chatGPT.signInError.mismatch" = "Відповідь входу не належала цьому запиту. Спробуйте ще раз.";
 "experimental.foodPhoto.chatGPT.signInError.missingCode" = "У відповіді входу не було коду. Спробуйте ще раз.";
 "experimental.foodPhoto.chatGPT.signInError.network" = "Не вдалося зв'язатися з ChatGPT: %@";
+"experimental.foodPhoto.chatGPT.signInError.otherAccount" = "Це не той акаунт, для якого збережено вхід. Щоб використати інший акаунт ChatGPT, натисніть кнопку для іншого акаунта.";
 "experimental.foodPhoto.chatGPT.signInError.registration" = "ChatGPT не зареєстрував цей застосунок. Спробуйте ще раз.";
 "experimental.foodPhoto.chatGPT.signInError.save" = "Не вдалося зберегти вхід на цьому телефоні.";
 "experimental.foodPhoto.chatGPT.signInError.timedOut" = "Вхід тривав надто довго. Спробуйте ще раз.";

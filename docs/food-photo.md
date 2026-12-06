@@ -146,9 +146,17 @@ added without touching the rest. A failed engine is named in the problem list ("
       expiry and the nonce of that attempt; the granted scopes must contain `chatgpt.tokens.use.direct`, otherwise the plan is not
       used. If the key list cannot be read or has no key of that name the token is accepted on the strength of TLS (OpenID
       Connect Core 3.1.3.7: it came straight from the token endpoint); a signature that fails against its key is refused.
-    - Sign out revokes the refresh token (`/api/accounts/oauth/revoke`, up to three tries on a network error or 5xx) and forgets the
-      tokens; when OpenAI does not confirm it the screen says to disconnect the app in ChatGPT's settings. The registered client
-      stays, so signing in again does not add another app to that list.
+    - Sign out forgets the tokens first (so nothing that starts later can find them), then revokes the refresh token
+      (`/api/accounts/oauth/revoke`, up to three tries on a network error or 5xx); when OpenAI does not confirm it the screen says
+      to disconnect the app in ChatGPT's settings. A refresh that was already on the wire is dropped when its answer comes back
+      (`ChatGPTAccount.generation`, bumped by every sign-in and sign-out; found by Codex in the review of the PR): it neither puts
+      the session back nor clears a newer one, and the refresh token it brought is revoked.
+    - **One client per account.** OpenAI binds an issued client id to the user and workspace that authorised it, so the app keeps
+      the client with the verified identity (`ChatGPTSavedAccount`: ID token `sub`, email, client id; UserDefaults
+      `foodPhotoChatGPTAccounts`, newest first, at most five, not in backups). After a sign-out the card offers "Sign in as <email>"
+      (reuses that client, so no new app appears in ChatGPT's list; the identity in the ID token must be the saved one, otherwise
+      the tokens are revoked and the sign-in refused) and "Use a different ChatGPT account" (registers a new client with
+      `dynamic_agent_client`). A client OpenAI no longer knows is forgotten.
     - The model list is read from `GET /v1/models` with the account's token (`visibility` "list", server order); the default
       `gpt-6.2-sol` is the name in OpenAI's own examples, so pick another from the list if the account does not offer it.
     - Failures are named from OpenAI's documented codes (`subscription_sharing_usage_limit_exceeded` → "usage limit reached", with the

@@ -132,7 +132,7 @@ final class FoodPhotoChatGPTTests: XCTestCase {
         XCTAssertTrue(session.needsRefresh(now: now.addingTimeInterval(4000)))
     }
 
-    func testTheHostIsKeptAndTheClientCanBeForgotten() {
+    func testTheHostIsKeptAndTheAccountsAreRemembered() {
         let suite = "FoodPhotoChatGPTTests.host"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
@@ -140,12 +140,49 @@ final class FoodPhotoChatGPTTests: XCTestCase {
         XCTAssertTrue(first.hasPrefix("urn:uuid:"))
         XCTAssertNotNil(UUID(uuidString: String(first.dropFirst("urn:uuid:".count))))
         XCTAssertEqual(ChatGPTHost.hostID(defaults: defaults), first)
-        XCTAssertNil(ChatGPTHost.clientID(defaults: defaults))
-        ChatGPTHost.setClientID("client-abc", defaults: defaults)
-        XCTAssertEqual(ChatGPTHost.clientID(defaults: defaults), "client-abc")
-        ChatGPTHost.setClientID(nil, defaults: defaults)
-        XCTAssertNil(ChatGPTHost.clientID(defaults: defaults))
+        XCTAssertEqual(ChatGPTHost.accounts(defaults: defaults), [])
+        XCTAssertNil(ChatGPTHost.lastAccount(defaults: defaults))
+        let one = ChatGPTSavedAccount(subject: "user-1", email: "one@example.com", clientID: "client-1")
+        let two = ChatGPTSavedAccount(subject: "user-2", email: nil, clientID: "client-2")
+        ChatGPTHost.remember(one, defaults: defaults)
+        ChatGPTHost.remember(two, defaults: defaults)
+        XCTAssertEqual(ChatGPTHost.accounts(defaults: defaults), [two, one])
+        XCTAssertEqual(ChatGPTHost.lastAccount(defaults: defaults), two)
+        // The account that signs in again moves to the front.
+        ChatGPTHost.remember(one, defaults: defaults)
+        XCTAssertEqual(ChatGPTHost.lastAccount(defaults: defaults), one)
+        ChatGPTHost.forget(clientID: "client-1", defaults: defaults)
+        XCTAssertEqual(ChatGPTHost.accounts(defaults: defaults), [two])
+        ChatGPTHost.forget(clientID: "client-2", defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: ChatGPTHost.accountsKey))
+        // Something unreadable is no account.
+        defaults.set(Data("nonsense".utf8), forKey: ChatGPTHost.accountsKey)
+        XCTAssertEqual(ChatGPTHost.accounts(defaults: defaults), [])
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    /// OpenAI binds an issued client to one account and workspace: a client is kept per verified identity, and only that identity
+    /// may sign in with it.
+    func testTheRegistryKeepsOneClientPerAccountNewestFirst() {
+        let one = ChatGPTSavedAccount(subject: "user-1", email: "one@example.com", clientID: "client-1")
+        let two = ChatGPTSavedAccount(subject: "user-2", email: nil, clientID: "client-2")
+        var list = ChatGPTAccountRegistry.upserting(one, into: [])
+        XCTAssertEqual(list, [one])
+        list = ChatGPTAccountRegistry.upserting(two, into: list)
+        XCTAssertEqual(list, [two, one])
+        // The same person registering again (a new client) replaces the older entry.
+        let oneAgain = ChatGPTSavedAccount(subject: "user-1", email: "new@example.com", clientID: "client-1b")
+        list = ChatGPTAccountRegistry.upserting(oneAgain, into: list)
+        XCTAssertEqual(list, [oneAgain, two])
+        XCTAssertEqual(ChatGPTAccountRegistry.removing(clientID: "client-2", from: list), [oneAgain])
+        XCTAssertEqual(ChatGPTAccountRegistry.removing(clientID: "unknown", from: list), list)
+        let many = (0 ..< 7).map { ChatGPTSavedAccount(subject: "user-\($0)", email: nil, clientID: "client-\($0)") }
+        let limited = many.reduce([ChatGPTSavedAccount]()) { ChatGPTAccountRegistry.upserting($1, into: $0, limit: 3) }
+        XCTAssertEqual(limited.map(\.subject), ["user-6", "user-5", "user-4"])
+
+        XCTAssertTrue(ChatGPTAccountRegistry.identityMatches(nil, subject: "anyone"))
+        XCTAssertTrue(ChatGPTAccountRegistry.identityMatches(one, subject: "user-1"))
+        XCTAssertFalse(ChatGPTAccountRegistry.identityMatches(one, subject: "user-2"))
     }
 
     // MARK: The ID token
@@ -536,6 +573,111 @@ final class FoodPhotoChatGPTTests: XCTestCase {
         XCTAssertNil(store.apiKey())
         let again = await account.signOut()
         XCTAssertTrue(again)
+    }
+
+    /// Lets a stubbed request wait until the test lets it go, so that a refresh can be caught on the wire.
+    private final class Gate {
+        private let lock = NSLock()
+        private var waiting: CheckedContinuation<Void, Never>?
+        private var isOpen = false
+
+        func wait() async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                if isOpen {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    waiting = continuation
+                    lock.unlock()
+                }
+            }
+        }
+
+        func open() {
+            lock.lock()
+            isOpen = true
+            let continuation = waiting
+            waiting = nil
+            lock.unlock()
+            continuation?.resume()
+        }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0 ..< 300 {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTFail("timed out")
+    }
+
+    private func gatedAccount(store: FoodPhotoMemoryKeyStore, recorder: Recorder, gate: Gate) -> ChatGPTAccount {
+        let now = self.now
+        return ChatGPTAccount(store: { store }, transport: { request in
+            recorder.add(request)
+            if request.url?.absoluteString == ChatGPTAuth.tokenURL {
+                await gate.wait()
+                return (self.refreshed, 200)
+            }
+            return (Data(), 200)
+        }, now: { now })
+    }
+
+    /// A refresh that is on the wire when the person signs out must not put the session back, and the refresh token it brings
+    /// is revoked as well.
+    func testASignOutDuringARefreshIsNotUndoneByTheLateAnswer() async throws {
+        let store = FoodPhotoMemoryKeyStore()
+        let recorder = Recorder()
+        let gate = Gate()
+        let account = gatedAccount(store: store, recorder: recorder, gate: gate)
+        XCTAssertTrue(store.save(apiKey: try XCTUnwrap(makeSession(expiresIn: 10, now: now).encoded())))
+        let refresh = Task { try await account.accessToken() }
+        try await waitUntil { recorder.requests.count == 1 }
+
+        let confirmed = await account.signOut()
+        XCTAssertTrue(confirmed)
+        XCTAssertNil(store.apiKey())
+        gate.open()
+        do {
+            _ = try await refresh.value
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? FoodPhotoEngineError, .chatGPT(.signedOut))
+        }
+        XCTAssertNil(store.apiKey())
+        let revoked = recorder.requests.filter { $0.url?.absoluteString == ChatGPTAuth.revocationURL }.map { body($0) }
+        XCTAssertEqual(revoked, ["token=refresh-1&token_type_hint=refresh_token&client_id=client-abc",
+                                 "token=refresh-2&token_type_hint=refresh_token&client_id=client-abc"])
+    }
+
+    /// The same for a new sign-in: the answer to the old session's refresh must not overwrite the new session.
+    func testANewSignInIsNotOverwrittenByAnOlderRefreshAnswer() async throws {
+        let store = FoodPhotoMemoryKeyStore()
+        let recorder = Recorder()
+        let gate = Gate()
+        let account = gatedAccount(store: store, recorder: recorder, gate: gate)
+        XCTAssertTrue(store.save(apiKey: try XCTUnwrap(makeSession(expiresIn: 10, now: now).encoded())))
+        let refresh = Task { try await account.accessToken() }
+        try await waitUntil { recorder.requests.count == 1 }
+
+        var signedInAgain = makeSession(expiresIn: 3600, now: now)
+        signedInAgain.accessToken = "access-9"
+        signedInAgain.refreshToken = "refresh-9"
+        let saved = await account.save(signedInAgain)
+        XCTAssertTrue(saved)
+        gate.open()
+        do {
+            _ = try await refresh.value
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? FoodPhotoEngineError, .chatGPT(.signedOut))
+        }
+        let kept = try XCTUnwrap(ChatGPTSession.decode(try XCTUnwrap(store.apiKey())))
+        XCTAssertEqual(kept.accessToken, "access-9")
+        XCTAssertEqual(kept.refreshToken, "refresh-9")
+        let token = try await account.accessToken()
+        XCTAssertEqual(token, "access-9")
     }
 
     // MARK: The engine, with a stubbed network

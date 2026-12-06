@@ -1071,6 +1071,7 @@
 
 /* Food photo: Sign in with ChatGPT (Plus or Pro plan) */
 "experimental.foodPhoto.chatGPT.account" = "ChatGPT account";
+"experimental.foodPhoto.chatGPT.differentAccount" = "Use a different ChatGPT account";
 "experimental.foodPhoto.chatGPT.error.notEligible" = "ChatGPT does not let this account use its plan here. A ChatGPT Plus or Pro subscription is needed, and your workspace must allow it.";
 "experimental.foodPhoto.chatGPT.error.other" = "ChatGPT answered with an error (HTTP %d, %@).";
 "experimental.foodPhoto.chatGPT.error.planUsageOff" = "ChatGPT did not allow the use of your plan. Sign in again and approve it.";
@@ -1089,6 +1090,7 @@
 "experimental.foodPhoto.chatGPT.requires" = "Sign in with ChatGPT to use your plan instead of an API key. This needs a ChatGPT Plus or Pro subscription: a free account does not work. The usage limit of your plan applies.";
 "experimental.foodPhoto.chatGPT.returnPage" = "You can go back to the app now.";
 "experimental.foodPhoto.chatGPT.signIn" = "Continue with ChatGPT";
+"experimental.foodPhoto.chatGPT.signInAs" = "Sign in as %@";
 "experimental.foodPhoto.chatGPT.signInError.browser" = "The sign-in page could not be opened.";
 "experimental.foodPhoto.chatGPT.signInError.cancelled" = "The sign-in was cancelled.";
 "experimental.foodPhoto.chatGPT.signInError.denied" = "ChatGPT sign-in was declined.";
@@ -1098,6 +1100,7 @@
 "experimental.foodPhoto.chatGPT.signInError.mismatch" = "The sign-in answer did not belong to this request. Try again.";
 "experimental.foodPhoto.chatGPT.signInError.missingCode" = "The sign-in answer had no code. Try again.";
 "experimental.foodPhoto.chatGPT.signInError.network" = "ChatGPT could not be reached: %@";
+"experimental.foodPhoto.chatGPT.signInError.otherAccount" = "That is not the account this sign-in was saved for. To use another ChatGPT account, use the button for a different account.";
 "experimental.foodPhoto.chatGPT.signInError.registration" = "ChatGPT did not register this app. Try again.";
 "experimental.foodPhoto.chatGPT.signInError.save" = "The sign-in could not be saved on this phone.";
 "experimental.foodPhoto.chatGPT.signInError.timedOut" = "The sign-in took too long. Try again.";

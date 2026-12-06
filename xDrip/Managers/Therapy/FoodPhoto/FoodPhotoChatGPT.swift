@@ -55,10 +55,38 @@ enum ChatGPTAuth {
     static let defaultModel = "gpt-6.2-sol"
 }
 
-/// The values that belong to this phone and are not secret: the host id OpenAI asks for and the client OpenAI issued.
+/// An account that signed in on this phone: its verified identity and the client OpenAI issued for it. OpenAI binds an issued
+/// client to the user and workspace that authorised it, so a client is only ever used again for the same account.
+struct ChatGPTSavedAccount: Codable, Equatable {
+    var subject: String
+    var email: String?
+    var clientID: String
+}
+
+/// The saved accounts, newest first, one per verified identity (pure, so that it can be tested).
+enum ChatGPTAccountRegistry {
+    /// `account` goes first; an older entry of the same person, or one that holds the same client, is replaced.
+    static func upserting(_ account: ChatGPTSavedAccount, into list: [ChatGPTSavedAccount], limit: Int = 5) -> [ChatGPTSavedAccount] {
+        let others = list.filter { $0.subject != account.subject && $0.clientID != account.clientID }
+        return Array(([account] + others).prefix(limit))
+    }
+
+    static func removing(clientID: String, from list: [ChatGPTSavedAccount]) -> [ChatGPTSavedAccount] {
+        list.filter { $0.clientID != clientID }
+    }
+
+    /// A client that was issued for one account must not sign in another: the identity in the ID token has to be the saved one.
+    static func identityMatches(_ saved: ChatGPTSavedAccount?, subject: String) -> Bool {
+        guard let saved = saved else { return true }
+        return saved.subject == subject
+    }
+}
+
+/// The values that belong to this phone and are not secret: the host id OpenAI asks for and the accounts with the clients OpenAI
+/// issued for them.
 enum ChatGPTHost {
     static let hostKey = "foodPhotoChatGPTHostID"
-    static let clientKey = "foodPhotoChatGPTClientID"
+    static let accountsKey = "foodPhotoChatGPTAccounts"
     static let welcomeKey = "foodPhotoChatGPTWelcomeShown"
 
     /// `urn:uuid:` and a random UUID, made once and kept, so that signing in again does not look like a new host.
@@ -69,13 +97,31 @@ enum ChatGPTHost {
         return made
     }
 
-    static func clientID(defaults: UserDefaults = .standard) -> String? {
-        let stored = defaults.string(forKey: clientKey) ?? ""
-        return stored.isEmpty ? nil : stored
+    static func accounts(defaults: UserDefaults = .standard) -> [ChatGPTSavedAccount] {
+        guard let data = defaults.data(forKey: accountsKey),
+              let list = try? JSONDecoder().decode([ChatGPTSavedAccount].self, from: data) else { return [] }
+        return list.filter { !$0.subject.isEmpty && !$0.clientID.isEmpty }
     }
 
-    static func setClientID(_ value: String?, defaults: UserDefaults = .standard) {
-        if let value = value, !value.isEmpty { defaults.set(value, forKey: clientKey) } else { defaults.removeObject(forKey: clientKey) }
+    /// The account that signed in last: the one "Sign in as" offers.
+    static func lastAccount(defaults: UserDefaults = .standard) -> ChatGPTSavedAccount? {
+        accounts(defaults: defaults).first
+    }
+
+    static func remember(_ account: ChatGPTSavedAccount, defaults: UserDefaults = .standard) {
+        store(ChatGPTAccountRegistry.upserting(account, into: accounts(defaults: defaults)), defaults: defaults)
+    }
+
+    static func forget(clientID: String, defaults: UserDefaults = .standard) {
+        store(ChatGPTAccountRegistry.removing(clientID: clientID, from: accounts(defaults: defaults)), defaults: defaults)
+    }
+
+    private static func store(_ list: [ChatGPTSavedAccount], defaults: UserDefaults) {
+        if list.isEmpty {
+            defaults.removeObject(forKey: accountsKey)
+        } else if let data = try? JSONEncoder().encode(list) {
+            defaults.set(data, forKey: accountsKey)
+        }
     }
 }
 
@@ -494,6 +540,7 @@ enum ChatGPTSignInError: Error, Equatable, LocalizedError {
     case identity
     case planUsageOff
     case saveFailed
+    case otherAccount
 
     var errorDescription: String? {
         switch self {
@@ -523,6 +570,8 @@ enum ChatGPTSignInError: Error, Equatable, LocalizedError {
             return ChatGPTProblem.planUsageOff.text
         case .saveFailed:
             return ExperimentalTexts.text("foodPhoto.chatGPT.signInError.save", "The sign-in could not be saved on this phone.")
+        case .otherAccount:
+            return ExperimentalTexts.text("foodPhoto.chatGPT.signInError.otherAccount", "That is not the account this sign-in was saved for. To use another ChatGPT account, use the button for a different account.")
         }
     }
 }
@@ -712,6 +761,9 @@ actor ChatGPTAccount {
     private let transport: ChatGPTTransport
     private let now: () -> Date
     private var refreshing: Task<ChatGPTSession, Error>?
+    /// Counts every sign-in and every sign-out. A refresh remembers the number it started under; when the number has changed
+    /// by the time the answer comes back, the person signed out (or in again) meanwhile and the answer is dropped.
+    private var generation = 0
 
     init(store: (() -> FoodPhotoKeyStoring)? = nil, transport: ChatGPTTransport? = nil, now: @escaping () -> Date = Date.init) {
         self.makeStore = store ?? { FoodPhotoServices.keyStore(for: .chatGPT) }
@@ -724,13 +776,20 @@ actor ChatGPTAccount {
         return ChatGPTSession.decode(text)
     }
 
+    /// Keeps the session of a new sign-in. A refresh of an older session that is still on the wire is dropped when it returns.
     @discardableResult
     func save(_ session: ChatGPTSession) -> Bool {
+        generation += 1
+        return persist(session)
+    }
+
+    private func persist(_ session: ChatGPTSession) -> Bool {
         guard let text = session.encoded() else { return false }
         return makeStore().save(apiKey: text)
     }
 
     func clear() {
+        generation += 1
         makeStore().deleteKey()
     }
 
@@ -745,13 +804,14 @@ actor ChatGPTAccount {
 
     private func refreshed(_ current: ChatGPTSession) async throws -> ChatGPTSession {
         if let task = refreshing { return try await task.value }
-        let task = Task { try await self.performRefresh(current) }
+        let started = generation
+        let task = Task { try await self.performRefresh(current, generation: started) }
         refreshing = task
         defer { refreshing = nil }
         return try await task.value
     }
 
-    private func performRefresh(_ current: ChatGPTSession) async throws -> ChatGPTSession {
+    private func performRefresh(_ current: ChatGPTSession, generation started: Int) async throws -> ChatGPTSession {
         let request = ChatGPTHTTP.form(url: ChatGPTAuth.tokenURL, fields: [
             ("grant_type", "refresh_token"),
             ("refresh_token", current.refreshToken),
@@ -764,6 +824,15 @@ actor ChatGPTAccount {
         } catch {
             throw FoodPhotoEngineError.network(error.localizedDescription)
         }
+        // The person signed out, or signed in again, while this was on the wire: the answer belongs to a session that is gone, so
+        // it is not saved (nor may it clear the new one). The refresh token it carries is revoked, or a sign-out would leave a
+        // live one behind.
+        guard generation == started else {
+            if result.1 == 200, let tokens = ChatGPTTokenParser.parse(result.0), let rotated = tokens.refreshToken, !rotated.isEmpty {
+                _ = await revoke(refreshToken: rotated, clientID: current.clientID)
+            }
+            throw FoodPhotoEngineError.chatGPT(.signedOut)
+        }
         if result.1 == 200, let tokens = ChatGPTTokenParser.parse(result.0) {
             var updated = current
             updated.accessToken = tokens.accessToken
@@ -772,7 +841,7 @@ actor ChatGPTAccount {
             if !tokens.scopes.isEmpty { updated.scopes = tokens.scopes }
             updated.expiresAt = now().addingTimeInterval(tokens.expiresIn)
             updated.savedAt = now()
-            save(updated)
+            _ = persist(updated)
             return updated
         }
         let error = ChatGPTTokenParser.oauthError(result.0)
@@ -784,7 +853,7 @@ actor ChatGPTAccount {
         throw FoodPhotoEngineError.chatGPT(.other(status: result.1, code: error?.code))
     }
 
-    /// Revokes the refresh token and forgets the tokens. Returns whether OpenAI confirmed the revocation (an empty 200); when it
+    /// Forgets the tokens and revokes the refresh token. Returns whether OpenAI confirmed the revocation (an empty 200); when it
     /// did not, the person is told to disconnect the app in ChatGPT's settings. The registered client is kept, so signing in
     /// again does not add another app to that list.
     func signOut() async -> Bool {
@@ -792,24 +861,26 @@ actor ChatGPTAccount {
             clear()
             return true
         }
-        var confirmed = false
+        // The tokens go first, so that nothing that starts from now on can find them, and a refresh already on the wire is dropped
+        // when it returns (see `performRefresh`) instead of putting the session back.
+        clear()
+        return await revoke(refreshToken: current.refreshToken, clientID: current.clientID)
+    }
+
+    private func revoke(refreshToken: String, clientID: String) async -> Bool {
         for attempt in 0 ..< 3 {
             let request = ChatGPTHTTP.form(url: ChatGPTAuth.revocationURL, fields: [
-                ("token", current.refreshToken),
+                ("token", refreshToken),
                 ("token_type_hint", "refresh_token"),
-                ("client_id", current.clientID)
+                ("client_id", clientID)
             ])
             if let result = try? await transport(request) {
-                if result.1 == 200 {
-                    confirmed = true
-                    break
-                }
-                if result.1 < 500 { break }
+                if result.1 == 200 { return true }
+                if result.1 < 500 { return false }
             }
             if attempt < 2 { try? await Task.sleep(nanoseconds: UInt64(attempt + 1) * 500_000_000) }
         }
-        clear()
-        return confirmed
+        return false
     }
 }
 
@@ -1014,14 +1085,17 @@ final class ChatGPTSafariSheet: NSObject, SFSafariViewControllerDelegate {
 }
 
 enum ChatGPTSignIn {
-    /// Signs in: registers this app on the first time, opens the sign-in page, waits for the redirect, checks it, exchanges the
-    /// code, checks the ID token and keeps the session. Throws what went wrong in words.
+    /// Signs in: registers this app when `saved` is nil (a first sign-in, or another ChatGPT account: OpenAI binds an issued client
+    /// to the account and workspace that authorised it), or reuses the client issued for the saved account; opens the sign-in
+    /// page, waits for the redirect, checks it, exchanges the code, checks the ID token (which must be the saved account's) and
+    /// keeps the session. Throws what went wrong in words.
     @MainActor
-    static func run(account: ChatGPTAccount = .shared, transport: ChatGPTTransport? = nil, defaults: UserDefaults = .standard) async throws -> ChatGPTSession {
+    static func run(reusing saved: ChatGPTSavedAccount? = nil, account: ChatGPTAccount = .shared, transport: ChatGPTTransport? = nil,
+                    defaults: UserDefaults = .standard) async throws -> ChatGPTSession {
         let transport = transport ?? ChatGPTHTTP.liveTransport()
         let hostID = ChatGPTHost.hostID(defaults: defaults)
-        let savedClient = ChatGPTHost.clientID(defaults: defaults)
-        let isRegistration = savedClient == nil
+        let savedClient = saved?.clientID
+        let isRegistration = saved == nil
 
         let waiter = ChatGPTCallbackWaiter()
         let server = ChatGPTLoopbackServer { callback in waiter.finish(.success(callback)) }
@@ -1066,16 +1140,16 @@ enum ChatGPTSignIn {
 
         if let error = callback.error {
             if error == "access_denied" { throw ChatGPTSignInError.denied }
-            // A client that OpenAI no longer knows (or that belongs to another account) is forgotten: the next try registers again.
-            if !isRegistration { ChatGPTHost.setClientID(nil, defaults: defaults) }
+            // A client that OpenAI no longer knows is forgotten: the next try registers again.
+            if let client = savedClient { ChatGPTHost.forget(clientID: client, defaults: defaults) }
             throw ChatGPTSignInError.exchangeFailed(error)
         }
         guard callback.state == state else { throw ChatGPTSignInError.mismatch }
         guard let code = callback.code, !code.isEmpty else { throw ChatGPTSignInError.missingCode }
         let clientID: String
-        if let saved = savedClient {
-            if let issued = callback.clientID, issued != saved { throw ChatGPTSignInError.mismatch }
-            clientID = saved
+        if let client = savedClient {
+            if let issued = callback.clientID, issued != client { throw ChatGPTSignInError.mismatch }
+            clientID = client
         } else {
             guard let issued = callback.clientID, !issued.isEmpty else { throw ChatGPTSignInError.registrationMissing }
             clientID = issued
@@ -1098,7 +1172,9 @@ enum ChatGPTSignIn {
         guard result.1 == 200, let tokens = ChatGPTTokenParser.parse(result.0), let refresh = tokens.refreshToken, !refresh.isEmpty,
               let idToken = tokens.idToken else {
             let failure = ChatGPTTokenParser.oauthError(result.0)?.code
-            if !isRegistration, failure == "invalid_client" || failure == "unauthorized_client" { ChatGPTHost.setClientID(nil, defaults: defaults) }
+            if let client = savedClient, failure == "invalid_client" || failure == "unauthorized_client" {
+                ChatGPTHost.forget(clientID: client, defaults: defaults)
+            }
             throw ChatGPTSignInError.exchangeFailed(failure)
         }
         let scopes = tokens.scopes.isEmpty ? (callback.scope ?? "").split(separator: " ").map(String.init) : tokens.scopes
@@ -1114,12 +1190,20 @@ enum ChatGPTSignIn {
         if let keys = try? await transport(URLRequest(url: URL(string: ChatGPTAuth.jwksURL)!)), keys.1 == 200 { jwks = ChatGPTJWKS.parse(keys.0) }
         if ChatGPTJWKS.check(jwt, with: jwks) == .invalid { throw ChatGPTSignInError.identity }
 
+        // A returning account is confirmed by its verified identity before anything is replaced; tokens of another account are given back.
+        guard ChatGPTAccountRegistry.identityMatches(saved, subject: identity.subject) else {
+            _ = try? await transport(ChatGPTHTTP.form(url: ChatGPTAuth.revocationURL, fields: [
+                ("token", refresh), ("token_type_hint", "refresh_token"), ("client_id", clientID)
+            ]))
+            throw ChatGPTSignInError.otherAccount
+        }
+
         let now = Date()
         let session = ChatGPTSession(clientID: clientID, hostID: hostID, subject: identity.subject, email: identity.email,
                                      accessToken: tokens.accessToken, refreshToken: refresh, idToken: idToken,
                                      expiresAt: now.addingTimeInterval(tokens.expiresIn), scopes: scopes, savedAt: now)
         guard await account.save(session) else { throw ChatGPTSignInError.saveFailed }
-        ChatGPTHost.setClientID(clientID, defaults: defaults)
+        ChatGPTHost.remember(ChatGPTSavedAccount(subject: identity.subject, email: identity.email, clientID: clientID), defaults: defaults)
         return session
     }
 }
@@ -1131,6 +1215,8 @@ enum ChatGPTSignIn {
 struct FoodPhotoChatGPTCard: View {
     @Binding var signedIn: Bool
     @State private var email: String?
+    /// The account that signed in last, offered after a sign-out.
+    @State private var savedAccount: ChatGPTSavedAccount? = ChatGPTHost.lastAccount()
     @State private var working = false
     @State private var problem: String?
     @State private var notice: String?
@@ -1146,16 +1232,7 @@ struct FoodPhotoChatGPTCard: View {
             if signedIn {
                 signedInContent
             } else {
-                Button {
-                    signIn()
-                } label: {
-                    HStack(spacing: 8) {
-                        if working { ProgressView() }
-                        Text(working ? ExperimentalTexts.text("foodPhoto.chatGPT.signingIn", "Waiting for ChatGPT…") : ExperimentalTexts.text("foodPhoto.chatGPT.signIn", "Continue with ChatGPT"))
-                    }
-                }
-                .buttonStyle(FoodPhotoButtonStyle(kind: .primary))
-                .disabled(working)
+                signedOutContent
             }
             if let notice = notice { FoodPhotoCallout(text: notice, tone: .warning) }
             if let problem = problem { FoodPhotoCallout(text: problem, tone: .error) }
@@ -1166,6 +1243,43 @@ struct FoodPhotoChatGPTCard: View {
             Button(ExperimentalTexts.text("foodPhoto.chatGPT.welcome.ok", "Got it"), role: .cancel) {}
         } message: {
             Text(ExperimentalTexts.text("foodPhoto.chatGPT.welcome.message", "Eligible usage in this app uses your ChatGPT plan. Manage usage in your ChatGPT settings."))
+        }
+    }
+
+    /// One button for a first sign-in. Once an account has signed in here, "Sign in as" reuses the client OpenAI issued for it and
+    /// the second button registers a new client, which another ChatGPT account needs.
+    @ViewBuilder
+    private var signedOutContent: some View {
+        if working {
+            Button {} label: {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(ExperimentalTexts.text("foodPhoto.chatGPT.signingIn", "Waiting for ChatGPT…"))
+                }
+            }
+            .buttonStyle(FoodPhotoButtonStyle(kind: .primary))
+            .disabled(true)
+        } else if let saved = savedAccount {
+            Button {
+                signIn(reusing: saved)
+            } label: {
+                Text(String(format: ExperimentalTexts.text("foodPhoto.chatGPT.signInAs", "Sign in as %@"),
+                            saved.email ?? ExperimentalTexts.text("foodPhoto.chatGPT.signedIn", "Signed in")))
+            }
+            .buttonStyle(FoodPhotoButtonStyle(kind: .primary))
+            Button {
+                signIn(reusing: nil)
+            } label: {
+                Text(ExperimentalTexts.text("foodPhoto.chatGPT.differentAccount", "Use a different ChatGPT account"))
+            }
+            .buttonStyle(FoodPhotoButtonStyle(kind: .secondary))
+        } else {
+            Button {
+                signIn(reusing: nil)
+            } label: {
+                Text(ExperimentalTexts.text("foodPhoto.chatGPT.signIn", "Continue with ChatGPT"))
+            }
+            .buttonStyle(FoodPhotoButtonStyle(kind: .primary))
         }
     }
 
@@ -1190,13 +1304,14 @@ struct FoodPhotoChatGPTCard: View {
         .disabled(working)
     }
 
-    private func signIn() {
+    private func signIn(reusing saved: ChatGPTSavedAccount?) {
         working = true
         problem = nil
         notice = nil
         Task { @MainActor in
+            defer { savedAccount = ChatGPTHost.lastAccount() }
             do {
-                let session = try await ChatGPTSignIn.run()
+                let session = try await ChatGPTSignIn.run(reusing: saved)
                 email = session.email
                 signedIn = true
                 let defaults = UserDefaults.standard
@@ -1219,6 +1334,7 @@ struct FoodPhotoChatGPTCard: View {
             let confirmed = await ChatGPTAccount.shared.signOut()
             signedIn = false
             email = nil
+            savedAccount = ChatGPTHost.lastAccount()
             if !confirmed {
                 notice = ExperimentalTexts.text("foodPhoto.chatGPT.signOutUnconfirmed", "You are signed out in this app, but ChatGPT did not confirm it. To be sure, disconnect the app in ChatGPT's settings.")
             }
