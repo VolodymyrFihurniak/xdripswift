@@ -1063,7 +1063,9 @@ struct FoodPhotoCloudModelPicker: View {
         if models.isEmpty, provider != .custom { models = FoodPhotoCloudModelCache.models[provider.rawValue] ?? [] }
         let key = FoodPhotoServices.keyStore(for: provider).apiKey()
         if provider.listNeedsKey && key == nil {
-            message = ExperimentalTexts.text("foodPhoto.picker.needKey", "Save the API key first: the list is read from the service with it. Until then only the suggested names are shown.")
+            message = provider.usesSignIn
+                ? ExperimentalTexts.text("foodPhoto.chatGPT.pickerNeedSignIn", "Sign in with ChatGPT first: the list is read with your account. Until then only the suggested name is shown.")
+                : ExperimentalTexts.text("foodPhoto.picker.needKey", "Save the API key first: the list is read from the service with it. Until then only the suggested names are shown.")
             if models.isEmpty { models = suggestions }
             return
         }
@@ -1354,7 +1356,7 @@ struct FoodPhotoSettingsView: View {
                 get: { provider },
                 set: { value in selectProvider(value) })) {
                 ForEach(FoodPhotoProvider.allCases, id: \.self) { item in
-                    Text(item.displayName).tag(item)
+                    Text(item.menuTitle).tag(item)
                 }
             }
             .pickerStyle(.menu)
@@ -1376,7 +1378,11 @@ struct FoodPhotoSettingsView: View {
                 }
                 .foodPhotoInnerRow()
             }
-            keyRows
+            if provider.usesSignIn {
+                FoodPhotoChatGPTCard(signedIn: $hasKey)
+            } else {
+                keyRows
+            }
         }
     }
 
@@ -1416,7 +1422,11 @@ struct FoodPhotoSettingsView: View {
     private var cloudModelSection: some View {
         Section(footer: VStack(alignment: .leading, spacing: 10) {
             Text(ExperimentalTexts.text("foodPhoto.cloud.modelNote", "The suggested names may be out of date, because services rename their models. Open the list to read the current models from the service, or type a name."))
-            Text(ExperimentalTexts.text("foodPhoto.cloud.footer", "Used only when the on-device model cannot answer. It sends the photo itself to the service you choose, with your own API key, after you confirm each photo. A photo of a meal can show more than the meal. Each service has its own key, kept in the Keychain of this phone and not part of backups. The service bills the usage to your account."))
+            if provider.usesSignIn {
+                Text(ExperimentalTexts.text("foodPhoto.chatGPT.footer", "Used only when the on-device model cannot answer. It sends the photo itself to OpenAI, using your ChatGPT Plus or Pro plan, after you confirm each photo. A photo of a meal can show more than the meal. The sign-in is kept in the Keychain of this phone and is not part of backups. The usage counts towards your plan's limit; no API key and no per-photo charge are involved."))
+            } else {
+                Text(ExperimentalTexts.text("foodPhoto.cloud.footer", "Used only when the on-device model cannot answer. It sends the photo itself to the service you choose, with your own API key, after you confirm each photo. A photo of a meal can show more than the meal. Each service has its own key, kept in the Keychain of this phone and not part of backups. The service bills the usage to your account."))
+            }
         }) {
             TextField(provider.defaultModel.isEmpty ? ExperimentalTexts.text("foodPhoto.cloud.model", "Model name") : provider.defaultModel, text: $model)
                 .textInputAutocapitalization(.never)
