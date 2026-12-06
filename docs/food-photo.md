@@ -64,11 +64,17 @@ added without touching the rest. A failed engine is named in the problem list ("
     with no label and no typed words is refused with a hint to type the meal (`appleNeedsWords`). The system's own
     error text is shown, with its kind.
   - **Vision model** (`FoodPhotoMLX.swift`): an open vision-language model that **does see the photo**,
-    run by Apple's MLX on the phone's GPU. Settings lists seven models as cards with the download size
+    run by Apple's MLX on the phone's GPU. Settings lists eleven models as cards, smallest first, with the download size
     (read from the Hub on 2026-12-06) and the memory each needs; one is recommended
-    (`mlx-community/Qwen2-VL-2B-Instruct-4bit`, about 1.2 GB of weights) and any other MLX vision model id can be
-    typed. Stable above all, so the three large ones (Gemma 3 4B, Qwen2.5-VL 3B, Qwen3-VL 4B, about 3 GB of
-    weights) are listed but refused on a phone that cannot hold them.
+    (`mlx-community/Qwen3.5-2B-MLX-4bit`, about 1.7 GB of weights) and any other MLX vision model id can be
+    typed. The catalogue after the owner's test of build 36 (Qwen2-VL 2B answered at random): Qwen3.5 0.8B / 2B /
+    4B (3-bit and 4-bit), Qwen3-VL 2B / 4B, LFM2.5-VL 1.6B, Ministral 3 3B, Gemma 3 4B, SmolVLM2 500M and the old
+    Qwen2-VL 2B. Each is a conversion made with mlx-vlm that carries the vision tower's weights (checked in the
+    repository's `model.safetensors.index.json`; a text-only conversion such as `mlx-community/Qwen3.5-9B-4bit` crashes
+    mlx-swift-lm's VLM loader) for an architecture mlx-swift-lm 3.31.4 registers (`qwen3_5`, `qwen3_vl`, `lfm2_vl`,
+    `mistral3`, `gemma3`, `smolvlm`, `qwen2_vl`). Gemma 4 E2B is registered too but needs 3.5 GB of weights, more
+    than Gemma 3 4B, so it is not listed; there is no lighter Gemma with a vision tower. The models of about 2.5 GB and
+    more are listed but refused on a phone that cannot hold them.
     - **Download** (`FoodPhotoModelDownloader`): the Hub's listing (`/api/models/<id>?blobs=true`) becomes a plan
       (`FoodPhotoModelListing.plan`: `*.safetensors`, `*.json`, `*.jinja`; needs `config.json` and weights), the free
       space is checked, and every file is fetched by a **background `URLSession`**, so the download goes on with the
@@ -84,8 +90,16 @@ added without touching the rest. A failed engine is named in the problem list ("
       instead of being loaded, because iOS ends an app that goes over its limit without a word. MLX's buffer cache is
       limited to 32 MB and cleared after each photo. The GPU refuses work in the background, so analysing needs the app
       on screen (the screen is kept awake while a photo is analysed).
-    - **Prompt**: the small models cannot fill a form with numbers, so they are asked for lines `food | percent`
-      (`FoodPhotoPrompt.listSystem`) and the nutrition comes from the food library. `FoodPhotoPlainListCodec` also reads
+    - **Prompt**: the small models cannot fill a form with numbers, so they are asked for lines `food name | percent`
+      and the nutrition comes from the food library. A small model's own names rarely match the library (the build 36
+      test: "model named no food that could be used"), so the instructions are written in the user's turn after the photo
+      (`FoodPhotoPrompt.listUser`; the system turn only gives the role) and end with the **food list**: the person's own
+      foods and the English names of the 232 staples (`FoodPhotoPrompt.vocabulary`, about 900 tokens), to be copied letter
+      for letter; a name from the list is always found again (`FoodPhotoMealBuilder.match`, tested for every staple).
+      The session is told `enable_thinking: false`, samples at temperature 0.2 / top-p 0.8 and fits the photo into 672 px
+      (the package default is 512); a `<think>` block left in an answer is cut out (`FoodPhotoLocalAnswerReader.withoutThinking`).
+      The pipeline's problem line now says what the model did name, and the trace file (category `FoodPhoto`) holds each
+      engine's answer, never the photo. `FoodPhotoPlainListCodec` also reads
       what such a model writes instead (`- Rice: 50%`, `1. rice (about 50 %)`, `50% rice`, a bare name per line) and skips
       prose and headings. Large models and typed ids of the JSON kind are asked for the cloud JSON; either answer is read
       by `FoodPhotoLocalAnswerReader`. Stop tokens the model's configuration lacks (`<|im_end|>`, `<end_of_turn>`) are

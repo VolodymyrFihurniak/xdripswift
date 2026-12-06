@@ -945,6 +945,7 @@
 "experimental.foodPhoto.analysing" = "Looking at the photo…";
 "experimental.foodPhoto.error.noEngine" = "Nothing can analyse the photo. Turn on the on-device model (Apple Intelligence on iOS 26, or a downloaded MLX model) or the cloud fallback in Settings > Experimental features > Food photo.";
 "experimental.foodPhoto.error.nothingUsable" = "The model named no food that could be used. Try again, or add the foods from the food library.";
+"experimental.foodPhoto.error.nothingUsableNamed" = "The model named %@, but none of it could be used. Try again, or add the foods from the food library.";
 "experimental.foodPhoto.tryAgain" = "Try again";
 "experimental.foodPhoto.footer.main" = "Adds an \"Estimate from a photo\" button to the carb entry. The result is only an estimate, often 20 to 30 % off or more, and it always opens in the meal editor so that you check every amount before it is used.";
 "experimental.foodPhoto.enable" = "Estimate carbs from a photo";

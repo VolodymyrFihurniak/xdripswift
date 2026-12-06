@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import os
 
 // MARK: - What a model answers
 
@@ -278,20 +279,45 @@ enum FoodPhotoPrompt {
     }
 
     /// For the small vision models that run on the phone: they cannot fill a form with six numbers per food, so they
-    /// are only asked for the names and their shares. The nutrition then comes from the food library.
-    static let listSystem = """
-    You look at a photo of a meal and name the foods on the plate.
-    Write one line per food in this form: food name | percent of all the food on the plate
-    Use short, common English food names, for example: rice | 50
-    The percentages add up to 100. Ignore the plate, cutlery, glasses and the table. If there is no food, write: none
-    Write nothing else.
-    """
+    /// are only asked for the names and their shares. The nutrition then comes from the food library. The role goes in
+    /// the system turn; the instructions follow the photo in the user's turn, where small models follow them best.
+    static let listSystem = "You recognise the foods on a plate in a photo for a person who counts carbohydrates. You answer with a short list and nothing else."
 
-    static func listUser(_ input: FoodPhotoEngineInput) -> String {
-        var parts = ["List the foods on this plate."]
+    /// The food names a small model may copy: the person's own foods first, then the English names of the library's
+    /// staples. A name copied from here is found again by `FoodPhotoMealBuilder.match`; a name the model invents often
+    /// is not, and then the food has no nutrition values at all.
+    static func vocabulary(custom: [FoodItem], staples: [FoodItem]) -> [String] {
+        var seen = Set<String>()
+        var names: [String] = []
+        for food in Array(custom.prefix(maximumCustomNames)) + staples {
+            let name = food.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name.count <= 60, seen.insert(FoodLibrary.normalized(name)).inserted else { continue }
+            names.append(name)
+        }
+        return names
+    }
+
+    static let maximumCustomNames = 40
+
+    static func foodNames(defaults: UserDefaults = .standard) -> [String] {
+        vocabulary(custom: FoodLibrary.custom(defaults: defaults), staples: FoodLibrary.parseStaples(FoodLibrary.stapleTable, ukrainian: false))
+    }
+
+    static func listUser(_ input: FoodPhotoEngineInput, foodNames: [String] = FoodPhotoPrompt.foodNames()) -> String {
+        var lines = [
+            "Look at the photo and write down the foods on the plate.",
+            "Write one line per food, in exactly this form:",
+            "food name | percent",
+            "The percent is how much of all the food on the plate it makes up, as a whole number. The percentages add up to 100. Write at most 6 lines.",
+            "For the food name, copy a name from the food list below, letter for letter. Only when no name in the list fits, write a short, common English name instead.",
+            "Ignore the plate, cutlery, glasses and the table. If there is no food in the photo, write: none",
+            "Write the lines only, with no other words."
+        ]
         let hint = cleanedHint(input.hint)
-        if !hint.isEmpty { parts.append("The person says the meal is: \(hint)") }
-        return parts.joined(separator: "\n")
+        if !hint.isEmpty { lines.append("The person says the meal is: \(hint)") }
+        if !foodNames.isEmpty { lines.append("The food list: " + foodNames.joined(separator: "; ")) }
+        lines.append("Now write the lines for this photo.")
+        return lines.joined(separator: "\n")
     }
 
     static let localInstructions = """
@@ -417,6 +443,8 @@ struct FoodPhotoFailure: Error, Equatable {
 }
 
 enum FoodPhotoPipeline {
+    private static let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryFoodPhoto)
+
     /// On the phone first; the cloud only as the fallback, and only when it is switched on, has a key and there
     /// is a photo to send.
     static func order(localEnabled: Bool, localAvailable: Bool, cloudEnabled: Bool, hasKey: Bool, hasPhoto: Bool) -> [FoodPhotoEngineKind] {
@@ -452,12 +480,19 @@ enum FoodPhotoPipeline {
                     problems.append(problem(engine, FoodPhotoEngineError.noAnswer.localizedDescription))
                     continue
                 }
+                let named = list.items.prefix(4).map { "\"" + String($0.name.prefix(40)) + "\"" }.joined(separator: ", ")
                 if !isUsable(list) {
-                    problems.append(problem(engine, ExperimentalTexts.text("foodPhoto.error.nothingUsable", "The model named no food that could be used. Try again, or add the foods from the food library.")))
+                    trace("in FoodPhotoPipeline, %{public}@ named %{public}@, none of it usable", log: log,
+                          category: ConstantsLog.categoryFoodPhoto, type: .info, engine.title, named)
+                    problems.append(problem(engine, String(format: ExperimentalTexts.text("foodPhoto.error.nothingUsableNamed", "The model named %@, but none of it could be used. Try again, or add the foods from the food library."), named)))
                     continue
                 }
+                trace("in FoodPhotoPipeline, %{public}@ named %{public}@", log: log,
+                      category: ConstantsLog.categoryFoodPhoto, type: .info, engine.title, named)
                 return .success(FoodPhotoAnalysis(list: list, engine: engine.kind, problems: problems))
             } catch {
+                trace("in FoodPhotoPipeline, %{public}@ failed: %{public}@", log: log,
+                      category: ConstantsLog.categoryFoodPhoto, type: .error, engine.title, error.localizedDescription)
                 problems.append(problem(engine, error.localizedDescription))
             }
         }
@@ -947,7 +982,7 @@ enum FoodPhotoCloudModelList {
 /// writes instead: `- Rice: 50%`, `1. rice (about 50 %)`, `50% rice` or a bare name per line. Prose and headings
 /// are skipped. Nothing here knows the food's nutrition: the library gives that.
 enum FoodPhotoPlainListCodec {
-    private static let notFood: Set<String> = ["none", "n/a", "no food", "nothing", "food", "foods", "list", "meal", "plate", "ingredients", "image", "photo"]
+    private static let notFood: Set<String> = ["none", "n/a", "no food", "nothing", "food", "foods", "list", "meal", "plate", "ingredients", "image", "photo", "food name", "name", "percent"]
     private static let proseStarts = ["here", "the image", "the photo", "this image", "this photo", "i ", "sorry", "there ", "in the", "it "]
 
     private static let percentFirst = #"^(\d+(?:[.,]\d+)?)\s*%\s*[-:|–—]?\s*(.+)$"#
@@ -991,7 +1026,7 @@ enum FoodPhotoPlainListCodec {
         name = name.trimmingCharacters(in: CharacterSet(charactersIn: " \t.,:;|-–—()\"'*_"))
         let lower = name.lowercased()
         guard !name.isEmpty, name.rangeOfCharacter(from: .letters) != nil, name.count <= 60,
-              name.split(separator: " ").count <= 6, !name.contains(". "),
+              name.split(separator: " ").count <= 6, !name.contains(". "), !name.contains("|"),
               !notFood.contains(lower), !proseStarts.contains(where: { lower.hasPrefix($0) }) else { return nil }
         return (name, share)
     }
@@ -1015,7 +1050,26 @@ enum FoodPhotoPlainListCodec {
 /// What a vision model on the phone answered, read as the JSON the cloud models give or, failing that, as a plain list.
 enum FoodPhotoLocalAnswerReader {
     static func read(_ text: String) -> FoodPhotoGuessList? {
-        FoodPhotoCloudCodec.parseGuesses(from: text) ?? FoodPhotoPlainListCodec.parse(text)
+        let answer = withoutThinking(text)
+        return FoodPhotoCloudCodec.parseGuesses(from: answer) ?? FoodPhotoPlainListCodec.parse(answer)
+    }
+
+    /// A model that thinks first (Qwen3.5 does when it is not told not to) writes its reasoning between `<think>` and
+    /// `</think>`. That text is not the answer: closed blocks are cut out, a block that never closed (the model ran out of
+    /// tokens while thinking) leaves nothing, and a closing tag alone (the template wrote the opening one) drops what
+    /// came before it.
+    static func withoutThinking(_ text: String) -> String {
+        var result = text
+        while let open = result.range(of: "<think>"), let close = result.range(of: "</think>", range: open.upperBound ..< result.endIndex) {
+            result.removeSubrange(open.lowerBound ..< close.upperBound)
+        }
+        if let open = result.range(of: "<think>") {
+            result = String(result[..<open.lowerBound])
+        }
+        if let close = result.range(of: "</think>", options: .backwards) {
+            result = String(result[close.upperBound...])
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -1035,7 +1089,7 @@ enum FoodPhotoSettings {
     /// The model the Anthropic fallback asks unless the person types another one.
     static let defaultModel = "claude-opus-5-5"
     /// The vision model on the phone when none was chosen: the smallest one that still tells dishes apart.
-    static let defaultMLXModel = "mlx-community/Qwen2-VL-2B-Instruct-4bit"
+    static let defaultMLXModel = "mlx-community/Qwen3.5-2B-MLX-4bit"
 
     static func modelKey(for provider: FoodPhotoProvider) -> String {
         provider == .anthropic ? modelKey : modelKey + "." + provider.rawValue
