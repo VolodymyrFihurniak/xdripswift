@@ -31,7 +31,7 @@ def round_half_away(value):
 # ---------------------------------------------------------------- memory
 
 CATALOGUE = [
-    ("HuggingFaceTB/SmolVLM2-500M-Video-Instruct-mlx", 1_015_023_993),
+    ("mlx-community/SmolVLM2-500M-Video-Instruct-mlx", 1_015_023_993),
     ("mlx-community/Qwen2-VL-2B-Instruct-4bit", 1_245_868_907),
     ("mlx-community/FastVLM-0.5B-bf16", 1_245_513_874),
     ("mlx-community/SmolVLM-Instruct-4bit", 1_457_817_543),

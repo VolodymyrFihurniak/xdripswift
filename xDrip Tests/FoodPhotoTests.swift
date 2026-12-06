@@ -689,7 +689,7 @@ final class FoodPhotoModelsTests: XCTestCase {
     // MARK: Hub listing, plan and folder
 
     func testTheModelNamesAndAddresses() {
-        for valid in ["a/b", "mlx-community/Qwen2-VL-2B-Instruct-4bit", "HuggingFaceTB/SmolVLM2-500M-Video-Instruct-mlx", "o_w.n/n_a.m-e"] {
+        for valid in ["a/b", "mlx-community/Qwen2-VL-2B-Instruct-4bit", "mlx-community/SmolVLM2-500M-Video-Instruct-mlx", "o_w.n/n_a.m-e"] {
             XCTAssertTrue(FoodPhotoModelListing.isValid(modelId: valid), valid)
         }
         for invalid in ["", "a", "a/b/c", "../b", "a/..", "a/.", "a//b", "/b", "a/", "a/b c", "a/b?x=1", "a/b#x", "a/b\\c", "a/ü"] {

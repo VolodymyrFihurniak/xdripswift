@@ -60,7 +60,7 @@ enum FoodPhotoMLXCatalog {
     /// small model fits in the memory of any phone this app runs on, and the three large ones (about 3 GB of weights)
     /// need more free memory than most iPhones give an app, so they are refused there instead of being loaded.
     static let models: [FoodPhotoMLXModelInfo] = [
-        FoodPhotoMLXModelInfo(id: "HuggingFaceTB/SmolVLM2-500M-Video-Instruct-mlx", name: "SmolVLM2 500M", weightsBytes: 1_015_023_993,
+        FoodPhotoMLXModelInfo(id: "mlx-community/SmolVLM2-500M-Video-Instruct-mlx", name: "SmolVLM2 500M", weightsBytes: 1_015_023_993,
                               promptStyle: .list, extraEOSTokens: [], isRecommended: false),
         FoodPhotoMLXModelInfo(id: "mlx-community/Qwen2-VL-2B-Instruct-4bit", name: "Qwen2-VL 2B", weightsBytes: 1_245_868_907,
                               promptStyle: .list, extraEOSTokens: ["<|im_end|>"], isRecommended: true),
