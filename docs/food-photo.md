@@ -48,11 +48,19 @@ added without touching the rest. A failed engine is named in the problem list ("
     generation. In the iOS 26 SDK that framework takes text only, so it does **not see the photo**: it is
     given the labels of Vision's image classifier, the measured volume and the text you typed. It is good
     at turning "pasta, tomato, cheese" into amounts and weak at recognising a dish by itself; type what
-    the meal is when it guesses wrong. It answers only in the languages Apple Intelligence supports, which
-    follow the language set on the phone: a phone set to Ukrainian is refused with a message that names the
-    language (`supportsLocale`), and the settings status says why it is unavailable (phone not eligible,
-    switched off, still downloading, language). A photo with no label and no typed words is refused with a hint
-    to type the meal (`appleNeedsWords`). The system's own error text is shown, with its kind.
+    the meal is when it guesses wrong. The prompt is in English, which the framework accepts on any phone that has
+    Apple Intelligence, so the language of the app is **not** checked before asking (Apple's `supportsLocale` is for
+    apps that prompt in the person's language); words you typed in another language may still be refused by the system
+    (`unsupportedLanguageOrLocale`), which is named as a language problem. The settings status says why Apple's model
+    is unavailable (phone not eligible, switched off, **not ready**). "Not ready" is the one the system explains
+    least: the model is fetched by iOS only when Apple Intelligence is on, with Wi-Fi, power and free space, and
+    Apple's languages (16 as of iOS 26.1) do not include Ukrainian; developer reports say a phone set to an unsupported
+    language can stay "not ready" for good. So the message names the phone's language when `supportsLocale` is false
+    and points to Settings > Apple Intelligence & Siri, the card has **Check again** (also read again when the app comes
+    back to the front) and **Use the vision model instead**, and when Apple cannot answer while the chosen vision
+    model is on the phone, that model is used (`FoodPhotoLocalModel.effectiveEngine`, the status says so). A photo
+    with no label and no typed words is refused with a hint to type the meal (`appleNeedsWords`). The system's own
+    error text is shown, with its kind.
   - **Vision model** (`FoodPhotoMLX.swift`): an open vision-language model that **does see the photo**,
     run by Apple's MLX on the phone's GPU. Settings lists seven models as cards with the download size
     (read from the Hub on 2026-12-06) and the memory each needs; one is recommended
@@ -95,8 +103,12 @@ added without touching the rest. A failed engine is named in the problem list ("
     and date metadata are not included. What you typed in the hint field is sent with it.
   - Each service has its own model name. The defaults and suggestions (`FoodPhotoProvider.defaultModel`,
     `suggestedModels`) are the names found on the services' pages in December 2026 and services rename models often, so
-    **Load models from the service** reads the real list with your key (`FoodPhotoCloudModelList`: OpenAI keeps the chat
-    models, Gemini the `gemini` ones, OpenRouter those whose input kinds include images) and the field accepts any name.
+    the **Choose from the list of models** row opens a searchable list that is read from the service **each time it
+    opens** (the last list stays on screen until the new one arrives; the arrow in the corner reloads it). OpenRouter's
+    list is public, so it needs no key; the others use the saved key. For OpenRouter the list is complete (no cap),
+    **free models first** (prompt and answer priced at zero, or an id ending in `:free`), then the paid ones, each group
+    by id, with a badge; models whose input kinds do not include images are hidden unless you switch them on. OpenAI keeps
+    the chat models and Gemini the `gemini` ones. The field accepts any name.
   - For Anthropic's default model the request also asks the service for its server-side fallback; if the service
     rejects that parameter the request is repeated once without it.
   - Usage is billed to your account at the service.
@@ -105,11 +117,14 @@ If neither engine is usable the screen says what to turn on and why the on-devic
 
 ## What the camera shows
 
-On a phone with a depth sensor the preview carries a live **depth overlay**: every measured pixel is coloured by its
-distance (red 20 cm, through green and cyan, to blue 80 cm, `FoodDepthVisual`), turned a quarter turn to the portrait
+On a phone with a depth sensor the preview carries a live **depth outline**: the silhouettes of the objects, not a
+wash over the whole picture (which looked as if it floated). Of two neighbouring depth pixels whose distances differ
+by more than 4 % of the nearer one, the nearer is an edge, so the line runs along the object's own side of its edge;
+a lone edge pixel is dropped as noise, and each line is drawn two pixels wide. The outline is coloured by distance (red
+20 cm, through green and cyan, to blue 80 cm, `FoodDepthVisual.edges` / `pixels`), turned a quarter turn to the portrait
 screen, with a badge naming the sensor (LiDAR or the dual camera), the distance at the middle of the view (median of a
 9 x 9 block) and advice: *Move the phone closer / back* until it is 30 to 55 cm, when the ring turns green. While the photo
-is analysed the screen shows the photo with the depth overlay and a sweeping light (still when Reduce Motion is on). A phone
+is analysed the screen shows the photo with the outline and a sweeping light (still when Reduce Motion is on). A phone
 without a depth camera shows neither and says that the amount will not be measured. The overlay is drawn from the same
 `AVCaptureDepthDataOutput` frames the volume uses, at about 8 frames a second.
 
@@ -145,15 +160,16 @@ The app links four Swift packages (`xdrip.xcodeproj`, "Package Dependencies"): `
   header, the OpenAI Responses request (`input_text` / `input_image`, `text.format`, `store: false`), the
   chat-completions request and the response handling follow the API documentation as read while writing this and are
   covered only by tests against fixed example responses. No request has been sent to any service, and the model names
-  are suggestions (see "Load models from the service").
+  are suggestions (the model list reads the real ones).
 - The LiDAR depth path: unit and orientation of `AVDepthData` after conversion to Float32 metres,
   the mapping from the depth map to the photo's intrinsics, and portrait rotation are untested.
-  A wrong unit would show as an absurd volume, so look at the first numbers. The live overlay is the quickest check:
-  a flat table should show one colour, and the distance badge should match a ruler. The overlay's quarter turn
-  (`FoodDepthVisual.pixels`) is also unverified on a device.
-- The Foundation Models guided generation, its availability check and the language check (`supportsLocale`).
-  The most likely reason Apple Intelligence "does nothing" on a phone set to Ukrainian is that Apple Intelligence
-  does not support that language.
+  A wrong unit would show as an absurd volume, so look at the first numbers. The live outline is the quickest check:
+  a flat table should show no lines, a cup or a plate should be outlined, and the distance badge should match a ruler.
+  The outline's quarter turn (`FoodDepthVisual.pixels`), the 4 % edge step and the two-pixel line width are unverified
+  on a device (the owner's build 34 showed the full-frame colour wash this replaces).
+- The Foundation Models guided generation and its availability check. On the owner's phone (build 34, language
+  Ukrainian) Apple's status stayed "model not ready"; the likely cause is the unsupported language (see above), but
+  that is a guess from developer reports, not something verified on the phone.
 - **The MLX engine** was written against the 3.31.4 sources of the packages read from a clone, never
   built or run: package resolution, the Cmlx (C++/Metal) compile and every API call (`VLMModelFactory.loadContainer`,
   `ChatSession`, `UserInput.Image.ciImage`) are first checked by the CI. The memory rule (weights plus a third) is
@@ -175,7 +191,7 @@ never dose insulin from it without checking the amounts.
   download you start yourself (Hugging Face; no photo or setting is sent).
 - The cloud fallback sends the photo (re-encoded, without metadata) and the typed hint to the service you chose
   (`api.anthropic.com`, `api.openai.com`, `openrouter.ai`, `generativelanguage.googleapis.com` or your own https host),
-  only after you confirm that photo. No other data (glucose, treatments, name) is included. "Load models" sends only
+  only after you confirm that photo. No other data (glucose, treatments, name) is included. The model list sends only
   the key, to the same service.
 - Nothing is stored: the photo and depth map exist in memory while the screen is open.
   Settings keys are `experimentalFoodPhotoEnabled`, `experimentalFoodPhotoLocal`,

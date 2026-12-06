@@ -221,7 +221,7 @@ the food-library staples + custom foods, grams = volume × share × density from
 `FoodPhotoCloudCodec`), `FoodPhotoEngines.swift` (`FoodPhotoEngine` protocol; on-device engine = Apple Foundation Models, **text only in the iOS 26 SDK**, fed
 Vision classifier labels + volume + hint, so it never sees the photo; cloud engine `FoodPhotoCloudEngine` over URLSession, one of `FoodPhotoProvider` anthropic (Messages API, default `claude-opus-5-5`) / openAI (Responses API) /
 openRouter / gemini (chat completions) / custom https address, the user's own key per service in the Keychain (`FoodPhotoKeychainKeyStore(account:)`), the model per
-service in UserDefaults, a "Load models" button reading the service's list) and `FoodPhotoViews.swift` (AVFoundation camera with depth, flow screen, settings screen).
+service in UserDefaults, a searchable model list `FoodPhotoCloudModelPicker` read from the service at every open: OpenRouter's public list with no key, free models first, `FoodPhotoCloudModelList.entries`) and `FoodPhotoViews.swift` (AVFoundation camera with depth, flow screen, settings screen).
 The cloud is an optional fallback only and **every photo is confirmed on a prompt** (`confirmCloud`) before it leaves the phone; the image is re-encoded without
 metadata. The result opens in `FoodPickerView(initialMeal:notice:)` and reaches the treatment only after Use. Tests (`FoodPhotoTests`) use numbers from
 `tools/food_photo_reference.py` (Python port, synthetic depth scenes with an LCG and Float32). A vision-language engine (MLX VLM, or image attachments in a newer
@@ -238,13 +238,13 @@ GPU refuses background work, so analysing needs the app on screen. **The app lin
 `Package.resolved`. Pinned low because `mlx-swift` >= 0.31.5 is swift-tools-version 6.3 and the CI's Xcode 26.2 cannot read it (raise only with the CI Xcode >= 26.4). The package macros are not
 used (no swift-syntax/macro trust): the tokenizer bridge is written out (`FoodPhotoTokenizerLoader`) and the file is behind `#if canImport(MLXVLM) && ...` (`FoodPhotoMLXSupport.isLinked`). No
 increased-memory entitlement (needs the fastlane `identifiers`/profile setup). Written against package sources read from a clone, **never built**: package resolution, the Cmlx compile and every MLX API
-call are first checked by the CI. **Apple Intelligence** answers only in the languages Apple supports (`supportsLocale`), so a phone set to Ukrainian is refused with a named reason; its availability
-reasons and the system's error text are shown. Failures are named by engine in the problem list (`FoodPhotoEngine.title`).
+call are first checked by the CI. **Apple Intelligence** is asked in English and is not gated on `supportsLocale` (that is for apps that prompt in the person's language); "model not ready" (what the owner's Ukrainian phone showed, likely because Apple's
+languages do not include Ukrainian) names the phone's language, the settings card has Check again and Use the vision model, and `FoodPhotoLocalModel.effectiveEngine` uses the downloaded vision model when Apple cannot answer; the system's error text is shown. Failures are named by engine in the problem list (`FoodPhotoEngine.title`).
 
 Camera depth overlay and scan view (`FoodDepthVisual` at the end of `FoodPhotoVolume.swift`, `FoodDepthFrame`/`FoodPhotoDepthBadge`/`FoodPhotoScanView` in `FoodPhotoViews.swift`): the preview gets a live
-distance-coloured overlay (red 20 cm to blue 80 cm, turned a quarter turn clockwise for the portrait screen), a badge with the sensor (LiDAR/dual camera), the median distance of the middle block
+distance-coloured **outline** of the objects (`edges`: the nearer of two neighbours whose distances differ by more than 4 %, noise dropped; red 20 cm to blue 80 cm, two pixels wide, turned a quarter turn clockwise for the portrait screen; a full-frame colour wash looked like it floated), a badge with the sensor (LiDAR/dual camera), the median distance of the middle block
 and advice (good 30 to 55 cm turns the ring green); while analysing, the photo with the overlay and a sweeping light (still with Reduce Motion). Frames come from `AVCaptureDepthDataOutput` at
-about 8 fps. Settings buttons use `FoodPhotoButtonStyle` (primary/secondary/destructive) and model cards instead of blue text links. Python reference for the new tests: `tools/food_photo_models_reference.py`.
+about 8 fps. Settings buttons use `FoodPhotoButtonStyle` (primary/secondary/destructive) and model cards instead of blue text links. Form layout rule: rows with a clear `listRowBackground` live only in sections of such rows (`foodPhotoPlainRow`); buttons and notes inside an ordinary card use `foodPhotoInnerRow`, otherwise the grouped card is cut in pieces. Python reference for the new tests: `tools/food_photo_models_reference.py`.
 
 Amount assist (`TreatmentAmountAssist`, JugglucoNG `JournalAmountAssist`, no setting): stepper step and
 usual amount in `TreatmentEditorViewModel` from xDrip-typed entries (`enteredBy` nil or the app name).

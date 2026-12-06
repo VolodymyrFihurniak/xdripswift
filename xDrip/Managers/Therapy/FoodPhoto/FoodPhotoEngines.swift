@@ -205,8 +205,9 @@ final class FoodPhotoCloudEngine: FoodPhotoEngine {
         }
     }
 
-    /// The model names a service offers ("Load models" in Settings), or what went wrong.
-    static func loadModels(provider: FoodPhotoProvider, apiKey: String, customBase: String, session: URLSession = makeSession()) async throws -> [String] {
+    /// The models a service offers (the model list on the settings screen), or what went wrong. `apiKey` may be nil for
+    /// OpenRouter, whose list is public.
+    static func loadModelEntries(provider: FoodPhotoProvider, apiKey: String?, customBase: String, session: URLSession = makeSession()) async throws -> [FoodPhotoCloudModel] {
         guard let request = FoodPhotoCloudModelList.request(provider: provider, apiKey: apiKey, customBase: customBase) else { throw FoodPhotoEngineError.invalidEndpoint }
         let data: Data
         let status: Int
@@ -220,7 +221,7 @@ final class FoodPhotoCloudEngine: FoodPhotoEngine {
         guard status == 200 else {
             throw FoodPhotoEngineError.http(status: status, message: FoodPhotoOpenAICodec.errorMessage(FoodPhotoOpenAICodec.object(from: data)))
         }
-        return FoodPhotoCloudModelList.parse(data, provider: provider)
+        return FoodPhotoCloudModelList.entries(data, provider: provider)
     }
 }
 
@@ -257,10 +258,10 @@ struct FoodPhotoLocalModelEngine: FoodPhotoEngine {
     var title: String { "Apple Intelligence" }
 
     func identify(_ input: FoodPhotoEngineInput) async throws -> FoodPhotoGuessList {
-        // The model answers only in the languages of Apple Intelligence, which follow the language set on the phone.
-        guard SystemLanguageModel.default.supportsLocale(Locale.current) else {
-            throw FoodPhotoEngineError.appleLanguage(FoodPhotoLocalModel.languageDescription())
-        }
+        // The prompt and the types the model fills in are written in English, which Apple Intelligence supports on every
+        // phone that has it, so the language of the app is not checked first (Apple's `supportsLocale` is for apps
+        // that prompt in the person's own language). Words the person typed in another language may be refused: the
+        // system then says so and the error is named below.
         // Without a label and without words from the person the model would have nothing to go on.
         let hasLabel = input.labels.contains { $0.confidence >= 0.05 }
         guard hasLabel || !FoodPhotoPrompt.cleanedHint(input.hint).isEmpty else { throw FoodPhotoEngineError.appleNeedsWords }
@@ -269,6 +270,9 @@ struct FoodPhotoLocalModelEngine: FoodPhotoEngine {
             let session = LanguageModelSession(instructions: FoodPhotoPrompt.localInstructions)
             answer = try await session.respond(to: FoodPhotoPrompt.localPrompt(input), generating: FoodPhotoLocalAnswer.self).content
         } catch {
+            if FoodPhotoLocalModel.isLanguageError(error) {
+                throw FoodPhotoEngineError.appleLanguage(FoodPhotoLocalModel.languageDescription())
+            }
             throw FoodPhotoEngineError.apple(FoodPhotoLocalModel.describe(error))
         }
         let items = answer.items.map { item in
@@ -281,39 +285,49 @@ struct FoodPhotoLocalModelEngine: FoodPhotoEngine {
 #endif
 
 enum FoodPhotoLocalModel {
-    /// Whether the chosen on-device model can be used on this phone right now, and if not, why.
+    /// Replaces the look at Apple's model in tests (the test host's Apple Intelligence is not known); nil in the app.
+    static var appleAvailabilityForTests: (() -> (available: Bool, reason: String?))?
+
+    /// The model that will really be used on the phone. Apple Intelligence is the person's choice, but when it cannot
+    /// answer (its model is not downloaded, the language is not supported, it is switched off) and the chosen vision
+    /// model is on the phone, that model is used, so that the feature works instead of stopping at a notice.
+    static func effectiveEngine(defaults: UserDefaults = .standard) -> FoodPhotoLocalEngineChoice {
+        let chosen = defaults.experimentalFoodPhotoLocalEngine
+        guard chosen == .apple, !appleAvailability().available else { return chosen }
+        return FoodPhotoMLXSupport.availability(defaults: defaults).available ? .mlx : .apple
+    }
+
+    /// Whether the on-device model can be used on this phone right now, and if not, why.
     static func availability(defaults: UserDefaults = .standard) -> (available: Bool, reason: String?) {
-        switch defaults.experimentalFoodPhotoLocalEngine {
+        switch effectiveEngine(defaults: defaults) {
         case .apple: return appleAvailability()
         case .mlx: return FoodPhotoMLXSupport.availability(defaults: defaults)
         }
     }
 
     static func makeEngine(defaults: UserDefaults = .standard) -> FoodPhotoEngine? {
-        switch defaults.experimentalFoodPhotoLocalEngine {
+        switch effectiveEngine(defaults: defaults) {
         case .apple: return makeAppleEngine()
         case .mlx: return FoodPhotoMLXSupport.makeEngine(modelId: defaults.experimentalFoodPhotoMLXModel)
         }
     }
 
-    /// Apple's Foundation Models: iOS 26 with Apple Intelligence, switched on, in a language it supports.
+    /// Apple's Foundation Models: iOS 26 with Apple Intelligence switched on and its model downloaded.
     static func appleAvailability() -> (available: Bool, reason: String?) {
+        if let check = appleAvailabilityForTests { return check() }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             switch SystemLanguageModel.default.availability {
             case .available:
-                if !SystemLanguageModel.default.supportsLocale(Locale.current) {
-                    return (false, FoodPhotoEngineError.appleLanguage(languageDescription()).localizedDescription)
-                }
                 return (true, nil)
             case let .unavailable(reason):
                 switch reason {
                 case .deviceNotEligible:
                     return (false, ExperimentalTexts.text("foodPhoto.apple.notEligible", "This iPhone does not support Apple Intelligence"))
                 case .appleIntelligenceNotEnabled:
-                    return (false, ExperimentalTexts.text("foodPhoto.apple.notEnabled", "Apple Intelligence is switched off in the iPhone's Settings"))
+                    return (false, ExperimentalTexts.text("foodPhoto.apple.notEnabled", "Apple Intelligence is switched off. Turn it on in the iPhone's Settings > Apple Intelligence & Siri."))
                 case .modelNotReady:
-                    return (false, ExperimentalTexts.text("foodPhoto.apple.notReady", "Apple's model is still being downloaded. Try again later."))
+                    return (false, notReadyReason(languageSupported: SystemLanguageModel.default.supportsLocale(Locale.current)))
                 @unknown default:
                     return (false, String(describing: reason))
                 }
@@ -323,6 +337,25 @@ enum FoodPhotoLocalModel {
         }
         #endif
         return (false, ExperimentalTexts.text("foodPhoto.localNeedsIOS26", "Needs iOS 26 and Apple Intelligence"))
+    }
+
+    /// What to tell when Apple's model is "not ready". The system gives no more than that, so the words name the two
+    /// causes that can be checked: the download (it needs Wi-Fi, power and free space and can take hours) and the language
+    /// (Apple's model is fetched for the languages Apple Intelligence supports, which do not include Ukrainian, and reports
+    /// of phones set to another language say it then stays "not ready").
+    static func notReadyReason(languageSupported: Bool) -> String {
+        if languageSupported {
+            return ExperimentalTexts.text("foodPhoto.apple.notReady", "Apple's model is not ready yet. It is downloaded by iOS when Apple Intelligence is on, which needs Wi-Fi, power and free space and can take hours. Check Settings > Apple Intelligence & Siri, or use the vision model meanwhile.")
+        }
+        return String(format: ExperimentalTexts.text("foodPhoto.apple.notReadyLanguage", "Apple's model is not ready, and may never be: Apple Intelligence does not support the language of this iPhone (%@). In Settings > Apple Intelligence & Siri, choose a supported language such as English, or use the vision model."),
+                      languageDescription())
+    }
+
+    /// Whether the system refused the request because of a language ("unsupportedLanguageOrLocale"). The error type
+    /// differs between iOS versions, so its name is read instead of the type.
+    static func isLanguageError(_ error: Error) -> Bool {
+        let text = (String(describing: error) + " " + error.localizedDescription).lowercased()
+        return text.contains("unsupportedlanguage") || text.contains("unsupported language")
     }
 
     /// The language the phone is set to, as the person knows it ("Ukrainian (uk-UA)").

@@ -438,13 +438,13 @@ Settings → Experimental features → Treatments and devices → **Meals** → 
 button to the carbs entry of the treatment editor. The depth camera measures how much food is on the plate, a model
 says what it is, and the result opens in the meal editor (like the Food library) so every amount is checked before
 **Use** fills in the carbs. The model runs on the phone by default and you choose which: Apple Intelligence (iOS 26; it
-reads the image classifier's labels, not the photo itself, and only works in the languages Apple Intelligence supports) or a
+reads the image classifier's labels, not the photo itself; when Apple cannot answer and a vision model is downloaded, that model is used) or a
 **vision model** that does look at the photo. Seven vision models are offered as cards with their download size and the memory
 they need (one is recommended, any Hugging Face MLX model id can be typed); the download runs in the background, so it goes on with the screen locked, and a model that
 would not fit in the app's memory is refused instead of crashing the app (needs iOS 17, which is now the app's minimum). A cloud
 model with your own API key is an optional fallback that asks before every photo: Anthropic, OpenAI, OpenRouter, Google Gemini or
-another OpenAI-compatible service at an https address, each with its own key and model (a button loads the service's list of models). On a phone with a depth
-sensor the camera shows a live distance-coloured depth overlay and tells you when the distance is right. It is rough (20 to 30 % off or more) and **has not been compiled or tried on a phone**; see
+another OpenAI-compatible service at an https address, each with its own key and model (a searchable list reads the service's models each time it opens; OpenRouter's has free models first and needs no key). On a phone with a depth
+sensor the camera draws a live distance-coloured outline of the objects and tells you when the distance is right. It is rough (20 to 30 % off or more) and **has not been compiled or tried on a phone**; see
 `docs/food-photo.md`.
 
 ## Glucose meters (Bluetooth)
