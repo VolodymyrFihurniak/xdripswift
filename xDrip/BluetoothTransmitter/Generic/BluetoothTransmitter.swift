@@ -51,7 +51,8 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         return bluetoothPoweredOff
     }
 
-    private func updateSignalStrengthConnection() {
+    /// Subclasses that override `centralManagerDidUpdateState` without calling `super` (Medtrum) call this themselves.
+    final func updateSignalStrengthConnection() {
         let connected = centralManager?.state == .poweredOn && peripheral?.state == .connected
         let poweredOff = centralManager?.state == .poweredOff
         signalStrengthLock.lock()

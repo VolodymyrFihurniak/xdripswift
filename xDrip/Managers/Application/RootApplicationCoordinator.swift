@@ -3492,6 +3492,9 @@ extension RootApplicationCoordinator: @preconcurrency UNUserNotificationCenterDe
         } else if notification.request.identifier.hasPrefix(SensorExpiryReminderManager.notificationPrefix)
                     || notification.request.identifier.hasPrefix(Sibionics2ResetReminder.notificationPrefix) {
             completionHandler([.banner, .list, .sound])
+        } else if notification.request.identifier == BluetoothPeripheralManager.bluetoothOffNotificationIdentifier {
+            // Bluetooth was switched off while the app is open (possibly on another screen than Home): show the banner, without sound
+            completionHandler([.banner, .list])
         } else if notification.request.identifier.hasPrefix(SensorHealthIssueManager.notificationIdentifierPrefix) {
             let isTerminal = notification.request.content.userInfo[SensorHealthIssueManager.notificationIsTerminalUserInfoKey] as? Bool == true
 
