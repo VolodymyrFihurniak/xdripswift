@@ -174,7 +174,7 @@ class BluetoothPeripheralManager: NSObject {
                         _ = m5StackBluetoothTransmitter.writeBgReadingInfo(bgReading: bgReadingToSend[0])
                     }
                     
-                case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType:
+                case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType:
                     // cgm's don't receive reading, they send it
                     break
                     
@@ -462,6 +462,14 @@ class BluetoothPeripheralManager: NSObject {
                         trace("in getBluetoothTransmitter, case ottaiType but the peripheral is not an Ottai or cgmTransmitterDelegate is nil, looks like a coding error ", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .error)
                     }
 
+                case .careSensAirType:
+
+                    if let careSensAir = bluetoothPeripheral as? CareSensAir, let cgmTransmitterDelegate = cgmTransmitterDelegate {
+                        newTransmitter = CGMCareSensAirTransmitter(address: careSensAir.blePeripheral.address, name: careSensAir.blePeripheral.name, bluetoothTransmitterDelegate: self, cGMTransmitterDelegate: cgmTransmitterDelegate)
+                    } else {
+                        trace("in getBluetoothTransmitter, case careSensAirType but the peripheral is not a CareSensAir or cgmTransmitterDelegate is nil, looks like a coding error ", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .error)
+                    }
+
                 }
                 
                 
@@ -574,6 +582,11 @@ class BluetoothPeripheralManager: NSObject {
             case .ottaiType:
                 if bluetoothTransmitter is CGMOttaiTransmitter {
                     return .ottaiType
+                }
+
+            case .careSensAirType:
+                if bluetoothTransmitter is CGMCareSensAirTransmitter {
+                    return .careSensAirType
                 }
                 
             }
@@ -717,6 +730,14 @@ class BluetoothPeripheralManager: NSObject {
             }
 
             return CGMOttaiTransmitter(address: nil, name: nil, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self, cGMTransmitterDelegate: cgmTransmitterDelegate)
+
+        case .careSensAirType:
+
+            guard let cgmTransmitterDelegate = cgmTransmitterDelegate else {
+                fatalError("in createNewTransmitter, careSensAirType, cgmTransmitterDelegate is nil")
+            }
+
+            return CGMCareSensAirTransmitter(address: nil, name: nil, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self, cGMTransmitterDelegate: cgmTransmitterDelegate)
             
         }
         
@@ -1334,6 +1355,30 @@ class BluetoothPeripheralManager: NSObject {
 
                     }
 
+                case .careSensAirType:
+
+                    if let careSensAir = blePeripheral.careSensAir {
+
+                        blePeripheralFound = true
+
+                        let index = insertInBluetoothPeripherals(bluetoothPeripheral: careSensAir)
+
+                        if careSensAir.blePeripheral.shouldconnect {
+
+                            bluetoothTransmitters.insert(CGMCareSensAirTransmitter(address: careSensAir.blePeripheral.address, name: careSensAir.blePeripheral.name, bluetoothTransmitterDelegate: self, cGMTransmitterDelegate: cgmTransmitterDelegate), at: index)
+
+                            if bluetoothPeripheralType.category() == .CGM {
+                                currentCgmTransmitterAddress = blePeripheral.address
+                            }
+
+                        } else {
+
+                            bluetoothTransmitters.insert(nil, at: index)
+
+                        }
+
+                    }
+
                 }
 
             }
@@ -1453,7 +1498,7 @@ class BluetoothPeripheralManager: NSObject {
                     bluetoothPeripheral.blePeripheral.parameterUpdateNeededAtNextConnect = true
                 }
              
-            case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre3Type, .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType:
+            case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre3Type, .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType:
 
                 // nothing to check
                 break
@@ -1673,6 +1718,11 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
         if bluetoothPeripheral.bluetoothPeripheralType() == .ottaiType {
             OttaiDeviceStore.clear(address: bluetoothPeripheral.blePeripheral.address)
             OttaiMaterialsStore.clear(address: bluetoothPeripheral.blePeripheral.address)
+        }
+
+        if bluetoothPeripheral.bluetoothPeripheralType() == .careSensAirType {
+            // the journal of received records stays on disk on purpose (a sensor that is added again keeps its history)
+            CareSensAirDeviceStore.clear(address: bluetoothPeripheral.blePeripheral.address)
         }
 
         if let dexcomG7 = bluetoothPeripheral as? DexcomG7 {

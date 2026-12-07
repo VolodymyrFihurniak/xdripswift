@@ -35,9 +35,10 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   upstream added its own v38, so it was renamed: upstream's file names stay untouched and the fork's get
   a suffix, otherwise both sides add the same path and upstream's `xdrip v38.mom` test reads the wrong
   model). The current model is the latest upstream model **plus** the fork entities (`Sibionics2`
-  with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, each with a
+  with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, `CareSensAir`, each with a
   `blePeripheral` relationship) and the optional cascade relationships on `BLEPeripheral`. It is
-  currently `xdrip v44 Upstream39` = upstream v39 + those additions. When upstream adds a version,
+  currently `xdrip v45 CareSensAir` = `xdrip v44 Upstream39` (upstream v39 + those additions) + the `CareSensAir` entity (if a parallel branch also added a version, renumber one and merge the
+  `XCVersionGroup`). When upstream adds a version,
   create a new fork version = upstream latest + those additions (apply upstream's last diff to the
   fork's current contents), set it current in `.xccurrentversion` and in the pbxproj `XCVersionGroup`
   (new `PBXFileReference` + child entry + `currentVersion`). Never edit an existing shipped model version.
@@ -135,7 +136,7 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
 
 ## Calibration of direct sensors
 
-iCan, AiDex, Anytime and Ottai deliver the sensor's own mg/dL value and declare `overruleIsWebOOPEnabled()` true, so xDrip's calibration
+iCan, AiDex, Anytime, Ottai and CareSens Air deliver the sensor's own mg/dL value and declare `overruleIsWebOOPEnabled()` true, so xDrip's calibration
 button is active for them. `getCalibrator` gives them `Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")` (the xDrip+ weighted
 curve used by Sibionics 2 in xDrip+ mode; the slope limits hold the slope at 1, so a fingerstick is an offset `bg - sensor value`, nothing
 is written to the sensor). Before this they used `NoCalibrator`, whose calibration rows have slope 0, intercept 0 and zero confidences
@@ -459,9 +460,25 @@ devicestatus/profile GETs of `NightscoutSyncManager.nightscoutRequest` use it; t
 `_id`). The access token is exchanged for a bearer JWT (cache keyed by server + token, one retry on 401); API v3 does not accept the API secret. Counts are
 cut to 1000 (a default server refuses more). Vectors in `NightscoutFollowerV3Tests` come from the unchanged Kotlin on the JVM.
 
+CareSens Air (i-SENS) CGM (`docs/caresens-air.md`, JugglucoNG `CareSensAirGattCallback.kt` + `drivers/caresens`; **uncompiled, never tried on a real sensor or a phone**):
+`xDrip/BluetoothTransmitter/CGM/CareSensAir/CareSensAirProtocol.swift` (pure: GATT uuids, CRC-16/CRC-32, AES-256-CBC authentication from the serial, registration for firmware >= 1.5, factory-data
+transfer `CareSensAirInfoAssembler`, 84-byte records, `CareSensAirRecordClock`), `CareSensAirSession.swift` (`CareSensAirJournal`: append-only files `config.v1` (factory block) + `records.v1` (raw records,
+CRC-32 per entry) in Application Support/`caresens-air/<sha256 of serial>`, kept when the peripheral is deleted; `CareSensAirSession` cursor/gap/duplicate logic; `CareSensAirPolicy` retry arithmetic;
+`CareSensAirDeviceStore` per-address state in UserDefaults, cleared with the peripheral), `CareSensAirKotlinEngine.swift` (bridge to the engine) and `CGMCareSensAirTransmitter.swift` (connection:
+stage machine with a deadline per stage, 60 s while the person types the PIN, three subscribe retries because the pairing dialog can dismiss the first, record batches, failure backoff 5..80 s). The
+**calibration engine is JugglucoNG's open Kotlin engine**, vendored in `Sibionics2Core/.../drivers/caresens` behind `CareSensAirFacade` (also builds the 446-byte factory block from the header and
+continuation frames): it is a pure function of the factory block and the record sequence, so after a restart the Swift side **replays the journal** into a fresh engine and persists no engine state.
+A reading reaches xDrip only when the engine's output is usable (exact, no error bit, 35 < mg/dL < 505, sequence 1...4608, clock after the legacy sentinel). Own Core Data entity `CareSensAir` (model
+`xdrip v45 CareSensAir`), `BluetoothPeripheralType.careSensAirType`, `CGMTransmitterType.careSensAir` (`FactoryValueXDripCalibrator`, 5-minute readings, `sensorWarmupDurationInMinutes()` 0, rated life 15 days).
+The transmitter advertises only briefly around each record and is dropped after each batch; the base class reconnects with a pending connection. iOS adaptations: the 6-character PIN is typed into the
+system's pairing dialog (no QR scan, nothing stored), the serial is read from the serial characteristic, no MTU request, no alarm-clock wake-ups, no rewrite of smoothed history, no takeover of a sensor
+run by Juggluco's native code. Vectors: Swift tests compare the native bridge with golden lines from `CareSensAirSwiftWiringVectors.kt` (JVM), the factory-block vectors come from
+`tools/caresens_factory_reference.py` (independent Python port of the native builder), the engine fixtures are JugglucoNG's. Open risks: Kotlin/Native floating point against the JVM (tests allow 1e-9), the
+pairing dialog, the handshake timing inside the advertising window, the hand-written pbxproj entries (ids `CA5A1001...`).
+
 ## Sensor discovery list
 
-Sibionics 1/2, iCan, AiDex, Anytime, MQ and Ottai list every nearby sensor of their kind on the add screen and connect only to the one the
+Sibionics 1/2, iCan, AiDex, Anytime, MQ, Ottai and CareSens Air list every nearby sensor of their kind on the add screen and connect only to the one the
 user picks (`BluetoothPeripheralType.offersDiscoveryList`). The mechanism is in the base class: a transmitter's `didDiscover` (no stored
 address) runs its own name checks, then calls `offerDiscoveredPeripheral(_:name:rssi:)` instead of connecting; the add screen
 (`BluetoothPeripheralDetailState`, `makeDiscoverySection`, searchable) calls `selectDiscoveredPeripheral(identifier:)`, which connects and
@@ -475,7 +492,7 @@ Maximum sensor days of the new drivers (`docs/sensor-life.md`, JugglucoNG `Manag
 expected end, else the official end, else 14 days): `maxSensorAgeInDays()` of iCan is the 28-day advisory horizon of every family
 (`ICanConstants.advisoryLifetimeDays`; the rated life is only the device screen's "Rated end"), of AiDex the sensor's own wear time, else the model's
 rating (`AiDexWearProfile`: GX-01S 15, GX-02S 10, GX-03S 8, GXXXS 7/14/16), else 15, of Anytime the rated whole days (CT2/CT4) or 16 d 45 min (CT5,
-`AnytimeProfile.displayLifetimeDays`), of MQ 16, of Ottai the lifetime the sensor reported, else the material's, else 15. One number feeds Home,
+`AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of Ottai the lifetime the sensor reported, else the material's, else 15. One number feeds Home,
 Sensor Management, Loop, watch and the two expiry reminders, so the reminders of an iCan sensor now aim at day 28, not at its rated end.
 
 ## Localisation

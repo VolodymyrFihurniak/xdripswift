@@ -121,6 +121,9 @@ enum ConstantsLog {
     /// Ottai / Syai cgm
     static let categoryCGMOttai =                           "CGMOttai                      "
 
+    /// CareSens Air cgm
+    static let categoryCGMCareSensAir =                     "CGMCareSensAir                "
+
     /// alertmanager
     static let categoryAlertManager =                       "AlertManager                  "
     

@@ -143,5 +143,8 @@ hardware first, roughly in order of risk:
 8. Tidepool upload (`docs/tidepool.md`): the sign-in sheet with the xDrip+ client (is it still
    accepted?), the data set being created and found again, a first backfill, a later sync after
    an edited treatment (replaced, not duplicated), and a sync during a Bluetooth background wake.
+9. CareSens Air (`docs/caresens-air.md`): the system pairing dialog and PIN on the first connection, the handshake
+   inside the transmitter's short advertising window, the Kotlin/Native calibration engine against the JVM
+   numbers (`CareSensAirEngineBridgeTests` is the first check), and a restart replaying the record journal.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).
