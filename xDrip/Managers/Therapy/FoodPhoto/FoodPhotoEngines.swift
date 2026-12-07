@@ -127,16 +127,19 @@ final class FoodPhotoCloudEngine: FoodPhotoEngine {
     private let model: String
     private let customBase: String
     private let session: URLSession
+    private let chatGPT: ChatGPTAccount
 
     var title: String { provider.displayName }
 
     init(provider: FoodPhotoProvider = .anthropic, keys: FoodPhotoKeyStoring? = nil, model: String? = nil,
-         customBase: String = UserDefaults.standard.experimentalFoodPhotoCustomBase, session: URLSession = FoodPhotoCloudEngine.makeSession()) {
+         customBase: String = UserDefaults.standard.experimentalFoodPhotoCustomBase, session: URLSession = FoodPhotoCloudEngine.makeSession(),
+         chatGPT: ChatGPTAccount = .shared) {
         self.provider = provider
         self.keys = keys ?? FoodPhotoServices.keyStore(for: provider)
         self.model = model ?? UserDefaults.standard.foodPhotoModel(for: provider)
         self.customBase = customBase
         self.session = session
+        self.chatGPT = chatGPT
     }
 
     /// No cookies, no cache and no stored credentials: the request carries the photo and the key, nothing else.
@@ -148,6 +151,10 @@ final class FoodPhotoCloudEngine: FoodPhotoEngine {
 
     func identify(_ input: FoodPhotoEngineInput) async throws -> FoodPhotoGuessList {
         guard let jpeg = input.jpeg else { throw FoodPhotoEngineError.noPhoto }
+        if provider == .chatGPT {
+            guard !model.isEmpty else { throw FoodPhotoEngineError.missingModel }
+            return try await identifyWithChatGPT(jpeg: jpeg, input: input)
+        }
         guard let key = keys.apiKey(), !key.isEmpty else { throw FoodPhotoEngineError.missingKey }
         guard !model.isEmpty else { throw FoodPhotoEngineError.missingModel }
         switch provider.wire {
@@ -205,9 +212,67 @@ final class FoodPhotoCloudEngine: FoodPhotoEngine {
         }
     }
 
+    /// The person's ChatGPT plan: the Responses API with the access token, streamed. A 401 is answered with one forced refresh
+    /// of the token and a second try; every other failure is named by `ChatGPTProblem`.
+    private func identifyWithChatGPT(jpeg: Data, input: FoodPhotoEngineInput) async throws -> FoodPhotoGuessList {
+        guard let body = ChatGPTRequest.body(model: model, jpeg: jpeg, input: input) else { throw FoodPhotoEngineError.invalidResponse }
+        var refreshed = false
+        while true {
+            let token = try await chatGPT.accessToken(forceRefresh: refreshed)
+            let opened: (URLSession.AsyncBytes, URLResponse)
+            do {
+                opened = try await session.bytes(for: ChatGPTRequest.request(accessToken: token, body: body))
+            } catch {
+                throw FoodPhotoEngineError.network(error.localizedDescription)
+            }
+            let bytes = opened.0
+            guard let http = opened.1 as? HTTPURLResponse else { throw FoodPhotoEngineError.invalidResponse }
+            if http.statusCode == 401, !refreshed {
+                refreshed = true
+                continue
+            }
+            if http.statusCode != 200 {
+                var data = Data()
+                do {
+                    for try await byte in bytes {
+                        data.append(byte)
+                        if data.count >= 16_384 { break }
+                    }
+                } catch {
+                    // The status is what matters.
+                }
+                throw FoodPhotoEngineError.chatGPT(ChatGPTErrorBody.problem(status: http.statusCode, data: data))
+            }
+            var reader = ChatGPTStreamReader()
+            do {
+                for try await line in bytes.lines {
+                    if reader.consume(line: line) { break }
+                }
+            } catch {
+                if reader.ending == nil { throw FoodPhotoEngineError.network(error.localizedDescription) }
+            }
+            return try reader.result()
+        }
+    }
+
     /// The models a service offers (the model list on the settings screen), or what went wrong. `apiKey` may be nil for
     /// OpenRouter, whose list is public.
     static func loadModelEntries(provider: FoodPhotoProvider, apiKey: String?, customBase: String, session: URLSession = makeSession()) async throws -> [FoodPhotoCloudModel] {
+        if provider == .chatGPT {
+            // The list of the signed-in account, read with its access token (refreshed first when it is about to end).
+            let token = try await ChatGPTAccount.shared.accessToken()
+            let data: Data
+            let status: Int
+            do {
+                let (body, response) = try await session.data(for: ChatGPTRequest.modelsRequest(accessToken: token))
+                data = body
+                status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            } catch {
+                throw FoodPhotoEngineError.network(error.localizedDescription)
+            }
+            guard status == 200 else { throw FoodPhotoEngineError.chatGPT(ChatGPTErrorBody.problem(status: status, data: data)) }
+            return ChatGPTModelList.entries(data)
+        }
         guard let request = FoodPhotoCloudModelList.request(provider: provider, apiKey: apiKey, customBase: customBase) else { throw FoodPhotoEngineError.invalidEndpoint }
         let data: Data
         let status: Int
