@@ -12,9 +12,10 @@ import SwiftUI
 struct CalibrationDeletionActions {
     /// True while the active sensor's calibrations are applied by the app itself, so deleting one changes the readings.
     let isAvailable: () -> Bool
-    /// Deletes the calibrations with these ids and recalculates the readings they influenced.
+    /// Deletes the calibrations with these ids and recalculates the readings they influenced; nil deletes every
+    /// calibration of the active sensor (the list shows only the last days, older rows would stay otherwise).
     /// - returns: nil when it worked, otherwise the message to show
-    let delete: (Set<String>) -> String?
+    let delete: (Set<String>?) -> String?
 
     /// Deletion switched off, for screens that only show the list.
     static let unavailable = CalibrationDeletionActions(isAvailable: { false }, delete: { _ in nil })
@@ -133,14 +134,17 @@ struct CalibrationHistoryView: View {
 
     private func delete(_ pending: PendingCalibrationDeletion) {
         let ids: Set<String>
+        let request: Set<String>?
         switch pending {
         case .single(let id):
             ids = [id]
+            request = ids
         case .all:
             ids = allCalibrationIDs
+            request = nil
         }
 
-        if let message = deletion.delete(ids) {
+        if let message = deletion.delete(request) {
             failureMessage = CalibrationDeletionMessage(text: message)
             return
         }

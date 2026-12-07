@@ -2882,7 +2882,7 @@ import AppIntents
 
     /// Deletes calibrations of the active sensor and recalculates the readings they influenced.
     /// - returns: nil when it worked, otherwise the message to show
-    private func deleteCalibrationsFromManagementView(_ ids: Set<String>) -> String? {
+    private func deleteCalibrationsFromManagementView(_ ids: Set<String>?) -> String? {
         guard let coreDataManager = self.coreDataManager, let activeSensor = self.activeSensor else {
             return Texts_HomeView.sensorManagementCalibrationUnavailable
         }

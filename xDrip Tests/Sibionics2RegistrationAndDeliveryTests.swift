@@ -1715,6 +1715,32 @@ final class Sibionics2RegistrationAndDeliveryTests: XCTestCase {
         XCTAssertEqual(fixture.afterSecond.calibration?.id, fixture.second.id)
     }
 
+    func testRemovingAllCalibrationsAlsoRemovesRowsOlderThanTheListedHistory() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        // Far older than the four days the calibration screen lists: only a nil id set reaches it.
+        let old = calibrationRow(
+            context, sensor: fixture.sensor, at: sensorStartDate.addingTimeInterval(-40 * 86_400), bg: 90, sensorValue: 100
+        )
+        try context.save()
+
+        let outcome = Sibionics2CalibrationRemoval.remove(
+            ids: nil, in: context, sensor: fixture.sensor, profile: Sibionics2CalibrationProfile(mode: .xDripPlus)
+        )
+        XCTAssertEqual(outcome.removedCount, 3)
+        XCTAssertEqual(outcome.earliestRemoved, old.timeStamp)
+        try context.save()
+
+        // Nothing applies any more: every reading shows the sensor's own value (the raw data of the fixture).
+        XCTAssertEqual(fixture.beforeAny.calculatedValue, 100, accuracy: 1e-9)
+        XCTAssertEqual(fixture.afterFirst.calculatedValue, 100, accuracy: 1e-9)
+        XCTAssertEqual(fixture.afterSecond.calculatedValue, 100, accuracy: 1e-9)
+        XCTAssertEqual(fixture.lastReading.calculatedValue, 110, accuracy: 1e-9)
+        XCTAssertNil(fixture.afterSecond.calibration)
+        XCTAssertNil(fixture.lastReading.calibration)
+        XCTAssertTrue(try context.fetch(NSFetchRequest<Calibration>(entityName: "Calibration")).isEmpty)
+    }
+
     func testRemovingOnlyPlaceholderRowsLeavesReadingsAlone() throws {
         let context = try inMemoryContext(model: managedObjectModel())
         let sensor = Sensor(startDate: sensorStartDate, nsManagedObjectContext: context)

@@ -154,7 +154,7 @@ fingerstick itself (`calibrate(calibration:)`). Rules that came out of that:
   moves every reading off the deleted calibrations (`Calibration.bgreadings` is a **deny** relationship, a reading that still points at the
   calibration makes the save fail), refits the calibrations made after it, evaluates the readings since the earliest deleted one again from their
   stored sensor value (older readings are not touched), then the coordinator runs the same hand-over as a probe code replay (post-processing,
-  Nightscout/HealthKit replace, charts). The list shows calibrations of the last 4 days only, so "Delete All" removes those.
+  Nightscout/HealthKit replace, charts). The list shows calibrations of the last 4 days only, but "Delete All" passes `nil` ids and removes every calibration of the sensor (otherwise an older row would still be the first/last calibration).
   Never compiled, never tried on a phone.
 
 ## Fork defaults

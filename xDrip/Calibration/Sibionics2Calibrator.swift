@@ -487,9 +487,10 @@ enum Sibionics2CalibrationRemoval {
     }
 
     /// - parameters:
-    ///     - ids: `Calibration.id` values to delete; ids that belong to another sensor are ignored
+    ///     - ids: `Calibration.id` values to delete; ids that belong to another sensor are ignored. nil deletes every
+    ///       calibration of the sensor, also those older than the history window the calibration screen lists
     ///     - profile: calibration family of the sensor, the xDrip+ weighted curve or a JugglucoNG algorithm
-    static func remove(ids: Set<String>, in context: NSManagedObjectContext, sensor: Sensor,
+    static func remove(ids: Set<String>?, in context: NSManagedObjectContext, sensor: Sensor,
                        profile: Sibionics2CalibrationProfile) -> Outcome {
         var outcome = Outcome(removedCount: 0, recalculatedReadings: [], earliestRemoved: nil)
         context.performAndWait {
@@ -497,7 +498,7 @@ enum Sibionics2CalibrationRemoval {
             calibrationRequest.predicate = NSPredicate(format: "sensor == %@", sensor)
             calibrationRequest.sortDescriptors = [NSSortDescriptor(key: "timeStamp", ascending: true)]
             guard let stored = try? context.fetch(calibrationRequest) else { return }
-            let doomed = stored.filter { ids.contains($0.id) }
+            let doomed = ids.map { ids in stored.filter { ids.contains($0.id) } } ?? stored
             guard let earliest = doomed.map({ $0.timeStamp }).min() else { return }
             let doomedIDs = Set(doomed.map { $0.id })
             let anchors = stored.filter { !doomedIDs.contains($0.id) && !$0.isNoCalibratorPlaceholder }
