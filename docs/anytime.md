@@ -114,7 +114,7 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
   port with a documented deviation the author could not reproduce (a `rand()`/`time()` driven
   perturbation) and was never compared with a real CT3 capture. The fork refuses these names
   rather than show a guess; JugglucoNG's linear K/R fallback is ported but never presented as glucose.
-- **Fingerstick calibration** (`inputBg`) and the calibration-acceptance UI.
+- **Fingerstick calibration inside the driver** (`inputBg`) and the calibration-acceptance UI. A fingerstick entered in xDrip is applied by xDrip's own weighted calibration on top of the driver's value.
 - **Typing or scanning a sensor code.** CT5 gets K and R from its own answer (`querySSN`). A CT4
   has no code on the phone and uses the default factory slope `K0 = 1.13`, so its values are less
   accurate than with the code from the box. A CT2 uses its model without one.
@@ -141,7 +141,7 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
 
 The Core Data entity (`Anytime`, model `xdrip v41 Anytime` = v40 AiDex + this entity) only links to
 its `BLEPeripheral`. The type is `BluetoothPeripheralType.anytimeType` (raw value `Anytime`) and
-`CGMTransmitterType.anytime` (`NoCalibrator`: the values are the transmitter's or the driver's own).
+`CGMTransmitterType.anytime` (`FactoryValueXDripCalibrator`: the values are the transmitter's or the driver's own, a fingerstick entered in xDrip moves them by an offset).
 
 ## Notes for the next driver
 

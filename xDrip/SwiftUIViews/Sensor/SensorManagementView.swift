@@ -25,6 +25,7 @@ struct SensorManagementView: View {
     let onStartSensor: (SensorStartRequest) -> Void
     let onStopSensor: () -> Void
     let onSubmitCalibration: (CalibrationSubmission) -> String?
+    let calibrationDeletion: CalibrationDeletionActions
     let initiallyShowsCalibration: Bool
 
     @State private var refreshView = false
@@ -175,7 +176,9 @@ struct SensorManagementView: View {
                                 CalibrationHistoryView(
                                     currentCalibration: state.currentCalibration,
                                     calibrationHistory: state.calibrationHistory,
-                                    isMgDl: isMgDl
+                                    isMgDl: isMgDl,
+                                    deletion: calibrationDeletion,
+                                    onChanged: { refreshView.toggle() }
                                 )
                             } label: {
                                 row(title: Texts_HomeView.sensorManagementLastCalibration, data: state.calibrationSummary)

@@ -53,8 +53,8 @@ start, expected end, battery voltage, last reading and the last link problem.
   starts a sensor automatically from that date. A sensor that shows no session is activated once
   (`0x20` with the local start time and time zone in quarter hours), and no second activation is sent
   within 10 minutes.
-- The sensor's own factory-calibrated readings are delivered as they are (no xDrip calibration;
-  `NoCalibrator`). Readings arrive every minute. Rated wear time comes from the sensor, 15 days until
+- The sensor's own factory-calibrated readings are delivered as they are; a fingerstick entered in xDrip is applied on top of
+  them by xDrip's weighted calibration (`FactoryValueXDripCalibrator`, nothing is written to the sensor). Readings arrive every minute. Rated wear time comes from the sensor, 15 days until
   it has reported one. Warm-up is 0, as in JugglucoNG.
 - Watchdogs: 80 s without a live frame while connected (first the `F002`/`F003` notifications are
   switched off and on, then the link is recycled), 5 minutes without any frame at all.

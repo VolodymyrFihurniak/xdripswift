@@ -41,7 +41,9 @@ session start, rated end (the model's rated life), expected end (start plus the 
   after a gap and after a reconnect. The request reaches back at most 24 hours. The modern
   command prefix is tried first, the legacy one after a refusal, then one retry from the live
   edge.
-- The sensor's own readings are delivered as they are (no xDrip calibration; `NoCalibrator`).
+- The sensor's own readings are delivered as they are. A fingerstick entered in xDrip is applied on top of them by xDrip's
+  weighted calibration (an offset, nothing is written to the sensor; `FactoryValueXDripCalibrator`, see "Calibration of direct
+  sensors" in `CLAUDE.md`). Calibrations can be deleted from the calibration history.
   Reading intervals follow the model: 1 minute for the i7 family, 3 minutes for i3, i6, H3, H6 and
   the default.
 - The sensor start comes from the session start characteristic (`2AAA`) when it agrees with the

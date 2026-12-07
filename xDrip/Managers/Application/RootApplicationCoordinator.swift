@@ -358,6 +358,12 @@ import AppIntents
                     submitCalibration: { [weak coordinator = self] submission in
                         coordinator?.submitCalibrationFromManagementView(submission)
                     },
+                    calibrationDeletion: CalibrationDeletionActions(
+                        isAvailable: { [weak coordinator = self] in coordinator?.calibrationsCanBeDeleted ?? false },
+                        delete: { [weak coordinator = self] ids in
+                            coordinator?.deleteCalibrationsFromManagementView(ids) ?? Texts_HomeView.sensorManagementCalibrationUnavailable
+                        }
+                    ),
                     updateScreenLock: { [weak coordinator = self] overrideCurrentState, nightMode in
                         coordinator?.updateScreenLock(overrideCurrentState: overrideCurrentState, nightMode: nightMode) ?? false
                     },
@@ -1284,10 +1290,10 @@ import AppIntents
             // initialize help variables
             let calibrationMode = (cgmTransmitter as? CGMSibionics2Transmitter)?.calibrationMode ?? Sibionics2CalibrationMode.defaultMode
             let calibrationHistoryDays = calibrationMode.calibrationHistoryDays
-            var lastCalibrationsForActiveSensorInLastXDays = calibrationsAccessor.getLatestCalibrations(
+            var lastCalibrationsForActiveSensorInLastXDays = calibrationsForCurveFitting(calibrationsAccessor.getLatestCalibrations(
                 howManyDays: calibrationHistoryDays,
                 forSensor: activeSensor
-            )
+            ))
             let firstCalibrationForActiveSensor = calibrationsAccessor.firstCalibrationForActiveSensor(withActivesensor: activeSensor)
             let lastCalibrationForActiveSensor = calibrationsAccessor.lastCalibrationForActiveSensor(withActivesensor: activeSensor)
             
@@ -1986,10 +1992,10 @@ import AppIntents
         var latestReadings = bgReadingsAccessor.getLatestBgReadings(limit: 36, howOld: nil, forSensor: activeSensor, ignoreRawData: false, ignoreCalculatedValue: true, includingSuppressed: true)
         let calibrationMode = (cgmTransmitter as? CGMSibionics2Transmitter)?.calibrationMode ?? Sibionics2CalibrationMode.defaultMode
         let calibrationHistoryDays = calibrationMode.calibrationHistoryDays
-        var latestCalibrations = calibrationsAccessor.getLatestCalibrations(
+        var latestCalibrations = calibrationsForCurveFitting(calibrationsAccessor.getLatestCalibrations(
             howManyDays: calibrationHistoryDays,
             forSensor: activeSensor
-        )
+        ))
 
         guard let calibrator = self.calibrator else {
             return Texts_HomeView.sensorManagementCalibrationUnavailable
@@ -2004,14 +2010,23 @@ import AppIntents
                 cgmTransmitter.calibrate(calibration: calibration)
                 self.alertManager?.snooze(alertKind: .fastdrop, snoozePeriodInMinutes: 9, response: nil)
                 self.alertManager?.snooze(alertKind: .fastrise, snoozePeriodInMinutes: 9, response: nil)
+            } else {
+                // Without two readings the calibrator creates nothing. Say so instead of reporting a calibration that does not exist.
+                trace("calibration : no calibration created, the sensor has fewer than two readings", log: self.log, category: ConstantsLog.categoryRootView, type: .error)
+                return Texts_HomeView.sensorManagementCalibrationNeedsReadings
             }
-        } else if let firstCalibrationForActiveSensor = calibrationsAccessor.firstCalibrationForActiveSensor(withActivesensor: activeSensor) {
+        } else if let firstCalibrationForActiveSensor = calibrationsAccessor.firstCalibrationForActiveSensor(withActivesensor: activeSensor) ?? latestCalibrations.last {
+            // `NoCalibrator` stores rows with zero confidence, which are never "the first calibration": without the fallback the second
+            // and every later fingerstick of a transmitter that takes the value itself (MQ, Dexcom G7) was silently dropped.
             trace("calibration : creating calibration", log: self.log, category: ConstantsLog.categoryRootView, type: .info)
 
             if let calibration = calibrator.createNewCalibration(bgValue: valueAsDoubleConvertedToMgDl, lastBgReading: latestReadings.count > 0 ? latestReadings[0] : nil, sensor: activeSensor, lastCalibrationsForActiveSensorInLastXDays: &latestCalibrations, firstCalibration: firstCalibrationForActiveSensor, deviceName: deviceName, nsManagedObjectContext: coreDataManager.mainManagedObjectContext) {
                 cgmTransmitter.calibrate(calibration: calibration)
                 self.alertManager?.snooze(alertKind: .fastdrop, snoozePeriodInMinutes: 9, response: nil)
                 self.alertManager?.snooze(alertKind: .fastrise, snoozePeriodInMinutes: 9, response: nil)
+            } else {
+                trace("calibration : no calibration created, the sensor has no reading", log: self.log, category: ConstantsLog.categoryRootView, type: .error)
+                return Texts_HomeView.sensorManagementCalibrationNeedsReadings
             }
         }
 
@@ -2110,21 +2125,12 @@ import AppIntents
                 calibrator = Sibionics2XDripCalibrator()
             }
 
-        case .iCan:
-            // Values arrive in mg/dL from the sensor's own calibration; xDrip does not calibrate them.
-            calibrator = NoCalibrator()
-
-        case .aiDex:
-            // Values arrive in mg/dL from the sensor's own factory calibration; xDrip does not calibrate them.
-            calibrator = NoCalibrator()
-
-        case .anytime:
-            // The driver turns the sensor's record into mg/dL itself (transmitter value on CT5, the vendor models on CT2 and CT4); xDrip does not calibrate them.
-            calibrator = NoCalibrator()
-
-        case .ottai:
-            // The driver evaluates the sensor's own expression and coefficients (user-supplied sensor material) into mg/dL; xDrip does not calibrate it.
-            calibrator = NoCalibrator()
+        case .iCan, .aiDex, .anytime, .ottai:
+            // The driver delivers the sensor's own mg/dL value (iCan, AiDex: factory calibration, Anytime: transmitter value on CT5 or the
+            // vendor models on CT2 and CT4, Ottai: the sensor's expression and coefficients). Nothing can be written to these sensors, so a
+            // fingerstick is applied by xDrip's weighted calibration on top of that value, as for Sibionics 2. `NoCalibrator` stored
+            // calibrations with slope 0 and intercept 0 here, which moved no reading (and the second one was dropped).
+            calibrator = Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")
 
         case .mq:
             // The driver's own port of the transmitter algorithm turns the raw current into mg/dL; a fingerstick moves its reference inside the driver, xDrip's calibrator is not used.
@@ -2137,6 +2143,12 @@ import AppIntents
         return calibrator
     }
     
+    /// A curve-fitting calibrator must not see the zero-curve rows that `NoCalibrator` stored for the same sensor before
+    /// the sensor got its own calibrator; transmitters that keep `NoCalibrator` get the list unchanged.
+    private func calibrationsForCurveFitting(_ calibrations: [Calibration]) -> [Calibration] {
+        calibrator is NoCalibrator ? calibrations : calibrations.filter { !$0.isNoCalibratorPlaceholder }
+    }
+
     /// creates initial calibration request notification
     private func createInitialCalibrationRequest() {
         // first remove existing notification if any
@@ -2859,6 +2871,61 @@ import AppIntents
             troubleshooting: .standard(.sensor(.stopped))
         )
         updateLabelsAndChart(overrideApplicationState: false)
+    }
+
+    /// Stored calibrations can be deleted only where the app applies them itself: xDrip's weighted curve or a JugglucoNG algorithm.
+    /// For a transmitter that takes the fingerstick itself (MQ, Dexcom G7) and for the Libre and Dexcom calibrators the rows are not
+    /// what produces the readings, so deleting one would change nothing but the list.
+    private var calibrationsCanBeDeleted: Bool {
+        calibrator is Sibionics2XDripCalibrator || calibrator is Sibionics2JugglucoCalibrator
+    }
+
+    /// Deletes calibrations of the active sensor and recalculates the readings they influenced.
+    /// - returns: nil when it worked, otherwise the message to show
+    private func deleteCalibrationsFromManagementView(_ ids: Set<String>?) -> String? {
+        guard let coreDataManager = self.coreDataManager, let activeSensor = self.activeSensor else {
+            return Texts_HomeView.sensorManagementCalibrationUnavailable
+        }
+        guard calibrationsCanBeDeleted else { return Texts_HomeView.sensorManagementCalibrationDeleteUnavailable }
+
+        let profile = (bluetoothPeripheralManager?.getCGMTransmitter() as? CGMSibionics2Transmitter)?.calibrationProfile
+            ?? Sibionics2CalibrationProfile(mode: .defaultMode)
+        let outcome = Sibionics2CalibrationRemoval.remove(
+            ids: ids, in: coreDataManager.mainManagedObjectContext, sensor: activeSensor, profile: profile
+        )
+        guard outcome.removedCount > 0 else { return nil }
+
+        activeSensor.noiseHistoryIsComplete = false
+        guard coreDataManager.saveChanges() else {
+            // The store refused the change. Drop it, otherwise every later save of this context fails as well.
+            coreDataManager.mainManagedObjectContext.performAndWait {
+                coreDataManager.mainManagedObjectContext.rollback()
+            }
+            trace("calibration : deleting %{public}@ calibration(s) failed, the change was rolled back", log: self.log, category: ConstantsLog.categoryRootView, type: .error, outcome.removedCount.description)
+            return Texts_HomeView.sensorManagementCalibrationUnavailable
+        }
+        trace("calibration : deleted %{public}@ calibration(s), recalculated %{public}@ reading(s)", log: self.log, category: ConstantsLog.categoryRootView, type: .info, outcome.removedCount.description, outcome.recalculatedReadings.count.description)
+
+        guard let fromDate = outcome.recalculatedReadings.first?.timeStamp else { return nil }
+
+        // Same hand-over as after a probe code replay: post-processing first, then the places that keep copies of the values.
+        let rewroteDownstream = bgPostProcessingManager?.processBgReadings(
+            processingStartDateOverride: fromDate, allowHistoricalDownstreamRewrite: true
+        ).rewroteDownstreamHistory ?? false
+        if !rewroteDownstream {
+            let visible = outcome.recalculatedReadings.filter { !$0.isSuppressedByFiveMinuteCadence }
+            nightscoutSyncManager?.replaceBgReadingsInNightscout(bgReadings: visible)
+            healthKitManager?.replaceBgReadingsInHealthKit(bgReadings: visible)
+        }
+        statisticsManager?.invalidate()
+        rootHomeStateModel.invalidateCharts()
+        sensorNoiseManager?.update(activeSensor: activeSensor)
+        updateLabelsAndChart(overrideApplicationState: true)
+        updateMiniChart()
+        updateStatistics(animate: false, overrideApplicationState: true)
+        updateLiveActivityAndWidgets(forceRestart: false)
+        watchManager?.updateWatchApp(forceComplicationUpdate: true)
+        return nil
     }
 
     private func submitCalibrationFromManagementView(_ submission: CalibrationSubmission) -> String? {

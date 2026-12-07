@@ -94,6 +94,7 @@ struct RootTabDependencies {
     let startSensor: (SensorStartRequest) -> Void
     let stopSensor: () -> Void
     let submitCalibration: (CalibrationSubmission) -> String?
+    let calibrationDeletion: CalibrationDeletionActions
     let updateScreenLock: (Bool, Bool) -> Bool
     let selectedFollowerActions: SelectedFollowerActions
     let dexcomShareUploadActions: DexcomShareUploadActions
@@ -288,6 +289,7 @@ struct RootTabDependencies {
         startSensor: @escaping (SensorStartRequest) -> Void,
         stopSensor: @escaping () -> Void,
         submitCalibration: @escaping (CalibrationSubmission) -> String?,
+        calibrationDeletion: CalibrationDeletionActions,
         updateScreenLock: @escaping (Bool, Bool) -> Bool,
         selectedFollowerActions: SelectedFollowerActions,
         dexcomShareUploadActions: DexcomShareUploadActions,
@@ -314,6 +316,7 @@ struct RootTabDependencies {
             startSensor: startSensor,
             stopSensor: stopSensor,
             submitCalibration: submitCalibration,
+            calibrationDeletion: calibrationDeletion,
             updateScreenLock: updateScreenLock,
             selectedFollowerActions: selectedFollowerActions,
             dexcomShareUploadActions: dexcomShareUploadActions
@@ -800,6 +803,7 @@ private struct RootHomeTabView: View {
                     onStartSensor: dependencies.startSensor,
                     onStopSensor: dependencies.stopSensor,
                     onSubmitCalibration: dependencies.submitCalibration,
+                    calibrationDeletion: dependencies.calibrationDeletion,
                     initiallyShowsCalibration: presentedView == .sensorCalibration
                 )
                 .ipadSheetMinimumSize(width: 680, height: 720)
