@@ -756,7 +756,7 @@ struct FoodPhotoCallout: View {
     }
 }
 
-private extension View {
+extension View {
     /// A row of a settings section that holds only rows like it (the model cards, the download controls): no
     /// background and no lines, so each is drawn by itself. Never mix such rows with ordinary ones in one section: the
     /// form draws one rounded card per run of ordinary rows, and a clear row in the middle cuts the card in pieces.

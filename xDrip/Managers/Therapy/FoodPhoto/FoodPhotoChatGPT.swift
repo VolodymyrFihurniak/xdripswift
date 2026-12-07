@@ -409,7 +409,7 @@ enum ChatGPTRSA {
         ]
         var error: Unmanaged<CFError>?
         guard let key = SecKeyCreateWithData(publicKeyDER(modulus: modulus, exponent: exponent) as CFData, attributes as CFDictionary, &error) else { return false }
-        return SecKeyVerifySignature(key, .rsaSignaturePKCS1v15SHA256, jwt.signingInput as CFData, jwt.signature as CFData, &error)
+        return SecKeyVerifySignature(key, .rsaSignatureMessagePKCS1v15SHA256, jwt.signingInput as CFData, jwt.signature as CFData, &error)
     }
 }
 
