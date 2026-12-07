@@ -872,13 +872,18 @@ class CGMCareSensAirTransmitter: BluetoothTransmitter, CGMTransmitter {
         updateState {
             $0.lastReadingDate = newest.date
             $0.lastReadingMgdl = newest.mgdl
-            $0.deliveredSequence = max($0.deliveredSequence, highest)
         }
         let data = glucoseData
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let delegate = self.cgmTransmitterDelegate else { return }
             var delivered = data
             delegate.cgmTransmitterInfoReceived(glucoseData: &delivered, transmitterBatteryInfo: nil, sensorAge: age)
+            // The watermark that keeps `restoreSession` from replaying the journal moves only after xDrip has the
+            // readings: if the app ends before this closure runs, the next start replays them from the journal
+            // (xDrip drops a duplicate timestamp) instead of losing them.
+            self.runOnCentralQueue { [weak self] in
+                self?.updateState { $0.deliveredSequence = max($0.deliveredSequence, highest) }
+            }
         }
     }
 
