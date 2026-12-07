@@ -140,5 +140,8 @@ hardware first, roughly in order of risk:
 7. Outbound API (`docs/outbound-api.md`): Telegram test message and a real reading, the edit-in-place
    message, the gap note after a pause, a webhook with headers, and a send during a Bluetooth
    background wake with the phone locked (Keychain item readable after first unlock).
+8. Tidepool upload (`docs/tidepool.md`): the sign-in sheet with the xDrip+ client (is it still
+   accepted?), the data set being created and found again, a first backfill, a later sync after
+   an edited treatment (replaced, not duplicated), and a sync during a Bluetooth background wake.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

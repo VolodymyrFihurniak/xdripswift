@@ -20,6 +20,8 @@ final class BackupService: @unchecked Sendable {
         UserDefaults.Key.dexcomSensorSessionIdentityData.rawValue,
         // Outbound API destinations: their tokens live in the Keychain and cannot move, and the delivery state is local.
         "outboundApiDestinations", "outboundApiState",
+        // Tidepool: what was uploaded and the device name belong to this phone; the sign-in is in the Keychain.
+        "tidepoolState", "tidepoolDeviceId", "tidepoolLastEmail",
         // Sign in with ChatGPT (food photo): the host id and the issued client belong to this phone; the tokens are in the Keychain.
         "foodPhotoChatGPTHostID", "foodPhotoChatGPTAccounts", "foodPhotoChatGPTWelcomeShown",
         // Apple Health activity: which workouts this phone already imported and when it last read them.

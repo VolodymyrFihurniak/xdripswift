@@ -143,6 +143,9 @@ enum ConstantsLog {
     /// outbound API (Telegram bot and JSON webhook destinations)
     static let categoryOutboundApi =                        "OutboundApi                   "
 
+    /// Tidepool upload
+    static let categoryTidepool =                           "Tidepool                      "
+
     /// for use in the food photo flow (which engine named what, never the photo)
     static let categoryFoodPhoto =                          "FoodPhoto                     "
     

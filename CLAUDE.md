@@ -326,6 +326,17 @@ with a background task); `ExperimentalPowerSaving` raises the interval to 5 min 
 from backups. iOS has no timer, so JugglucoNG's stale/missed message is a note posted before the next reading (`gapNotice`), never on time. Not ported:
 IOB/COB/raw/battery tokens, retries, Activity Log entries. Never compiled or tried against Telegram.
 
+Tidepool upload (`docs/tidepool.md`, xDrip+'s Tidepool uploader, no JugglucoNG counterpart, Settings → Sharing and services → Tidepool, off until signed in and switched on;
+**uncompiled, never tried against Tidepool**): `xDrip/Managers/Tidepool/Tidepool.swift` (pure maths: PKCE, authorization/token/refresh requests, time formats, `TidepoolDatumBuilder`
+cbg/smbg/bolus/food, `TidepoolBatcher`, `TidepoolWindow`, response parser; `TidepoolClient` over `TidepoolTransport`, `@MainActor TidepoolSyncEngine`, `TidepoolWebAuthentication`
+(`ASWebAuthenticationSession`), `@MainActor TidepoolManager`) and `TidepoolSettingsView.swift`. Signs in as the **xDrip+ OAuth client** (`xdrip`, redirect `xdrip://callback/tidepool`, the owner's
+decision; Advanced → Client ID / Redirect address override it), authorization code + PKCE, access token in `X-Tidepool-Session-Token`, session JSON in the Keychain (`TidepoolKeychainSessionStore`),
+`invalid_grant` = signed out. One continuous data set with the `org.tidepool.deduplicator.dataset.delete.origin` deduplicator, one `origin.id` per datum (reading id, or a SHA-256 of the treatment's
+Core Data object URI so an edit replaces in place). Hooked in `RootApplicationCoordinator.processNewGlucoseData` (no background timer): at most one sync per 15 min (doubled under power saving),
+day-long chunks, cursor moved per finished chunk, readings overlap 3 h, treatments look back 24 h, backfill 1/7/14/30/60 days (default 14, never past 60). A 400/413/422 halves the batch, a lone
+refused datum is skipped and counted; 401 refreshes once; 403/404 on the data set recreates it once. State in UserDefaults `tidepoolState` / `tidepoolDeviceId` / `tidepoolLastEmail`, excluded from backups.
+Skipped on purpose: exercise, basal, notes, trends, wizard, calibrations. Unverified: that Tidepool still accepts the `xdrip` client, the `deviceManufacturers` value, the exact data set answer shapes.
+
 Libre sensor activation (`docs/libre-activation.md`): `LibreSensorActivation` (plan) and
 `LibreSensorActivator` (CoreNFC) at the end of `Libre/Utilities/LibreNFC.swift`, row on the Libre 2,
 MiaoMiao and Bubble device screens (also while adding). DiaBLE commands: Libre 1 `A0 C2AD7521`,
