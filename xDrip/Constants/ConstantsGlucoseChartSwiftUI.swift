@@ -53,6 +53,19 @@ enum ConstantsGlucoseChartSwiftUI {
     static let experimentalInsulinScaleHeadroom: Double = 1.1
     static let experimentalInsulinFillOpacity: Double = 0.28
     static let experimentalInsulinLineOpacity: Double = 0.8
+    /// Apple Health activity along the bottom of the main chart: steps as bars, heart rate as a line.
+    /// The lane is this share of the insulin activity lane, so the two stay readable together.
+    static let experimentalActivityLaneShare: Double = 0.6
+    /// Smallest top of the steps scale (steps per minute), so a few steps are not drawn full height.
+    static let experimentalActivityMinimumStepsPerMinute: Double = 60
+    /// Heart rate drawn from the bottom of the lane (40 bpm) to its top (180 bpm).
+    static let experimentalActivityHeartRateRange: ClosedRange<Double> = 40...180
+    /// Heart-rate points further apart than this many buckets are not joined.
+    static let experimentalActivityHeartRateGapBuckets: Double = 3
+    static let experimentalActivityStepsColor = Color(red: 0.30, green: 0.72, blue: 0.45)
+    static let experimentalActivityStepsFillOpacity: Double = 0.35
+    static let experimentalActivityHeartRateColor = Color(red: 0.92, green: 0.30, blue: 0.35)
+    static let experimentalActivityHeartRateOpacity: Double = 0.85
     /// JugglucoNG's chart cursor: a thin vertical line and a ring on the reading it points at.
     static let cursorLineColor = Color.white.opacity(0.55)
     static let cursorLineWidth: CGFloat = 1.5

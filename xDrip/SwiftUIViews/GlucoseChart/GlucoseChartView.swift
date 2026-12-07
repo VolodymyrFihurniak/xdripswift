@@ -709,6 +709,45 @@ struct GlucoseChartView: View {
         }
     }
 
+    /// Apple Health activity in a lane along the bottom: steps as faint bars, heart rate as a line.
+    @ChartContentBuilder
+    private func activityMarks(steps: [GlucoseChartExperimentalPlots.StepBucket], heartRate: [GlucoseChartExperimentalPlots.HeartRatePoint],
+                               baseline: Double) -> some ChartContent {
+        let laneHeight = ConstantsGlucoseChartSwiftUI.therapyPlotReferenceHeightInMgDl - baseline
+        let height = laneHeight * ConstantsGlucoseChartSwiftUI.therapyPlotHeightMultiplier * ConstantsGlucoseChartSwiftUI.experimentalActivityLaneShare
+        let busiestPace = max(steps.map(\.perMinute).max() ?? 0, ConstantsGlucoseChartSwiftUI.experimentalActivityMinimumStepsPerMinute)
+        let maximumRate = busiestPace * ConstantsGlucoseChartSwiftUI.experimentalInsulinScaleHeadroom
+        let heartRange = ConstantsGlucoseChartSwiftUI.experimentalActivityHeartRateRange
+        let heartY: (Double) -> Double = { baseline + height * min(max(($0 - heartRange.lowerBound) / (heartRange.upperBound - heartRange.lowerBound), 0), 1) }
+        ForEach(steps) { bucket in
+            RectangleMark(xStart: .value("Start", bucket.start), xEnd: .value("End", bucket.end),
+                          yStart: .value("BG", baseline),
+                          yEnd: .value("BG", baseline + height * min(bucket.perMinute / maximumRate, 1)))
+                .foregroundStyle(ConstantsGlucoseChartSwiftUI.experimentalActivityStepsColor.opacity(ConstantsGlucoseChartSwiftUI.experimentalActivityStepsFillOpacity))
+                .accessibilityLabel(ExperimentalChartTexts.steps)
+                .accessibilityValue(Int(bucket.steps.rounded()).description)
+        }
+        let runs = GlucoseChartExperimentalPlots.heartRateRuns(heartRate, gapBuckets: ConstantsGlucoseChartSwiftUI.experimentalActivityHeartRateGapBuckets)
+        ForEach(runs) { run in
+            if run.points.count == 1, let point = run.points.first {
+                PointMark(x: .value("Time", point.date), y: .value("BG", heartY(point.bpm)))
+                    .symbol(Circle())
+                    .symbolSize(14)
+                    .foregroundStyle(ConstantsGlucoseChartSwiftUI.experimentalActivityHeartRateColor.opacity(ConstantsGlucoseChartSwiftUI.experimentalActivityHeartRateOpacity))
+            } else {
+                ForEach(run.points) { point in
+                    LineMark(x: .value("Time", point.date), y: .value("BG", heartY(point.bpm)),
+                             series: .value("Series", "activity-heart-\(run.id)"))
+                        .interpolationMethod(.linear)
+                        .foregroundStyle(ConstantsGlucoseChartSwiftUI.experimentalActivityHeartRateColor.opacity(ConstantsGlucoseChartSwiftUI.experimentalActivityHeartRateOpacity))
+                        .lineStyle(StrokeStyle(lineWidth: 1.2))
+                        .accessibilityLabel(ExperimentalChartTexts.heartRate)
+                        .accessibilityValue(Int(point.bpm.rounded()).description)
+                }
+            }
+        }
+    }
+
     @ChartContentBuilder
     private func predictionMarks(endDate: Date, domain: ClosedRange<Double>) -> some ChartContent {
         let points = experimentalPlotData.predictionPoints(until: endDate)
@@ -814,7 +853,12 @@ struct GlucoseChartView: View {
         // curve, in the same blue, would be drawn on top of them, so only COB stays beside them.
         let clippedTherapy = showsTreatments && usesMainChartYAxisContext ? therapySeries.clipped(from: visibleStartDate, to: visibleEndDate) : TherapyChartSeries()
         let visibleTherapy = visibleInsulinLayers.isEmpty ? clippedTherapy : TherapyChartSeries(iob: [], cob: clippedTherapy.cob)
+        let visibleSteps = showsTreatments && usesMainChartYAxisContext
+            ? experimentalPlotData.stepBuckets(from: visibleStartDate, to: experimentalXScaleEndDate) : []
+        let visibleHeartRate = showsTreatments && usesMainChartYAxisContext
+            ? experimentalPlotData.heartRatePoints(from: visibleStartDate, to: experimentalXScaleEndDate) : []
         let hasTherapy = !visibleTherapy.iob.isEmpty || !visibleTherapy.cob.isEmpty || !visibleInsulinLayers.isEmpty
+            || !visibleSteps.isEmpty || !visibleHeartRate.isEmpty
         let therapyBaseline = ConstantsGlucoseChartSwiftUI.minimumChartValueWithBottomSpace(hours: hoursToShow)
         let therapyScale = TherapyChartScale(series: visibleTherapy, baseline: therapyBaseline)
         let therapyMinimum = (visibleTherapy.iob.map { therapyScale.glucoseValue(amount: $0.amount, isIOB: true) }
@@ -938,6 +982,9 @@ struct GlucoseChartView: View {
 
             // Experimental: each insulin's activity, stacked along the bottom.
             insulinActivityMarks(layers: visibleInsulinLayers, baseline: therapyBaseline)
+
+            // Experimental: Apple Health steps and heart rate, in the same lane.
+            activityMarks(steps: visibleSteps, heartRate: visibleHeartRate, baseline: therapyBaseline)
 
             // Basal areas/lines and primary treatments are drawn below glucose points.
             //
@@ -1727,6 +1774,46 @@ struct GlucoseChartExperimentalPlots {
         var effectiveUnits: Double = 0
     }
 
+    /// Apple Health steps in one bucket of the chart's window.
+    struct StepBucket: Identifiable, Equatable {
+        let start: Date
+        let end: Date
+        let steps: Double
+        var id: TimeInterval { start.timeIntervalSince1970 }
+        /// Steps per minute, so buckets of different widths share one scale.
+        var perMinute: Double { steps / max(end.timeIntervalSince(start) / 60, 1) }
+    }
+
+    /// Apple Health heart rate averaged over one bucket, at the bucket's middle.
+    struct HeartRatePoint: Identifiable, Equatable {
+        let date: Date
+        let bpm: Double
+        /// Half the bucket's width: the heart rate holds for that long either side of `date`.
+        let halfWidth: TimeInterval
+        var id: TimeInterval { date.timeIntervalSince1970 }
+    }
+
+    struct HeartRateRun: Identifiable {
+        let id: Int
+        let points: [HeartRatePoint]
+    }
+
+    /// Splits heart-rate points into runs. A gap of more than `gapBuckets` bucket widths breaks the line, so a
+    /// stretch with no heart rate (the watch was off) is not drawn as a smooth change.
+    static func heartRateRuns(_ points: [HeartRatePoint], gapBuckets: Double) -> [HeartRateRun] {
+        var runs: [HeartRateRun] = []
+        var current: [HeartRatePoint] = []
+        for point in points.filter({ $0.bpm.isFinite }).sorted(by: { $0.date < $1.date }) {
+            if let last = current.last, point.date.timeIntervalSince(last.date) > (last.halfWidth + point.halfWidth) * gapBuckets {
+                runs.append(HeartRateRun(id: runs.count, points: current))
+                current = []
+            }
+            current.append(point)
+        }
+        if !current.isEmpty { runs.append(HeartRateRun(id: runs.count, points: current)) }
+        return runs
+    }
+
     struct LinePoint: Identifiable {
         let date: Date
         let mgDl: Double
@@ -1812,6 +1899,9 @@ struct GlucoseChartExperimentalPlots {
     /// Intervals of the readings that have one (Sibionics Adaptive V2); drawn on the main chart only.
     var uncertainty: [UncertaintyPoint] = []
     var insulin: [InsulinLayer] = []
+    /// Apple Health steps and heart rate (Settings > Experimental > Apple Health activity); main chart only.
+    var steps: [StepBucket] = []
+    var heartRate: [HeartRatePoint] = []
     /// JugglucoNG dose hint for the current state (see `DoseHintCalculator`), when enabled.
     struct DoseHint: Equatable {
         let isCarbs: Bool
@@ -1828,6 +1918,28 @@ struct GlucoseChartExperimentalPlots {
     var predictionIsAdaptive = false
     /// Lets widgets, Live Activity and the watch draw the forecast; the app's main chart always may.
     var showsInCompactCharts = false
+
+    var showsActivity: Bool { !steps.isEmpty || !heartRate.isEmpty }
+
+    /// The step buckets that overlap `start...end`.
+    func stepBuckets(from start: Date, to end: Date) -> [StepBucket] {
+        steps.filter { $0.end > start && $0.start < end }
+    }
+
+    /// The heart-rate points whose bucket overlaps `start...end`.
+    func heartRatePoints(from start: Date, to end: Date) -> [HeartRatePoint] {
+        heartRate.filter { $0.date.addingTimeInterval($0.halfWidth) > start && $0.date.addingTimeInterval(-$0.halfWidth) < end }
+    }
+
+    /// Steps per minute in the bucket that holds `date`.
+    func stepsPerMinute(at date: Date) -> Double? {
+        steps.first { $0.start <= date && date < $0.end }?.perMinute
+    }
+
+    /// The average heart rate of the bucket that holds `date`.
+    func heartRate(at date: Date) -> Double? {
+        heartRate.first { abs($0.date.timeIntervalSince(date)) <= $0.halfWidth }?.bpm
+    }
 
     /// Layers inside the window that carry any insulin.
     func insulinLayers(from start: Date, to end: Date) -> [InsulinLayer] {
@@ -1968,4 +2080,6 @@ struct ExperimentalCompanionForecast: Codable, Hashable {
 /// Texts for the experimental chart marks; the bundle default is English.
 enum ExperimentalChartTexts {
     static let prediction = NSLocalizedString("experimental.prediction", tableName: "SettingsViews", bundle: .main, value: "Glucose prediction", comment: "Accessibility label of the forecast line")
+    static let steps = NSLocalizedString("experimental.healthActivity.steps", tableName: "SettingsViews", bundle: .main, value: "Steps", comment: "Accessibility label of the steps bars")
+    static let heartRate = NSLocalizedString("experimental.healthActivity.heartRate", tableName: "SettingsViews", bundle: .main, value: "Heart rate", comment: "Accessibility label of the heart rate line")
 }

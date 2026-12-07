@@ -6,5 +6,5 @@
 "NSCalendarsUsageDescription" = "To create events with BG reading values, so that they can be viewed on Apple Watch and CarPlay";
 "NSCameraUsageDescription" = "xDrip4iOS uses the camera to scan sensor labels and food barcodes, and to photograph meals when you estimate carbs from a photo.";
 "NSContactsUsageDescription" = "To update the contact photo with an image showing the current BG values";
-"NSHealthShareUsageDescription" = "Store bloodglucose readings";
+"NSHealthShareUsageDescription" = "Read your workouts, steps and heart rate to log exercise and show activity next to glucose";
 "NSHealthUpdateUsageDescription" = "Store bloodglucose readings";

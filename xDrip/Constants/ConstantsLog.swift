@@ -130,6 +130,9 @@ enum ConstantsLog {
     /// healthkit manager
     static let categoryHealthKitManager =                   "HealthKitManager              "
     
+    /// Apple Health activity import (workouts, steps, heart rate)
+    static let categoryHealthKitActivity =                  "HealthKitActivity             "
+    
     /// SettingsViewHealthKitSettingsViewModel
     static let categorySettingsViewHealthKitSettingsViewModel = 
                                                             "HealthKitSettingsViewModel    "
