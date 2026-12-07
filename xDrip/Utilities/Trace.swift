@@ -798,6 +798,11 @@ class Trace {
                             traceInfo.appendStringAndNewLine("        Sensor serial: " + (blePeripheral.sensorSerialNumber ?? "nil"))
                         }
 
+                    case .careSensAirType:
+                        if blePeripheral.careSensAir != nil {
+                            traceInfo.appendStringAndNewLine("        Type: " + bluetoothPeripheralType.rawValue)
+                        }
+
                     case .MedtrumTouchCareNanoType:
                         if let medtrumNano = blePeripheral.medtrumTouchCareNano {
 

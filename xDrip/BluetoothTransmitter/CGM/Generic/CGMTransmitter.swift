@@ -216,6 +216,9 @@ enum CGMTransmitterType:String, CaseIterable {
     /// Ottai / Syai CGM. Keep this raw value stable because it is persisted in UserDefaults.
     case ottai = "Ottai"
 
+    /// CareSens Air (i-SENS) CGM. Keep this raw value stable because it is persisted in UserDefaults.
+    case careSensAir = "CareSensAir"
+
     /// Direct Medtrum Nano glucose is already consumed by the connected pump and must not be
     /// exported as an independent CGM source to another OS-AID system.
     var osAidSharingPolicy: OSAidSharingPolicy {
@@ -258,6 +261,9 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .ottai:
             return .ottai
+
+        case .careSensAir:
+            return .careSensAir
 
         }
         
@@ -315,6 +321,10 @@ enum CGMTransmitterType:String, CaseIterable {
             // a new sensor is detected from the box id and the activation time the sensor reports
             return true
 
+        case .careSensAir:
+            // a new sensor is a new transmitter: the driver announces the session start the transmitter reports
+            return true
+
         }
     }
     
@@ -361,6 +371,10 @@ enum CGMTransmitterType:String, CaseIterable {
             // the sensor is started with the vendor app, xDrip only follows its session
             return false
 
+        case .careSensAir:
+            // the sensor starts itself when it is applied, xDrip only follows its session
+            return false
+
         }
     }
         
@@ -403,6 +417,9 @@ enum CGMTransmitterType:String, CaseIterable {
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
 
         case .ottai:
+            return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
+
+        case .careSensAir:
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
 
         }
@@ -448,6 +465,9 @@ enum CGMTransmitterType:String, CaseIterable {
             return ""
 
         case .ottai:
+            return ""
+
+        case .careSensAir:
             return ""
 
         }
@@ -519,6 +539,9 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .ottai:
             return OttaiConstants.displayName
+
+        case .careSensAir:
+            return CareSensAirConstants.displayName
             
         default:
             return self.rawValue

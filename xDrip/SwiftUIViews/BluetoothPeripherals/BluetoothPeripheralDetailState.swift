@@ -967,6 +967,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             return makeMQSections(bluetoothPeripheral: bluetoothPeripheral)
         case .ottaiType:
             return makeOttaiSections(bluetoothPeripheral: bluetoothPeripheral)
+        case .careSensAirType:
+            return makeCareSensAirSections(bluetoothPeripheral: bluetoothPeripheral)
         case .M5StackType:
             return makeM5StackSections(bluetoothPeripheral: bluetoothPeripheral, includesSpecificM5StackSection: true)
         case .M5StickCType:
@@ -4048,6 +4050,80 @@ private extension BluetoothPeripheralDetailState {
         ]
     }
 
+    /// Status of a CareSens Air transmitter, read from the per-address state the transmitter keeps (no
+    /// connection needed). Nothing here can be changed: the sensor has no settings of its own in this app.
+    func makeCareSensAirSections(bluetoothPeripheral: BluetoothPeripheral) -> [BluetoothPeripheralDetailSection] {
+        guard bluetoothPeripheral is CareSensAir else { return [] }
+
+        let state = CareSensAirDeviceStore.load(address: bluetoothPeripheral.blePeripheral.address)
+        let formatter = RelativeDateTimeFormatter()
+        let now = Date()
+
+        var sessionStart: Date?
+        if state.sensorStartSeconds > 0 {
+            sessionStart = Date(timeIntervalSince1970: Double(state.sensorStartSeconds))
+        }
+
+        var registrationDetail = Texts_BluetoothPeripheralView.caresensAirRegistrationNotYet
+        if state.registrationRefused {
+            registrationDetail = Texts_BluetoothPeripheralView.caresensAirRegistrationRefusedDetail
+        } else if state.registered {
+            registrationDetail = Texts_BluetoothPeripheralView.caresensAirRegistrationAccepted
+        }
+
+        var lastReadingDetail = Texts_BluetoothPeripheralView.caresensAirWaitingForReading
+        if let date = state.lastReadingDate {
+            lastReadingDetail = formatter.localizedString(for: date, relativeTo: now)
+        }
+
+        var missingDetail = Texts_BluetoothPeripheralView.caresensAirNoMissingHistory
+        if let from = state.missingFrom, let to = state.missingTo {
+            missingDetail = String(format: Texts_BluetoothPeripheralView.caresensAirMissingHistoryFormat, Int32(from), Int32(to))
+        }
+
+        var problemDetail = Texts_BluetoothPeripheralView.caresensAirNoLinkProblem
+        if let problem = state.problem {
+            problemDetail = Texts_BluetoothPeripheralView.caresensAirProblem(problem)
+            if let problemDate = state.problemDate {
+                problemDetail += " \u{00B7} " + formatter.localizedString(for: problemDate, relativeTo: now)
+            }
+        }
+
+        let statusRows = [
+            row(id: "caresensair-name", title: Texts_BluetoothPeripheralView.caresensAirBluetoothName, detail: state.advertisedName),
+            row(id: "caresensair-serial", title: Texts_BluetoothPeripheralView.caresensAirSerial, detail: state.serial),
+            row(id: "caresensair-firmware", title: Texts_BluetoothPeripheralView.caresensAirFirmware, detail: state.firmware),
+            row(id: "caresensair-sensor-id", title: Texts_BluetoothPeripheralView.caresensAirSensorId, detail: state.sensorId),
+            row(id: "caresensair-lot", title: Texts_BluetoothPeripheralView.caresensAirLot, detail: state.lot),
+            row(id: "caresensair-expiry", title: Texts_BluetoothPeripheralView.caresensAirExpiry, detail: state.expiry),
+            row(id: "caresensair-session-start", title: Texts_BluetoothPeripheralView.caresensAirSessionStart, detail: sessionStart?.formatted()),
+            row(id: "caresensair-registration", title: Texts_BluetoothPeripheralView.caresensAirRegistration, detail: registrationDetail, detailLineLimit: 3),
+            row(
+                id: "caresensair-battery",
+                title: Texts_BluetoothPeripheralView.caresensAirBattery,
+                detail: state.batteryRaw.map { String($0) }
+            ),
+            row(id: "caresensair-last-reading", title: Texts_BluetoothPeripheralView.caresensAirLastReading, detail: lastReadingDetail),
+            row(id: "caresensair-missing", title: Texts_BluetoothPeripheralView.caresensAirMissingHistory, detail: missingDetail),
+            row(
+                id: "caresensair-last-link-problem",
+                title: Texts_BluetoothPeripheralView.caresensAirLastLinkProblem,
+                detail: problemDetail,
+                detailIndicator: state.problem != nil ? SettingsIndicator(color: Color.orange) : nil,
+                detailLineLimit: 3
+            )
+        ]
+
+        return [
+            BluetoothPeripheralDetailSection(
+                id: "caresensair",
+                title: Texts_BluetoothPeripheralView.caresensAirSectionTitle,
+                footer: Texts_BluetoothPeripheralView.caresensAirSectionFooter,
+                rows: statusRows
+            )
+        ]
+    }
+
     /// Status of an Ottai transmitter, read from the per-address state the transmitter keeps, and the sensor
     /// material (keys and coefficients) that the manufacturer's online service would issue (this app does
     /// not use it, the user imports the material).
@@ -4652,6 +4728,12 @@ private extension BluetoothPeripheralType {
             return BluetoothPeripheralScanPreparationNotice(
                 title: Texts_BluetoothPeripheralView.ottaiScanNoticeTitle,
                 message: Texts_BluetoothPeripheralView.ottaiScanNoticeMessage
+            )
+
+        case .careSensAirType:
+            return BluetoothPeripheralScanPreparationNotice(
+                title: Texts_BluetoothPeripheralView.caresensAirScanNoticeTitle,
+                message: Texts_BluetoothPeripheralView.caresensAirScanNoticeMessage
             )
 
         default:

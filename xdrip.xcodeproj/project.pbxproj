@@ -7,6 +7,17 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		CA5A10020000000000000001 /* CareSensAirProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10010000000000000001 /* CareSensAirProtocol.swift */; };
+		CA5A10040000000000000001 /* CareSensAirSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10030000000000000001 /* CareSensAirSession.swift */; };
+		CA5A10060000000000000001 /* CareSensAirKotlinEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */; };
+		CA5A10080000000000000001 /* CGMCareSensAirTransmitter.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10070000000000000001 /* CGMCareSensAirTransmitter.swift */; };
+		CA5A10100000000000000001 /* CareSensAir+BluetoothPeripheral.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10090000000000000001 /* CareSensAir+BluetoothPeripheral.swift */; };
+		CA5A10120000000000000001 /* CareSensAir+CoreDataClass.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10110000000000000001 /* CareSensAir+CoreDataClass.swift */; };
+		CA5A10140000000000000001 /* CareSensAir+CoreDataProperties.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10130000000000000001 /* CareSensAir+CoreDataProperties.swift */; };
+		CA5A10160000000000000001 /* CareSensAirProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10150000000000000001 /* CareSensAirProtocolTests.swift */; };
+		CA5A10180000000000000001 /* CareSensAirSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10170000000000000001 /* CareSensAirSessionTests.swift */; };
+		CA5A10200000000000000001 /* CareSensAirEngineBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10190000000000000001 /* CareSensAirEngineBridgeTests.swift */; };
+		CA5A10220000000000000001 /* CareSensAirDriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10210000000000000001 /* CareSensAirDriverTests.swift */; };
 		077010170000000000000001 /* OttaiDriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 077010160000000000000001 /* OttaiDriverTests.swift */; };
 		077010040000000000000001 /* CGMOttaiTransmitter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 077010030000000000000001 /* CGMOttaiTransmitter.swift */; };
 		0770100A0000000000000001 /* Ottai+CoreDataProperties.swift in Sources */ = {isa = PBXBuildFile; fileRef = 077010090000000000000001 /* Ottai+CoreDataProperties.swift */; };
@@ -1095,6 +1106,18 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		CA5A10010000000000000001 /* CareSensAirProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirProtocol.swift"; sourceTree = "<group>"; };
+		CA5A10030000000000000001 /* CareSensAirSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirSession.swift"; sourceTree = "<group>"; };
+		CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirKotlinEngine.swift"; sourceTree = "<group>"; };
+		CA5A10070000000000000001 /* CGMCareSensAirTransmitter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CGMCareSensAirTransmitter.swift"; sourceTree = "<group>"; };
+		CA5A10090000000000000001 /* CareSensAir+BluetoothPeripheral.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAir+BluetoothPeripheral.swift"; sourceTree = "<group>"; };
+		CA5A10110000000000000001 /* CareSensAir+CoreDataClass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAir+CoreDataClass.swift"; sourceTree = "<group>"; };
+		CA5A10130000000000000001 /* CareSensAir+CoreDataProperties.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAir+CoreDataProperties.swift"; sourceTree = "<group>"; };
+		CA5A10150000000000000001 /* CareSensAirProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirProtocolTests.swift"; sourceTree = "<group>"; };
+		CA5A10170000000000000001 /* CareSensAirSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirSessionTests.swift"; sourceTree = "<group>"; };
+		CA5A10190000000000000001 /* CareSensAirEngineBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirEngineBridgeTests.swift"; sourceTree = "<group>"; };
+		CA5A10210000000000000001 /* CareSensAirDriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirDriverTests.swift"; sourceTree = "<group>"; };
+		CA5A10230000000000000001 /* xdrip v45 CareSensAir.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v45 CareSensAir.xcdatamodel"; sourceTree = "<group>"; };
 		077010160000000000000001 /* OttaiDriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OttaiDriverTests.swift; sourceTree = "<group>"; };
 		077010030000000000000001 /* CGMOttaiTransmitter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CGMOttaiTransmitter.swift; sourceTree = "<group>"; };
 		5F0A44000000000000000001 /* xdrip v44 Upstream39.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v44 Upstream39.xcdatamodel"; sourceTree = "<group>"; };
@@ -3056,6 +3079,10 @@
 		4F2600213002000200000001 /* xDrip Tests */ = {
 			isa = PBXGroup;
 			children = (
+				CA5A10210000000000000001 /* CareSensAirDriverTests.swift */,
+				CA5A10170000000000000001 /* CareSensAirSessionTests.swift */,
+				CA5A10190000000000000001 /* CareSensAirEngineBridgeTests.swift */,
+				CA5A10150000000000000001 /* CareSensAirProtocolTests.swift */,
 				077010160000000000000001 /* OttaiDriverTests.swift */,
 				077010140000000000000001 /* OttaiSessionTests.swift */,
 				077010100000000000000001 /* OttaiFormulaTests.swift */,
@@ -4025,6 +4052,8 @@
 		F8EA6CA421B9A25B0082976B /* classes */ = {
 			isa = PBXGroup;
 			children = (
+				CA5A10130000000000000001 /* CareSensAir+CoreDataProperties.swift */,
+				CA5A10110000000000000001 /* CareSensAir+CoreDataClass.swift */,
 				077010090000000000000001 /* Ottai+CoreDataProperties.swift */,
 				077010070000000000000001 /* Ottai+CoreDataClass.swift */,
 				3A5D000D0000000000000001 /* MQ+CoreDataProperties.swift */,
@@ -4214,6 +4243,7 @@
 		F8F971AE23A5914C00C3F17D /* CGM */ = {
 			isa = PBXGroup;
 			children = (
+				CA5A10250000000000000001 /* CareSensAir peripheral group */,
 				0770100D0000000000000001 /* Ottai peripheral group */,
 				3A5D00110000000000000001 /* MQ peripheral group */,
 				AE71100E0000000000000001 /* Anytime peripheral group */,
@@ -4276,6 +4306,7 @@
 		F8F971BA23A5915900C3F17D /* CGM */ = {
 			isa = PBXGroup;
 			children = (
+				CA5A10240000000000000001 /* CareSensAir */,
 				0770100C0000000000000001 /* Ottai */,
 				3A5D00100000000000000001 /* MQ */,
 				AE71100D0000000000000001 /* Anytime */,
@@ -4576,6 +4607,25 @@
 				3A5D00090000000000000001 /* MQ+BluetoothPeripheral.swift */,
 			);
 			path = MQ;
+			sourceTree = "<group>";
+		};
+		CA5A10240000000000000001 /* CareSensAir */ = {
+			isa = PBXGroup;
+			children = (
+				CA5A10070000000000000001 /* CGMCareSensAirTransmitter.swift */,
+				CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */,
+				CA5A10030000000000000001 /* CareSensAirSession.swift */,
+				CA5A10010000000000000001 /* CareSensAirProtocol.swift */,
+			);
+			path = CareSensAir;
+			sourceTree = "<group>";
+		};
+		CA5A10250000000000000001 /* CareSensAir peripheral group */ = {
+			isa = PBXGroup;
+			children = (
+				CA5A10090000000000000001 /* CareSensAir+BluetoothPeripheral.swift */,
+			);
+			path = CareSensAir;
 			sourceTree = "<group>";
 		};
 		0770100C0000000000000001 /* Ottai */ = {
@@ -5211,6 +5261,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CA5A10220000000000000001 /* CareSensAirDriverTests.swift in Sources */,
+				CA5A10180000000000000001 /* CareSensAirSessionTests.swift in Sources */,
+				CA5A10200000000000000001 /* CareSensAirEngineBridgeTests.swift in Sources */,
+				CA5A10160000000000000001 /* CareSensAirProtocolTests.swift in Sources */,
 				077010170000000000000001 /* OttaiDriverTests.swift in Sources */,
 				077010150000000000000001 /* OttaiSessionTests.swift in Sources */,
 				077010110000000000000001 /* OttaiFormulaTests.swift in Sources */,
@@ -5281,6 +5335,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CA5A10080000000000000001 /* CGMCareSensAirTransmitter.swift in Sources */,
+				CA5A10140000000000000001 /* CareSensAir+CoreDataProperties.swift in Sources */,
+				CA5A10120000000000000001 /* CareSensAir+CoreDataClass.swift in Sources */,
+				CA5A10100000000000000001 /* CareSensAir+BluetoothPeripheral.swift in Sources */,
+				CA5A10040000000000000001 /* CareSensAirSession.swift in Sources */,
+				CA5A10060000000000000001 /* CareSensAirKotlinEngine.swift in Sources */,
+				CA5A10020000000000000001 /* CareSensAirProtocol.swift in Sources */,
 				077010040000000000000001 /* CGMOttaiTransmitter.swift in Sources */,
 				0770100A0000000000000001 /* Ottai+CoreDataProperties.swift in Sources */,
 				077010080000000000000001 /* Ottai+CoreDataClass.swift in Sources */,
@@ -7164,6 +7225,7 @@
 		F85FF3C2252D0C32004E6FF1 /* xdrip.xcdatamodeld */ = {
 			isa = XCVersionGroup;
 			children = (
+				CA5A10230000000000000001 /* xdrip v45 CareSensAir.xcdatamodel */,
 				5F0A44000000000000000001 /* xdrip v44 Upstream39.xcdatamodel */,
 				0770100B0000000000000001 /* xdrip v43 Ottai.xcdatamodel */,
 				3A5D000F0000000000000001 /* xdrip v42 MQ.xcdatamodel */,
@@ -7203,7 +7265,7 @@
 				F85FF3C3252D0C32004E6FF1 /* xdrip v12.xcdatamodel */,
 				F7936B31E35D82919DCDE294 /* xdrip v33.xcdatamodel */,
 			);
-			currentVersion = 5F0A44000000000000000001 /* xdrip v44 Upstream39.xcdatamodel */;
+			currentVersion = CA5A10230000000000000001 /* xdrip v45 CareSensAir.xcdatamodel */;
 			path = xdrip.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;

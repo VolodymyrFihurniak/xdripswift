@@ -140,5 +140,8 @@ hardware first, roughly in order of risk:
 7. Outbound API (`docs/outbound-api.md`): Telegram test message and a real reading, the edit-in-place
    message, the gap note after a pause, a webhook with headers, and a send during a Bluetooth
    background wake with the phone locked (Keychain item readable after first unlock).
+8. CareSens Air (`docs/caresens-air.md`): the system pairing dialog and PIN on the first connection, the handshake
+   inside the transmitter's short advertising window, the Kotlin/Native calibration engine against the JVM
+   numbers (`CareSensAirEngineBridgeTests` is the first check), and a restart replaying the record journal.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

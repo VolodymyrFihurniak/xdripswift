@@ -84,6 +84,9 @@ extension BLEPeripheral {
 
     /// Ottai / Syai CGM peripheral.
     @NSManaged public var ottai: Ottai?
+
+    /// CareSens Air (i-SENS) CGM peripheral.
+    @NSManaged public var careSensAir: CareSensAir?
     
     /// sensorSerialNumber of last sensor that was read
     @NSManaged public var sensorSerialNumber: String?

@@ -626,7 +626,8 @@ extension BluetoothPeripheralType {
             .aiDexType,
             .anytimeType,
             .mqType,
-            .ottaiType
+            .ottaiType,
+            .careSensAirType
         ]
     ]
 }
