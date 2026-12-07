@@ -147,6 +147,9 @@ import AppIntents
     /// HealthKit manager instance
     private var healthKitManager:HealthKitManager?
     
+    /// Apple Health activity importer (workouts become exercise treatments), experimental
+    private var healthKitActivityManager: HealthKitActivityManager?
+    
     /// BG post processing manager instance
     private var bgPostProcessingManager: BgPostProcessingManager?
 
@@ -817,6 +820,9 @@ import AppIntents
         
         // setup healthkitmanager
         healthKitManager = HealthKitManager(coreDataManager: coreDataManager)
+        
+        // setup the Apple Health activity importer, it does nothing unless the experimental setting is on
+        healthKitActivityManager = HealthKitActivityManager(coreDataManager: coreDataManager)
         
         // setup bgPostProcessingManager
         bgPostProcessingManager = BgPostProcessingManager(coreDataManager: coreDataManager, nightscoutSyncManager: nightscoutSyncManager, healthKitManager: healthKitManager)
@@ -1496,6 +1502,9 @@ import AppIntents
                 nightscoutSyncManager?.syncAllWithNightscout()
                 
                 healthKitManager?.storeBgReadings()
+                
+                // reads new workouts from Apple Health at most every five minutes
+                healthKitActivityManager?.sync(force: false)
                 
                 bgReadingSpeaker?.speakNewReading(lastConnectionStatusChangeTimeStamp: lastConnectionStatusChangeTimeStamp())
                 

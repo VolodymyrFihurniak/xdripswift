@@ -2863,7 +2863,8 @@ enum ExperimentalChartInputs {
                 defaults.lowMarkValue.description, defaults.highMarkValue.description,
                 defaults.experimentalPredictionAdaptive.description, defaults.experimentalDoseHintsEnabled.description,
                 defaults.experimentalDoseTargetMgDl.description, defaults.experimentalDoseHintCorrectInRange.description,
-                defaults.experimentalPredictionBlend.description, defaults.experimentalPredictionRange.description].joined(separator: "|")
+                defaults.experimentalPredictionBlend.description, defaults.experimentalPredictionRange.description,
+                defaults.healthActivityShowsSteps.description, defaults.healthActivityShowsHeartRate.description].joined(separator: "|")
     }
 
     /// How far back insulin can still be acting: two days, or eight for a once-weekly basal.
@@ -2924,6 +2925,13 @@ enum ExperimentalChartInputs {
             plots.uncertainty = GlucoseUncertaintyStore.ribbon(
                 entries: GlucoseUncertaintyStore.entries(from: dataStart.addingTimeInterval(-60), to: dataEnd.addingTimeInterval(60)),
                 readingDates: chartState.bgReadingDates, readingValues: chartState.bgReadingValues)
+        }
+        // Apple Health steps and heart rate, along the bottom (Settings > Experimental > Apple Health activity).
+        if showsInsulin, defaults.healthActivityShowsSteps || defaults.healthActivityShowsHeartRate {
+            let activity = await HealthActivitySeries.load(from: dataStart, to: dataEnd, wantsSteps: defaults.healthActivityShowsSteps,
+                                                           wantsHeartRate: defaults.healthActivityShowsHeartRate, now: now)
+            plots.steps = activity.steps
+            plots.heartRate = activity.heartRate
         }
         let model = ExperimentalPredictionModel(defaults: defaults)
         let atPresent = chartState.endDate.timeIntervalSince(now) > -ConstantsGlucoseChartSwiftUI.experimentalPredictionPresentTolerance

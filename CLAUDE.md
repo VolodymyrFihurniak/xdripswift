@@ -237,6 +237,22 @@ thresholds stay xDrip's (the engine's `stateFor` 0.5/1/2 is ported and tested, n
 Fast Drop/Rise (they compare two readings) and the delta are untouched; the causal Kalman filter feeds only the regression and
 never a stored/displayed value. Vectors in `TrendEngineTests` come from the unchanged Kotlin run on the JVM.
 
+Apple Health activity (`docs/experimental-features.md` "Apple Health activity", Settings → Experimental features → Treatments and devices; keys
+`healthActivityWorkoutsEnabled` / `healthActivityShowSteps` / `healthActivityShowHeartRate`, all off; JugglucoNG `HealthConnectActivityImporter`; **uncompiled,
+never tried on a phone or an Apple Watch**; read only, nothing is written to Apple Health): `xDrip/Managers/HealthKit/HealthKitActivity.swift`. Workouts:
+`HealthKitActivityManager` (created in `RootApplicationCoordinator`, runs on app active, protected data available, a new reading at most every 5 min, and the
+settings button) reads the last 14 days with a plain `HKSampleQuery` (no anchor), `HealthWorkoutPlanner.plan` decides, `HealthWorkoutImport.write` creates
+`TreatmentType.Exercise` entries (start = workout start, value = whole minutes, `enteredBy` "Apple Health", notes `intensity:<raw>` exactly as the editor writes it,
+Nightscout sync requested). Intensity = `HKMetadataKeyAverageMETs` (< 3 light, < 6 moderate) else `HealthActivityAccess.typeIntensity` (not JugglucoNG's duration rule).
+A workout is skipped when an Exercise entry overlaps it by ≥ min(120 s, half its length) (hand entries, earlier imports, an iPhone and a Watch recording one session),
+and every decided workout id goes into a UserDefaults ledger (`healthActivityImportedWorkouts`, 15 days, excluded from backups) so an edited or deleted entry is
+never re-imported; a deletion in Apple Health deletes nothing. Step-record import (JugglucoNG turns ≥ 250 steps into entries) is not ported on purpose: it inflates the
+forecast. Steps and heart rate: `HealthActivitySeries.load` (`HKStatisticsCollectionQuery`, bucket 5–60 min from the window, 2-min cache) fills
+`GlucoseChartExperimentalPlots.steps/heartRate`, drawn by `GlucoseChartView.activityMarks` in the insulin lane (steps bars, heart-rate line, `heartRateRuns` breaks at
+> 3 buckets), legend `HealthActivityLegend`, cursor card line; display only, shown with treatments, main chart only. iOS never says whether read access was
+granted (a refusal looks like empty data); no background delivery (needs an entitlement the app lacks). `NSHealthShareUsageDescription` now says reads.
+Test numbers: `tools/health_activity_reference.py`.
+
 Food library (`xDrip/SwiftUIViews/Treatments/FoodLibrary.swift`, button in the carbs treatment
 editor, no setting): JugglucoNG staples embedded as a `key|carbs|protein|fat|portions|en|uk` table,
 custom foods and recents as UserDefaults JSON, Open Food Facts search/barcode (network only on

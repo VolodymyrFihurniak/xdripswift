@@ -65,7 +65,7 @@ extension SettingsViewGroupedSettingsViewModel {
 }
 
 struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
-    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, foodPhoto }
+    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, foodPhoto, healthActivity }
     let group: Group
 
     /// How the Home chart draws glucose, and what Home shows about the sensor.
@@ -94,7 +94,9 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                                                 rows: [ExperimentalSettingsViewModel.metersGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: "Nightscout", rows: [ExperimentalSettingsViewModel.nightscoutIobGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsMeals", "Meals"),
-                                                                rows: [ExperimentalSettingsViewModel.foodPhotoGroupedRow()])
+                                                                rows: [ExperimentalSettingsViewModel.foodPhotoGroupedRow()]),
+                           SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsActivity", "Activity"),
+                                                                rows: [ExperimentalSettingsViewModel.healthActivityGroupedRow()])
                        ] })
     }
 
@@ -131,6 +133,19 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             title: ExperimentalTexts.text("foodPhoto.title", "Food photo"),
             detail: { UserDefaults.standard.experimentalFoodPhotoEnabled ? Texts_Common.on : Texts_Common.off },
             settingsScreen: { ExperimentalSettingsViewModel.foodPhotoScreen }
+        )
+    }
+
+    private static func healthActivityGroupedRow() -> SettingsGroupedRow {
+        SettingsGroupedRow(
+            id: "experimental.healthActivity",
+            title: ExperimentalTexts.text("healthActivity.title", "Apple Health activity"),
+            detail: {
+                let defaults = UserDefaults.standard
+                return defaults.healthActivityWorkoutsEnabled || defaults.healthActivityShowsSteps || defaults.healthActivityShowsHeartRate
+                    ? Texts_Common.on : Texts_Common.off
+            },
+            settingsScreen: { ExperimentalSettingsViewModel.healthActivityScreen }
         )
     }
 
@@ -175,6 +190,20 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         SettingsScreen(title: ExperimentalTexts.text("foodPhoto.title", "Food photo"),
                        introduction: { ExperimentalTexts.text("foodPhoto.introduction", "Experimental and not yet tried on a real phone. Estimates the carbs of a meal from a photo: the depth camera measures how much food there is and a model says what it is. You always check the result before it is used.") },
                        providers: { [ExperimentalSettingsViewModel(group: .foodPhoto)] })
+    }
+
+    static var healthActivityScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("healthActivity.title", "Apple Health activity"),
+                       introduction: { ExperimentalTexts.text("healthActivity.introduction", "Experimental and not yet tried on a real phone. Reads your workouts, steps and heart rate from Apple Health. Finished workouts become exercise treatments, with an intensity, that the forecast takes into account. Steps and heart rate are drawn along the bottom of the Home chart. Nothing is written to Apple Health.") },
+                       providers: { [ExperimentalSettingsViewModel(group: .healthActivity)] })
+    }
+
+    /// When the workouts were last read, in words.
+    static func healthActivityLastImportText(now: Date = Date()) -> String {
+        guard let lastSync = UserDefaults.standard.object(forKey: HealthActivityKey.lastSync) as? Date else {
+            return ExperimentalTexts.text("healthActivity.never", "Not yet")
+        }
+        return lastSync.daysAndHoursAgo(appendAgo: true)
     }
 
     static var pensScreen: SettingsScreen {
@@ -467,6 +496,50 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                 AnyView(NavigationLink(ExperimentalTexts.text("foodPhoto.open", "Food photo settings")) { FoodPhotoSettingsView() })
                             }))
             ]
+        case .healthActivity:
+            let available = HealthActivityAccess.isAvailable
+            var rows = [
+                SettingsRow(id: "experimental.healthActivity.workouts", title: ExperimentalTexts.text("healthActivity.workouts", "Workouts as exercise"),
+                            control: .toggle(isOn: { UserDefaults.standard.healthActivityWorkoutsEnabled },
+                                             setIsOn: { isOn in
+                                                 UserDefaults.standard.healthActivityWorkoutsEnabled = isOn
+                                                 if isOn { HealthActivityAccess.settingTurnedOn() }
+                                             }),
+                            isEnabled: available, reloadScope: .all),
+                SettingsRow(id: "experimental.healthActivity.steps", title: ExperimentalTexts.text("healthActivity.showSteps", "Steps on the chart"),
+                            control: .toggle(isOn: { UserDefaults.standard.healthActivityShowsSteps },
+                                             setIsOn: { isOn in
+                                                 UserDefaults.standard.healthActivityShowsSteps = isOn
+                                                 if isOn { HealthActivityAccess.settingTurnedOn() }
+                                             }),
+                            isEnabled: available),
+                SettingsRow(id: "experimental.healthActivity.heartRate", title: ExperimentalTexts.text("healthActivity.showHeartRate", "Heart rate on the chart"),
+                            control: .toggle(isOn: { UserDefaults.standard.healthActivityShowsHeartRate },
+                                             setIsOn: { isOn in
+                                                 UserDefaults.standard.healthActivityShowsHeartRate = isOn
+                                                 if isOn { HealthActivityAccess.settingTurnedOn() }
+                                             }),
+                            isEnabled: available)
+            ]
+            if !available {
+                rows.append(SettingsRow(id: "experimental.healthActivity.unavailable", title: ExperimentalTexts.text("healthActivity.unavailable", "Apple Health is not available on this device."),
+                                        accessory: .none))
+            }
+            if defaults.healthActivityWorkoutsEnabled {
+                rows.append(SettingsRow(id: "experimental.healthActivity.lastImport", title: ExperimentalTexts.text("healthActivity.lastImport", "Last read"),
+                                        detail: Self.healthActivityLastImportText(), accessory: .none))
+                rows.append(SettingsRow(id: "experimental.healthActivity.imported", title: ExperimentalTexts.text("healthActivity.imported", "Workouts imported"),
+                                        detail: String(defaults.integer(forKey: HealthActivityKey.importedCount)), accessory: .none))
+                if let problem = defaults.string(forKey: HealthActivityKey.lastProblem).flatMap(HealthActivityProblem.init(rawValue:)) {
+                    rows.append(SettingsRow(id: "experimental.healthActivity.problem", title: ExperimentalTexts.text("healthActivity.problem", "Problem"),
+                                            accessory: .none, control: .warningBanner(message: problem.title)))
+                }
+                rows.append(SettingsRow(id: "experimental.healthActivity.importNow", title: ExperimentalTexts.text("healthActivity.importNow", "Read workouts now"),
+                                        icon: SettingsIcon(symbolName: "arrow.clockwise", color: .accentColor), titleColor: .accentColor,
+                                        accessory: .none,
+                                        action: .run { NotificationCenter.default.post(name: .healthActivityImportRequested, object: nil) }))
+            }
+            return rows
         case .pens:
             return [
                 SettingsRow(id: "experimental.pens.open", title: ExperimentalTexts.text("pensOpen", "Pens and scanning"),
@@ -732,7 +805,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
 
     func sectionTitle() -> String? {
         switch group {
-        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .foodPhoto, .nightscoutIob, .trend: return nil
+        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
         case .chartMain: return ExperimentalTexts.text("chartSection", "Main chart")
         case .chartRibbon: return ExperimentalTexts.text("ribbonSection", "Sibionics Adaptive V2")
         case .homeSensor: return ExperimentalTexts.text("sensorSection", "Sensor")
@@ -777,6 +850,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             return ExperimentalTexts.text("nightscoutIobFooter", "Upload sends the insulin on board (IOB), how much of it is acting now (eIOB) and the carbs on board (COB) every five minutes while insulin is on board or a value changes, and every ten minutes while everything is zero. They come from the treatments logged on this phone and its insulin curves, only while a rapid insulin dose of the last 24 hours is logged. Not available while xDrip follows an AID's status from Nightscout.")
                 + "\n\n" + ExperimentalTexts.text("nightscoutIobFollowFooter", "Show the main phone's IOB and COB is for a phone that follows Nightscout and has no treatments of its own to work them out from. It shows the newest upload that is under 15 minutes old, labelled Remote, on the Home screen only. A phone that has its own treatments keeps its own numbers, and remote and local values are never shown together.")
         case .restricted, .pens, .meters, .foodPhoto: return nil
+        case .healthActivity:
+            return ExperimentalTexts.text("healthActivity.footer", "Workouts as exercise reads the finished workouts of the last 14 days when the app opens and about every five minutes while glucose readings arrive, and logs each new one as an exercise treatment starting when the workout started. Its intensity comes from the workout's average METs when it has them (light under 3, vigorous from 6), otherwise from the kind of activity. A workout is skipped when an exercise entry already covers its time, and one you delete or edit is never imported again. Imported workouts are treatments like any other and go to Nightscout with the others. Steps and heart rate are only drawn, never stored or used for the forecast. Apple Health cannot be read while the phone is locked, and it never tells an app whether reading was allowed: if nothing appears, open Settings > Health > Data Access & Devices > xDrip and allow Workouts, Steps and Heart Rate.")
         case .quietWindow:
             return ExperimentalTexts.text("quietFooter", "For the cinema or a lecture: alarms are still raised and shown, only their sound (and, with Notification only, vibration) is held back. The window always ends, after 24 hours at the most. An alarm that stays raised for the break-through time sounds anyway: a low always, the other alarms as chosen above. Snoozes and thresholds work as usual.")
         case .doseHints:
