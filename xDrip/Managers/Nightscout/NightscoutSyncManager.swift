@@ -964,7 +964,9 @@ public class NightscoutSyncManager: NSObject, ObservableObject {
             do {
                 let profileResponses: [NightscoutProfileResponse]? = try await nightscoutRequest(path: nightscoutProfilePath, responseType: [NightscoutProfileResponse].self)
                 guard UserDefaults.standard.dataFlowPolicy.importsStatusFromNightscout else { return }
-                if let profileResponse = profileResponses?.first {
+                // API v3 does not order the profile documents, newest startDate first as in v1
+                let newestProfileResponse = NightscoutFollowerV3.isActive ? profileResponses?.max(by: { $0.startDate < $1.startDate }) : profileResponses?.first
+                if let profileResponse = newestProfileResponse {
                     let newProfile = NightscoutProfile(from: profileResponse)
                     let shouldPersistProfile = await MainActor.run { () -> Bool in
                         guard newProfile.startDate > self.profile.startDate else { return false }
@@ -1334,17 +1336,32 @@ public class NightscoutSyncManager: NSObject, ObservableObject {
     ///   - httpMethod: GET/POST/PUT/DELETE (default GET)
     ///   - body: Optional HTTP body (for uploads)
     ///   - responseType: Decodable type to decode (optional)
+    ///   - mayExchangeTokenAgain: API v3 only: a 401 on the bearer token makes the request start once more with a new token; that second start passes false
     /// - Returns: Decoded response if responseType is provided, otherwise Data
+    ///
+    /// In follower mode with the API v3 setting on (`NightscoutFollowerV3`), the devicestatus and profile reads go to their v3 paths (the other paths
+    /// stay on v1: the treatment sync also writes and needs the v1 `_id`).
     @discardableResult
-    private func nightscoutRequest<T: Decodable>(path: String, queryItems: [URLQueryItem]? = nil, httpMethod: String = "GET", body: Data? = nil, responseType: T.Type? = nil) async throws -> T? {
+    private func nightscoutRequest<T: Decodable>(path: String, queryItems: [URLQueryItem]? = nil, httpMethod: String = "GET", body: Data? = nil, responseType: T.Type? = nil, mayExchangeTokenAgain: Bool = true) async throws -> T? {
         guard let baseUrl = UserDefaults.standard.nightscoutUrl else {
             throw NSError(domain: "Nightscout", code: 1, userInfo: [NSLocalizedDescriptionKey: "Nightscout URL not set"])
         }
-        var urlComponents = URLComponents(string: baseUrl + path)
+        
+        // API v3 form of the request, if it has one
+        var requestPath = path
+        var requestQueryItems = queryItems
+        var usesApiV3 = false
+        if httpMethod == "GET", NightscoutFollowerV3.isActive, let translated = NightscoutFollowerV3.translatedRead(v1Path: path, queryItems: queryItems) {
+            requestPath = translated.path
+            requestQueryItems = translated.queryItems
+            usesApiV3 = true
+        }
+        
+        var urlComponents = URLComponents(string: baseUrl + requestPath)
         if UserDefaults.standard.nightscoutPort != 0 {
             urlComponents?.port = UserDefaults.standard.nightscoutPort
         }
-        if let queryItems = queryItems {
+        if let queryItems = requestQueryItems {
             urlComponents?.queryItems = queryItems
         }
         guard let url = urlComponents?.url else {
@@ -1356,22 +1373,46 @@ public class NightscoutSyncManager: NSObject, ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        if let apiKey = UserDefaults.standard.nightscoutAPIKey {
-            request.addValue(apiKey.sha1(), forHTTPHeaderField: "API-SECRET")
-        }
-        if let token = UserDefaults.standard.nightscoutToken {
-            let sep = url.query == nil ? "?" : "&"
-            request.url = URL(string: url.absoluteString + "\(sep)token=\(token)")
+        var bearer: String?
+        if usesApiV3 {
+            // credentials as bearer token (access token exchanged once and cached), see NightscoutFollowerV3.Authorization
+            var baseComponents = URLComponents(string: baseUrl)
+            if UserDefaults.standard.nightscoutPort != 0 {
+                baseComponents?.port = UserDefaults.standard.nightscoutPort
+            }
+            if let baseURL = baseComponents?.url {
+                let authorization = await NightscoutFollowerV3.authorization(baseURL: baseURL, accessToken: UserDefaults.standard.nightscoutToken, apiSecretHash: UserDefaults.standard.nightscoutAPIKey?.sha1())
+                request = authorization.apply(to: request)
+                bearer = authorization.bearer
+            }
+        } else {
+            if let apiKey = UserDefaults.standard.nightscoutAPIKey {
+                request.addValue(apiKey.sha1(), forHTTPHeaderField: "API-SECRET")
+            }
+            if let token = UserDefaults.standard.nightscoutToken {
+                let sep = url.query == nil ? "?" : "&"
+                request.url = URL(string: url.absoluteString + "\(sep)token=\(token)")
+            }
         }
         if let body = body {
             request.httpBody = body
         }
         
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (rawData, response) = try await URLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse, (200 ... 299).contains(httpResponse.statusCode) else {
+            if usesApiV3, let httpResponse = response as? HTTPURLResponse {
+                if httpResponse.statusCode == 401, mayExchangeTokenAgain, let bearer {
+                    // the server no longer accepts the cached token (a restart or redeploy replaces the key it signs with)
+                    NightscoutFollowerV3.tokens.drop(rejectedHeader: bearer)
+                    return try await nightscoutRequest(path: path, queryItems: queryItems, httpMethod: httpMethod, body: body, responseType: responseType, mayExchangeTokenAgain: false)
+                }
+                // API v3 names the permission it wanted ("Missing permission api:entries:read")
+                throw NSError(domain: "Nightscout", code: 3, userInfo: [NSLocalizedDescriptionKey: "Nightscout request failed: HTTP \(httpResponse.statusCode) \(NightscoutFollowerV3.serverMessage(from: rawData))"])
+            }
             throw NSError(domain: "Nightscout", code: 3, userInfo: [NSLocalizedDescriptionKey: "Nightscout request failed"])
         }
         markNightscoutConnectionSucceeded()
+        let data = usesApiV3 ? NightscoutFollowerV3.unwrappedBody(rawData) : rawData
         
         if let responseType = responseType {
             // Special case: if T is Data, just return the raw data

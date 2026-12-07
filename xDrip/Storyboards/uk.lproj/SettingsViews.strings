@@ -810,6 +810,10 @@
 "experimental.sectionTitle" = "Експериментальні функції";
 "settingsviews_nightscoutUploadEveryReading" = "Відвантажувати кожен показник";
 "settingsviews_nightscoutUploadEveryReadingFooter" = "Кожне нове значення глюкози надсилається в Nightscout одразу після отримання, з датчиками на 1 хвилину — щохвилини. Якщо вимкнено, відвантажується не більше одного показника на 5 хвилин.";
+"settingsviews_nightscoutFollowerApiV3" = "Використовувати API v3";
+"settingsviews_nightscoutFollowerApiV3Footer" = "Читає глюкозу, історію, стан пристроїв і профіль з Nightscout через API v3 замість v1. API v3 потребує токена доступу в полі «Токен»: API-секрет не приймається. Токен має дозволяти читання записів (entries), лікувань (treatments) і стану пристроїв (devicestatus). Лікування, як і раніше, синхронізуються через v1. Перевірка з’єднання перевіряє це налаштування.";
+"settingsviews_nightscoutApiV3NeedsToken" = "Nightscout API v3 потребує токена доступу. Введіть його в поле «Токен» або вимкніть «Використовувати API v3».";
+"settingsviews_nightscoutApiV3NotFound" = "Цей сервер не відповідає на Nightscout API v3. Вимкніть «Використовувати API v3», щоб читати через API v1.";
 "experimental.predictedLowLead" = "Попереджати за";
 "experimental.predictedLowFooter" = "Попереджає, коли прогноз опускається нижче порогу сповіщення протягом цього часу, поки глюкоза ще вища за нього. Увімкніть його й задайте поріг, звук і відкладання в «Налаштування» → «Сповіщення» → «Прогнозована гіпоглікемія». Використовує модель вище, навіть якщо прогноз не показується на графіку.";
 "experimental.predictionPeriods" = "Періоди доби";

@@ -585,6 +585,10 @@
 "experimental.sectionTitle" = "Experimental features";
 "settingsviews_nightscoutUploadEveryReading" = "Upload Every Reading";
 "settingsviews_nightscoutUploadEveryReadingFooter" = "Upload Every Reading sends each new glucose value to Nightscout as soon as it arrives, every minute with 1-minute sensors. Off, at most one reading per 5 minutes is uploaded.";
+"settingsviews_nightscoutFollowerApiV3" = "Use API v3";
+"settingsviews_nightscoutFollowerApiV3Footer" = "Reads glucose, history, device status and profile from Nightscout through API v3 instead of v1. API v3 needs an access token in the Token field: the API secret is not accepted. The token must be allowed to read entries, treatments and device status. Treatments are still synced through v1. Test Connection checks the setting.";
+"settingsviews_nightscoutApiV3NeedsToken" = "Nightscout API v3 needs an access token. Enter one in the Token field, or turn Use API v3 off.";
+"settingsviews_nightscoutApiV3NotFound" = "This server does not answer Nightscout API v3. Turn Use API v3 off to read through API v1.";
 "experimental.predictedLowLead" = "Warn ahead by";
 "experimental.predictedLowFooter" = "Warns when the forecast falls below the alarm value within this time while glucose is still above it. Turn it on and set the value, sound and snooze in Settings > Alerts > Predicted Low. It uses the model above even when the prediction is not drawn.";
 "experimental.predictionPeriods" = "Time-of-day periods";
