@@ -723,6 +723,22 @@ class Texts_SettingsView {
     static let nightscoutUploadEveryReadingFooter: String = {
         return NSLocalizedString("settingsviews_nightscoutUploadEveryReadingFooter", tableName: filename, bundle: Bundle.main, value: "Upload Every Reading sends each new glucose value to Nightscout as soon as it arrives, every minute with 1-minute sensors. Off, at most one reading per 5 minutes is uploaded.", comment: "nightscout settings, footer explaining upload every reading")
     }()
+
+    static let nightscoutFollowerApiV3: String = {
+        return NSLocalizedString("settingsviews_nightscoutFollowerApiV3", tableName: filename, bundle: Bundle.main, value: "Use API v3", comment: "nightscout settings, follower mode, read Nightscout through API v3 instead of v1")
+    }()
+
+    static let nightscoutFollowerApiV3Footer: String = {
+        return NSLocalizedString("settingsviews_nightscoutFollowerApiV3Footer", tableName: filename, bundle: Bundle.main, value: "Reads glucose, history, device status and profile from Nightscout through API v3 instead of v1. API v3 needs an access token in the Token field: the API secret is not accepted. The token must be allowed to read entries, treatments and device status. Treatments are still synced through v1. Test Connection checks the setting.", comment: "nightscout settings, follower mode, footer explaining the API v3 setting")
+    }()
+
+    static let nightscoutApiV3NeedsToken: String = {
+        return NSLocalizedString("settingsviews_nightscoutApiV3NeedsToken", tableName: filename, bundle: Bundle.main, value: "Nightscout API v3 needs an access token. Enter one in the Token field, or turn Use API v3 off.", comment: "nightscout settings, test connection through API v3 was refused and there is no token")
+    }()
+
+    static let nightscoutApiV3NotFound: String = {
+        return NSLocalizedString("settingsviews_nightscoutApiV3NotFound", tableName: filename, bundle: Bundle.main, value: "This server does not answer Nightscout API v3. Turn Use API v3 off to read through API v1.", comment: "nightscout settings, test connection through API v3 got page not found")
+    }()
     
     static let labelNightscoutUrl = {
         return NSLocalizedString("settingsviews_nightscoutUrl", tableName: filename, bundle: Bundle.main, value: "URL:", comment: "nightscout settings, where user can set the nightscout url")

@@ -422,6 +422,16 @@ transmitter owns its copy of the state: the screen calls `sensorMaterialsDidChan
 activation of a new sensor (command status 0-2 only hangs up and retries after 5 minutes), NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
 provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery.
 
+## Nightscout API v3 (follower)
+
+Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,
+`NightscoutFollowerV3.isActive`; `docs/nightscout-api-v3.md`; JugglucoNG `NightscoutFollowerV3.kt`; **uncompiled, never tried on a real server**).
+`NightscoutFollowerV3` (end of `Endpoint+Nightscout.swift`) holds the pure parts (query shapes, envelope, server message, bearer token cache, `Authorization`).
+Live glucose (`NightscoutFollowManager.downloadLatestEntriesWithApiV3`), the history import and gap fill (`NightscoutImportService`, `usesApiV3`) and the
+devicestatus/profile GETs of `NightscoutSyncManager.nightscoutRequest` use it; the treatment sync, every upload and the status page stay on v1 (they need the v1
+`_id`). The access token is exchanged for a bearer JWT (cache keyed by server + token, one retry on 401); API v3 does not accept the API secret. Counts are
+cut to 1000 (a default server refuses more). Vectors in `NightscoutFollowerV3Tests` come from the unchanged Kotlin on the JVM.
+
 ## Sensor discovery list
 
 Sibionics 1/2, iCan, AiDex, Anytime, MQ and Ottai list every nearby sensor of their kind on the add screen and connect only to the one the

@@ -93,6 +93,8 @@ class NightscoutFollowManager: NSObject {
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.nightscoutAPIKey.rawValue, options: .new, context: nil)
         // setting nightscout authentication token also does require action
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.nightscoutToken.rawValue, options: .new, context: nil)
+        // switching between Nightscout API v1 and v3
+        UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.nightscoutFollowerUseApiV3.rawValue, options: .new, context: nil)
         // change value of nightscout enabled
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.nightscoutEnabled.rawValue, options: .new, context: nil)
         // therapy ownership and status mode decide which historical resources are eligible
@@ -199,6 +201,12 @@ class NightscoutFollowManager: NSObject {
         let backfillTimeInterval = max(0.0, -timeStampOfFirstBgReadingToDowload.timeIntervalSinceNow)
         let count = Int(ceil(backfillTimeInterval / minimumTimeBetweenTwoReadingsInSeconds)) + 1
         
+        // API v3 (follower setting): its own endpoint and authorization, see NightscoutFollowerV3
+        if NightscoutFollowerV3.isActive {
+            downloadLatestEntriesWithApiV3(nightscoutUrl: nightscoutUrl, count: count, minimumTimeStamp: timeStampOfFirstBgReadingToDowload, requestedGapFillGeneration: requestedGapFillGeneration, mayRefreshBearerToken: true)
+            return
+        }
+        
         // ceate endpoint to get latest entries
         guard let latestEntriesEndpoint = Endpoint.getEndpointForLatestNSEntries(hostAndScheme: nightscoutUrl, count: count, minimumTimeStamp: timeStampOfFirstBgReadingToDowload, token: UserDefaults.standard.nightscoutToken) else {
             trace("    Nightscout URL does not use a supported scheme, no download will be started", log: self.log, category: ConstantsLog.categoryNightscoutFollowManager, type: .error, troubleshooting: .standard(.follower(source: .nightscout, activity: .downloadFailed)))
@@ -215,50 +223,108 @@ class NightscoutFollowManager: NSObject {
                 request.setValue(apiKey.sha1(), forHTTPHeaderField:"api-secret")
             }
             
-            let task = URLSession.shared.dataTask(with: request, completionHandler: { [weak self] data, response, error in
-                guard let self = self else { return }
-                trace("in download, finished task", log: self.log, category: ConstantsLog.categoryNightscoutFollowManager, type: .info)
-                
-                // get array of FollowGlucoseData from json
-                var followGlucoseDataArray = [FollowerBgReading]()
-                let responseWasSuccessful = self.processDownloadResponse(data: data, urlResponse: response, error: error, followGlucoseDataArray: &followGlucoseDataArray)
-                
-                // Offer this typed success only so TroubleshootingLogStore can close a previously
-                // recorded Nightscout failure. Healthy 15-second downloads are discarded centrally.
-                // The readings actually accepted by the app are recorded later with their own times.
-                trace(
-                    "    finished download,  %{public}@ readings",
-                    log: self.log,
-                    category: ConstantsLog.categoryNightscoutFollowManager,
-                    type: .info,
-                    troubleshooting: responseWasSuccessful
-                        ? .standard(.follower(source: .nightscout, activity: .downloadSucceeded(readingCount: followGlucoseDataArray.count)))
-                        : nil,
-                    followGlucoseDataArray.count.description
-                )
-                
-                // Dispatch to delegate on the main actor (use a local copy for the inout parameter)
-                let localCopy = followGlucoseDataArray
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    // call delegate followerInfoReceived which will process the new readings
-                    if let followerDelegate = self.followerDelegate {
-                        var array = localCopy
-                        followerDelegate.followerInfoReceived(followGlucoseDataArray: &array)
-                    }
-                    if responseWasSuccessful, let requestedGapFillGeneration {
-                        self.startGapFillIfForeground(for: requestedGapFillGeneration)
-                    }
-                    // schedule new download
-                    self.scheduleNewDownload()
-                }
-            })
-            
-            trace("in download, calling task.resume", log: log, category: ConstantsLog.categoryNightscoutFollowManager, type: .info, troubleshooting: .detailed(.follower(source: .nightscout, activity: .downloadStarted)))
-            task.resume()
+            startEntriesDownload(request: request, isApiV3: false, bearer: nil, requestedGapFillGeneration: requestedGapFillGeneration, retryWithNewBearer: nil)
             
         }
 
+    }
+
+    /// Downloads the latest entries through Nightscout API v3 (`NightscoutFollowerV3`): the access token is exchanged for a bearer token first
+    /// (cached), then the request goes out like the v1 one
+    /// - parameters:
+    ///     - mayRefreshBearerToken : a 401 on the bearer token makes the download start once more with a new token; that second start passes false
+    private func downloadLatestEntriesWithApiV3(nightscoutUrl: String, count: Int, minimumTimeStamp: Date, requestedGapFillGeneration: UUID?, mayRefreshBearerToken: Bool) {
+        
+        guard let endpoint = Endpoint.getEndpointForLatestNSEntriesV3(hostAndScheme: nightscoutUrl, count: count, minimumTimeStamp: minimumTimeStamp), let url = endpoint.url, let baseURL = endpoint.baseURL else {
+            trace("    Nightscout URL does not use a supported scheme, no API v3 download will be started", log: self.log, category: ConstantsLog.categoryNightscoutFollowManager, type: .error, troubleshooting: .standard(.follower(source: .nightscout, activity: .downloadFailed)))
+            return
+        }
+        
+        let accessToken = UserDefaults.standard.nightscoutToken
+        let apiSecretHash = UserDefaults.standard.nightscoutAPIKey?.sha1()
+        
+        Task { [weak self] in
+            
+            let authorization = await NightscoutFollowerV3.authorization(baseURL: baseURL, accessToken: accessToken, apiSecretHash: apiSecretHash)
+            
+            guard let self = self else { return }
+            
+            var request = URLRequest(url: url)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request = authorization.apply(to: request)
+            
+            var retryWithNewBearer: (() -> Void)?
+            if mayRefreshBearerToken {
+                retryWithNewBearer = { [weak self] in
+                    self?.downloadLatestEntriesWithApiV3(nightscoutUrl: nightscoutUrl, count: count, minimumTimeStamp: minimumTimeStamp, requestedGapFillGeneration: requestedGapFillGeneration, mayRefreshBearerToken: false)
+                }
+            }
+            
+            self.startEntriesDownload(request: request, isApiV3: true, bearer: authorization.bearer, requestedGapFillGeneration: requestedGapFillGeneration, retryWithNewBearer: retryWithNewBearer)
+            
+        }
+        
+    }
+
+    /// starts the data task for a request for the latest entries, and hands the result to the delegate
+    /// - parameters:
+    ///     - isApiV3 : the answer is an API v3 one, wrapped in `{status, result}`
+    ///     - bearer : the bearer token the request carries (API v3 only)
+    ///     - retryWithNewBearer : called on the main queue when the server answers 401 on `bearer`, after that token has been forgotten, so that the download is tried again with a new one
+    private func startEntriesDownload(request: URLRequest, isApiV3: Bool, bearer: String?, requestedGapFillGeneration: UUID?, retryWithNewBearer: (() -> Void)?) {
+        
+        let task = URLSession.shared.dataTask(with: request, completionHandler: { [weak self] data, response, error in
+            guard let self = self else { return }
+            trace("in download, finished task", log: self.log, category: ConstantsLog.categoryNightscoutFollowManager, type: .info)
+            
+            // The server no longer accepts the cached bearer token (a restart or redeploy can replace the key it signs with): forget it and start again with a new one
+            if isApiV3, let bearer = bearer, let retryWithNewBearer = retryWithNewBearer, let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 401 {
+                NightscoutFollowerV3.tokens.drop(rejectedHeader: bearer)
+                trace("    Nightscout API v3 answered 401 on the bearer token, exchanging the access token again", log: self.log, category: ConstantsLog.categoryNightscoutFollowManager, type: .info)
+                DispatchQueue.main.async {
+                    retryWithNewBearer()
+                }
+                return
+            }
+            
+            // get array of FollowGlucoseData from json
+            var followGlucoseDataArray = [FollowerBgReading]()
+            let responseWasSuccessful = self.processDownloadResponse(data: data, urlResponse: response, error: error, followGlucoseDataArray: &followGlucoseDataArray, isApiV3: isApiV3)
+            
+            // Offer this typed success only so TroubleshootingLogStore can close a previously
+            // recorded Nightscout failure. Healthy 15-second downloads are discarded centrally.
+            // The readings actually accepted by the app are recorded later with their own times.
+            trace(
+                "    finished download,  %{public}@ readings",
+                log: self.log,
+                category: ConstantsLog.categoryNightscoutFollowManager,
+                type: .info,
+                troubleshooting: responseWasSuccessful
+                    ? .standard(.follower(source: .nightscout, activity: .downloadSucceeded(readingCount: followGlucoseDataArray.count)))
+                    : nil,
+                followGlucoseDataArray.count.description
+            )
+            
+            // Dispatch to delegate on the main actor (use a local copy for the inout parameter)
+            let localCopy = followGlucoseDataArray
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                // call delegate followerInfoReceived which will process the new readings
+                if let followerDelegate = self.followerDelegate {
+                    var array = localCopy
+                    followerDelegate.followerInfoReceived(followGlucoseDataArray: &array)
+                }
+                if responseWasSuccessful, let requestedGapFillGeneration {
+                    self.startGapFillIfForeground(for: requestedGapFillGeneration)
+                }
+                // schedule new download
+                self.scheduleNewDownload()
+            }
+        })
+        
+        trace("in download, calling task.resume", log: log, category: ConstantsLog.categoryNightscoutFollowManager, type: .info, troubleshooting: .detailed(.follower(source: .nightscout, activity: .downloadStarted)))
+        task.resume()
+        
     }
 
     private func startGapFillIfForeground(for requestedGeneration: UUID, retryAfterForegroundTransition: Bool = true) {
@@ -331,8 +397,9 @@ class NightscoutFollowManager: NSObject {
     ///     - urlResponse : urlResponse as result from dataTask
     ///     - error : error as result from dataTask
     ///     - followGlucoseData : array input by caller, result will be in that array. Can be empty array. Array must be initialized to empty array by caller
+    ///     - isApiV3 : the answer is an API v3 one, so the array is wrapped in `{status, result}` and a deleted document (`isValid` false) is skipped
     /// - returns: FollowGlucoseData , possibly empty - first entry is the youngest
-    private func processDownloadResponse(data:Data?, urlResponse:URLResponse?, error:Error?, followGlucoseDataArray:inout [FollowerBgReading] ) -> Bool {
+    private func processDownloadResponse(data:Data?, urlResponse:URLResponse?, error:Error?, followGlucoseDataArray:inout [FollowerBgReading], isApiV3: Bool = false) -> Bool {
         
         // log info
         trace("in processDownloadResponse", log: self.log, category: ConstantsLog.categoryNightscoutFollowManager, type: .info)
@@ -355,7 +422,7 @@ class NightscoutFollowManager: NSObject {
                     UserDefaults.standard.timeStampOfLastFollowerConnection = Date()
                         
                     // try json deserialization
-                    if let json = try? JSONSerialization.jsonObject(with: data, options: []) {
+                    if let json = try? JSONSerialization.jsonObject(with: isApiV3 ? NightscoutFollowerV3.unwrappedBody(data) : data, options: []) {
                         
                         // it should be an array
                         if let array = json as? [Any] {
@@ -364,6 +431,12 @@ class NightscoutFollowManager: NSObject {
                             for entry in array {
 
                                 if let entry = entry as? [String:Any] {
+                                    
+                                    // API v3 documents deleted on the server keep `isValid` false
+                                    if isApiV3, let isValid = entry["isValid"] as? Bool, !isValid {
+                                        continue
+                                    }
+                                    
                                     if let followGlucoseData = FollowerBgReading(json: entry) {
                                         
                                         // insert entry chronologically sorted, first is the youngest
@@ -404,6 +477,10 @@ class NightscoutFollowManager: NSObject {
                     }
                     
                 } else {
+                    // API v3 names the permission it wanted ("Missing permission api:entries:read")
+                    if isApiV3 {
+                        trace("     Nightscout API v3 answered: %{public}@", log: self.log, category: ConstantsLog.categoryNightscoutFollowManager, type: .error, NightscoutFollowerV3.serverMessage(from: data))
+                    }
                     trace("     urlResponse.statusCode  is not 200 value = %{public}@", log: self.log, category: ConstantsLog.categoryNightscoutFollowManager, type: .error, troubleshooting: .standard(.follower(source: .nightscout, activity: .downloadFailed)), urlResponse.statusCode.description)
                     return false
                 }
@@ -422,6 +499,9 @@ class NightscoutFollowManager: NSObject {
     private func verifyUserDefaultsAndStartOrStopFollowMode() {
 
         invalidateGapFillIntent()
+
+        // a changed server, token or API version must not be answered with a bearer token minted for the previous one
+        NightscoutFollowerV3.tokens.clear()
 
         let isNightscoutFollowerActive = !UserDefaults.standard.isMaster
             && UserDefaults.standard.followerDataSourceType == .nightscout
@@ -464,7 +544,7 @@ class NightscoutFollowManager: NSObject {
                 
                 switch keyPathEnum {
                     
-                case UserDefaults.Key.isMaster, UserDefaults.Key.followerDataSourceType, UserDefaults.Key.nightscoutUrl, UserDefaults.Key.nightscoutPort, UserDefaults.Key.nightscoutEnabled, UserDefaults.Key.nightscoutAPIKey, UserDefaults.Key.nightscoutToken, UserDefaults.Key.therapyDataSourceType, UserDefaults.Key.nightscoutFollowType:
+                case UserDefaults.Key.isMaster, UserDefaults.Key.followerDataSourceType, UserDefaults.Key.nightscoutUrl, UserDefaults.Key.nightscoutPort, UserDefaults.Key.nightscoutEnabled, UserDefaults.Key.nightscoutAPIKey, UserDefaults.Key.nightscoutToken, UserDefaults.Key.nightscoutFollowerUseApiV3, UserDefaults.Key.therapyDataSourceType, UserDefaults.Key.nightscoutFollowType:
                     
                     // change by user, should not be done within 200 ms
                     if (keyValueObserverTimeKeeper.verifyKey(forKey: keyPathEnum.rawValue, withMinimumDelayMilliSeconds: 200)) {
@@ -487,6 +567,7 @@ class NightscoutFollowManager: NSObject {
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.nightscoutPort.rawValue)
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.nightscoutAPIKey.rawValue)
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.nightscoutToken.rawValue)
+        UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.nightscoutFollowerUseApiV3.rawValue)
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.nightscoutEnabled.rawValue)
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.therapyDataSourceType.rawValue)
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.nightscoutFollowType.rawValue)

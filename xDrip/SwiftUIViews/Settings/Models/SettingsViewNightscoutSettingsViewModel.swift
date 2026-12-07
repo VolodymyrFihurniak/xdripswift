@@ -83,8 +83,20 @@ class SettingsViewNightscoutSettingsViewModel {
     // MARK: - Native SwiftUI rows
 
     func settingsSectionFooter() -> String? {
-        guard rowGroup == .uploadSchedule, UserDefaults.standard.nightscoutEnabled else { return nil }
-        return Texts_SettingsView.nightscoutUploadEveryReadingFooter
+        guard UserDefaults.standard.nightscoutEnabled else { return nil }
+        switch rowGroup {
+        case .uploadSchedule:
+            return Texts_SettingsView.nightscoutUploadEveryReadingFooter
+        case .connectionSettings:
+            return followerReadsNightscout ? Texts_SettingsView.nightscoutFollowerApiV3Footer : nil
+        default:
+            return nil
+        }
+    }
+
+    /// the API v3 setting applies to a follower whose data source is Nightscout
+    private var followerReadsNightscout: Bool {
+        return !UserDefaults.standard.isMaster && UserDefaults.standard.followerDataSourceType == .nightscout
     }
 
     func settingsSectionTitle() -> String? {
@@ -154,7 +166,19 @@ class SettingsViewNightscoutSettingsViewModel {
                 nativeSettingsRow(id: "nightscout.url", index: Setting.nightscoutUrl.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled),
                 nativeSettingsRow(id: "nightscout.apiKey", index: Setting.nightscoutAPIKey.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled),
                 nativeSettingsRow(id: "nightscout.token", index: Setting.token.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled),
-                nativeSettingsRow(id: "nightscout.port", index: Setting.port.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled)
+                nativeSettingsRow(id: "nightscout.port", index: Setting.port.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled),
+                SettingsRow(
+                    id: "nightscout.followerApiV3",
+                    title: Texts_SettingsView.nightscoutFollowerApiV3,
+                    control: .toggle(
+                        isOn: { UserDefaults.standard.nightscoutFollowerUseApiV3 },
+                        setIsOn: { [weak self] isOn in
+                            UserDefaults.standard.nightscoutFollowerUseApiV3 = isOn
+                            self?.resetLastConnectionTimestamp()
+                        }
+                    ),
+                    isVisible: nightscoutEnabled && followerReadsNightscout
+                )
             ]
         case .actions:
             return [
@@ -259,6 +283,12 @@ class SettingsViewNightscoutSettingsViewModel {
     
     /// test the nightscout url and api key and send result to messageHandler
     private func testNightscoutCredentials() {
+        
+        // follower reads through API v3 are tested through API v3
+        if NightscoutFollowerV3.isActive {
+            testNightscoutCredentialsWithApiV3()
+            return
+        }
         
         // unwrap siteUrl and apiKey
         guard var siteUrl = UserDefaults.standard.nightscoutUrl else {return}
@@ -389,6 +419,104 @@ class SettingsViewNightscoutSettingsViewModel {
             trace("in testNightscoutCredentials, calling task.resume", log: log, category: ConstantsLog.categoryNightscoutSettingsViewModel, type: .info)
             task.resume()
         }
+    }
+    
+    /// test the Nightscout connection through API v3 (follower setting) and send the result to messageHandler: the access token is exchanged
+    /// for a bearer token, then the newest glucose entry is read, so a token that lacks a permission is named in the answer
+    /// ("Missing permission api:entries:read")
+    private func testNightscoutCredentialsWithApiV3() {
+        
+        guard var siteUrl = UserDefaults.standard.nightscoutUrl else {return}
+        
+        // add port number if it exists
+        if UserDefaults.standard.nightscoutPort != 0 {
+            siteUrl += ":" + UserDefaults.standard.nightscoutPort.description
+        }
+        
+        guard let baseURL = URL(string: siteUrl), var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {return}
+        
+        var basePath = components.path
+        while basePath.hasSuffix("/") { basePath.removeLast() }
+        components.path = basePath + "/api/v3/entries"
+        components.queryItems = NightscoutFollowerV3.entriesQueryItems(count: 1, type: "sgv", gteMillis: nil, ltMillis: nil)
+        
+        guard let url = components.url else {return}
+        
+        let accessToken = UserDefaults.standard.nightscoutToken
+        let apiSecretHash = UserDefaults.standard.nightscoutAPIKey?.sha1()
+        
+        Task { [weak self] in
+            
+            // a test has to ask the server, not the cache
+            NightscoutFollowerV3.tokens.clear()
+            
+            let authorization = await NightscoutFollowerV3.authorization(baseURL: baseURL, accessToken: accessToken, apiSecretHash: apiSecretHash)
+            
+            var request = URLRequest(url: url)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request = authorization.apply(to: request)
+            
+            guard let self = self else { return }
+            
+            do {
+                
+                let (data, response) = try await URLSession.shared.data(for: request)
+                
+                guard let httpResponse = response as? HTTPURLResponse else { return }
+                
+                let serverMessage = NightscoutFollowerV3.serverMessage(from: data)
+                
+                switch httpResponse.statusCode {
+                    
+                case (200...299):
+                    
+                    trace("in testNightscoutCredentialsWithApiV3, successful", log: self.log, category: ConstantsLog.categoryNightscoutSettingsViewModel, type: .info)
+                    
+                    UserDefaults.standard.timeStampOfLastFollowerConnection = Date()
+                    self.callSectionReloadClosureInMainThread()
+                    
+                    self.callMessageHandlerInMainThread(title: TextsNightscout.verificationSuccessfulAlertTitle, message: TextsNightscout.verificationSuccessfulAlertBody)
+                    
+                case (401):
+                    
+                    trace("in testNightscoutCredentialsWithApiV3, error = %{public}@", log: self.log, category: ConstantsLog.categoryNightscoutSettingsViewModel, type: .info, serverMessage)
+                    
+                    if accessToken?.trimmingCharacters(in: .whitespaces).toNilIfLength0() != nil {
+                        self.callMessageHandlerInMainThread(title: "Token is not valid", message: serverMessage)
+                    } else {
+                        self.callMessageHandlerInMainThread(title: TextsNightscout.verificationErrorAlertTitle, message: Texts_SettingsView.nightscoutApiV3NeedsToken)
+                    }
+                    
+                case (403):
+                    
+                    trace("in testNightscoutCredentialsWithApiV3, error = %{public}@", log: self.log, category: ConstantsLog.categoryNightscoutSettingsViewModel, type: .info, serverMessage)
+                    
+                    self.callMessageHandlerInMainThread(title: "403: Forbidden Request", message: serverMessage)
+                    
+                case (404):
+                    
+                    trace("in testNightscoutCredentialsWithApiV3, error = %{public}@", log: self.log, category: ConstantsLog.categoryNightscoutSettingsViewModel, type: .info, serverMessage)
+                    
+                    self.callMessageHandlerInMainThread(title: "404: Page Not Found", message: Texts_SettingsView.nightscoutApiV3NotFound)
+                    
+                default:
+                    
+                    trace("in testNightscoutCredentialsWithApiV3, error = %{public}@", log: self.log, category: ConstantsLog.categoryNightscoutSettingsViewModel, type: .info, serverMessage)
+                    
+                    self.callMessageHandlerInMainThread(title: TextsNightscout.verificationErrorAlertTitle, message: serverMessage)
+                    
+                }
+                
+            } catch {
+                
+                trace("in testNightscoutCredentialsWithApiV3, error = %{public}@", log: self.log, category: ConstantsLog.categoryNightscoutSettingsViewModel, type: .info, error.localizedDescription)
+                
+                self.callMessageHandlerInMainThread(title: TextsNightscout.verificationErrorAlertTitle, message: error.localizedDescription)
+                
+            }
+            
+        }
+        
     }
     
     private func callMessageHandlerInMainThread(title: String, message: String) {

@@ -123,4 +123,22 @@ struct NightscoutProfileResponse: Codable {
         case enteredBy
         case store
     }
+
+    /// Nightscout API v3 documents carry `identifier` instead of `_id` (for a document created through API v1 it is the same string)
+    private enum IdentityKeys: String, CodingKey {
+        case identifier
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let identity = try decoder.container(keyedBy: IdentityKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id)
+            ?? identity.decodeIfPresent(String.self, forKey: .identifier)
+            ?? ""
+        store = try container.decode([String: Profile].self, forKey: .store)
+        units = try container.decodeIfPresent(String.self, forKey: .units)
+        defaultProfile = try container.decode(String.self, forKey: .defaultProfile)
+        startDate = try container.decode(String.self, forKey: .startDate)
+        enteredBy = try container.decodeIfPresent(String.self, forKey: .enteredBy)
+    }
 }
