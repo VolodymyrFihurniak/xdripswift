@@ -128,6 +128,43 @@ added without touching the rest. A failed engine is named in the problem list ("
   - For Anthropic's default model the request also asks the service for its server-side fallback; if the service
     rejects that parameter the request is repeated once without it.
   - Usage is billed to your account at the service.
+  - **ChatGPT plan** (instead of a key; needs a **ChatGPT Plus or Pro subscription**, a free account does not work):
+    pick the service "ChatGPT plan (Plus or Pro)" and **Continue with ChatGPT**. This is OpenAI's documented "ChatGPT plan usage"
+    route for open-source and locally run apps (`developers.openai.com/siwc`, token sharing): OAuth authorization code with
+    PKCE and dynamic client registration (`dynamic_agent_client`, the app name as `agent_name_hint`, a persisted
+    `urn:uuid:` host id), a redirect to `http://127.0.0.1:<port>/auth/callback`, then plain Responses API requests
+    (`store: false`, `stream: true`, the photo as an `input_image` data URL, no temperature or token limit) with the access
+    token as the bearer. The page is shown in a Safari sheet over the app, and a listener inside the app (127.0.0.1 only, port
+    1455 or a free one) receives the redirect, so the app has to stay on screen while you sign in. Details:
+    - The sign-in (client id, access token that lasts an hour, rotating refresh token that lasts 30 days, ID token, scopes) is one
+      JSON item in the Keychain (`chatgpt-session`, `WhenUnlockedThisDeviceOnly`), not part of backups; the host id and the issued
+      client id (not secrets) are UserDefaults keys that backups skip as well. The access token is refreshed two minutes
+      before it ends, refreshes are serialised (`ChatGPTAccount` is an actor with one in-flight refresh), a 401 from the service
+      forces one refresh and one retry, and only an unusable refresh token (`invalid_grant`, `refresh_token_reused`, …) ends the
+      sign-in; a network error or a 5xx keeps it.
+    - The ID token is checked as OpenAI documents: RS256 signature against the published keys, issuer, audience (the issued client),
+      expiry and the nonce of that attempt; the granted scopes must contain `chatgpt.tokens.use.direct`, otherwise the plan is not
+      used. If the key list cannot be read or has no key of that name the token is accepted on the strength of TLS (OpenID
+      Connect Core 3.1.3.7: it came straight from the token endpoint); a signature that fails against its key is refused.
+    - Sign out forgets the tokens first (so nothing that starts later can find them), then revokes the refresh token
+      (`/api/accounts/oauth/revoke`, up to three tries on a network error or 5xx); when OpenAI does not confirm it the screen says
+      to disconnect the app in ChatGPT's settings. A refresh that was already on the wire is dropped when its answer comes back
+      (`ChatGPTAccount.generation`, bumped by every sign-in and sign-out; found by Codex in the review of the PR): it neither puts
+      the session back nor clears a newer one, and the refresh token it brought is revoked.
+    - **One client per account.** OpenAI binds an issued client id to the user and workspace that authorised it, so the app keeps
+      the client with the verified identity (`ChatGPTSavedAccount`: ID token `sub`, email, client id; UserDefaults
+      `foodPhotoChatGPTAccounts`, newest first, at most five, not in backups). After a sign-out the card offers "Sign in as <email>"
+      (reuses that client, so no new app appears in ChatGPT's list; the identity in the ID token must be the saved one, otherwise
+      the tokens are revoked and the sign-in refused) and "Use a different ChatGPT account" (registers a new client with
+      `dynamic_agent_client`). A client OpenAI no longer knows is forgotten.
+    - The model list is read from `GET /v1/models` with the account's token (`visibility` "list", server order); the default
+      `gpt-6.2-sol` is the name in OpenAI's own examples, so pick another from the list if the account does not offer it.
+    - Failures are named from OpenAI's documented codes (`subscription_sharing_usage_limit_exceeded` → "usage limit reached", with the
+      usage page `chatgpt.com/settings/usage`; `…_user_not_eligible` → Plus or Pro needed; `…_unsupported_capability`; 401 → sign in
+      again; 503 → try later). The screen shows "Using ChatGPT plan" with a "Manage usage" link and, the first time only, "You're
+      using your ChatGPT plan" (OpenAI's wording).
+    - **Claude and Google are not offered this way.** Anthropic's consumer terms and Google's Gemini CLI / Antigravity terms do not
+      allow their subscriptions to be used through another app's sign-in; those services stay on your own API key.
 
 If neither engine is usable the screen says what to turn on and why the on-device model is unavailable.
 
@@ -191,6 +228,13 @@ The app links four Swift packages (`xdrip.xcodeproj`, "Package Dependencies"): `
   `ChatSession`, `UserInput.Image.ciImage`) are first checked by the CI. The memory rule (weights plus a third) is
   a guess calibrated on nothing; the quality of any model on food photos is unknown. The background download
   (`URLSessionConfiguration.background`, resume data, `handleEventsForBackgroundURLSession`) was never run.
+- **Sign in with ChatGPT** was written against OpenAI's pages and never run: not the registration, not the redirect, not a
+  request. OpenAI describes the loopback redirect for desktop and server tools; nothing says that an iPhone app may use it, that
+  the listener binds and is reachable from the Safari sheet on a real phone, that Safari loads an http page on 127.0.0.1 inside
+  `SFSafariViewController`, or that a model accepts a photo on this route (images are allowed "when the selected model accepts
+  them"). The unit tests cover the arithmetic (PKCE vector of RFC 7636, the percent-encoded address, an RS256 token made with a
+  throw-away key, the stream and error parsing, refresh and sign-out against a stub), and the loopback listener is reached on
+  127.0.0.1 in the tests, but nothing was exchanged with OpenAI.
 - The camera session (depth delivery, preview, capture) and the permission flow.
 - Anything about accuracy: no photo has been compared with a weighed meal.
 
@@ -213,8 +257,10 @@ never dose insulin from it without checking the amounts.
   Settings keys are `experimentalFoodPhotoEnabled`, `experimentalFoodPhotoLocal`,
   `experimentalFoodPhotoLocalEngine`, `experimentalFoodPhotoMLXModel`, `experimentalFoodPhotoMLXCellular`,
   `experimentalFoodPhotoCloud`, `experimentalFoodPhotoProvider`, `experimentalFoodPhotoCustomBase`,
-  `experimentalFoodPhotoModel` (Anthropic) and `experimentalFoodPhotoModel.<provider>`; the API keys are the only
-  Keychain items (`api-key.<provider>`, Anthropic's `anthropic-api-key`).
+  `experimentalFoodPhotoModel` (Anthropic) and `experimentalFoodPhotoModel.<provider>`; the API keys and the ChatGPT
+  sign-in are the only Keychain items (`api-key.<provider>`, Anthropic's `anthropic-api-key`, `chatgpt-session`). Signing in
+  with ChatGPT sends the browser to `auth.openai.com` and the app talks to `auth.openai.com` (token, revocation, keys) and
+  `api.openai.com` (model list, photo) with that token; nothing about glucose or treatments is sent.
 
 ## Files
 
@@ -224,11 +270,16 @@ never dose insulin from it without checking the amounts.
   `FoodPhotoOpenAICodec`, `FoodPhotoCloudModelList`), `FoodPhotoPlainListCodec`, settings keys.
 - `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoEngines.swift`: Keychain key store, the cloud and
   on-device engines, Vision labels, image preparation.
+- `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoChatGPT.swift`: Sign in with ChatGPT: PKCE and the authorize address, the loopback
+  listener, the Safari sheet, the token exchange, the ID token checks (JWT, RS256 through Security, JWKS), the session and the
+  `ChatGPTAccount` actor (refresh, sign-out), the streamed request and its reader, the error codes, and the settings card.
 - `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoMLX.swift`: the model catalogue, the memory guard, the Hub listing and file store, the background downloader and the MLX engine.
 - `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoViews.swift`: camera with the depth overlay, flow screen with the scan view,
   settings screen (model cards, download, providers) and the button style used there.
 - `xDrip/SwiftUIViews/Treatments/FoodLibrary.swift`: `FoodPickerView` takes an initial meal and a
   notice, which is how the result is reviewed.
+- `xDrip Tests/FoodPhotoChatGPTTests.swift` with `tools/food_photo_chatgpt_reference.py` (PKCE vector, authorize addresses, the RS256
+  token, modulus and DER of the throw-away key; `--generate` makes new ones).
 - `xDrip Tests/FoodPhotoTests.swift` and the Python references that produced the numbers of its tests:
   `tools/food_photo_reference.py` (volume, matching, grams) and `tools/food_photo_models_reference.py` (memory rule, download
   plan, plain-list answers, depth colours, quarter turn, distance at the middle); run them to print the values again.

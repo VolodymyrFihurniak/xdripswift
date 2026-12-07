@@ -1173,11 +1173,12 @@ final class FoodPhotoProviderTests: XCTestCase {
     // MARK: Settings
 
     func testTheServices() {
-        XCTAssertEqual(FoodPhotoProvider.allCases.map(\.rawValue), ["anthropic", "openAI", "openRouter", "gemini", "custom"])
-        XCTAssertEqual(FoodPhotoProvider.allCases.map(\.wire), [.anthropicMessages, .openAIResponses, .chatCompletions, .chatCompletions, .chatCompletions])
+        XCTAssertEqual(FoodPhotoProvider.allCases.map(\.rawValue), ["anthropic", "openAI", "chatGPT", "openRouter", "gemini", "custom"])
+        XCTAssertEqual(FoodPhotoProvider.allCases.map(\.wire), [.anthropicMessages, .openAIResponses, .openAIResponses, .chatCompletions, .chatCompletions, .chatCompletions])
         XCTAssertEqual(FoodPhotoProvider.allCases.map(\.keychainAccount),
-                       ["anthropic-api-key", "api-key.openAI", "api-key.openRouter", "api-key.gemini", "api-key.custom"])
-        XCTAssertEqual(Array(FoodPhotoProvider.allCases.prefix(4)).map(\.displayName), ["Anthropic", "OpenAI", "OpenRouter", "Google Gemini"])
+                       ["anthropic-api-key", "api-key.openAI", "chatgpt-session", "api-key.openRouter", "api-key.gemini", "api-key.custom"])
+        XCTAssertEqual(Array(FoodPhotoProvider.allCases.prefix(5)).map(\.displayName), ["Anthropic", "OpenAI", "ChatGPT", "OpenRouter", "Google Gemini"])
+        XCTAssertEqual(FoodPhotoProvider.allCases.filter(\.usesSignIn), [.chatGPT])
         XCTAssertEqual(FoodPhotoProvider.anthropic.defaultModel, FoodPhotoSettings.defaultModel)
         XCTAssertEqual(FoodPhotoProvider.custom.defaultModel, "")
         for provider in FoodPhotoProvider.allCases where provider != .custom {
@@ -1454,7 +1455,7 @@ final class FoodPhotoProviderTests: XCTestCase {
 
     func testOpenRouterListNeedsNoKey() throws {
         XCTAssertFalse(FoodPhotoProvider.openRouter.listNeedsKey)
-        for provider in [FoodPhotoProvider.anthropic, .openAI, .gemini, .custom] { XCTAssertTrue(provider.listNeedsKey, provider.rawValue) }
+        for provider in [FoodPhotoProvider.anthropic, .openAI, .chatGPT, .gemini, .custom] { XCTAssertTrue(provider.listNeedsKey, provider.rawValue) }
         let open = try XCTUnwrap(FoodPhotoCloudModelList.request(provider: .openRouter, apiKey: nil, customBase: ""))
         XCTAssertEqual(open.url?.absoluteString, "https://openrouter.ai/api/v1/models")
         XCTAssertNil(open.value(forHTTPHeaderField: "authorization"))

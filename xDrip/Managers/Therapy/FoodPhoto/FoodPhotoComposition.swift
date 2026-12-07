@@ -369,6 +369,8 @@ enum FoodPhotoEngineError: Error, Equatable, LocalizedError {
     case appleLanguage(String)
     /// Apple's model reads only the classifier's labels, and there were none and no words from the person.
     case appleNeedsWords
+    /// A request made with the person's ChatGPT plan failed (not signed in, limit reached, not eligible…).
+    case chatGPT(ChatGPTProblem)
 
     var errorDescription: String? {
         switch self {
@@ -411,6 +413,8 @@ enum FoodPhotoEngineError: Error, Equatable, LocalizedError {
             return String(format: ExperimentalTexts.text("foodPhoto.apple.language", "Apple Intelligence does not support the language of this iPhone (%@). Use the MLX vision model or the cloud instead."), language)
         case .appleNeedsWords:
             return ExperimentalTexts.text("foodPhoto.error.appleNeedsWords", "Apple's model reads only labels, and the phone found none in this photo. Type what the meal is in the field above and try again.")
+        case let .chatGPT(problem):
+            return problem.text
         }
     }
 }
@@ -619,10 +623,12 @@ enum FoodPhotoCloudCodec {
 
 /// The services the photo can be sent to, after the person has switched the cloud fallback on and saved a key.
 /// Anthropic is asked in its own Messages format, OpenAI in the Responses format, the others (and any address the
-/// person types) in the chat-completions format that most services understand.
+/// person types) in the chat-completions format that most services understand. ChatGPT is OpenAI's Responses API too,
+/// but reached with the person's ChatGPT Plus or Pro plan (Sign in with ChatGPT, `FoodPhotoChatGPT.swift`) instead of a key.
 enum FoodPhotoProvider: String, CaseIterable, Equatable {
     case anthropic
     case openAI
+    case chatGPT
     case openRouter
     case gemini
     case custom
@@ -637,7 +643,9 @@ enum FoodPhotoProvider: String, CaseIterable, Equatable {
     var wire: Wire {
         switch self {
         case .anthropic: return .anthropicMessages
-        case .openAI: return .openAIResponses
+        // ChatGPT never goes through the OpenAI codec (its request is streamed, see `ChatGPTRequest`); the wire only says how the
+        // model list is asked for (a bearer token).
+        case .openAI, .chatGPT: return .openAIResponses
         case .openRouter, .gemini, .custom: return .chatCompletions
         }
     }
@@ -647,11 +655,20 @@ enum FoodPhotoProvider: String, CaseIterable, Equatable {
         switch self {
         case .anthropic: return "Anthropic"
         case .openAI: return "OpenAI"
+        case .chatGPT: return "ChatGPT"
         case .openRouter: return "OpenRouter"
         case .gemini: return "Google Gemini"
         case .custom: return ExperimentalTexts.text("foodPhoto.provider.custom", "Other (OpenAI-compatible)")
         }
     }
+
+    /// The name in the list of services: for ChatGPT it says which subscription is needed.
+    var menuTitle: String {
+        self == .chatGPT ? ExperimentalTexts.text("foodPhoto.provider.chatGPT", "ChatGPT plan (Plus or Pro)") : displayName
+    }
+
+    /// Whether the person signs in instead of pasting a key.
+    var usesSignIn: Bool { self == .chatGPT }
 
     /// Asked unless the person types another model. The names come from each service's own pages in December 2026
     /// and services rename models often, so Settings can also read the exact list from the service ("Load models").
@@ -659,6 +676,7 @@ enum FoodPhotoProvider: String, CaseIterable, Equatable {
         switch self {
         case .anthropic: return "claude-opus-5-5"
         case .openAI: return "gpt-5.4-mini"
+        case .chatGPT: return ChatGPTAuth.defaultModel
         case .openRouter: return "openai/gpt-5.4-mini"
         case .gemini: return "gemini-3.8-flash"
         case .custom: return ""
@@ -669,6 +687,7 @@ enum FoodPhotoProvider: String, CaseIterable, Equatable {
         switch self {
         case .anthropic: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
         case .openAI: return ["gpt-5.4-mini", "gpt-6.2-sol"]
+        case .chatGPT: return [ChatGPTAuth.defaultModel]
         case .openRouter: return ["openai/gpt-5.4-mini"]
         case .gemini: return ["gemini-3.8-flash"]
         case .custom: return []
@@ -680,7 +699,12 @@ enum FoodPhotoProvider: String, CaseIterable, Equatable {
 
     /// The Keychain account of the key. Anthropic keeps the account the first version used.
     var keychainAccount: String {
-        self == .anthropic ? "anthropic-api-key" : "api-key." + rawValue
+        switch self {
+        case .anthropic: return "anthropic-api-key"
+        // Not an API key: the JSON of the signed-in session (`ChatGPTSession`).
+        case .chatGPT: return "chatgpt-session"
+        default: return "api-key." + rawValue
+        }
     }
 }
 
@@ -716,6 +740,7 @@ enum FoodPhotoEndpoint {
         switch provider {
         case .anthropic: return URL(string: "https://api.anthropic.com/v1/messages")
         case .openAI: return URL(string: "https://api.openai.com/v1/responses")
+        case .chatGPT: return URL(string: ChatGPTAuth.responsesURL)
         case .openRouter: return URL(string: "https://openrouter.ai/api/v1/chat/completions")
         case .gemini: return URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
         case .custom: return chatCompletionsURL(base: customBase)
@@ -726,6 +751,7 @@ enum FoodPhotoEndpoint {
         switch provider {
         case .anthropic: return URL(string: "https://api.anthropic.com/v1/models?limit=100")
         case .openAI: return URL(string: "https://api.openai.com/v1/models")
+        case .chatGPT: return URL(string: ChatGPTAuth.modelsURL)
         case .openRouter: return URL(string: "https://openrouter.ai/api/v1/models")
         case .gemini: return URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/models")
         case .custom: return modelsURL(base: customBase)
@@ -928,7 +954,7 @@ enum FoodPhotoCloudModelList {
             let lower = id.lowercased()
             var sees: Bool?
             switch provider {
-            case .anthropic, .custom:
+            case .anthropic, .custom, .chatGPT:
                 break
             case .openAI:
                 let isGPT = lower.hasPrefix("gpt-")
