@@ -886,6 +886,8 @@ import AppIntents
         
         // the outbound API reads the newest reading from the same accessor
         OutboundApiManager.shared.configure(bgReadingsAccessor: bgReadingsAccessor)
+        // Tidepool reads readings and treatments from the same store
+        TidepoolManager.shared.configure(coreDataManager: coreDataManager, bgReadingsAccessor: bgReadingsAccessor)
         
         // setup dexcomShareUploadManager
         dexcomShareUploadManager = DexcomShareUploadManager(bgReadingsAccessor: bgReadingsAccessor, state: dexcomShareUploadState, messageHandler: { (title:String, message:String) in
@@ -1503,6 +1505,9 @@ import AppIntents
                 
                 // Outbound API: Telegram bot and JSON webhook destinations, if the user set any up
                 OutboundApiManager.shared.processNewReading()
+                
+                // Tidepool: uploads readings and treatments, at most every 15 minutes, once the user has signed in
+                TidepoolManager.shared.processNewData()
                 
                 bluetoothPeripheralManager?.sendLatestReading()
 

@@ -505,6 +505,9 @@
 		0B7A1D0100000000000000B1 /* OutboundApi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A1D0100000000000000A1 /* OutboundApi.swift */; };
 		0B7A1D0100000000000000B2 /* OutboundApiSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A1D0100000000000000A2 /* OutboundApiSettingsView.swift */; };
 		0B7A1D0100000000000000B3 /* OutboundApiTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A1D0100000000000000A3 /* OutboundApiTests.swift */; };
+		7D1E40A1000000000000B001 /* Tidepool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1E40A1000000000000A001 /* Tidepool.swift */; };
+		7D1E40A1000000000000B002 /* TidepoolSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1E40A1000000000000A002 /* TidepoolSettingsView.swift */; };
+		7D1E40A1000000000000B003 /* TidepoolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1E40A1000000000000A003 /* TidepoolTests.swift */; };
 		C2385D0CA6579919114B060A /* AlertTypesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 102D337E1C2160C7B03D5184 /* AlertTypesSettingsView.swift */; };
 		C606CA18273EF9F800BA199E /* DexcomG6InitialCalibrationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C606CA17273EF9F800BA199E /* DexcomG6InitialCalibrationPolicy.swift */; };
 		C859C6C1B4CE6B335D4C86E6 /* Libre3NFCActivationCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D9952479A5C8B9A161631A /* Libre3NFCActivationCommandTests.swift */; };
@@ -1475,6 +1478,9 @@
 		0B7A1D0100000000000000A1 /* OutboundApi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundApi.swift; sourceTree = "<group>"; };
 		0B7A1D0100000000000000A2 /* OutboundApiSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundApiSettingsView.swift; sourceTree = "<group>"; };
 		0B7A1D0100000000000000A3 /* OutboundApiTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundApiTests.swift; sourceTree = "<group>"; };
+		7D1E40A1000000000000A001 /* Tidepool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tidepool.swift; sourceTree = "<group>"; };
+		7D1E40A1000000000000A002 /* TidepoolSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TidepoolSettingsView.swift; sourceTree = "<group>"; };
+		7D1E40A1000000000000A003 /* TidepoolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TidepoolTests.swift; sourceTree = "<group>"; };
 		4D7B00013014000200000001 /* CGMG5SensorSessionDetectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CGMG5SensorSessionDetectionTests.swift; sourceTree = "<group>"; };
 		AB1101022026110100000001 /* GlucoseAdjustmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseAdjustmentTests.swift; sourceTree = "<group>"; };
 		4D7C00013015000100000001 /* CalibrationReadinessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationReadinessTests.swift; sourceTree = "<group>"; };
@@ -3110,6 +3116,7 @@
 				4D7A00053014000100000001 /* TroubleshootingLogTests.swift */,
 				3C58142BB54891C87BB6CA2C /* ExperimentalFeaturesTests.swift */,
 				0B7A1D0100000000000000A3 /* OutboundApiTests.swift */,
+				7D1E40A1000000000000A003 /* TidepoolTests.swift */,
 				50E2401E5ED94424A2FEC5E8 /* xDrip Tests/TherapyMetricsTests.swift */,
 			);
 			path = "xDrip Tests";
@@ -3156,6 +3163,14 @@
 				0B7A1D0100000000000000A1 /* OutboundApi.swift */,
 			);
 			path = OutboundApi;
+			sourceTree = "<group>";
+		};
+		7D1E40A1000000000000C001 /* Tidepool */ = {
+			isa = PBXGroup;
+			children = (
+				7D1E40A1000000000000A001 /* Tidepool.swift */,
+			);
+			path = Tidepool;
 			sourceTree = "<group>";
 		};
 		FD070001000000000000A001 /* FoodPhoto */ = {
@@ -3499,6 +3514,7 @@
 				47A05CC42EF160A9004DABE7 /* MedtrumEasyView */,
 				F821CF4F229BF43A005C1E43 /* Nightscout */,
 				0B7A1D0100000000000000C1 /* OutboundApi */,
+				7D1E40A1000000000000C001 /* Tidepool */,
 				4A9B10212F0A000100000001 /* PostProcessing */,
 				F64039AE281C3F8D0051EFFE /* QuickActions */,
 				4F2500213002000100000001 /* SensorHealth */,
@@ -3605,6 +3621,7 @@
 				05272484BD024BDAAA341C1C /* TherapyMetricsSettingsView.swift */,
 				57DC5CC6AB8F0B8B84EB06E1 /* ExperimentalSettingsView.swift */,
 				0B7A1D0100000000000000A2 /* OutboundApiSettingsView.swift */,
+				7D1E40A1000000000000A002 /* TidepoolSettingsView.swift */,
 				CD00FB5270FD0E5E2F710BE6 /* TimeScheduleView.swift */,
 				4D7A00033014000100000001 /* TroubleshootingLogView.swift */,
 				A30000000000000000000001 /* Followers */,
@@ -5252,6 +5269,7 @@
 				4D7A00063014000100000001 /* TroubleshootingLogTests.swift in Sources */,
 				A746A9242623F6B1163BB84B /* ExperimentalFeaturesTests.swift in Sources */,
 				0B7A1D0100000000000000B3 /* OutboundApiTests.swift in Sources */,
+				7D1E40A1000000000000B003 /* TidepoolTests.swift in Sources */,
 				A50000030000000000000001 /* OnlineHelpTests.swift in Sources */,
 				FBA100040000000000000001 /* FollowerBackgroundKeepAliveManagerTests.swift in Sources */,
 				BA0000020000000000000002 /* NightscoutFollowerGapFillTests.swift in Sources */,
@@ -5745,6 +5763,8 @@
 				F0A870E21F7A5873CA43B0AA /* InsulinPenReader.swift in Sources */,
 				0B7A1D0100000000000000B1 /* OutboundApi.swift in Sources */,
 				0B7A1D0100000000000000B2 /* OutboundApiSettingsView.swift in Sources */,
+				7D1E40A1000000000000B001 /* Tidepool.swift in Sources */,
+				7D1E40A1000000000000B002 /* TidepoolSettingsView.swift in Sources */,
 				B3DBAE6F4DF8465BBF554DE4 /* TherapyMetricsManager.swift in Sources */,
 				4D20C0042FF1000100000001 /* RootHomeView.swift in Sources */,
 				4D21B0022FF8000100000001 /* RootHomeChartRange.swift in Sources */,

@@ -1007,6 +1007,16 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                     }
                 ),
                 SettingsGroupedRow(
+                    id: "sharingServices.tidepool",
+                    title: TidepoolTexts.text("title", "Tidepool"),
+                    detail: {
+                        TidepoolSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        TidepoolSettingsProvider.screen
+                    }
+                ),
+                SettingsGroupedRow(
                     id: "sharingServices.m5Stack",
                     title: "M5Stack",
                     settingsScreen: {
