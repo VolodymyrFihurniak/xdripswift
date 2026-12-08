@@ -266,7 +266,11 @@ public class AlertManager: NSObject {
         var thresholds = [Int: Double]()
         for kind in AlarmEscalationGroup.kinds {
             let (entry, _) = alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: kind, forWhen: Date(), alertTypesAccessor: alertTypesAccessor)
-            if !entry.isDisabled, entry.alertType.enabled { thresholds[kind.rawValue] = Double(entry.value) }
+            // The limit that raised the alarm: vehicle mode lifts the low-side limits while driving, and an episode
+            // that is judged against the unraised value would be closed at once (a 70 alarm that fires at 88).
+            if !entry.isDisabled, entry.alertType.enabled {
+                thresholds[kind.rawValue] = VehicleMode.lowAlarmValueMgDl(for: kind, entryValue: Double(entry.value))
+            }
         }
         escalation.reconcile(valueMgDl: latestValueMgDl, thresholds: thresholds)
         Task { @MainActor in AlarmEscalationManager.shared.evaluate() }
