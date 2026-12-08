@@ -3120,6 +3120,10 @@ private extension BluetoothPeripheralDetailState {
             sections.append(dexcomG6BluetoothSlotSection)
         }
 
+        if let dexcomG6PreemptiveRestartSection = makeDexcomG6PreemptiveRestartSection(dexcomG5: dexcomG5) {
+            sections.append(dexcomG6PreemptiveRestartSection)
+        }
+
         sections.append(BluetoothPeripheralDetailSection(
             id: "dexcom-g5-coexistence",
             title: nil,
@@ -3173,6 +3177,105 @@ private extension BluetoothPeripheralDetailState {
                     }
                 )
             ]
+        )
+    }
+
+    /// - the preemptive session restart of the G6 (xDrip+ "time travel"), off by default and off-label, see `DexcomG6PreemptiveRestart`
+    /// - shown for a G6 only, never for a G5 or a ONE
+    func makeDexcomG6PreemptiveRestartSection(dexcomG5: DexcomG5) -> BluetoothPeripheralDetailSection? {
+        guard let transmitterID = dexcomG5.blePeripheral.transmitterId, transmitterID.isFireFly() else { return nil }
+
+        let isOn = DexcomG6PreemptiveRestartStore.isEnabled(for: transmitterID)
+        let firmware = dexcomG5.firmwareVersion
+        let isCapable = DexcomG6PreemptiveRestart.isCapable(firmware: firmware)
+        let inCoexistenceMode = dexcomG5.useOtherApp
+
+        var rows = [
+            toggleRow(
+                id: "dexcom-g6-preemptive-restart",
+                title: Texts_BluetoothPeripheralView.dexcomG6RestartTitle,
+                isOn: isOn,
+                // an enabled setting can always be switched off, switching it on needs firmware that is known to take it and this app's own connection
+                isEnabled: isOn || (isCapable && !inCoexistenceMode),
+                setValue: { [weak self] newValue in
+                    self?.setDexcomG6PreemptiveRestart(newValue, transmitterID: transmitterID)
+                }
+            )
+        ]
+
+        if isOn {
+            if DexcomG6PreemptiveRestart.supportsExtendedTimeTravel(firmware: firmware) {
+                rows.append(toggleRow(
+                    id: "dexcom-g6-preemptive-restart-extended",
+                    title: Texts_BluetoothPeripheralView.dexcomG6RestartExtendedTitle,
+                    isOn: DexcomG6PreemptiveRestartStore.usesExtendedTimeTravel(for: transmitterID),
+                    setValue: { [weak self] newValue in
+                        DexcomG6PreemptiveRestartStore.setUsesExtendedTimeTravel(newValue, for: transmitterID)
+                        self?.refresh()
+                    }
+                ))
+            }
+
+            rows.append(row(
+                id: "dexcom-g6-preemptive-restart-last",
+                title: Texts_BluetoothPeripheralView.dexcomG6RestartLastTitle,
+                detail: DexcomG6PreemptiveRestartStore.lastRequest(for: transmitterID)?.toStringInUserLocale(timeStyle: .short, dateStyle: .short) ?? "-"
+            ))
+
+            // an Anubis transmitter has this row in its own section
+            if !dexcomG5.isAnubis {
+                rows.append(row(
+                    id: "dexcom-g6-preemptive-restart-max-days",
+                    title: Texts_BluetoothPeripheralView.maxSensorAgeInDaysOverridenAnubis,
+                    detail: dexcomG5OverrideSensorMaxDaysText(),
+                    showsDisclosure: true,
+                    action: { [weak self] in
+                        self?.requestDexcomG5OverrideSensorMaxDays()
+                    }
+                ))
+            }
+        }
+
+        let footer: String
+        if inCoexistenceMode {
+            footer = Texts_BluetoothPeripheralView.dexcomG6RestartFooterCoexistence
+        } else if firmware == nil {
+            footer = Texts_BluetoothPeripheralView.dexcomG6RestartFooterFirmwareUnknown
+        } else if !isCapable {
+            footer = String(format: Texts_BluetoothPeripheralView.dexcomG6RestartFooterFirmwareNotKnown, firmware ?? "")
+        } else {
+            footer = Texts_BluetoothPeripheralView.dexcomG6RestartFooter
+        }
+
+        return BluetoothPeripheralDetailSection(
+            id: "dexcom-g6-preemptive-restart",
+            title: Texts_BluetoothPeripheralView.dexcomG6RestartSectionTitle,
+            footer: footer,
+            rows: rows
+        )
+    }
+
+    /// switching on asks for a confirmation that spells out the risk, switching off is immediate
+    func setDexcomG6PreemptiveRestart(_ isOn: Bool, transmitterID: String) {
+        guard isOn else {
+            // a restart that is already half done is not cancelled: its start still goes out, otherwise the sensor would be left stopped
+            DexcomG6PreemptiveRestartStore.setEnabled(false, for: transmitterID)
+            refresh()
+            return
+        }
+
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.dexcomG6RestartAlertTitle,
+            message: Texts_BluetoothPeripheralView.dexcomG6RestartAlertMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.dexcomG6RestartAlertTurnOn,
+            primaryAction: { [weak self] in
+                DexcomG6PreemptiveRestartStore.setEnabled(true, for: transmitterID)
+                self?.refresh()
+            },
+            secondaryButtonTitle: Texts_Common.Cancel,
+            secondaryAction: { [weak self] in
+                self?.refresh()
+            }
         )
     }
 

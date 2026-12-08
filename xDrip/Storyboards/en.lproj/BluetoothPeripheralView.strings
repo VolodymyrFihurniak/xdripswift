@@ -524,3 +524,17 @@
 "caresensair.problemStorageFailed" = "The record journal could not be saved";
 "caresensair.problemRecordGap" = "Some records are missing and could not be fetched";
 "caresensair.problemSequenceMayHaveReset" = "A newer reading arrived with an old record number: the transmitter's counter may have restarted";
+"dexcomG6Restart.sectionTitle" = "Session restart";
+"dexcomG6Restart.title" = "Restart session ahead of its end";
+"dexcomG6Restart.extendedTitle" = "Extended time travel";
+"dexcomG6Restart.lastTitle" = "Last restart";
+"dexcomG6Restart.footer" = "After 9 days the session is restarted with a start time in the past (\"time travel\"), so the sensor goes on without the 2 hour warm-up gap and without waiting for the end of the 10 days. Dexcom does not support this: it depends on the transmitter firmware, the transmitter can refuse it and leave the sensor stopped, and readings after a restart can be off and may need calibration. A restart does not make the sensor itself last longer than it is made for. Use it at your own risk.";
+"dexcomG6Restart.footerCoexistence" = "Not available in co-existence mode: the restart commands must be sent by this app.";
+"dexcomG6Restart.footerFirmwareUnknown" = "The transmitter firmware has not been read yet. It is read at the next connection. A restart is only sent to firmware that xDrip+ knows to accept it.";
+"dexcomG6Restart.footerFirmwareNotKnown" = "Firmware %@ of this transmitter is not known to accept a restart, so no restart is ever sent.";
+"dexcomG6Restart.alertTitle" = "Restart sessions ahead of their end?";
+"dexcomG6Restart.alertMessage" = "Dexcom does not support a session start in the past. On some firmware the transmitter refuses it and the sensor stops until you start it again. Readings after a restart can be off and may need calibration. The session is restarted once it is older than 9 days. Turn this on only if you accept that.";
+"dexcomG6Restart.alertTurnOn" = "Turn on";
+"dexcomG6Restart.notificationTitle" = "Sensor session restart";
+"dexcomG6Restart.notificationRequested" = "The sensor session is being restarted ahead of its end. Check that the next readings are right and calibrate if needed.";
+"dexcomG6Restart.notificationFailed" = "The sensor session could not be restarted. The sensor may have stopped: start it again in xDrip4iOS if readings do not come back.";

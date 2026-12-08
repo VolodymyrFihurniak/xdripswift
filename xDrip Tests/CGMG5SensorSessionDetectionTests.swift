@@ -251,3 +251,292 @@ final class CGMG5SensorSessionDetectionTests: XCTestCase {
         )
     }
 }
+
+/// The preemptive session restart of the Dexcom G6 ("time travel", xDrip+). Every number comes from tools/dexcom_g6_restart_reference.py,
+/// a Python port of the frame layout, the CRC-16/XMODEM and the arithmetic. The constants and the command order are xDrip+'s.
+final class DexcomG6PreemptiveRestartTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let sensorStartDate = Date(timeIntervalSince1970: 1_799_000_000)
+    private let transmitterID = "8ABCDE"
+    private let suiteName = "DexcomG6PreemptiveRestartTests"
+    private var userDefaults: UserDefaults!
+
+    /// the transmitter was activated 40 days before `now`
+    private var transmitterStartDate: Date { now.addingTimeInterval(-40 * 86_400) }
+
+    override func setUp() {
+        super.setUp()
+        userDefaults = UserDefaults(suiteName: suiteName)
+        userDefaults.removePersistentDomain(forName: suiteName)
+    }
+
+    override func tearDown() {
+        userDefaults.removePersistentDomain(forName: suiteName)
+        userDefaults = nil
+        super.tearDown()
+    }
+
+    // MARK: constants
+
+    func testRewindsAndRequestedStart() {
+        XCTAssertEqual(DexcomG6PreemptiveRestart.standardRewind, 6_600)
+        XCTAssertEqual(DexcomG6PreemptiveRestart.extendedRewind, 266_400)
+        XCTAssertEqual(DexcomG6PreemptiveRestart.requestedStartDate(now: now, extended: false).timeIntervalSince1970, 1_799_993_400)
+        XCTAssertEqual(DexcomG6PreemptiveRestart.requestedStartDate(now: now, extended: true).timeIntervalSince1970, 1_799_733_600)
+    }
+
+    func testFirmwareGate() {
+        for version in ["1.6.5.23", "1.6.5.25", "1.6.5.27", "2.18.2.67"] {
+            XCTAssertTrue(DexcomG6PreemptiveRestart.isCapable(firmware: version), version)
+        }
+        // other revisions, G6 Plus, ONE and an unknown firmware never get a restart
+        for version in ["2.18.2.88", "2.24.2.88", "2.27.2.98", "2.4.2.88", "30.192.103.34", "1.6.5.99", ""] {
+            XCTAssertFalse(DexcomG6PreemptiveRestart.isCapable(firmware: version), version)
+        }
+        XCTAssertFalse(DexcomG6PreemptiveRestart.isCapable(firmware: nil))
+        XCTAssertTrue(DexcomG6PreemptiveRestart.supportsExtendedTimeTravel(firmware: "1.6.5.25"))
+        XCTAssertFalse(DexcomG6PreemptiveRestart.supportsExtendedTimeTravel(firmware: "1.6.5.23"))
+        XCTAssertFalse(DexcomG6PreemptiveRestart.supportsExtendedTimeTravel(firmware: "2.18.2.67"))
+        XCTAssertFalse(DexcomG6PreemptiveRestart.supportsExtendedTimeTravel(firmware: nil))
+    }
+
+    func testRequestsAreSpacedBySixHours() {
+        XCTAssertTrue(DexcomG6PreemptiveRestart.mayRequest(lastRequest: nil, now: now))
+        XCTAssertFalse(DexcomG6PreemptiveRestart.mayRequest(lastRequest: now.addingTimeInterval(-5 * 3_600), now: now))
+        XCTAssertTrue(DexcomG6PreemptiveRestart.mayRequest(lastRequest: now.addingTimeInterval(-6 * 3_600), now: now))
+    }
+
+    // MARK: session age
+
+    func testSessionDurationAndDueBoundaries() throws {
+        // transmitter time 3_456_000 s (40 days); the session start counter is that minus the age
+        let cases: [(age: UInt32, isDue: Bool)] = [
+            (777_599, false),
+            (777_600, false),
+            (777_601, true),
+            (2_591_999, true),
+            (2_592_000, false)
+        ]
+        for testCase in cases {
+            let clock = try sessionClock(transmitterTime: 3_456_000, startCounter: 3_456_000 - testCase.age)
+            XCTAssertEqual(clock.sessionDuration, TimeInterval(testCase.age))
+            XCTAssertEqual(DexcomG6PreemptiveRestart.isDue(sessionDuration: clock.sessionDuration), testCase.isDue, "age \(testCase.age)")
+        }
+    }
+
+    func testNoSessionIsNeverDue() throws {
+        // the counter equals the transmitter time: no session in progress
+        XCTAssertNil(try sessionClock(transmitterTime: 3_456_000, startCounter: 3_456_000).sessionDuration)
+        // a zero counter is the sentinel of a transmitter without a session
+        XCTAssertNil(try sessionClock(transmitterTime: 3_456_000, startCounter: 0).sessionDuration)
+        XCTAssertFalse(DexcomG6PreemptiveRestart.isDue(sessionDuration: nil))
+    }
+
+    // MARK: commands
+
+    func testStartCommandBytes() {
+        let message = DexcomSessionStartTxMessage(startDate: Date(timeIntervalSince1970: 1_799_993_400), transmitterTime: 3_449_401)
+        XCTAssertEqual([UInt8](message.data), [0x26, 0x39, 0xa2, 0x34, 0x00, 0x38, 0xb8, 0x49, 0x6b, 0x8d, 0xfa] as [UInt8])
+    }
+
+    func testStopCommandBytes() {
+        let message = DexcomSessionStopTxMessage(stopDate: Date(timeIntervalSince1970: 1_799_993_400), transmitterStartDate: transmitterStartDate)
+        XCTAssertEqual([UInt8](message.data), [0x28, 0x38, 0xa2, 0x34, 0x00, 0x1e, 0xb9] as [UInt8])
+    }
+
+    func testStartCommandHasTheLayoutOfAStartWithoutSensorCode() throws {
+        let startDate = Date(timeIntervalSince1970: 1_799_993_400)
+        let noCode = try XCTUnwrap(DexcomCalibrationParameters(sensorCode: nil))
+        // the transmitter time of the usual start is the start time less the transmitter start; here the same number is given directly
+        let usual = DexcomSessionStartTxMessage(startDate: startDate, transmitterStartDate: transmitterStartDate, dexcomCalibrationParameters: noCode)
+        let direct = DexcomSessionStartTxMessage(startDate: startDate, transmitterTime: 3_449_400)
+        XCTAssertEqual(direct.data, usual.data)
+        XCTAssertEqual(direct.data.count, 11)
+    }
+
+    // MARK: request record
+
+    func testStartTransmitterTimeIsOneSecondAfterTheRequestedStart() {
+        let record = makeRecord()
+        XCTAssertEqual(record.requestedStartDate.timeIntervalSince1970, 1_799_993_400)
+        XCTAssertEqual(record.startTransmitterTime(transmitterStartDate: transmitterStartDate), 3_449_401)
+    }
+
+    func testCommandsGoOneAtATimeStopFirst() {
+        var record = makeRecord()
+        XCTAssertEqual(record.nextAction(), .sendStop)
+        record.stopWasSent()
+        XCTAssertEqual(record.nextAction(), .wait)
+        // whatever the stop answered, the start follows
+        record.stopWasAnswered()
+        XCTAssertEqual(record.nextAction(), .sendStart)
+        record.startWasSent(startTransmitterTime: 3_449_401)
+        XCTAssertEqual(record.nextAction(), .wait)
+        XCTAssertEqual(record.expectedStartCounter, 3_449_401)
+        record.startWasAnswered(accepted: true, now: now)
+        // the normal flow goes on and reads the transmitter time that confirms the new session
+        XCTAssertEqual(record.nextAction(), .proceed)
+    }
+
+    func testAnswersOutOfOrderAreIgnored() {
+        var record = makeRecord()
+        record.stopWasAnswered()
+        XCTAssertEqual(record.stage, .stopToSend)
+        record.startWasAnswered(accepted: true, now: now)
+        XCTAssertEqual(record.stage, .stopToSend)
+    }
+
+    func testRefusedStartIsAskedAgainOnceAtThePresentTime() {
+        var record = makeRecord()
+        record.stopWasSent()
+        record.stopWasAnswered()
+        record.startWasSent(startTransmitterTime: 3_449_401)
+        let later = now.addingTimeInterval(120)
+        record.startWasAnswered(accepted: false, now: later)
+        XCTAssertEqual(record.nextAction(), .sendStart)
+        XCTAssertEqual(record.requestedStartDate, later)
+        XCTAssertTrue(record.startsWithoutRewind)
+        record.startWasSent(startTransmitterTime: 3_456_121)
+        record.startWasAnswered(accepted: false, now: later.addingTimeInterval(60))
+        XCTAssertEqual(record.nextAction(), .giveUp)
+    }
+
+    func testALostLinkSendsAgainWhatWasNotAnswered() {
+        var record = makeRecord()
+        record.stopWasSent()
+        record.linkWasLost()
+        XCTAssertEqual(record.nextAction(), .sendStop)
+        record.stopWasSent()
+        record.stopWasAnswered()
+        record.startWasSent(startTransmitterTime: 3_449_401)
+        record.linkWasLost()
+        XCTAssertEqual(record.nextAction(), .sendStart)
+        // an accepted start is not sent again
+        record.startWasSent(startTransmitterTime: 3_449_401)
+        record.startWasAnswered(accepted: true, now: now)
+        record.linkWasLost()
+        XCTAssertEqual(record.nextAction(), .proceed)
+    }
+
+    func testStartAttemptsAreBounded() {
+        var record = makeRecord()
+        record.stopWasSent()
+        record.stopWasAnswered()
+        for _ in 0..<DexcomG6PreemptiveRestart.maximumStartAttempts {
+            XCTAssertEqual(record.nextAction(), .sendStart)
+            record.startWasSent(startTransmitterTime: 3_449_401)
+            record.linkWasLost()
+        }
+        XCTAssertEqual(record.nextAction(), .giveUp)
+    }
+
+    func testRequestExpiresAfterThreeHours() {
+        let record = makeRecord()
+        XCTAssertFalse(record.isExpired(now: now.addingTimeInterval(3 * 3_600)))
+        XCTAssertTrue(record.isExpired(now: now.addingTimeInterval(3 * 3_600 + 1)))
+    }
+
+    // MARK: confirmation
+
+    func testNewSessionCounterIsBoundToTheRunningSensor() throws {
+        let record = sentRecord()
+        // the transmitter reports the session start that was sent; its clock is now 6 599 s further
+        let clock = try sessionClock(transmitterTime: 3_456_000, startCounter: 3_449_401)
+        let identity = try XCTUnwrap(record.rebinding(clock: clock, transmitterID: transmitterID, activeSensorStartDate: sensorStartDate, now: now, tolerance: 15))
+        XCTAssertEqual(identity.transmitterID, transmitterID)
+        XCTAssertEqual(identity.startCounter, 3_449_401)
+        XCTAssertEqual(identity.lastTransmitterTime, 3_456_000)
+        XCTAssertEqual(identity.activeSensorStartDate, sensorStartDate)
+        // with that identity the date of the next time message is the sensor's own, not the restarted session's
+        let later = try sessionClock(transmitterTime: 3_456_300, startCounter: 3_449_401)
+        XCTAssertEqual(identity.resolvedStartDate(transmitterID: transmitterID, clock: later, activeStartDate: sensorStartDate), sensorStartDate)
+    }
+
+    func testCounterWithinToleranceIsAccepted() throws {
+        let record = sentRecord()
+        for counter: UInt32 in [3_449_281, 3_449_521] {
+            let clock = try sessionClock(transmitterTime: 3_456_000, startCounter: counter)
+            XCTAssertNotNil(record.rebinding(clock: clock, transmitterID: transmitterID, activeSensorStartDate: sensorStartDate, now: now, tolerance: 15), "counter \(counter)")
+        }
+    }
+
+    func testOtherSessionIsNotBound() throws {
+        let record = sentRecord()
+        func rebind(counter: UInt32, transmitter: String? = nil, active: Date? = nil, at moment: Date? = nil) throws -> DexcomSensorSessionIdentity? {
+            let clock = try sessionClock(transmitterTime: 3_456_000, startCounter: counter)
+            return record.rebinding(clock: clock, transmitterID: transmitter ?? transmitterID, activeSensorStartDate: active ?? sensorStartDate, now: moment ?? now, tolerance: 15)
+        }
+        // a start that is 121 s away from the one that was sent
+        XCTAssertNil(try rebind(counter: 3_449_280))
+        XCTAssertNil(try rebind(counter: 3_449_522))
+        // the old session, another transmitter, another sensor, a request that is too old
+        XCTAssertNil(try rebind(counter: 2_678_399))
+        XCTAssertNil(try rebind(counter: 3_449_401, transmitter: "8ZZZZZ"))
+        XCTAssertNil(try rebind(counter: 3_449_401, active: sensorStartDate.addingTimeInterval(16)))
+        XCTAssertNil(try rebind(counter: 3_449_401, at: now.addingTimeInterval(3 * 3_600 + 1)))
+        // nothing is bound before the start was sent
+        XCTAssertNil(makeRecord().rebinding(clock: try sessionClock(transmitterTime: 3_456_000, startCounter: 3_449_401), transmitterID: transmitterID, activeSensorStartDate: sensorStartDate, now: now, tolerance: 15))
+    }
+
+    // MARK: stored state
+
+    func testSettingIsOffByDefaultAndPerTransmitter() {
+        XCTAssertFalse(DexcomG6PreemptiveRestartStore.isEnabled(for: transmitterID, userDefaults: userDefaults))
+        XCTAssertFalse(DexcomG6PreemptiveRestartStore.usesExtendedTimeTravel(for: transmitterID, userDefaults: userDefaults))
+        XCTAssertNil(DexcomG6PreemptiveRestartStore.lastRequest(for: transmitterID, userDefaults: userDefaults))
+        DexcomG6PreemptiveRestartStore.setEnabled(true, for: transmitterID, userDefaults: userDefaults)
+        XCTAssertTrue(DexcomG6PreemptiveRestartStore.isEnabled(for: transmitterID, userDefaults: userDefaults))
+        XCTAssertFalse(DexcomG6PreemptiveRestartStore.isEnabled(for: "8ZZZZZ", userDefaults: userDefaults))
+    }
+
+    func testRecordSurvivesStorageAndClearForgetsTheTransmitter() throws {
+        var record = makeRecord()
+        record.stopWasSent()
+        record.stopWasAnswered()
+        record.startWasSent(startTransmitterTime: 3_449_401)
+        DexcomG6PreemptiveRestartStore.save(record, userDefaults: userDefaults)
+        XCTAssertEqual(DexcomG6PreemptiveRestartStore.record(userDefaults: userDefaults), record)
+
+        DexcomG6PreemptiveRestartStore.setEnabled(true, for: transmitterID, userDefaults: userDefaults)
+        DexcomG6PreemptiveRestartStore.setUsesExtendedTimeTravel(true, for: transmitterID, userDefaults: userDefaults)
+        DexcomG6PreemptiveRestartStore.setLastRequest(now, for: transmitterID, userDefaults: userDefaults)
+        DexcomG6PreemptiveRestartStore.clear(for: transmitterID, userDefaults: userDefaults)
+        XCTAssertFalse(DexcomG6PreemptiveRestartStore.isEnabled(for: transmitterID, userDefaults: userDefaults))
+        XCTAssertFalse(DexcomG6PreemptiveRestartStore.usesExtendedTimeTravel(for: transmitterID, userDefaults: userDefaults))
+        XCTAssertNil(DexcomG6PreemptiveRestartStore.lastRequest(for: transmitterID, userDefaults: userDefaults))
+        XCTAssertNil(DexcomG6PreemptiveRestartStore.record(userDefaults: userDefaults))
+    }
+
+    func testStateIsExcludedFromPortableBackups() {
+        XCTAssertFalse(BackupService.isPortableSetting(DexcomG6PreemptiveRestartStore.keyPrefix + "enabled." + transmitterID))
+        XCTAssertFalse(BackupService.isPortableSetting(DexcomG6PreemptiveRestartStore.keyPrefix + "record"))
+    }
+
+    // MARK: helpers
+
+    private func makeRecord() -> DexcomG6PreemptiveRestartRecord {
+        DexcomG6PreemptiveRestartRecord(
+            transmitterID: transmitterID,
+            activeSensorStartDate: sensorStartDate,
+            requestedStartDate: DexcomG6PreemptiveRestart.requestedStartDate(now: now, extended: false),
+            now: now
+        )
+    }
+
+    /// a request whose start command was sent with the transmitter time of the Python reference
+    private func sentRecord() -> DexcomG6PreemptiveRestartRecord {
+        var record = makeRecord()
+        record.stopWasSent()
+        record.stopWasAnswered()
+        record.startWasSent(startTransmitterTime: 3_449_401)
+        return record
+    }
+
+    private func sessionClock(transmitterTime: UInt32, startCounter: UInt32) throws -> DexcomTransmitterTimeRxMessage {
+        var data = Data([0x25, 0])
+        for value in [transmitterTime, startCounter] {
+            for index in 0..<4 { data.append(UInt8((value >> (8 * index)) & 0xff)) }
+        }
+        return try XCTUnwrap(DexcomTransmitterTimeRxMessage(data: data, receivedAt: now))
+    }
+}

@@ -146,5 +146,8 @@ hardware first, roughly in order of risk:
 9. CareSens Air (`docs/caresens-air.md`): the system pairing dialog and PIN on the first connection, the handshake
    inside the transmitter's short advertising window, the Kotlin/Native calibration engine against the JVM
    numbers (`CareSensAirEngineBridgeTests` is the first check), and a restart replaying the record journal.
+10. Dexcom G6 session restart (`docs/dexcom-g6-session-restart.md`, off by default): does the firmware take a start
+    in the past, do the stop/start answers match what `CGMG5Transmitter` expects, and is the new session bound to the
+    running sensor (no new-sensor reset, calibrations kept) once the transmitter reports it.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).
