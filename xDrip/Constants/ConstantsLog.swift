@@ -155,6 +155,9 @@ enum ConstantsLog {
     /// vehicle mode (driving detection, raised low limits, spoken readings)
     static let categoryVehicleMode =                        "VehicleMode                   "
 
+    /// Nocturne upload (new .NET Nightscout)
+    static let categoryNocturne =                           "Nocturne                      "
+
     /// for use in the food photo flow (which engine named what, never the photo)
     static let categoryFoodPhoto =                          "FoodPhoto                     "
     

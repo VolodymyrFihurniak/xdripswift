@@ -1047,6 +1047,16 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                     }
                 ),
                 SettingsGroupedRow(
+                    id: "sharingServices.nocturne",
+                    title: NocturneTexts.text("title", "Nocturne"),
+                    detail: {
+                        NocturneSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        NocturneSettingsProvider.screen
+                    }
+                ),
+                SettingsGroupedRow(
                     id: "sharingServices.m5Stack",
                     title: "M5Stack",
                     settingsScreen: {

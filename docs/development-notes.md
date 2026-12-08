@@ -163,5 +163,8 @@ hardware first, roughly in order of risk:
 10. Dexcom G6 session restart (`docs/dexcom-g6-session-restart.md`, off by default): does the firmware take a start
     in the past, do the stop/start answers match what `CGMG5Transmitter` expects, and is the new session bound to the
     running sensor (no new-sensor reset, calibrations kept) once the transmitter reports it.
+10. Nocturne upload (`docs/nocturne.md`): the device-code sign-in against a real instance (the `Origin` header,
+   the approval page opening), a first backfill, an edited and a deleted treatment (replaced and deleted at the
+   server, not duplicated), a BG check deleted by its server id, and a sync during a Bluetooth background wake.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).
