@@ -150,5 +150,7 @@ hardware first, roughly in order of risk:
 9. CareSens Air (`docs/caresens-air.md`): the system pairing dialog and PIN on the first connection, the handshake
    inside the transmitter's short advertising window, the Kotlin/Native calibration engine against the JVM
    numbers (`CareSensAirEngineBridgeTests` is the first check), and a restart replaying the record journal.
+10. Nightscout "Send History Again" (`docs/nightscout-backfill.md`): a run from a date three days back against a real server (are entries replaced, not
+   duplicated, are treatments put back under their ids, does a killed app continue), and a run against a freshly wiped Nightscout.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

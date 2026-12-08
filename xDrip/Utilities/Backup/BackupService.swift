@@ -62,6 +62,8 @@ final class BackupService: @unchecked Sendable {
         UserDefaults.Key.loopShareLiveReadings.rawValue,
         LatestReadingSmoothing.stateKey,
         NightscoutSyncManager.historicalBgQueueKey,
+        // "Send history again": how far the last run got belongs to this phone and the Nightscout site it was started for.
+        NightscoutBackfill.progressKey,
         UserDefaults.Key.bgAdjustmentEditingPreferences.rawValue,
         UserDefaults.Key.bgSmoothingPeriodInMinutes.rawValue,
         UserDefaults.Key.bgSmoothingStrength.rawValue,

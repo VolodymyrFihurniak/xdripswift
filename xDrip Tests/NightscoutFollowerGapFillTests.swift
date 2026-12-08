@@ -708,3 +708,375 @@ private final class NightscoutV3StubProtocol: URLProtocol {
 
     override func stopLoading() {}
 }
+
+// MARK: - Nightscout "Send history again" (NightscoutBackfill)
+
+/// Numbers in these tests come from `tools/nightscout_backfill_reference.py`, a Python port of `NightscoutBackfill.thin` and of the
+/// readings stage of `NightscoutBackfillEngine`: 700 readings a minute apart go out as 300 + 300 + 100 with every reading and as
+/// 60 + 60 + 20 at five-minute spacing (every fifth); a second window continues the spacing of the first.
+final class NightscoutBackfillTests: XCTestCase {
+    private let base = Date(timeIntervalSince1970: 1_800_000_000)
+    private let finishDate = Date(timeIntervalSince1970: 1_800_100_000)
+
+    /// Stands in for Core Data and the server: serves readings, records what is sent, fails chosen requests.
+    private final class Recorder {
+        var sentEntries: [[[String: Any]]] = []
+        var calls = 0
+        /// 1-based numbers of the `sendEntries` calls that fail
+        var failingCalls: Set<Int> = []
+        var readingFetches = 0
+        var calibrationFetches = 0
+        var treatmentCalls = 0
+        var treatmentResult = NightscoutBackfillTreatmentResult(sent: 0, succeeded: true)
+        /// stop once this many requests were accepted
+        var stopAfterSends: Int?
+        var saved: [NightscoutBackfillProgress] = []
+
+        func dependencies(readings: [NightscoutBackfillReading] = [], calibrations: [NightscoutBackfillCalibration] = [], interval: TimeInterval, now: Date) -> NightscoutBackfillDependencies {
+            NightscoutBackfillDependencies(
+                readings: { [self] after, through, limit in
+                    readingFetches += 1
+                    return Array(readings.filter { $0.timeStamp > after && $0.timeStamp <= through }.prefix(limit))
+                },
+                calibrations: { [self] _, _ in
+                    calibrationFetches += 1
+                    return calibrations
+                },
+                treatments: { [self] _, _ in
+                    treatmentCalls += 1
+                    return treatmentResult
+                },
+                sendEntries: { [self] payload in
+                    calls += 1
+                    if failingCalls.contains(calls) { return false }
+                    sentEntries.append(payload)
+                    return true
+                },
+                minimumReadingInterval: interval,
+                isStopped: { [self] in
+                    guard let limit = stopAfterSends else { return false }
+                    return sentEntries.count >= limit
+                },
+                pause: {},
+                save: { [self] progress in saved.append(progress) },
+                now: { now }
+            )
+        }
+    }
+
+    private func readings(count: Int, payloadless: Set<Int> = []) -> [NightscoutBackfillReading] {
+        (0 ..< count).map { (index: Int) -> NightscoutBackfillReading in
+            let payload: [String: Any]? = payloadless.contains(index) ? nil : ["sgv": 100 + index]
+            return NightscoutBackfillReading(timeStamp: base.addingTimeInterval(Double(index) * 60), payload: payload)
+        }
+    }
+
+    private func start(count: Int, includesGlucose: Bool = true) -> NightscoutBackfillProgress {
+        NightscoutBackfillProgress.started(destination: "https://ns.example|0", from: base, through: base.addingTimeInterval(Double(count) * 60), includesGlucose: includesGlucose, now: base)
+    }
+
+    private func calibrations(count: Int) -> [NightscoutBackfillCalibration] {
+        (0 ..< count).map { (index: Int) -> NightscoutBackfillCalibration in
+            NightscoutBackfillCalibration(calibration: ["type": "cal", "slope": index], bloodGlucose: ["type": "mbg", "mbg": index])
+        }
+    }
+
+    // MARK: pure helpers
+
+    func testThinKeepsTheSpacingFromTheLastReadingSent() {
+        let stamps: [TimeInterval] = [0, 60, 285, 300, 570, 600, 900]
+        let window = stamps.map { NightscoutBackfillReading(timeStamp: Date(timeIntervalSince1970: $0), payload: ["sgv": 100]) }
+        let fromStart = NightscoutBackfill.thin(window, after: nil, minimumInterval: 285).map { $0.timeStamp.timeIntervalSince1970 }
+        XCTAssertEqual(fromStart, [0, 285, 570, 900])
+        let afterEarlierWindow = NightscoutBackfill.thin(window, after: Date(timeIntervalSince1970: -100), minimumInterval: 285).map { $0.timeStamp.timeIntervalSince1970 }
+        XCTAssertEqual(afterEarlierWindow, [285, 570, 900])
+    }
+
+    func testThinSkipsReadingsThatAreNotThisPhonesAndNeverMeasuresFromThem() {
+        let window = [
+            NightscoutBackfillReading(timeStamp: Date(timeIntervalSince1970: 0), payload: ["sgv": 100]),
+            NightscoutBackfillReading(timeStamp: Date(timeIntervalSince1970: 285), payload: nil),
+            NightscoutBackfillReading(timeStamp: Date(timeIntervalSince1970: 300), payload: ["sgv": 101])
+        ]
+        XCTAssertEqual(NightscoutBackfill.thin(window, after: nil, minimumInterval: 285).map { $0.timeStamp.timeIntervalSince1970 }, [0, 300])
+    }
+
+    func testChunksCutInOrderAndKeepTheRemainder() {
+        XCTAssertEqual(NightscoutBackfill.chunks(Array(1 ... 7), size: 3), [[1, 2, 3], [4, 5, 6], [7]])
+        XCTAssertEqual(NightscoutBackfill.chunks([Int](), size: 3), [])
+        XCTAssertEqual(NightscoutBackfill.chunks([1, 2], size: 5), [[1, 2]])
+    }
+
+    func testStartDateStaysInsideTheRetentionSpan() {
+        let now = base
+        XCTAssertEqual(NightscoutBackfill.defaultStart(now: now), now.addingTimeInterval(-86_400))
+        XCTAssertEqual(NightscoutBackfill.clampedStart(now.addingTimeInterval(3_600), now: now), now)
+        XCTAssertEqual(NightscoutBackfill.clampedStart(now.addingTimeInterval(-86_400), now: now), now.addingTimeInterval(-86_400))
+        XCTAssertEqual(NightscoutBackfill.clampedStart(now.addingTimeInterval(-400 * 86_400), now: now), now.addingTimeInterval(-365 * 86_400))
+        // the chosen start itself is part of the range
+        XCTAssertTrue(base > NightscoutBackfill.initialCursor(from: base))
+    }
+
+    func testReadingsFractionOnlyExistsWhileReadingsAreSent() {
+        var progress = NightscoutBackfillProgress.started(destination: "site", from: base, through: base.addingTimeInterval(1_000), includesGlucose: true, now: base)
+        progress.readingsCursor = base.addingTimeInterval(250)
+        XCTAssertEqual(NightscoutBackfill.readingsFraction(progress), 0.25)
+        progress.stage = .calibrations
+        XCTAssertNil(NightscoutBackfill.readingsFraction(progress))
+    }
+
+    func testProgressSurvivesTheStoreAndIsNotBackedUp() {
+        let suite = "NightscoutBackfillStoreTests"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var progress = start(count: 10)
+        progress.readingsSent = 4
+        progress.lastReadingSent = base.addingTimeInterval(120)
+        NightscoutBackfillStore.save(progress, defaults: defaults)
+        XCTAssertEqual(NightscoutBackfillStore.load(defaults: defaults), progress)
+        NightscoutBackfillStore.save(nil, defaults: defaults)
+        XCTAssertNil(NightscoutBackfillStore.load(defaults: defaults))
+        XCTAssertFalse(BackupService.isPortableSetting(NightscoutBackfill.progressKey))
+    }
+
+    func testTreatmentPlanSendsThisPhonesOwnTreatmentsOncePerNightscoutRecord() {
+        let core = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let context = core.mainManagedObjectContext
+        func stored(_ id: String, minutes: Double, _ type: TreatmentType, eventType: String? = nil) -> TreatmentEntry {
+            TreatmentEntry(id: id, date: base.addingTimeInterval(minutes * 60), value: 5, treatmentType: type, nightscoutEventType: eventType, enteredBy: nil, nsManagedObjectContext: context)
+        }
+        // typed here, never uploaded: goes as a new record
+        let fresh = TreatmentEntry(date: base, value: 30, treatmentType: .Carbs, nightscoutEventType: nil, enteredBy: nil, nsManagedObjectContext: context)
+        // one Nightscout record held as two entries: put once
+        let mealInsulin = stored("r1-insulin", minutes: 10, .Insulin)
+        let mealCarbs = stored("r1-carbs", minutes: 10, .Carbs)
+        // downloaded from Nightscout (a Loop or AAPS record): not ours to replace
+        let downloaded = stored("x9-insulin", minutes: 15, .Insulin, eventType: "Meal Bolus")
+        // a note keeps every field it has, whether typed here or downloaded
+        let note = stored("n1-note", minutes: 20, .Note, eventType: "Note")
+        let deleted = stored("d1-carbs", minutes: 25, .Carbs)
+        deleted.treatmentdeleted = true
+
+        let plan = NightscoutBackfill.treatmentPlan([note, deleted, mealCarbs, downloaded, fresh, mealInsulin])
+        XCTAssertEqual(plan.create.count, 1)
+        XCTAssertTrue(plan.create.first === fresh)
+        XCTAssertEqual(plan.update.map { NightscoutBackfill.remoteIdentifier(of: $0) }, ["r1", "n1"])
+        XCTAssertFalse(plan.update.contains { $0 === downloaded || $0 === deleted })
+    }
+
+    // MARK: engine
+
+    @MainActor func testEveryReadingGoesOutInWindowsOfThreeHundred() async {
+        let recorder = Recorder()
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(readings: readings(count: 700), interval: 45, now: finishDate))
+        let result = await engine.run(start(count: 700))
+        XCTAssertEqual(result.outcome, .finished)
+        XCTAssertEqual(result.stage, .finished)
+        XCTAssertEqual(result.finishedAt, finishDate)
+        XCTAssertEqual(recorder.sentEntries.map { $0.count }, [300, 300, 100])
+        XCTAssertEqual(result.readingsSent, 700)
+        XCTAssertEqual(result.readingsCursor, base.addingTimeInterval(41_940))
+        XCTAssertEqual(result.lastReadingSent, base.addingTimeInterval(41_940))
+        XCTAssertEqual(recorder.saved.last, result)
+    }
+
+    @MainActor func testFiveMinuteSpacingContinuesAcrossWindows() async {
+        let recorder = Recorder()
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(readings: readings(count: 700), interval: 285, now: finishDate))
+        let result = await engine.run(start(count: 700))
+        XCTAssertEqual(recorder.sentEntries.map { $0.count }, [60, 60, 20])
+        XCTAssertEqual(result.readingsSent, 140)
+        XCTAssertEqual(result.lastReadingSent, base.addingTimeInterval(41_700))
+        XCTAssertEqual(result.readingsCursor, base.addingTimeInterval(41_940))
+    }
+
+    @MainActor func testAFullLastWindowIsFollowedByOneEmptyFetch() async {
+        let recorder = Recorder()
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(readings: readings(count: 300), interval: 45, now: finishDate))
+        let result = await engine.run(start(count: 300))
+        XCTAssertEqual(recorder.sentEntries.map { $0.count }, [300])
+        XCTAssertEqual(recorder.readingFetches, 2)
+        XCTAssertEqual(result.outcome, .finished)
+    }
+
+    @MainActor func testReadingsThatAreNotThisPhonesMoveTheCursorButAreNotSent() async {
+        let recorder = Recorder()
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(readings: readings(count: 10, payloadless: [3, 4]), interval: 0, now: finishDate))
+        let result = await engine.run(start(count: 10))
+        XCTAssertEqual(recorder.sentEntries.map { $0.count }, [8])
+        XCTAssertEqual(result.readingsSent, 8)
+        XCTAssertEqual(result.readingsCursor, base.addingTimeInterval(540))
+    }
+
+    @MainActor func testAFailedRequestIsTriedOnceMore() async {
+        let recorder = Recorder()
+        recorder.failingCalls = [2]
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(readings: readings(count: 700), interval: 45, now: finishDate))
+        let result = await engine.run(start(count: 700))
+        XCTAssertEqual(result.outcome, .finished)
+        XCTAssertEqual(recorder.calls, 4)
+        XCTAssertEqual(recorder.sentEntries.map { $0.count }, [300, 300, 100])
+        XCTAssertEqual(result.readingsSent, 700)
+    }
+
+    @MainActor func testTwoFailuresInARowEndTheRunAndALaterRunContinuesFromTheCursor() async {
+        let recorder = Recorder()
+        recorder.failingCalls = [2, 3]
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(readings: readings(count: 700), interval: 45, now: finishDate))
+        let failed = await engine.run(start(count: 700))
+        XCTAssertEqual(failed.outcome, .failed)
+        XCTAssertEqual(failed.stage, .readings)
+        XCTAssertEqual(failed.readingsSent, 300)
+        XCTAssertEqual(failed.readingsCursor, base.addingTimeInterval(17_940))
+        XCTAssertEqual(failed.lastReadingSent, base.addingTimeInterval(17_940))
+        XCTAssertEqual(recorder.calls, 3)
+        XCTAssertEqual(recorder.treatmentCalls, 0)
+
+        recorder.failingCalls = []
+        let resumed = await engine.run(failed)
+        XCTAssertEqual(resumed.outcome, .finished)
+        XCTAssertEqual(resumed.readingsSent, 700)
+        XCTAssertEqual(recorder.sentEntries.map { $0.count }, [300, 300, 100])
+        // every reading went out exactly once, in order
+        XCTAssertEqual(recorder.sentEntries.flatMap { $0 }.compactMap { $0["sgv"] as? Int }, Array(100 ..< 800))
+    }
+
+    @MainActor func testAStopEndsTheRunAfterTheRequestInFlightAndKeepsTheCursor() async {
+        let recorder = Recorder()
+        recorder.stopAfterSends = 1
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(readings: readings(count: 700), interval: 45, now: finishDate))
+        let result = await engine.run(start(count: 700))
+        XCTAssertEqual(result.outcome, .stopped)
+        XCTAssertEqual(result.readingsSent, 300)
+        XCTAssertEqual(result.readingsCursor, base.addingTimeInterval(17_940))
+        XCTAssertEqual(recorder.calls, 1)
+        XCTAssertEqual(recorder.treatmentCalls, 0)
+    }
+
+    @MainActor func testCalibrationsGoOutAsTwoRecordsEachThenTheTreatmentsFollow() async {
+        let recorder = Recorder()
+        recorder.treatmentResult = NightscoutBackfillTreatmentResult(sent: 7, succeeded: true)
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(calibrations: calibrations(count: 250), interval: 45, now: finishDate))
+        let result = await engine.run(start(count: 10))
+        XCTAssertEqual(recorder.sentEntries.map { $0.count }, [200, 200, 100])
+        XCTAssertEqual(result.calibrationsSent, 250)
+        XCTAssertEqual(result.treatmentsSent, 7)
+        XCTAssertEqual(recorder.treatmentCalls, 1)
+        XCTAssertEqual(result.outcome, .finished)
+    }
+
+    @MainActor func testStagesWithoutACursorStartOverOnAContinuedRun() async {
+        let recorder = Recorder()
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(calibrations: calibrations(count: 250), interval: 45, now: finishDate))
+        var interrupted = start(count: 10)
+        interrupted.stage = .calibrations
+        interrupted.outcome = .failed
+        interrupted.calibrationsSent = 40
+        let result = await engine.run(interrupted)
+        XCTAssertEqual(result.calibrationsSent, 250)
+        XCTAssertEqual(recorder.readingFetches, 0)
+    }
+
+    @MainActor func testAFailedTreatmentStageIsRepeatedAndItsCountStartsOver() async {
+        let recorder = Recorder()
+        recorder.treatmentResult = NightscoutBackfillTreatmentResult(sent: 5, succeeded: false)
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(interval: 45, now: finishDate))
+        let failed = await engine.run(start(count: 10))
+        XCTAssertEqual(failed.outcome, .failed)
+        XCTAssertEqual(failed.stage, .treatments)
+        XCTAssertEqual(failed.treatmentsSent, 5)
+
+        recorder.treatmentResult = NightscoutBackfillTreatmentResult(sent: 12, succeeded: true)
+        let resumed = await engine.run(failed)
+        XCTAssertEqual(resumed.outcome, .finished)
+        XCTAssertEqual(resumed.treatmentsSent, 12)
+    }
+
+    @MainActor func testWithoutGlucoseUploadOnlyTreatmentsAreSent() async {
+        let recorder = Recorder()
+        recorder.treatmentResult = NightscoutBackfillTreatmentResult(sent: 3, succeeded: true)
+        let engine = NightscoutBackfillEngine(dependencies: recorder.dependencies(readings: readings(count: 10), calibrations: calibrations(count: 2), interval: 45, now: finishDate))
+        let result = await engine.run(start(count: 10, includesGlucose: false))
+        XCTAssertEqual(result.stage, .finished)
+        XCTAssertEqual(result.treatmentsSent, 3)
+        XCTAssertEqual(recorder.readingFetches, 0)
+        XCTAssertEqual(recorder.calibrationFetches, 0)
+        XCTAssertTrue(recorder.sentEntries.isEmpty)
+    }
+
+    // MARK: center
+
+    @MainActor func testTheCenterRunsAPersistedRunOnlyWhereNightscoutIsSetUp() async {
+        let suite = "NightscoutBackfillCenterTests"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let center = NightscoutBackfillCenter(defaults: defaults)
+        XCTAssertNil(center.progress)
+        // no manager attached yet
+        center.start(from: base, now: base.addingTimeInterval(1_800))
+        XCTAssertFalse(center.isRunning)
+        XCTAssertNil(center.progress)
+
+        let recorder = Recorder()
+        var availability = NightscoutBackfillAvailability.notConfigured
+        center.attach(NightscoutBackfillCenter.Source(
+            availability: { availability },
+            destination: { "https://ns.example|0" },
+            dependencies: { _ in recorder.dependencies(readings: self.readings(count: 30), interval: 45, now: self.finishDate) }
+        ))
+        center.start(from: base, now: base.addingTimeInterval(1_800))
+        XCTAssertFalse(center.isRunning)
+        XCTAssertNil(center.progress)
+
+        availability = .ready(includesGlucose: true)
+        center.start(from: base, now: base.addingTimeInterval(1_800))
+        XCTAssertTrue(center.isRunning)
+        await center.waitUntilFinished()
+        XCTAssertFalse(center.isRunning)
+        XCTAssertEqual(center.progress?.outcome, .finished)
+        XCTAssertEqual(center.progress?.readingsSent, 30)
+        XCTAssertEqual(NightscoutBackfillStore.load(defaults: defaults), center.progress)
+        // a new launch sees the last run
+        XCTAssertEqual(NightscoutBackfillCenter(defaults: defaults).progress, center.progress)
+    }
+
+    @MainActor func testARunLeftRunningContinuesOnTheSameSiteAndIsStoppedOnAnother() async {
+        let suite = "NightscoutBackfillResumeTests"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        NightscoutBackfillStore.save(start(count: 30), defaults: defaults)
+
+        // another site: the leftover is stopped, nothing is sent
+        let elsewhere = NightscoutBackfillCenter(defaults: defaults)
+        let unused = Recorder()
+        elsewhere.attach(NightscoutBackfillCenter.Source(
+            availability: { .ready(includesGlucose: true) },
+            destination: { "https://other.example|0" },
+            dependencies: { _ in unused.dependencies(readings: self.readings(count: 30), interval: 45, now: self.finishDate) }
+        ))
+        elsewhere.resumeInterruptedRun()
+        XCTAssertFalse(elsewhere.isRunning)
+        XCTAssertEqual(elsewhere.progress?.outcome, .stopped)
+        XCTAssertEqual(unused.calls, 0)
+        XCTAssertFalse(elsewhere.canContinue)
+
+        // the same site: the run continues where it was
+        NightscoutBackfillStore.save(start(count: 30), defaults: defaults)
+        let same = NightscoutBackfillCenter(defaults: defaults)
+        let recorder = Recorder()
+        same.attach(NightscoutBackfillCenter.Source(
+            availability: { .ready(includesGlucose: true) },
+            destination: { "https://ns.example|0" },
+            dependencies: { _ in recorder.dependencies(readings: self.readings(count: 30), interval: 45, now: self.finishDate) }
+        ))
+        same.resumeInterruptedRun()
+        XCTAssertTrue(same.isRunning)
+        await same.waitUntilFinished()
+        XCTAssertEqual(same.progress?.outcome, .finished)
+        XCTAssertEqual(same.progress?.readingsSent, 30)
+    }
+}

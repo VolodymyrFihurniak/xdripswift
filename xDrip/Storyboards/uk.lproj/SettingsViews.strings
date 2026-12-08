@@ -1673,3 +1673,29 @@
 "experimental.healthActivity.stepsValue" = "%@ кроків/хв";
 "experimental.smartAlerting" = "Розумні сигнали";
 "experimental.alertsSmartFooter" = "Розумні сигнали (розумне сповіщення з xDrip+): сигнал низької чи високої глюкози не лунає, поки глюкоза вже повертається з його зони. Сигнал низької глюкози пропускається, якщо вона зросла більш ніж на 4 мг/дл (0,2 ммоль/л) за останні 5 хвилин або більш ніж на 10 мг/дл (0,6 ммоль/л) за 10; сигнал високої — якщо вона впала більш ніж на 1 мг/дл (0,06 ммоль/л) за 5 хвилин або більш ніж на 2 мг/дл (0,1 ммоль/л) за 10. Зміна міряється за 5 і 10 хвилин незалежно від інтервалу датчика, тож для датчика, що міряє щохвилини, і для датчика, що міряє раз на 5 хвилин вона означає те саме. Нічого не відкладається: наступний показник вирішує знову, тож сигнал лунає як звичайно, щойно глюкоза перестає відновлюватися. Сигнали дуже низької та дуже високої глюкози спрацьовують завжди, так само як сигнал низької чи високої, коли недостатньо свіжих показників, щоб побачити тенденцію. Межі для високої малі: її сигнал пропускається, щойно глюкоза хоч трохи падає.";
+
+/* Nightscout: Send History Again (NightscoutBackfill) */
+"nightscoutBackfill.title" = "Надіслати історію повторно";
+"nightscoutBackfill.introduction" = "Надсилає в Nightscout повторно показники глюкози, калібрування та записи лікування, збережені на цьому телефоні, починаючи з обраної дати. Nightscout замінює те, що вже має, тож нічого не дублюється. Використовуйте після очищення чи перенесення бази Nightscout або щоб заповнити прогалину. Не закривайте застосунок, доки все не буде надіслано.";
+"nightscoutBackfill.startFrom" = "Починаючи з";
+"nightscoutBackfill.sendButton" = "Надіслати історію";
+"nightscoutBackfill.confirmTitle" = "Надіслати історію в Nightscout?";
+"nightscoutBackfill.confirmMessage" = "Усе, що збережено на цьому телефоні з %@, буде надіслано повторно.";
+"nightscoutBackfill.notConfigured" = "Спершу увімкніть Nightscout і введіть його адресу та секрет API або токен.";
+"nightscoutBackfill.treatmentsOnly" = "У поточному режимі цей телефон не відвантажує глюкозу в Nightscout, тому надсилаються лише записи лікування.";
+"nightscoutBackfill.lastRun" = "Останній запуск";
+"nightscoutBackfill.status" = "Стан";
+"nightscoutBackfill.since" = "З";
+"nightscoutBackfill.readings" = "Надіслано показників глюкози";
+"nightscoutBackfill.calibrations" = "Надіслано калібрувань";
+"nightscoutBackfill.treatments" = "Надіслано записів лікування";
+"nightscoutBackfill.stop" = "Зупинити";
+"nightscoutBackfill.resume" = "Продовжити";
+"nightscoutBackfill.sendingReadings" = "Надсилання показників глюкози…";
+"nightscoutBackfill.sendingCalibrations" = "Надсилання калібрувань…";
+"nightscoutBackfill.sendingTreatments" = "Надсилання записів лікування…";
+"nightscoutBackfill.sendingShort" = "Надсилання…";
+"nightscoutBackfill.finished" = "Завершено %@";
+"nightscoutBackfill.nothingFound" = "З цієї дати нічого надсилати";
+"nightscoutBackfill.stopped" = "Зупинено. Натисніть «Продовжити», щоб надіслати решту.";
+"nightscoutBackfill.failed" = "Nightscout не прийняв дані. Натисніть «Продовжити», щоб спробувати ще раз.";
