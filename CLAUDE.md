@@ -450,6 +450,18 @@ transmitter owns its copy of the state: the screen calls `sensorMaterialsDidChan
 activation of a new sensor (command status 0-2 only hangs up and retries after 5 minutes), NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
 provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery.
 
+GlucoMen Aero 2K NFC meter (`docs/glucomen.md`, xDrip+ `glucosemeter/glucomen`; Settings → Experimental features → Treatments and devices → Glucose → GlucoMen (NFC);
+**uncompiled, never tried on a real meter or an iPhone**): `xDrip/Managers/Therapy/GlucoMenMeter.swift` holds everything. Pure parts: `GlucoMenDevice` (identified by the ISO 15693 tag identifier,
+`E0 02 26` in its last bytes, either byte order; memory map in blocks: serial 6, index 8, ketone records 9 (max 100), glucose records 209, two blocks a record), `GlucoMenCommand`
+(request `02 33 <block> <count-1>`, xDrip+ `T5StRead`), `GlucoMenSerial` / `GlucoMenIndex` / `GlucoMenRecord` (8 data bytes, check digit `d0+d1+d2+d3+10*d4+d5+d6`, value in tenths
+of mmol/L, mg/dL records not read), `GlucoMenWalk` (xDrip+ `ProcessingThread` stop rules: first known result unless the memory is full, first result older than 30 days) and
+`GlucoMenReader` (serial → index → glucose newest first → ketones, three tries a read, 50 s budget because the NFC session ends at 60 s, over a `GlucoMenBlockSource`). The CoreNFC
+`GlucoMenScanner` tries `extendedReadMultipleBlocks` first and, if nothing has been read yet, the raw `sendRequest` bytes xDrip+ sends. Results become BG checks through
+`GlucoseMeterImport` (`enteredBy` "GlucoMen <serial>") and ketones Note treatments ("Ketone 2.4 mmol/L"); `defaults.nightscoutSyncRequired` is set. Meters read are in UserDefaults
+`glucoMenMeters` (excluded from backups), the ketone choice in `glucoMenReadKetones`. Vectors in `GlucoMenTests` come from the unchanged Java on the JVM
+(`tools/glucomen_reference/run.py`). Unverified: how CoreNFC sets the request flags of an extended command, the tag identifier byte order on iOS, a long run of single reads without a
+lost tag (an ST forum thread mentions `restartPolling`), the meter's real record count and ordering when its memory is full.
+
 ## Nightscout API v3 (follower)
 
 Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,

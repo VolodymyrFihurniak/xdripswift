@@ -388,6 +388,7 @@
 		4D7A00043014000100000001 /* TroubleshootingLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7A00033014000100000001 /* TroubleshootingLogView.swift */; };
 		4D7A00063014000100000001 /* TroubleshootingLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7A00053014000100000001 /* TroubleshootingLogTests.swift */; };
 		A746A9242623F6B1163BB84B /* ExperimentalFeaturesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C58142BB54891C87BB6CA2C /* ExperimentalFeaturesTests.swift */; };
+		6D3E0A200000000000000002 /* GlucoMenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D3E0A200000000000000001 /* GlucoMenTests.swift */; };
 		4D7B00023014000200000001 /* CGMG5SensorSessionDetectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7B00013014000200000001 /* CGMG5SensorSessionDetectionTests.swift */; };
 		AB1101012026110100000001 /* GlucoseAdjustmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1101022026110100000001 /* GlucoseAdjustmentTests.swift */; };
 		4D7C00023015000100000001 /* CalibrationReadinessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7C00013015000100000001 /* CalibrationReadinessTests.swift */; };
@@ -512,6 +513,7 @@
 		C15D80D0E8DB47A6A9BE68DF /* TherapyMetricsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05272484BD024BDAAA341C1C /* TherapyMetricsSettingsView.swift */; };
 		91A95449E176B7608EA94683 /* ExperimentalSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57DC5CC6AB8F0B8B84EB06E1 /* ExperimentalSettingsView.swift */; };
 		2C229BAE87FD2F6384A8D7DD /* ExperimentalTherapy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488707C346AA445BFFCEF57A /* ExperimentalTherapy.swift */; };
+		6D3E0A100000000000000002 /* GlucoMenMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D3E0A100000000000000001 /* GlucoMenMeter.swift */; };
 		F0A870E01F7A5873CA43B0A8 /* AdaptiveGlucoseForecast.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A8F6242D143E2DC4F185FF /* AdaptiveGlucoseForecast.swift */; };
 		F0A870E21F7A5873CA43B0AA /* InsulinPenReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A8F6262D143E2DC4F18601 /* InsulinPenReader.swift */; };
 		0B7A1D0100000000000000B1 /* OutboundApi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A1D0100000000000000A1 /* OutboundApi.swift */; };
@@ -1496,8 +1498,10 @@
 		4D7A00033014000100000001 /* TroubleshootingLogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TroubleshootingLogView.swift; sourceTree = "<group>"; };
 		4D7A00053014000100000001 /* TroubleshootingLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TroubleshootingLogTests.swift; sourceTree = "<group>"; };
 		3C58142BB54891C87BB6CA2C /* ExperimentalFeaturesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperimentalFeaturesTests.swift; sourceTree = "<group>"; };
+		6D3E0A200000000000000001 /* GlucoMenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoMenTests.swift; sourceTree = "<group>"; };
 		57DC5CC6AB8F0B8B84EB06E1 /* ExperimentalSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperimentalSettingsView.swift; sourceTree = "<group>"; };
 		488707C346AA445BFFCEF57A /* ExperimentalTherapy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperimentalTherapy.swift; sourceTree = "<group>"; };
+		6D3E0A100000000000000001 /* GlucoMenMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoMenMeter.swift; sourceTree = "<group>"; };
 		F0A8F6242D143E2DC4F185FF /* AdaptiveGlucoseForecast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveGlucoseForecast.swift; sourceTree = "<group>"; };
 		F0A8F6262D143E2DC4F18601 /* InsulinPenReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPenReader.swift; sourceTree = "<group>"; };
 		0B7A1D0100000000000000A1 /* OutboundApi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundApi.swift; sourceTree = "<group>"; };
@@ -3147,6 +3151,7 @@
 				4F2600113002000200000001 /* SensorNoisePersistenceTests.swift */,
 				4D7A00053014000100000001 /* TroubleshootingLogTests.swift */,
 				3C58142BB54891C87BB6CA2C /* ExperimentalFeaturesTests.swift */,
+				6D3E0A200000000000000001 /* GlucoMenTests.swift */,
 				0B7A1D0100000000000000A3 /* OutboundApiTests.swift */,
 				7D1E40A1000000000000A003 /* TidepoolTests.swift */,
 				50E2401E5ED94424A2FEC5E8 /* xDrip Tests/TherapyMetricsTests.swift */,
@@ -3223,6 +3228,7 @@
 			children = (
 				5F219EC5BAAF4D5E924415FA /* TherapyMetricsManager.swift */,
 				488707C346AA445BFFCEF57A /* ExperimentalTherapy.swift */,
+				6D3E0A100000000000000001 /* GlucoMenMeter.swift */,
 				F0A8F6242D143E2DC4F185FF /* AdaptiveGlucoseForecast.swift */,
 				F0A8F6262D143E2DC4F18601 /* InsulinPenReader.swift */,
 				FD070001000000000000A001 /* FoodPhoto */,
@@ -5329,6 +5335,7 @@
 				4D7F00023018000100000001 /* DexcomG7CalibrationTests.swift in Sources */,
 				4D7A00063014000100000001 /* TroubleshootingLogTests.swift in Sources */,
 				A746A9242623F6B1163BB84B /* ExperimentalFeaturesTests.swift in Sources */,
+				6D3E0A200000000000000002 /* GlucoMenTests.swift in Sources */,
 				0B7A1D0100000000000000B3 /* OutboundApiTests.swift in Sources */,
 				7D1E40A1000000000000B003 /* TidepoolTests.swift in Sources */,
 				A50000030000000000000001 /* OnlineHelpTests.swift in Sources */,
@@ -5828,6 +5835,7 @@
 				C15D80D0E8DB47A6A9BE68DF /* TherapyMetricsSettingsView.swift in Sources */,
 				91A95449E176B7608EA94683 /* ExperimentalSettingsView.swift in Sources */,
 				2C229BAE87FD2F6384A8D7DD /* ExperimentalTherapy.swift in Sources */,
+				6D3E0A100000000000000002 /* GlucoMenMeter.swift in Sources */,
 				F0A870E01F7A5873CA43B0A8 /* AdaptiveGlucoseForecast.swift in Sources */,
 				F0A870E21F7A5873CA43B0AA /* InsulinPenReader.swift in Sources */,
 				0B7A1D0100000000000000B1 /* OutboundApi.swift in Sources */,

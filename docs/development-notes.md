@@ -147,4 +147,8 @@ hardware first, roughly in order of risk:
    inside the transmitter's short advertising window, the Kotlin/Native calibration engine against the JVM
    numbers (`CareSensAirEngineBridgeTests` is the first check), and a restart replaying the record journal.
 
+10. GlucoMen NFC (`docs/glucomen.md`): the first scan of a real Aero 2K (is the meter recognised by its identifier, does the
+    extended read or the raw `sendRequest` fallback answer, how long a scan of a full meter takes against the 50-second budget),
+    a second scan stopping at the first known result, and the BG checks and ketone notes appearing on Home and in Nightscout.
+
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).
