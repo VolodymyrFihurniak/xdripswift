@@ -236,6 +236,9 @@ The app links four Swift packages (`xdrip.xcodeproj`, "Package Dependencies"): `
   throw-away key, the stream and error parsing, refresh and sign-out against a stub), and the loopback listener is reached on
   127.0.0.1 in the tests, but nothing was exchanged with OpenAI.
 - The camera session (depth delivery, preview, capture) and the permission flow.
+- The "Service" menu flicker fix (redraw isolation of `FoodPhotoCloudSettingsSections`, no redundant `@Published` writes in
+  `FoodPhotoMLXDownloadModel`): found by reading the code (the download poll rewrote its status every second), never seen on a phone.
+  If the menu still flickers, look for another state that the screen changes once a second.
 - Anything about accuracy: no photo has been compared with a weighed meal.
 
 ## Accuracy
@@ -275,7 +278,9 @@ never dose insulin from it without checking the amounts.
   `ChatGPTAccount` actor (refresh, sign-out), the streamed request and its reader, the error codes, and the settings card.
 - `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoMLX.swift`: the model catalogue, the memory guard, the Hub listing and file store, the background downloader and the MLX engine.
 - `xDrip/Managers/Therapy/FoodPhoto/FoodPhotoViews.swift`: camera with the depth overlay, flow screen with the scan view,
-  settings screen (model cards, download, providers) and the button style used there.
+  settings screen (model cards, download, providers) and the button style used there. The cloud rows (`FoodPhotoCloudSettingsSections`)
+  are a view of their own with their own state and no input, and the download model publishes a status only when it changed: the
+  screen used to be redrawn once a second by the download poll, and an open "Service" menu flickered with every redraw.
 - `xDrip/SwiftUIViews/Treatments/FoodLibrary.swift`: `FoodPickerView` takes an initial meal and a
   notice, which is how the result is reviewed.
 - `xDrip Tests/FoodPhotoChatGPTTests.swift` with `tools/food_photo_chatgpt_reference.py` (PKCE vector, authorize addresses, the RS256
