@@ -622,6 +622,7 @@ import AppIntents
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 if let coreDataManager = self.coreDataManager { AutomaticBackup.runIfDue(coreDataManager: coreDataManager) }
                 GlucoseMeterLink.shared.syncIfDue()
+                BluetoothPenLink.shared.appBecameActive()
                 self.repairStoredSibionicsReadings()
                 self.updateLabelsAndChart(overrideApplicationState: true)
                 self.updateMiniChart()

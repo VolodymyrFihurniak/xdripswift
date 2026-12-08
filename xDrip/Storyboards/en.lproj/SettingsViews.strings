@@ -793,8 +793,8 @@
 "experimental.food.portion.serving" = "serving";
 
 /* Insulin pens */
-"experimental.pens" = "Insulin pens (NFC)";
-"experimental.pensIntroduction" = "Experimental and not yet confirmed on a real pen. Reads the dose log of a NovoPen 6 or NovoPen Echo Plus over NFC and adds the doses you confirm to the treatments.";
+"experimental.pens" = "Insulin pens";
+"experimental.pensIntroduction" = "Experimental and not yet confirmed on a real pen. Reads the dose log of a NovoPen 6 or NovoPen Echo Plus over NFC, and of an InPen or a Pendiq 2.0 over Bluetooth, and adds the doses to the treatments.";
 "experimental.pensOpen" = "Pens and scanning";
 "experimental.pensScan" = "Scan a pen";
 "experimental.pensFullRead" = "Read the whole log next time";
@@ -819,6 +819,39 @@
 "experimental.pen.notAPen" = "This is not a supported insulin pen.";
 "experimental.pen.readFailed" = "The pen could not be read. Try again and hold the phone still.";
 "experimental.pen.done" = "Pen read.";
+/* Bluetooth insulin pens (InPen, Pendiq) */
+"experimental.blePen.notFound" = "The pen was not found. Wake it (deliver a dose) and try again.";
+"experimental.blePen.timeout" = "The pen did not answer. It is awake for only a few seconds after a dose: deliver a dose and try again.";
+"experimental.blePen.noService" = "This is not a supported pen.";
+"experimental.blePen.notAuthenticated" = "The pen is not paired with this phone. Dial %@ units on the pen, press its top to deliver them into the air and look for the pen again.";
+"experimental.blePen.bondRefused" = "The pen refused the pairing. Dial exactly %@ units and press the top of the pen, then try again.";
+"experimental.blePen.readFailed" = "The pen could not be read.";
+"experimental.blePen.pinMismatch" = "The PIN set in the app is not the PIN of the pen.";
+"experimental.blePen.bluetoothOff" = "Bluetooth is off or not allowed for xDrip.";
+"experimental.blePen.header" = "Bluetooth pens";
+"experimental.blePen.footer" = "An InPen is awake for only a few seconds after a dose, so deliver a dose (or dial and deliver the priming dose to pair it) and search straight away. A Pendiq 2.0 is found while it is switched on; its PIN is set below. iOS asks to pair when the pen needs it. A pen that is paired is read when you press Read now, and with the setting below also in the background, as long as the app has not been closed.";
+"experimental.blePen.findInPen" = "Find an InPen";
+"experimental.blePen.findPendiq" = "Find a Pendiq";
+"experimental.blePen.searching" = "Searching…";
+"experimental.blePen.connecting" = "Connecting to %@…";
+"experimental.blePen.reading" = "Reading %@…";
+"experimental.blePen.finished" = "%@: %ld doses added, %ld waiting for your review.";
+"experimental.blePen.optionsHeader" = "Bluetooth pen options";
+"experimental.blePen.optionsFooter" = "Add doses automatically puts the doses of every read straight into the treatments (air shots and doses that are already logged stay out, and a dose that confirms an injection you wrote down moves that entry to the pen's time); switched off, they wait for your review. An InPen only pairs when the priming dose below is delivered into the air with its top pressed, and with air shot detection a dose of that size followed by another within the window is not counted as therapy. The Pendiq PIN is the one set on the pen, 0000 unless it was changed.";
+"experimental.blePen.autoAdd" = "Add doses automatically";
+"experimental.blePen.background" = "Keep connecting in the background";
+"experimental.blePen.detectPriming" = "Detect air shots (InPen)";
+"experimental.blePen.primeUnits" = "Priming dose: %@ units";
+"experimental.blePen.primeMinutes" = "Air shot window: %ld min";
+"experimental.blePen.orphanPrimes" = "Count a lone priming dose as an air shot";
+"experimental.blePen.pendiqPin" = "Pendiq PIN";
+"experimental.blePen.pendiqUnits" = "Dose to dial on a Pendiq: %@ units";
+"experimental.blePen.readNow" = "Read now";
+"experimental.blePen.reviewWaiting" = "Review %ld doses";
+"experimental.blePen.dial" = "Dial %@ units";
+"experimental.blePen.battery" = "battery %ld %%";
+"experimental.blePen.remaining" = "%@ units left";
+"experimental.blePen.waiting" = "%ld doses waiting";
 
 /* Alert episodes */
 "experimental.snoozeEndsWhenResolved" = "End snooze when back in range";

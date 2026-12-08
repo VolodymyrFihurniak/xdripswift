@@ -530,7 +530,10 @@ against a JugglucoNG phone.
 
 ## Insulin pens (NFC)
 
-Settings → Experimental features → Treatments and devices → **Insulin pens (NFC)** reads the dose log of a **NovoPen 6** or
+The **Insulin pens** screen also pairs an **InPen** and a **Pendiq 2.0** over Bluetooth, see `docs/ble-pens.md`.
+Below is the NFC reader.
+
+Settings → Experimental features → Treatments and devices → **Insulin pens** reads the dose log of a **NovoPen 6** or
 **NovoPen Echo Plus** and adds the doses you confirm to the treatments.
 
 > This reader is a port of JugglucoNG's (itself from xDrip+'s OpenNov) and has **not yet been

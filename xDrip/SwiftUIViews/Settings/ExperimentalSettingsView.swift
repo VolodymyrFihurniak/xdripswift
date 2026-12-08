@@ -112,7 +112,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     private static func pensGroupedRow() -> SettingsGroupedRow {
         SettingsGroupedRow(
             id: "experimental.pens",
-            title: ExperimentalTexts.text("pens", "Insulin pens (NFC)"),
+            title: ExperimentalTexts.text("pens", "Insulin pens"),
             detail: { String(InsulinPenStore.pens().count) },
             settingsScreen: { ExperimentalSettingsViewModel.pensScreen }
         )
@@ -207,8 +207,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     }
 
     static var pensScreen: SettingsScreen {
-        SettingsScreen(title: ExperimentalTexts.text("pens", "Insulin pens (NFC)"),
-                       introduction: { ExperimentalTexts.text("pensIntroduction", "Experimental and not yet confirmed on a real pen. Reads the dose log of a NovoPen 6 or NovoPen Echo Plus over NFC and adds the doses you confirm to the treatments.") },
+        SettingsScreen(title: ExperimentalTexts.text("pens", "Insulin pens"),
+                       introduction: { ExperimentalTexts.text("pensIntroduction", "Experimental and not yet confirmed on a real pen. Reads the dose log of a NovoPen 6 or NovoPen Echo Plus over NFC, and of an InPen or a Pendiq 2.0 over Bluetooth, and adds the doses to the treatments.") },
                        providers: { [ExperimentalSettingsViewModel(group: .pens)] })
     }
 
