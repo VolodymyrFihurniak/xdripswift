@@ -348,3 +348,219 @@ final class AutomaticBackupTests: XCTestCase {
         XCTAssertEqual(shrunk.map(\.what), ["size", "bgReadings"])
     }
 }
+
+/// `SensorAccuracyEngine` against `tools/sensor_accuracy_reference.py`, a Python port of the same arithmetic.
+final class SensorAccuracyTests: XCTestCase {
+    private let base = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func at(_ minutes: Double) -> Date {
+        base.addingTimeInterval(minutes * 60)
+    }
+
+    private func reading(_ minutes: Double, _ mgDl: Double, sensor: String? = "A") -> SensorAccuracyReading {
+        SensorAccuracyReading(date: at(minutes), mgDl: mgDl, sensorID: sensor)
+    }
+
+    private func check(_ minutes: Double, _ mgDl: Double) -> SensorAccuracyCheck {
+        SensorAccuracyCheck(date: at(minutes), mgDl: mgDl)
+    }
+
+    private func pairs(_ values: [(Double, Double)]) -> [SensorAccuracyPair] {
+        values.map { SensorAccuracyPair(checkDate: at(0), readingDate: at(10), referenceMgDl: $0.0, readingMgDl: $0.1, sensorID: "A") }
+    }
+
+    private func makeDefaults() -> UserDefaults {
+        let name = "SensorAccuracyTests-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
+    func testChecksAreComparedWithTheReadingTenMinutesLater() {
+        let checks = [check(0, 100), check(60, 80), check(120, 200), check(180, 150)]
+        // The decoys sit nearer the check than the reading ten minutes after it: they must not be used.
+        let readings: [SensorAccuracyReading] = [
+            reading(0, 999), reading(5, 998), reading(10, 112), reading(14, 997),
+            reading(60, 999), reading(65, 998), reading(70, 60), reading(75, 997),
+            reading(120, 999), reading(125, 998), reading(130, 230), reading(134, 997),
+            reading(180, 999), reading(185, 998), reading(190, 100), reading(195, 997)
+        ]
+
+        let pairing = SensorAccuracyEngine.pair(checks: checks, readings: readings, calibrations: [], now: at(400))
+
+        XCTAssertEqual(pairing.pairs.map { $0.readingMgDl }, [112, 60, 230, 100])
+        XCTAssertEqual(pairing.pairs.map { $0.referenceMgDl }, [100, 80, 200, 150])
+        XCTAssertEqual(pairing.unpaired, 0)
+        XCTAssertEqual(pairing.usedForCalibration, 0)
+
+        // Numbers from tools/sensor_accuracy_reference.py ("main scenario").
+        guard let summary = SensorAccuracySummary.make(from: pairing.pairs) else { return XCTFail("no summary") }
+        XCTAssertEqual(summary.count, 4)
+        XCTAssertEqual(summary.meanAbsoluteDifferenceMgDl, 28.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.meanDifferenceMgDl, -7.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.mardPercent, 21.333333333333332, accuracy: 1e-9)
+        XCTAssertEqual(summary.within15Percent, 50.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.within20Percent, 75.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.biasSharePercent ?? -1, 25.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.tendency, .balanced)
+    }
+
+    func testTheNearestReadingWinsAndAnEqualDistanceTakesTheEarlierOne() {
+        let target = at(10)
+        XCTAssertEqual(SensorAccuracyEngine.nearestIndex(to: target, in: [reading(7, 1), reading(13, 2)]), 0)
+        XCTAssertEqual(SensorAccuracyEngine.nearestIndex(to: target, in: [reading(7, 1), reading(12, 2)]), 1)
+        XCTAssertEqual(SensorAccuracyEngine.nearestIndex(to: target, in: [reading(20, 1), reading(30, 2)]), 0)
+        XCTAssertEqual(SensorAccuracyEngine.nearestIndex(to: target, in: [reading(0, 1), reading(2, 2)]), 1)
+        XCTAssertNil(SensorAccuracyEngine.nearestIndex(to: target, in: []))
+    }
+
+    func testReadingsFartherThanFiveMinutesFromTheTargetAreNotPaired() {
+        let late = SensorAccuracyEngine.pair(checks: [check(0, 100)], readings: [reading(16, 110)], calibrations: [], now: at(60))
+        XCTAssertTrue(late.pairs.isEmpty)
+        XCTAssertEqual(late.unpaired, 1)
+
+        let edge = SensorAccuracyEngine.pair(checks: [check(0, 100)], readings: [reading(15, 110)], calibrations: [], now: at(60))
+        XCTAssertEqual(edge.pairs.count, 1)
+        XCTAssertEqual(edge.unpaired, 0)
+    }
+
+    func testARecentCheckWithoutAReadingYetIsNeitherPairedNorCounted() {
+        let waiting = SensorAccuracyEngine.pair(checks: [check(0, 100)], readings: [], calibrations: [], now: at(14))
+        XCTAssertTrue(waiting.pairs.isEmpty)
+        XCTAssertEqual(waiting.unpaired, 0)
+
+        let overdue = SensorAccuracyEngine.pair(checks: [check(0, 100)], readings: [], calibrations: [], now: at(16))
+        XCTAssertEqual(overdue.unpaired, 1)
+    }
+
+    func testReferencesOutsideTheMeterRangeAreIgnored() {
+        let checks = [check(0, 39.9), check(30, 40), check(60, 500), check(90, 500.1)]
+        let readings: [SensorAccuracyReading] = [reading(10, 50), reading(40, 50), reading(70, 450), reading(100, 450)]
+        let pairing = SensorAccuracyEngine.pair(checks: checks, readings: readings, calibrations: [], now: at(300))
+        XCTAssertEqual(pairing.pairs.map { $0.referenceMgDl }, [40, 500])
+        XCTAssertEqual(pairing.unpaired, 0)
+    }
+
+    func testAFingerstickEnteredAsACalibrationIsLeftOut() {
+        let checks = [check(0, 100), check(60, 80), check(120, 200)]
+        let readings: [SensorAccuracyReading] = [reading(10, 105), reading(70, 85), reading(130, 205)]
+        let calibrations = [
+            SensorAccuracyCalibration(date: at(3), mgDl: 101),    // the same fingerstick, 3 minutes later, value rounded
+            SensorAccuracyCalibration(date: at(62), mgDl: 95),    // another value
+            SensorAccuracyCalibration(date: at(150), mgDl: 200)   // 30 minutes after the check
+        ]
+
+        let pairing = SensorAccuracyEngine.pair(checks: checks, readings: readings, calibrations: calibrations, now: at(400))
+
+        XCTAssertEqual(pairing.usedForCalibration, 1)
+        XCTAssertEqual(pairing.pairs.map { $0.referenceMgDl }, [80, 200])
+    }
+
+    func testWithinLimitsAreAbsoluteBelow100AndRelativeFrom100() {
+        func within(_ reference: Double, _ reading: Double, _ limit: Double) -> Bool {
+            SensorAccuracyPair(checkDate: at(0), readingDate: at(10), referenceMgDl: reference, readingMgDl: reading, sensorID: nil)
+                .isWithin(limit: limit)
+        }
+        // From tools/sensor_accuracy_reference.py ("boundaries").
+        XCTAssertTrue(within(200, 230, 15))
+        XCTAssertTrue(within(200, 230, 20))
+        XCTAssertTrue(within(90, 105, 15))
+        XCTAssertFalse(within(90, 105.5, 15))
+        XCTAssertTrue(within(100, 115, 15))
+        XCTAssertFalse(within(99.9, 115, 15))
+    }
+
+    func testReadingsThatAllSitBelowTheMeterAreCalledLow() {
+        // tools/sensor_accuracy_reference.py "all low"
+        guard let summary = SensorAccuracySummary.make(from: pairs([(100, 80), (120, 100), (90, 70)])) else { return XCTFail("no summary") }
+        XCTAssertEqual(summary.meanAbsoluteDifferenceMgDl, 20.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.meanDifferenceMgDl, -20.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.mardPercent, 19.62962962962963, accuracy: 1e-9)
+        XCTAssertEqual(summary.within15Percent, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.within20Percent, 100.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.biasSharePercent ?? -1, 100.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.tendency, .low)
+
+        guard let high = SensorAccuracySummary.make(from: pairs([(100, 120), (120, 140), (90, 110)])) else { return XCTFail("no summary") }
+        XCTAssertEqual(high.tendency, .high)
+    }
+
+    func testATendencyNeedsThreePairsAndANonZeroError() {
+        // tools/sensor_accuracy_reference.py "balanced two-pair" and "exact"
+        guard let two = SensorAccuracySummary.make(from: pairs([(100, 110), (100, 90)])) else { return XCTFail("no summary") }
+        XCTAssertEqual(two.meanDifferenceMgDl, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(two.biasSharePercent ?? -1, 0.0, accuracy: 1e-9)
+        XCTAssertNil(two.tendency)
+
+        guard let exact = SensorAccuracySummary.make(from: pairs([(100, 100), (120, 120), (90, 90)])) else { return XCTFail("no summary") }
+        XCTAssertEqual(exact.mardPercent, 0.0, accuracy: 1e-9)
+        XCTAssertNil(exact.biasSharePercent)
+        XCTAssertNil(exact.tendency)
+
+        XCTAssertNil(SensorAccuracySummary.make(from: []))
+    }
+
+    func testTheReportGroupsBySensorNewestFirstAndNamesTheAlgorithm() {
+        let checks = [check(0, 100), check(60, 100), check(120, 100)]
+        let readings: [SensorAccuracyReading] = [
+            reading(10, 110, sensor: "old"), reading(70, 90, sensor: "new"), reading(130, 100, sensor: nil)
+        ]
+        let sensors: [String: SensorAccuracySensorInfo] = [
+            "old": SensorAccuracySensorInfo(
+                startDate: at(-3000),
+                label: SensorAccuracyLabel(source: "Sibionics 2", glucoseModelRaw: 0, calibrationModeRaw: 1),
+                hasCalibrations: false),
+            "new": SensorAccuracySensorInfo(
+                startDate: at(-1000),
+                label: SensorAccuracyLabel(source: "Sibionics 2", glucoseModelRaw: 4, calibrationModeRaw: 1),
+                hasCalibrations: true)
+        ]
+
+        let pairing = SensorAccuracyEngine.pair(checks: checks, readings: readings, calibrations: [], now: at(400))
+        let report = SensorAccuracyEngine.report(pairing: pairing, sensors: sensors)
+
+        // tools/sensor_accuracy_reference.py "report scenario": 110, 90 and 100 against 100.
+        XCTAssertEqual(report.overall?.count, 3)
+        XCTAssertEqual(report.overall?.mardPercent ?? -1, 6.666666666666667, accuracy: 1e-9)
+        XCTAssertEqual(report.groups.map { $0.id }, ["new", "old", ""])
+        XCTAssertEqual(report.groups.map { $0.summary.count }, [1, 1, 1])
+        XCTAssertEqual(report.groups[0].summary.meanDifferenceMgDl, -10.0, accuracy: 1e-9)
+        XCTAssertEqual(report.groups[1].summary.meanDifferenceMgDl, 10.0, accuracy: 1e-9)
+        // A calibration mode is named only for a sensor that was calibrated.
+        XCTAssertEqual(report.groups[0].algorithmTitles, [Sibionics2GlucoseModel.balanced.title, Sibionics2CalibrationMode.jugglucoNG.title])
+        XCTAssertEqual(report.groups[1].algorithmTitles, [Sibionics2GlucoseModel.stock.title])
+        XCTAssertEqual(report.groups[2].algorithmTitles, [])
+        XCTAssertNil(report.groups[2].sensorStart)
+        XCTAssertFalse(report.isEmpty)
+        XCTAssertTrue(SensorAccuracyReport().isEmpty)
+    }
+
+    func testTheLabelStoreWritesOnlyWhenTheLabelChanged() {
+        let defaults = makeDefaults()
+        let label = SensorAccuracyLabel(source: "Sibionics 2", glucoseModelRaw: 0, calibrationModeRaw: 0)
+
+        XCTAssertTrue(SensorAccuracyLabelStore.record(sensorID: "a", label: label, now: at(0), userDefaults: defaults))
+        XCTAssertFalse(SensorAccuracyLabelStore.record(sensorID: "a", label: label, now: at(1), userDefaults: defaults))
+
+        var changed = label
+        changed.glucoseModelRaw = 4
+        XCTAssertTrue(SensorAccuracyLabelStore.record(sensorID: "a", label: changed, now: at(2), userDefaults: defaults))
+        XCTAssertEqual(SensorAccuracyLabelStore.load(userDefaults: defaults)["a"], changed)
+        XCTAssertNil(SensorAccuracyLabelStore.load(userDefaults: defaults)["b"])
+    }
+
+    func testTheLabelStoreForgetsTheOldestSensorsBeyondItsLimit() {
+        let defaults = makeDefaults()
+        let label = SensorAccuracyLabel(source: "Sensor", glucoseModelRaw: nil, calibrationModeRaw: nil)
+        for index in 0..<(SensorAccuracyLabelStore.maximumEntries + 5) {
+            SensorAccuracyLabelStore.record(sensorID: "s\(index)", label: label, now: at(Double(index)), userDefaults: defaults)
+        }
+
+        let stored = SensorAccuracyLabelStore.load(userDefaults: defaults)
+        XCTAssertEqual(stored.count, SensorAccuracyLabelStore.maximumEntries)
+        XCTAssertNil(stored["s0"])
+        XCTAssertNil(stored["s4"])
+        XCTAssertNotNil(stored["s5"])
+        XCTAssertNotNil(stored["s\(SensorAccuracyLabelStore.maximumEntries + 4)"])
+    }
+}

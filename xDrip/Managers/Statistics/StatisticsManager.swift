@@ -601,6 +601,8 @@ public final class StatisticsManager: @unchecked Sendable {
             source: aidAnalyticsSource
         )
 
+        let sensorAccuracy = makeSensorAccuracy(samples: samples, fromDate: periodStart, toDate: periodEnd)
+
         return GlucoseReportAnalytics(
             periodStart: periodStart,
             periodEnd: periodEnd,
@@ -637,7 +639,8 @@ public final class StatisticsManager: @unchecked Sendable {
             hourlyRanges: GlucoseReportHourRanges.make(samples: samples.map { (date: $0.date, mgDl: $0.valueMgDl) }),
             insights: GlucoseReportInsights.make(
                 samples: samples.map { (date: $0.date, mgDl: $0.valueMgDl) },
-                carbs: treatmentSamples(fromDate: periodStart, toDate: periodEnd).filter { $0.type == .Carbs }.map { (date: $0.date, grams: $0.value) })
+                carbs: treatmentSamples(fromDate: periodStart, toDate: periodEnd).filter { $0.type == .Carbs }.map { (date: $0.date, grams: $0.value) }),
+            sensorAccuracy: sensorAccuracy
         )
     }
 
@@ -1280,6 +1283,121 @@ public final class StatisticsManager: @unchecked Sendable {
         }
 
         return count
+    }
+
+    /// xDrip+ accuracy evaluation: every blood glucose check of the period against the reading shown about ten minutes
+    /// later (`SensorAccuracyEngine`), grouped by sensor with the glucose model and calibration mode it ran with.
+    private func makeSensorAccuracy(samples: [CGMSample], fromDate: Date, toDate: Date) -> SensorAccuracyReport {
+        let checks = bgCheckSamples(fromDate: fromDate, toDate: toDate)
+        guard let firstCheck = checks.first, let lastCheck = checks.last else { return SensorAccuracyReport() }
+
+        // Only the readings around the checks can be paired; a year of one-minute readings need not be copied.
+        let lower = firstCheck.date.addingTimeInterval(SensorAccuracyEngine.interstitialLag - SensorAccuracyEngine.pairingTolerance)
+        let upper = lastCheck.date.addingTimeInterval(SensorAccuracyEngine.interstitialLag + SensorAccuracyEngine.pairingTolerance)
+        let readings = samples
+            .filter { $0.date >= lower && $0.date <= upper }
+            .map { SensorAccuracyReading(date: $0.date, mgDl: $0.valueMgDl, sensorID: $0.sensorID) }
+        let calibrations = calibrationSamples(
+            fromDate: fromDate.addingTimeInterval(-SensorAccuracyEngine.calibrationWindow),
+            toDate: toDate.addingTimeInterval(SensorAccuracyEngine.calibrationWindow)
+        )
+
+        let pairing = SensorAccuracyEngine.pair(checks: checks, readings: readings, calibrations: calibrations)
+        let sensorIDs = Set(pairing.pairs.compactMap { $0.sensorID })
+        return SensorAccuracyEngine.report(pairing: pairing, sensors: sensorAccuracyInfo(sensorIDs: sensorIDs))
+    }
+
+    /// Blood glucose checks (`BgCheck` treatments, stored in mg/dL) that were not deleted.
+    private func bgCheckSamples(fromDate: Date, toDate: Date) -> [SensorAccuracyCheck] {
+        let context = coreDataManager.privateManagedObjectContext
+        var checks = [SensorAccuracyCheck]()
+
+        context.performAndWait {
+            let request: NSFetchRequest<TreatmentEntry> = TreatmentEntry.fetchRequest()
+            request.sortDescriptors = [NSSortDescriptor(key: #keyPath(TreatmentEntry.date), ascending: true)]
+            request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                NSPredicate(format: "date >= %@ AND date <= %@", fromDate as NSDate, toDate as NSDate),
+                NSPredicate(format: "treatmentType == %@", NSNumber(value: TreatmentType.BgCheck.rawValue)),
+                NSCompoundPredicate(orPredicateWithSubpredicates: [
+                    NSPredicate(format: "treatmentdeleted == NO"),
+                    NSPredicate(format: "treatmentdeleted == nil")
+                ]),
+                NSPredicate(format: "value > 0")
+            ])
+            request.returnsObjectsAsFaults = false
+            request.includesPropertyValues = true
+
+            do {
+                checks = try context.fetch(request).map { SensorAccuracyCheck(date: $0.date, mgDl: $0.value) }
+            } catch {
+                trace("in StatisticsManager.bgCheckSamples, Unable to execute TreatmentEntry fetch request: %{public}@", log: OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataTreatments), category: ConstantsLog.categoryApplicationDataTreatments, type: .error, error.localizedDescription)
+            }
+        }
+
+        return checks
+    }
+
+    /// Every calibration in the window, including the placeholder rows of `NoCalibrator` (a fingerstick given to the sensor itself).
+    private func calibrationSamples(fromDate: Date, toDate: Date) -> [SensorAccuracyCalibration] {
+        let context = coreDataManager.privateManagedObjectContext
+        var calibrations = [SensorAccuracyCalibration]()
+
+        context.performAndWait {
+            let request: NSFetchRequest<Calibration> = Calibration.fetchRequest()
+            request.predicate = NSPredicate(format: "timeStamp >= %@ AND timeStamp <= %@", fromDate as NSDate, toDate as NSDate)
+            request.returnsObjectsAsFaults = false
+
+            do {
+                calibrations = try context.fetch(request).map { SensorAccuracyCalibration(date: $0.timeStamp, mgDl: $0.bg) }
+            } catch {
+                trace("in StatisticsManager.calibrationSamples, Unable to execute Calibration fetch request: %{public}@", log: OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataCalibrations), category: ConstantsLog.categoryApplicationDataCalibrations, type: .error, error.localizedDescription)
+            }
+        }
+
+        return calibrations
+    }
+
+    /// Start date, remembered source and algorithm, and whether it was calibrated, for each sensor that has a pair.
+    private func sensorAccuracyInfo(sensorIDs: Set<String>) -> [String: SensorAccuracySensorInfo] {
+        guard !sensorIDs.isEmpty else { return [:] }
+
+        let labels = SensorAccuracyLabelStore.load()
+        let context = coreDataManager.privateManagedObjectContext
+        var info = [String: SensorAccuracySensorInfo]()
+
+        context.performAndWait {
+            let ids = Array(sensorIDs)
+
+            // A row that carries a curve; NoCalibrator rows are all zero (`isNoCalibratorPlaceholder`).
+            var calibratedSensorIDs = Set<String>()
+            let calibrationRequest: NSFetchRequest<Calibration> = Calibration.fetchRequest()
+            calibrationRequest.predicate = NSPredicate(format: "sensor.id IN %@ AND (sensorConfidence != 0 OR slopeConfidence != 0 OR slope != 0 OR intercept != 0)", ids)
+            calibrationRequest.returnsObjectsAsFaults = false
+            do {
+                for calibration in try context.fetch(calibrationRequest) {
+                    calibratedSensorIDs.insert(calibration.sensor.id)
+                }
+            } catch {
+                trace("in StatisticsManager.sensorAccuracyInfo, Unable to execute Calibration fetch request: %{public}@", log: OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataCalibrations), category: ConstantsLog.categoryApplicationDataCalibrations, type: .error, error.localizedDescription)
+            }
+
+            let sensorRequest: NSFetchRequest<Sensor> = Sensor.fetchRequest()
+            sensorRequest.predicate = NSPredicate(format: "id IN %@", ids)
+            sensorRequest.returnsObjectsAsFaults = false
+            do {
+                for sensor in try context.fetch(sensorRequest) {
+                    info[sensor.id] = SensorAccuracySensorInfo(
+                        startDate: sensor.startDate,
+                        label: labels[sensor.id],
+                        hasCalibrations: calibratedSensorIDs.contains(sensor.id)
+                    )
+                }
+            } catch {
+                trace("in StatisticsManager.sensorAccuracyInfo, Unable to execute Sensor fetch request: %{public}@", log: OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataSensors), category: ConstantsLog.categoryApplicationDataSensors, type: .error, error.localizedDescription)
+            }
+        }
+
+        return info
     }
 
     private func filteredRootStatisticValues(samples: [CGMSample], isMgDl: Bool) -> [Double] {

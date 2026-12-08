@@ -450,6 +450,14 @@ transmitter owns its copy of the state: the screen calls `sensorMaterialsDidChan
 activation of a new sensor (command status 0-2 only hangs up and retries after 5 minutes), NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
 provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery.
 
+Sensor accuracy against fingersticks (`docs/sensor-accuracy.md`, xDrip+ `Accuracy.java` / `BloodTest.evaluateAccuracy`, no setting; **uncompiled, never tried on a phone**):
+Statistics → CGM data card from `StatisticsManager.makeSensorAccuracy` (`BgCheck` treatments vs the displayed reading 10 min later, nearest within 5 min, derived on every load,
+nothing stored per check). Maths at the end of `ReportModels.swift` (`SensorAccuracyEngine`: MARD, mean difference, bias, 15/15 and 20/20 with 100 mg/dL as the absolute/relative switch,
+xDrip+'s 90 % bias ratio as tendency); `GlucoseReportAnalytics.sensorAccuracy`. A check that is also a calibration (within 10 min, ≤ 2 mg/dL apart) is left out: the sensor was adjusted to it.
+A reading does not say which model made it, so `RootApplicationCoordinator.recordSensorAccuracyLabel` keeps the source, `Sibionics2GlucoseModel` and calibration mode per `Sensor.id`
+(`SensorAccuracyLabelStore`, UserDefaults); a model change replays the history, so a sensor is shown under its current model only. Tests: end of `GMIStatisticsTests.swift`, numbers from
+`tools/sensor_accuracy_reference.py`. Not in the PDF report or a status line; xDrip+'s side-by-side algorithm evaluation is not ported.
+
 ## Nightscout API v3 (follower)
 
 Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,

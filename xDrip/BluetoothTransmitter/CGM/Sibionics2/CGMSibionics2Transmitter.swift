@@ -646,6 +646,12 @@ class CGMSibionics2Transmitter: BluetoothTransmitter, CGMTransmitter {
 
     var calibrationProfile: Sibionics2CalibrationProfile { .current(for: deviceAddress) }
 
+    /// The glucose model chosen for this sensor; Statistics → Sensor accuracy shows it next to the accuracy it gave.
+    var glucoseModel: Sibionics2GlucoseModel {
+        guard let address = deviceAddress else { return .stock }
+        return Sibionics2Configuration.glucoseModel(for: address)
+    }
+
     func autoResetSettingDidChange(for address: String) {
         runOnCentralQueue { [weak self] in
             guard let self,
