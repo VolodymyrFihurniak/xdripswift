@@ -320,6 +320,18 @@ pen's time instead of adding it twice; imported doses carry `enteredBy` "Insulin
 `D2760000850101` in Info.plist `...iso7816.select-identifiers`. Tested only against the
 `SimulatedPen` in the tests (verified with a Python port) — never against a real pen.
 
+Bluetooth insulin pens, InPen and Pendiq 2.0 (`docs/ble-pens.md`, xDrip+ `insulin/inpen` and `insulin/pendiq` by JamOrHam, GPL-3.0; part of Settings → Experimental features → Insulin pens;
+**uncompiled, never tried on a real pen**): second half of `xDrip/Managers/Therapy/InsulinPenReader.swift` (`// MARK: - Bluetooth pens`; no new file). Pure value types `InPenProtocol`/`InPenRecord`/`InPenPlan`/`InPenSession`/`InPenPrimeDetection`
+and `PendiqProtocol`/`PendiqPacketStream`/`PendiqPacket`/`PendiqSession` take what the pen said and answer with commands (reads, writes, subscribes, fragments to send), so scripted pens drive them in `BluetoothPenTests`; `BluetoothPenLink`
+(own CBCentralManager, like `GlucoseMeterLink`) is the only radio code, with an optional pending connection per paired pen ("Keep connecting in the background"; no state restoration, so not after the app is ended).
+`InsulinPen` gained `kind`, `peripheral`, `name`, `advertisementFlags`, `readCursor`, `pending`, `battery`, `remainingUnits` (all optional, old JSON still loads; `PenDose` is Codable): `cursor` is how far the person reviewed,
+`readCursor` how far the pen was read, `pending` the doses in between (identity = the pen's own counter: the InPen's record index, the Pendiq's dose time). `BluetoothPenInbox` stores a read and, with
+"Add doses automatically" (default on, xDrip+'s behaviour), imports it through `InsulinPenImport.review` + `write` exactly like the review's default ticks (also on app activation, for a held dose). InPen: bonding packet = AES-128 of the priming
+dose byte keyed from the pen's advertisement bytes 11...13, which CoreBluetooth does not give (**`InPenAdvertisement.reconstructedRecord` is a guess**, traced under category `InsulinPens`; an already authenticated pen needs none);
+air-shot detection (`InPenPrimeSettings`, xDrip+'s `inpen*` keys); a counter that went back restarts the read (fork addition). Pendiq: custom service `0783B03E-8535-B5A0-7140-A304D2495CB7` (Java pads the 7-digit group),
+CRC-16/CCITT framing, status → PIN check → optional dose to dial → clock (zone's raw offset, no DST) → log newest first until a known dose or two days; a reply that fails its CRC is dropped (xDrip+ ignores the CRC). Vectors from `tools/ble_pen_reference.py`.
+Not ported: Pendiq live-report restart, dose preparation from the treatment editor, an InPen rewind note entry.
+
 Outbound API (`docs/outbound-api.md`, JugglucoNG `OutboundApi`, Settings → Sharing and services; no VK / Delta Chat): Telegram bot
 (`sendMessage`, then `editMessageText` on the last message inside a window, unchanged values skipped) and custom JSON webhook (standard body
 `xdrip.outbound.glucose.v1` or a body template), one trigger (every reading / low / high / outside range) and minimum interval per destination.

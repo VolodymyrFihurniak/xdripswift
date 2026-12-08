@@ -1295,8 +1295,8 @@
 "experimental.food.portion.serving" = "порція";
 
 /* Insulin pens */
-"experimental.pens" = "Інсулінові ручки (NFC)";
-"experimental.pensIntroduction" = "Експериментально й ще не підтверджено на справжній ручці. Зчитує журнал доз NovoPen 6 або NovoPen Echo Plus через NFC і додає підтверджені вами дози до записів лікування.";
+"experimental.pens" = "Інсулінові ручки";
+"experimental.pensIntroduction" = "Експериментально й ще не підтверджено на справжній ручці. Зчитує журнал доз NovoPen 6 або NovoPen Echo Plus через NFC, а також InPen чи Pendiq 2.0 через Bluetooth, і додає дози до записів лікування.";
 "experimental.pensOpen" = "Ручки та сканування";
 "experimental.pensScan" = "Сканувати ручку";
 "experimental.pensFullRead" = "Наступного разу зчитати весь журнал";
@@ -1341,6 +1341,39 @@
 "experimental.pen.notAPen" = "Це не підтримувана інсулінова ручка.";
 "experimental.pen.readFailed" = "Не вдалося зчитати ручку. Спробуйте ще раз і тримайте телефон нерухомо.";
 "experimental.pen.done" = "Ручку зчитано.";
+/* Bluetooth insulin pens (InPen, Pendiq) */
+"experimental.blePen.notFound" = "Ручку не знайдено. Розбудіть її (введіть дозу) і спробуйте ще раз.";
+"experimental.blePen.timeout" = "Ручка не відповіла. Вона прокидається лише на кілька секунд після дози: введіть дозу й спробуйте ще раз.";
+"experimental.blePen.noService" = "Це не підтримувана ручка.";
+"experimental.blePen.notAuthenticated" = "Ручку не з’єднано з цим телефоном. Наберіть на ручці %@ од., натисніть її верх, щоб випустити їх у повітря, і знайдіть ручку знову.";
+"experimental.blePen.bondRefused" = "Ручка відхилила з’єднання. Наберіть рівно %@ од., натисніть верх ручки й спробуйте ще раз.";
+"experimental.blePen.readFailed" = "Не вдалося зчитати ручку.";
+"experimental.blePen.pinMismatch" = "PIN, указаний у застосунку, не збігається з PIN ручки.";
+"experimental.blePen.bluetoothOff" = "Bluetooth вимкнено або не дозволено для xDrip.";
+"experimental.blePen.header" = "Bluetooth-ручки";
+"experimental.blePen.footer" = "InPen прокидається лише на кілька секунд після дози, тож введіть дозу (або наберіть і випустіть дозу прокачування, щоб з’єднати ручку) і шукайте одразу. Pendiq 2.0 знаходиться, поки він увімкнений; його PIN задається нижче. iOS пропонує з’єднання, коли цього потребує ручка. З’єднану ручку зчитують кнопкою «Зчитати зараз», а з налаштуванням нижче — і у фоні, доки застосунок не закрито.";
+"experimental.blePen.findInPen" = "Знайти InPen";
+"experimental.blePen.findPendiq" = "Знайти Pendiq";
+"experimental.blePen.searching" = "Пошук…";
+"experimental.blePen.connecting" = "З’єднання з %@…";
+"experimental.blePen.reading" = "Зчитування %@…";
+"experimental.blePen.finished" = "%@: додано доз — %ld, чекає на вашу перевірку — %ld.";
+"experimental.blePen.optionsHeader" = "Параметри Bluetooth-ручок";
+"experimental.blePen.optionsFooter" = "Автоматичне додавання одразу вносить дози кожного зчитування до записів лікування (випускання повітря та вже записані дози не додаються, а доза, що підтверджує записану вами ін’єкцію, переносить цей запис на час ручки); вимкнене — дози чекають на вашу перевірку. InPen з’єднується, лише коли дозу прокачування нижче випущено в повітря з натиснутим верхом, а з розпізнаванням випускання повітря доза такого розміру, за якою в межах вікна йде інша, не вважається лікуванням. PIN Pendiq — той, що задано на ручці, 0000, якщо його не змінювали.";
+"experimental.blePen.autoAdd" = "Додавати дози автоматично";
+"experimental.blePen.background" = "Підключатися у фоні";
+"experimental.blePen.detectPriming" = "Розпізнавати випускання повітря (InPen)";
+"experimental.blePen.primeUnits" = "Доза прокачування: %@ од.";
+"experimental.blePen.primeMinutes" = "Вікно випускання повітря: %ld хв";
+"experimental.blePen.orphanPrimes" = "Вважати одиночну дозу прокачування випусканням повітря";
+"experimental.blePen.pendiqPin" = "PIN Pendiq";
+"experimental.blePen.pendiqUnits" = "Доза для набору на Pendiq: %@ од.";
+"experimental.blePen.readNow" = "Зчитати зараз";
+"experimental.blePen.reviewWaiting" = "Перевірити дози: %ld";
+"experimental.blePen.dial" = "Набрати %@ од.";
+"experimental.blePen.battery" = "батарея %ld %%";
+"experimental.blePen.remaining" = "залишилось %@ од.";
+"experimental.blePen.waiting" = "доз очікує: %ld";
 
 /* Alert episodes */
 "experimental.snoozeEndsWhenResolved" = "Завершувати відкладення після повернення в діапазон";
