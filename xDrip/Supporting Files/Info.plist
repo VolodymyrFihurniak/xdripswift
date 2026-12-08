@@ -82,7 +82,12 @@
 		<string>D2760000850101</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
-	<dict/>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Reach an InfluxDB server on your local network to write glucose readings to it</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to CGM Transmitter and M5Stack</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>

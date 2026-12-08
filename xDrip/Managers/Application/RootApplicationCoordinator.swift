@@ -892,6 +892,10 @@ import AppIntents
         
         // the outbound API reads the newest reading from the same accessor
         OutboundApiManager.shared.configure(bgReadingsAccessor: bgReadingsAccessor)
+        // an InfluxDB destination also writes the calibrations and the meter values
+        if let calibrationsAccessor = calibrationsAccessor {
+            OutboundApiManager.shared.configure(calibrationsAccessor: calibrationsAccessor, managedObjectContext: coreDataManager.mainManagedObjectContext)
+        }
         // Tidepool reads readings and treatments from the same store
         TidepoolManager.shared.configure(coreDataManager: coreDataManager, bgReadingsAccessor: bgReadingsAccessor)
         
