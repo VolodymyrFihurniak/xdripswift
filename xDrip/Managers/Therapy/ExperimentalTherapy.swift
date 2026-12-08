@@ -171,6 +171,7 @@ extension UserDefaults {
         static let doseTarget = "experimentalDoseTargetMgDl"
         static let doseHintInRange = "experimentalDoseHintCorrectInRange"
         static let muteHighWhileFalling = "experimentalMuteHighWhileFalling"
+        static let smartAlerting = "experimentalSmartAlerting"
         static let signalRestored = "experimentalSignalRestoredNotification"
         static let snoozeEndsWhenResolved = "experimentalSnoozeEndsWhenResolved"
         static let trendAlertOncePerEpisode = "experimentalTrendAlertOncePerEpisode"
@@ -253,6 +254,13 @@ extension UserDefaults {
     var experimentalMuteHighWhileFalling: Bool {
         get { bool(forKey: ExperimentalKey.muteHighWhileFalling) }
         set { set(newValue, forKey: ExperimentalKey.muteHighWhileFalling) }
+    }
+
+    /// xDrip+ smart alerting: a Low or High alarm is not raised while glucose is already moving back out
+    /// of its zone (`SmartAlerting`). Urgent Low and Urgent High always alarm. Off by default.
+    var experimentalSmartAlerting: Bool {
+        get { bool(forKey: ExperimentalKey.smartAlerting) }
+        set { set(newValue, forKey: ExperimentalKey.smartAlerting) }
     }
 
     /// JugglucoNG "Signal restored": a notification when readings come back after a loss. Off by default.

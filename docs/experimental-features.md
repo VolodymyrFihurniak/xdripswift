@@ -15,7 +15,7 @@ section and a footer that explains it in full:
 - **Glucose prediction** (with Dose hints);
 - **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
   through Nightscout, Food photo, Apple Health activity;
-- **Alarms** (with Quiet window), **Restricted mode**, **Power saving**.
+- **Alarms** (with Quiet window and Smart alarms), **Restricted mode**, **Power saving**.
 
 The Settings search finds every one of these rows and opens the screen that holds it.
 
@@ -352,6 +352,31 @@ episodes to xDrip's snooze-based alarms):
 - **Fast Drop and predicted low: one alarm** (5–30 minutes, off by default) — the two alarms describe
   the same fall. Once one of them has fired and been snoozed, the other stays quiet for the chosen
   time. Low and Very Low are never held back.
+
+## Smart alarms
+
+Settings → Experimental features → Alarms → **Smart alarms** (`experimentalSmartAlerting`, off by default; xDrip+
+"smart alerting", `BgReading.trendingToAlertEnd`). A **Low** or **High** alarm is not raised while glucose is already
+moving back out of its zone: it would only announce something that is resolving.
+
+- Low is skipped when glucose has risen by **more than 4 mg/dL in the last 5 minutes or more than 10 in the last 10**;
+  High when it has fallen by **more than 1 mg/dL in 5 minutes or more than 2 in 10** (xDrip+'s numbers, strict `>`).
+  The High limits are small on purpose, as in xDrip+: a High is skipped as soon as glucose falls at all.
+- **Urgent Low and Urgent High always alarm**, like the other alarms that are not Low or High. So does a Low or High
+  when there are not enough recent readings: both comparison readings must exist (xDrip+ needs three readings).
+- **Scaled for 1-minute sensors.** xDrip+ takes the previous two readings, which are 5 minutes apart. Here the
+  references are the newest reading at least 4 minutes older (at most 10) and the newest at least 9 minutes older
+  (at most 20), and each change is scaled to exactly 5 and 10 minutes, so Libre 2 / Sibionics and a 5-minute sensor
+  mean the same, jittered timestamps do no harm, and a lost packet (a reference 10 minutes old instead of 5) does not
+  double the change. Invalid (zero) readings are ignored.
+- **Nothing is snoozed.** A skipped alarm leaves no trace: the next reading decides again, so the alarm comes as
+  usual when glucose stops recovering. A snooze the user set is respected as before. One switch covers both xDrip+'s
+  "smart alerting" (a new alarm) and "smart snoozing" (an alarm that would repeat after its snooze), because here
+  both go through the same check; the log says `kept quiet by smart alerting`.
+- Works with every source (master and follower): it reads the stored readings. It does not change what other
+  alarms do (Persistent High, Predicted High, Fast Drop/Rise and the other experimental alarm settings still apply on
+  their own terms). *No High alarm while falling* (JugglucoNG, 0.5 mg/dL a minute, High only) is a separate switch.
+- Test numbers: `tools/smart_alerting_reference.py`. Uncompiled and never tried with a real sensor.
 
 ## Persistent high alert
 

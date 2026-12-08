@@ -1980,6 +1980,183 @@ final class AlertDeltaRunAndQuietWindowTests: XCTestCase {
     }
 }
 
+// MARK: - Smart alarms
+
+/// xDrip+ smart alerting (`BgReading.trendingToAlertEnd`) as `SmartAlerting`. Every expected value was
+/// produced by `tools/smart_alerting_reference.py`, a line-by-line Python port of the Swift rule.
+final class SmartAlertingTests: XCTestCase {
+
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// Readings `seconds` apart, the last one at `now`; values oldest first.
+    private func readings(every seconds: TimeInterval, _ values: [Double]) -> [(date: Date, mgDl: Double)] {
+        var result: [(date: Date, mgDl: Double)] = []
+        for (index, value) in values.enumerated() {
+            let age = TimeInterval(values.count - 1 - index) * seconds
+            result.append((date: now.addingTimeInterval(-age), mgDl: value))
+        }
+        return result
+    }
+
+    /// A reading `seconds` after `now` (negative: before it).
+    private func at(_ seconds: TimeInterval, _ mgDl: Double) -> (date: Date, mgDl: Double) {
+        (date: now.addingTimeInterval(seconds), mgDl: mgDl)
+    }
+
+    private func fiveMinutes(_ readings: [(date: Date, mgDl: Double)]) -> Double? {
+        SmartAlerting.change(readings, window: SmartAlerting.shortWindow, minimumGap: SmartAlerting.shortMinimumGap,
+                             maximumGap: SmartAlerting.shortMaximumGap)
+    }
+
+    private func tenMinutes(_ readings: [(date: Date, mgDl: Double)]) -> Double? {
+        SmartAlerting.change(readings, window: SmartAlerting.longWindow, minimumGap: SmartAlerting.longMinimumGap,
+                             maximumGap: SmartAlerting.longMaximumGap)
+    }
+
+    func testLowIsSkippedWhenGlucoseRisesFastEnough() throws {
+        let fast = readings(every: 300, [60, 62, 67])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(fast)), 5.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(fast)), 7.0, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(fast, kind: .low))
+
+        let slow = readings(every: 300, [60, 62, 65])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(slow)), 3.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(slow)), 5.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(slow, kind: .low))
+
+        // Only the ten-minute rule: 2.5 in five minutes, 10.5 in ten.
+        let slowThenFast = readings(every: 300, [55, 63, 65.5])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(slowThenFast)), 2.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(slowThenFast)), 10.5, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(slowThenFast, kind: .low))
+
+        // xDrip+ compares with ">": exactly 4 in five minutes (6 in ten) is not enough.
+        let boundary = readings(every: 300, [58, 60, 64])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(boundary)), 4.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(boundary)), 6.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(boundary, kind: .low))
+
+        // A falling glucose is no reason to skip a Low.
+        let falling = readings(every: 300, [67, 62, 60])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(falling)), -2.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(falling, kind: .low))
+    }
+
+    func testHighIsSkippedWhenGlucoseFalls() throws {
+        let falling = readings(every: 300, [199, 199, 197.5])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(falling)), -1.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(falling)), -1.5, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(falling, kind: .high))
+
+        // Exactly 1 in five minutes and 2 in ten is not enough (">").
+        let boundary = readings(every: 300, [200, 199, 198])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(boundary)), -1.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(boundary)), -2.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(boundary, kind: .high))
+
+        let justOver = readings(every: 300, [200, 199, 197.9])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(justOver)), -1.1, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(justOver, kind: .high))
+
+        // Only the ten-minute rule: a small rise in the last step, but 2.1 lower than ten minutes ago.
+        let longOnly = readings(every: 300, [200, 197.5, 197.9])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(longOnly)), 0.4, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(longOnly)), -2.1, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(longOnly, kind: .high))
+
+        let rising = readings(every: 300, [190, 195, 200])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(rising)), 5.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(rising, kind: .high))
+    }
+
+    func testOneMinuteSensorMeansTheSameAsAFiveMinuteSensor() throws {
+        // 0.9 mg/dL a minute up: 4.5 per five minutes, 9.0 per ten (references 4 and 9 minutes older, scaled).
+        let rising09 = readings(every: 60, [60.0, 60.9, 61.8, 62.7, 63.6, 64.5, 65.4, 66.3, 67.2, 68.1, 69.0])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(rising09)), 4.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(rising09)), 9.0, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(rising09, kind: .low))
+
+        let rising07 = readings(every: 60, [60.0, 60.7, 61.4, 62.1, 62.8, 63.5, 64.2, 64.9, 65.6, 66.3, 67.0])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(rising07)), 3.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(rising07)), 7.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(rising07, kind: .low))
+
+        let falling03 = readings(every: 60, [200.0, 199.7, 199.4, 199.1, 198.8, 198.5, 198.2, 197.9, 197.6, 197.3, 197.0])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(falling03)), -1.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(falling03)), -3.0, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(falling03, kind: .high))
+
+        let flat = readings(every: 60, [Double](repeating: 200, count: 11))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(flat, kind: .high))
+    }
+
+    func testALostPacketIsScaledNotDoubled() throws {
+        // The reading five minutes ago is missing: 5 mg/dL in ten minutes is 2.5 per five. xDrip+ would
+        // compare 66 with 61 and skip the Low (checked in the Python reference); here it is not skipped.
+        let lost = [at(-900, 60), at(-600, 61), at(0, 66)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(lost)), 2.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(lost)), 5.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(lost, kind: .low))
+    }
+
+    func testReferencesAreChosenByAgeSoJitterDoesNotMatter() throws {
+        // Gaps of 4.5 and 9.5 minutes: 5 mg/dL in 270 s and 7 in 570 s, scaled to 300 s and 600 s.
+        let jittered = [at(-570, 60), at(-270, 62), at(0, 67)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(jittered)), 5.555555555555555, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(jittered)), 7.368421052631579, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(jittered, kind: .low))
+
+        // The order of the input does not matter.
+        let unsorted = [at(0, 67), at(-600, 60), at(-300, 62)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(unsorted)), 5.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(unsorted)), 7.0, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(unsorted, kind: .low))
+
+        // A reading of zero is not a reading.
+        let withZero = [at(-600, 60), at(-300, 0), at(0, 67)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(withZero)), 3.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(withZero)), 7.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(withZero, kind: .low))
+    }
+
+    func testNothingIsSkippedWithoutBothReferences() throws {
+        // Two readings: a rise of 20 in five minutes, but no reading ten minutes back. xDrip+ needs three readings.
+        let two = [at(-300, 60), at(0, 80)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(two)), 20.0, accuracy: 1e-9)
+        XCTAssertNil(tenMinutes(two))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(two, kind: .low))
+
+        // The only reading before the newest is 20 minutes old: too old for the five-minute comparison.
+        let old = [at(-1500, 60), at(-1200, 60), at(0, 80)]
+        XCTAssertNil(fiveMinutes(old))
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(old)), 10.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(old, kind: .low))
+
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd([at(0, 60)], kind: .low))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd([], kind: .high))
+    }
+
+    func testUrgentAlarmsAreNeverSkipped() {
+        XCTAssertEqual(AlertKind.allCases.filter { SmartAlerting.appliesTo($0) }, [.low, .high])
+        // Rising 10 per five minutes would skip a Low, but never an Urgent Low.
+        let rising = readings(every: 300, [40, 50, 60])
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(rising, kind: .low))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(rising, kind: .verylow))
+        let falling = readings(every: 300, [300, 290, 280])
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(falling, kind: .high))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(falling, kind: .veryhigh))
+    }
+
+    func testSmartAlarmsAreOffByDefaultAndPersist() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SmartAlertingTests"))
+        defaults.removePersistentDomain(forName: "SmartAlertingTests")
+        XCTAssertFalse(defaults.experimentalSmartAlerting)
+        defaults.experimentalSmartAlerting = true
+        XCTAssertTrue(defaults.experimentalSmartAlerting)
+        defaults.removePersistentDomain(forName: "SmartAlertingTests")
+    }
+}
+
 // MARK: - Persistent High
 
 /// Records the notifications an alarm raises, without notification permission.

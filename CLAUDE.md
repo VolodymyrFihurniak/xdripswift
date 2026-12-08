@@ -209,7 +209,10 @@ Power saving (`ExperimentalPowerSaving`, mode Off/On/Automatic, never while char
 Home chart minute redraw and the adaptive refit — never readings or alarms. Alarms (`AlertKind.swift`/`AlertManager`):
 `GDHDeltaRun` (JugglucoNG GDH delta alarm, replayed statelessly over 45 min of readings, change scaled
 to 5 min), `SameDirectionAlertRule` (Fast Drop ↔ predicted low after a snooze) and
-`ExperimentalQuietWindow` (sound/vibration held back, lows always break through) — all off by default. Basal injections
+`ExperimentalQuietWindow` (sound/vibration held back, lows always break through) — all off by default. `SmartAlerting` (xDrip+ `BgReading.trendingToAlertEnd`, end of `AlertKind.swift`, key `experimentalSmartAlerting`, Settings → Experimental → Alarms → "Smart alarms",
+`docs/experimental-features.md` "Smart alarms"): a Low or High alarm is skipped, with nothing snoozed, while glucose rises > 4 mg/dL in 5 min or > 10 in 10 (Low) / falls > 1 in 5 or > 2 in 10
+(High); references picked by age and scaled to 5 and 10 minutes so 1-minute sensors match, both references needed, Urgent Low/High never skipped. Hooked in `AlertManager.checkAlertAndFire`
+after the same-direction check. One switch for xDrip+'s smart alerting and smart snoozing. Vectors from `tools/smart_alerting_reference.py`; uncompiled. Basal injections
 (Nightscout event type Note) always count in `ExperimentalTreatment.fetch`.
 
 IOB and COB through Nightscout (`docs/experimental-features.md`, Settings → Experimental features → "IOB and COB

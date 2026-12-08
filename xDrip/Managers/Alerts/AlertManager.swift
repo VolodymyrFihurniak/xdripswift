@@ -1053,6 +1053,20 @@ public class AlertManager: NSObject {
             return false
         }
 
+        // Experimental (xDrip+ smart alerting): a Low or High alarm that would only announce a glucose that is
+        // already moving back out of its zone is not raised. Nothing is snoozed, so the next reading decides
+        // again and the alarm comes as usual if glucose stops recovering. Urgent Low and Urgent High never get here.
+        if alertNeeded, !conditionIsSuppressedBySnooze, SmartAlerting.appliesTo(alertKind), UserDefaults.standard.experimentalSmartAlerting {
+            let recent = bgReadingsAccessor.getLatestBgReadings(limit: nil, fromDate: Date().addingTimeInterval(-SmartAlerting.history),
+                                                                forSensor: nil, ignoreRawData: true, ignoreCalculatedValue: false)
+                .map { (date: $0.timeStamp, mgDl: $0.finalValue) }
+            if SmartAlerting.isTrendingToEnd(recent, kind: alertKind) {
+                trace("alert '%{public}@' kept quiet by smart alerting: glucose is already moving out of its zone",
+                      log: log, category: ConstantsLog.categoryAlertManager, type: .info, alertKind.descriptionForLogging())
+                return false
+            }
+        }
+
         // A low initial Voltage B is not trustworthy during the configured initial period of Dexcom
         // hardware life. G5/G6/ONE use the transmitter start date. G7/ONE+/Stelo use the sensor
         // start date. This gate affects only notification firing. The raw response remains available
