@@ -397,6 +397,70 @@ class Texts_Common {
         return NSLocalizedString("common_statistics_skinTemperatureFooter", tableName: filename, bundle: Bundle.main, value: "Measured by the sensor over the last 48 hours. For information only: it does not change your readings.", comment: "statistics skin temperature footer")
     }()
 
+    static let statisticsSensorAccuracy = {
+        return NSLocalizedString("common_statistics_sensorAccuracy", tableName: filename, bundle: Bundle.main, value: "Sensor accuracy", comment: "statistics card title: how close the sensor is to blood glucose checks")
+    }()
+
+    static let statisticsSensorAccuracyFooter = {
+        return NSLocalizedString("common_statistics_sensorAccuracyFooter", tableName: filename, bundle: Bundle.main, value: "Each blood glucose check is compared with the reading shown about 10 minutes later, because glucose in the tissue trails the blood. Checks you also entered as a calibration are left out. A few checks are only a rough guide.", comment: "statistics sensor accuracy footer")
+    }()
+
+    static let statisticsAccuracyMard = {
+        return NSLocalizedString("common_statistics_accuracyMard", tableName: filename, bundle: Bundle.main, value: "MARD", comment: "statistics accuracy: mean absolute relative difference, the usual abbreviation")
+    }()
+
+    static let statisticsAccuracyMeanDifference = {
+        return NSLocalizedString("common_statistics_accuracyMeanDifference", tableName: filename, bundle: Bundle.main, value: "Mean difference", comment: "statistics accuracy: mean absolute difference between sensor and blood glucose check")
+    }()
+
+    static let statisticsAccuracyBias = {
+        return NSLocalizedString("common_statistics_accuracyBias", tableName: filename, bundle: Bundle.main, value: "Bias", comment: "statistics accuracy: average signed difference, negative when the sensor reads lower")
+    }()
+
+    static let statisticsAccuracyWithin1515 = {
+        return NSLocalizedString("common_statistics_accuracyWithin1515", tableName: filename, bundle: Bundle.main, value: "Within 15/15", comment: "statistics accuracy: share of readings within 15 mg/dL or 15 percent of the check")
+    }()
+
+    static let statisticsAccuracyWithin2020 = {
+        return NSLocalizedString("common_statistics_accuracyWithin2020", tableName: filename, bundle: Bundle.main, value: "Within 20/20", comment: "statistics accuracy: share of readings within 20 mg/dL or 20 percent of the check")
+    }()
+
+    static let statisticsAccuracyChecks = {
+        return NSLocalizedString("common_statistics_accuracyChecks", tableName: filename, bundle: Bundle.main, value: "Checks", comment: "statistics accuracy: number of blood glucose checks compared")
+    }()
+
+    static let statisticsAccuracyCount = {
+        return NSLocalizedString("common_statistics_accuracyCount", tableName: filename, bundle: Bundle.main, value: "%ld checks", comment: "statistics accuracy: number of checks of one sensor")
+    }()
+
+    static let statisticsAccuracyTendencyLow = {
+        return NSLocalizedString("common_statistics_accuracyTendencyLow", tableName: filename, bundle: Bundle.main, value: "The sensor mostly reads lower than the meter.", comment: "statistics accuracy: errors mostly negative")
+    }()
+
+    static let statisticsAccuracyTendencyHigh = {
+        return NSLocalizedString("common_statistics_accuracyTendencyHigh", tableName: filename, bundle: Bundle.main, value: "The sensor mostly reads higher than the meter.", comment: "statistics accuracy: errors mostly positive")
+    }()
+
+    static let statisticsAccuracyTendencyBalanced = {
+        return NSLocalizedString("common_statistics_accuracyTendencyBalanced", tableName: filename, bundle: Bundle.main, value: "Errors go both ways: no consistent bias.", comment: "statistics accuracy: errors balanced")
+    }()
+
+    static let statisticsAccuracyUsedForCalibration = {
+        return NSLocalizedString("common_statistics_accuracyUsedForCalibration", tableName: filename, bundle: Bundle.main, value: "%ld checks were also entered as calibrations and are left out.", comment: "statistics accuracy: checks left out because they were calibrations")
+    }()
+
+    static let statisticsAccuracyNoReading = {
+        return NSLocalizedString("common_statistics_accuracyNoReading", tableName: filename, bundle: Bundle.main, value: "%ld checks have no sensor reading about 10 minutes later.", comment: "statistics accuracy: checks with no reading to compare with")
+    }()
+
+    static let statisticsAccuracyNoUsableChecks = {
+        return NSLocalizedString("common_statistics_accuracyNoUsableChecks", tableName: filename, bundle: Bundle.main, value: "No blood glucose check could be compared with a reading yet.", comment: "statistics accuracy: nothing to show")
+    }()
+
+    static let statisticsAccuracySensorFallback = {
+        return NSLocalizedString("common_statistics_accuracySensorFallback", tableName: filename, bundle: Bundle.main, value: "Sensor", comment: "statistics accuracy: name of a sensor with no remembered source")
+    }()
+
     static let statisticsMinimum = {
         return NSLocalizedString("common_statistics_minimum", tableName: filename, bundle: Bundle.main, value: "Min", comment: "statistics: lowest value, short")
     }()

@@ -124,6 +124,12 @@ struct StatisticsView: View {
                     }
 
                     StatisticsSummaryView(analytics: analytics, columnCount: width >= 980 ? 4 : 2)
+
+                    if !analytics.sensorAccuracy.isEmpty {
+                        StatisticsSection(title: Texts_Common.statisticsSensorAccuracy) {
+                            StatisticsSensorAccuracyCard(report: analytics.sensorAccuracy, usesMgDl: analytics.usesMgDl)
+                        }
+                    }
                 } else {
                     StatisticsAGPCard(analytics: analytics)
 
@@ -253,6 +259,11 @@ private struct StatisticsCGMDataPage: View {
                 StatisticsSkinTemperatureCard(samples: skinTemperature)
             }
         }
+        if !analytics.sensorAccuracy.isEmpty {
+            StatisticsSection(title: Texts_Common.statisticsSensorAccuracy) {
+                StatisticsSensorAccuracyCard(report: analytics.sensorAccuracy, usesMgDl: analytics.usesMgDl)
+            }
+        }
         StatisticsSummaryView(analytics: analytics)
     }
 }
@@ -334,6 +345,115 @@ private struct StatisticsSkinTemperatureCard: View {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(Color(.colorPrimary))
                 .monospacedDigit()
+        }
+    }
+}
+
+/// xDrip+'s accuracy evaluation: how far the readings were from the blood glucose checks of the period, overall and for each
+/// sensor with the glucose model and calibration mode it ran with (`SensorAccuracyEngine`). Display only.
+private struct StatisticsSensorAccuracyCard: View {
+    let report: SensorAccuracyReport
+    let usesMgDl: Bool
+
+    var body: some View {
+        StatisticsCard {
+            if let overall = report.overall {
+                HStack(alignment: .top) {
+                    valueColumn(title: Texts_Common.statisticsAccuracyMard, value: GlucoseReportFormatting.percentage(overall.mardPercent, decimals: 1))
+                    valueColumn(title: Texts_Common.statisticsAccuracyMeanDifference, value: "±" + GlucoseReportFormatting.glucose(overall.meanAbsoluteDifferenceMgDl, usesMgDl: usesMgDl))
+                    valueColumn(title: Texts_Common.statisticsAccuracyBias, value: signedGlucose(overall.meanDifferenceMgDl))
+                }
+                HStack(alignment: .top) {
+                    valueColumn(title: Texts_Common.statisticsAccuracyWithin1515, value: GlucoseReportFormatting.percentage(overall.within15Percent))
+                    valueColumn(title: Texts_Common.statisticsAccuracyWithin2020, value: GlucoseReportFormatting.percentage(overall.within20Percent))
+                    valueColumn(title: Texts_Common.statisticsAccuracyChecks, value: String(overall.count))
+                }
+                if let tendency = overall.tendency {
+                    note(tendencyText(tendency))
+                }
+                Divider()
+                ForEach(report.groups) { group in
+                    groupRow(group)
+                }
+            } else {
+                note(Texts_Common.statisticsAccuracyNoUsableChecks)
+            }
+            if report.usedForCalibrationCount > 0 {
+                note(String(format: Texts_Common.statisticsAccuracyUsedForCalibration, report.usedForCalibrationCount))
+            }
+            if report.unpairedCount > 0 {
+                note(String(format: Texts_Common.statisticsAccuracyNoReading, report.unpairedCount))
+            }
+            note(Texts_Common.statisticsSensorAccuracyFooter)
+        }
+    }
+
+    private func valueColumn(title: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(Color(.colorSecondary))
+                .multilineTextAlignment(.center)
+            Text(value)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(Color(.colorPrimary))
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func groupRow(_ group: SensorAccuracyGroup) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(group.source ?? Texts_Common.statisticsAccuracySensorFallback)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color(.colorPrimary))
+                Spacer()
+                Text(Texts_Common.statisticsAccuracyMard + " " + GlucoseReportFormatting.percentage(group.summary.mardPercent, decimals: 1))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color(.colorPrimary))
+                    .monospacedDigit()
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text(groupDetail(group))
+                    .font(.caption)
+                    .foregroundStyle(Color(.colorSecondary))
+                Spacer()
+                Text(String(format: Texts_Common.statisticsAccuracyCount, group.summary.count))
+                    .font(.caption)
+                    .foregroundStyle(Color(.colorSecondary))
+                    .monospacedDigit()
+            }
+        }
+    }
+
+    private func groupDetail(_ group: SensorAccuracyGroup) -> String {
+        var parts = [String]()
+        if let start = group.sensorStart {
+            parts.append(GlucoseReportFormatting.dateFormatter.string(from: start))
+        }
+        parts.append(contentsOf: group.algorithmTitles)
+        return parts.joined(separator: " · ")
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(Color(.colorSecondary))
+    }
+
+    private func signedGlucose(_ mgDl: Double) -> String {
+        let text = GlucoseReportFormatting.glucose(abs(mgDl), usesMgDl: usesMgDl)
+        // A bias that rounds to nothing carries no sign.
+        if text == GlucoseReportFormatting.glucose(0, usesMgDl: usesMgDl) { return text }
+        return (mgDl < 0 ? "-" : "+") + text
+    }
+
+    private func tendencyText(_ tendency: SensorAccuracySummary.Tendency) -> String {
+        switch tendency {
+        case .low: return Texts_Common.statisticsAccuracyTendencyLow
+        case .high: return Texts_Common.statisticsAccuracyTendencyHigh
+        case .balanced: return Texts_Common.statisticsAccuracyTendencyBalanced
         }
     }
 }

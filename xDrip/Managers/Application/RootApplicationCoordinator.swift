@@ -1263,6 +1263,7 @@ import AppIntents
         // also for cases where calibration is not needed, we go through this code
         if let activeSensor = activeSensor, let calibrator = calibrator, let bgReadingsAccessor = bgReadingsAccessor {
             trace("in processNewGlucoseData, calibrator = %{public}@", log: log, category: ConstantsLog.categoryRootView, type: .info, calibrator.description())
+            recordSensorAccuracyLabel(sensor: activeSensor, cgmTransmitter: cgmTransmitter)
 
             let previousVisibleReadingTimeStamp = latestVisibleReadingTimeStamp()
             
@@ -2418,6 +2419,19 @@ import AppIntents
         publishRootHomeState()
     }
     
+    /// Remembers which source, glucose model and calibration mode produce the readings of the active sensor. A stored reading does
+    /// not say, and Statistics → Sensor accuracy labels each sensor's fingerstick comparison with it. Writes only when it changed.
+    private func recordSensorAccuracyLabel(sensor: Sensor, cgmTransmitter: CGMTransmitter) {
+        let sibionics = cgmTransmitter as? CGMSibionics2Transmitter
+        let source = (cgmTransmitter as? CGMLibre3Transmitter)?.productName ?? sibionics?.productName ?? cgmTransmitter.cgmTransmitterType().detailedDescription()
+        let label = SensorAccuracyLabel(
+            source: source,
+            glucoseModelRaw: sibionics?.glucoseModel.rawValue,
+            calibrationModeRaw: sibionics?.calibrationMode.rawValue
+        )
+        SensorAccuracyLabelStore.record(sensorID: sensor.id, label: label)
+    }
+
     private func getCGMTransmitterDeviceName(for cgmTransmitter: CGMTransmitter) -> String? {
         if let bluetoothTransmitter = cgmTransmitter as? BluetoothTransmitter {
             return bluetoothTransmitter.deviceName

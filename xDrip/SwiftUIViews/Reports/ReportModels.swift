@@ -215,6 +215,8 @@ struct GlucoseReportAnalytics {
     var hourlyRanges: [GlucoseReportHourRanges] = []
     /// Recurring lows and very highs by time of day and the rise after meals.
     var insights = GlucoseReportInsights()
+    /// The readings against the fingersticks of the period (xDrip+ accuracy evaluation).
+    var sensorAccuracy = SensorAccuracyReport()
 
     var hasData: Bool {
         sampleCount > 0
@@ -1511,4 +1513,317 @@ enum GlucoseReportColors {
     static let aidCOBOpacity = 0.85
     static let aidTreatmentMarker = Color(red: 0.22, green: 0.24, blue: 0.27).opacity(0.6)
     static let nighttimeBackground = Color.gray.opacity(0.075)
+}
+
+// MARK: - Sensor accuracy against fingersticks
+
+/// A blood glucose check (a `BgCheck` treatment: typed in, or delivered by a meter), in mg/dL.
+struct SensorAccuracyCheck: Equatable {
+    let date: Date
+    let mgDl: Double
+}
+
+/// A sensor reading as shown to the person, in mg/dL.
+struct SensorAccuracyReading: Equatable {
+    let date: Date
+    let mgDl: Double
+    let sensorID: String?
+}
+
+/// A calibration entered from a fingerstick. Only its time and value matter here.
+struct SensorAccuracyCalibration: Equatable {
+    let date: Date
+    let mgDl: Double
+}
+
+/// One blood glucose check paired with the sensor reading shown about ten minutes later.
+struct SensorAccuracyPair: Equatable {
+    let checkDate: Date
+    let readingDate: Date
+    let referenceMgDl: Double
+    let readingMgDl: Double
+    let sensorID: String?
+
+    /// Sensor minus meter, negative when the sensor read lower (xDrip+ `Accuracy.difference`).
+    var differenceMgDl: Double { readingMgDl - referenceMgDl }
+
+    var absoluteDifferenceMgDl: Double { abs(readingMgDl - referenceMgDl) }
+
+    /// Absolute difference as a fraction of the meter value.
+    var relativeDifference: Double { abs(readingMgDl - referenceMgDl) / referenceMgDl }
+
+    /// "15/15" and "20/20": within `limit` mg/dL while the meter shows less than 100 mg/dL, within `limit` percent from there.
+    func isWithin(limit: Double) -> Bool {
+        if referenceMgDl < SensorAccuracyEngine.percentageThresholdMgDl {
+            return absoluteDifferenceMgDl <= limit
+        }
+        return absoluteDifferenceMgDl <= referenceMgDl * limit / 100
+    }
+}
+
+/// Accuracy of a set of pairs: xDrip+ `Accuracy.evaluateAccuracy` (mean absolute difference, signed mean and the bias ratio)
+/// plus the usual MARD and the share of readings within 15/15 and 20/20.
+struct SensorAccuracySummary: Equatable {
+    enum Tendency: Equatable {
+        case balanced
+        case high
+        case low
+    }
+
+    /// Fewest pairs for which a tendency is stated; with one or two pairs the bias ratio is always near 100 percent.
+    static let minimumPairsForTendency = 3
+    /// xDrip+ calls errors "skewed" when the bias is at least this percent of the mean absolute difference.
+    static let skewedBiasSharePercent = 90.0
+
+    let count: Int
+    /// Mean of |sensor − meter|, mg/dL.
+    let meanAbsoluteDifferenceMgDl: Double
+    /// Mean of (sensor − meter), mg/dL. Negative: the sensor reads lower than the meter.
+    let meanDifferenceMgDl: Double
+    /// Mean absolute relative difference, percent of the meter value.
+    let mardPercent: Double
+    /// Percent of pairs within 15 mg/dL (meter under 100) or 15 percent (meter from 100).
+    let within15Percent: Double
+    let within20Percent: Double
+
+    /// |mean difference| as a percent of the mean absolute difference (xDrip+ `signed_ratio`); 100 means every error points the same way.
+    var biasSharePercent: Double? {
+        guard meanAbsoluteDifferenceMgDl > 0 else { return nil }
+        return abs(meanDifferenceMgDl) / meanAbsoluteDifferenceMgDl * 100
+    }
+
+    var tendency: Tendency? {
+        guard count >= Self.minimumPairsForTendency, let share = biasSharePercent else { return nil }
+        if share < Self.skewedBiasSharePercent { return .balanced }
+        return meanDifferenceMgDl < 0 ? .low : .high
+    }
+
+    static func make(from pairs: [SensorAccuracyPair]) -> SensorAccuracySummary? {
+        guard !pairs.isEmpty else { return nil }
+        var absoluteTotal = 0.0
+        var signedTotal = 0.0
+        var relativeTotal = 0.0
+        var within15 = 0
+        var within20 = 0
+        for pair in pairs {
+            absoluteTotal += pair.absoluteDifferenceMgDl
+            signedTotal += pair.differenceMgDl
+            relativeTotal += pair.relativeDifference
+            if pair.isWithin(limit: 15) { within15 += 1 }
+            if pair.isWithin(limit: 20) { within20 += 1 }
+        }
+        let count = Double(pairs.count)
+        return SensorAccuracySummary(
+            count: pairs.count,
+            meanAbsoluteDifferenceMgDl: absoluteTotal / count,
+            meanDifferenceMgDl: signedTotal / count,
+            mardPercent: relativeTotal / count * 100,
+            within15Percent: Double(within15) / count * 100,
+            within20Percent: Double(within20) / count * 100
+        )
+    }
+}
+
+/// Which source and algorithm produced a sensor's readings, remembered while that sensor was active:
+/// a stored reading does not say which glucose model or calibration mode made it.
+struct SensorAccuracyLabel: Codable, Equatable {
+    var source: String
+    /// `Sibionics2GlucoseModel` raw value, Sibionics sensors only.
+    var glucoseModelRaw: Int?
+    /// `Sibionics2CalibrationMode` raw value, Sibionics sensors only.
+    var calibrationModeRaw: Int?
+}
+
+/// The labels of the last sensors in UserDefaults (a small JSON dictionary keyed by `Sensor.id`).
+enum SensorAccuracyLabelStore {
+    static let defaultsKey = "sensorAccuracyLabels"
+    static let maximumEntries = 40
+
+    private struct Stored: Codable {
+        var label: SensorAccuracyLabel
+        var updated: Date
+    }
+
+    private static func loadStored(_ userDefaults: UserDefaults) -> [String: Stored] {
+        guard let data = userDefaults.data(forKey: defaultsKey),
+              let stored = try? JSONDecoder().decode([String: Stored].self, from: data) else { return [:] }
+        return stored
+    }
+
+    static func load(userDefaults: UserDefaults = .standard) -> [String: SensorAccuracyLabel] {
+        loadStored(userDefaults).mapValues { $0.label }
+    }
+
+    /// Stores the label of a sensor; returns false when it was already stored unchanged (nothing is written then).
+    @discardableResult
+    static func record(sensorID: String, label: SensorAccuracyLabel, now: Date = Date(), userDefaults: UserDefaults = .standard) -> Bool {
+        var stored = loadStored(userDefaults)
+        if stored[sensorID]?.label == label { return false }
+        stored[sensorID] = Stored(label: label, updated: now)
+        if stored.count > maximumEntries {
+            let oldestFirst = stored.keys.sorted { (stored[$0]?.updated ?? Date.distantPast) < (stored[$1]?.updated ?? Date.distantPast) }
+            for key in oldestFirst.prefix(stored.count - maximumEntries) {
+                stored.removeValue(forKey: key)
+            }
+        }
+        guard let data = try? JSONEncoder().encode(stored) else { return false }
+        userDefaults.set(data, forKey: defaultsKey)
+        return true
+    }
+}
+
+/// What Statistics knows about a sensor when it labels an accuracy group.
+struct SensorAccuracySensorInfo: Equatable {
+    let startDate: Date
+    let label: SensorAccuracyLabel?
+    /// The sensor has a calibration with a curve (not a `NoCalibrator` placeholder), so its calibration mode matters.
+    let hasCalibrations: Bool
+}
+
+/// The accuracy of one sensor.
+struct SensorAccuracyGroup: Equatable, Identifiable {
+    let id: String
+    let sensorStart: Date?
+    let source: String?
+    let glucoseModelRaw: Int?
+    /// Set only when the sensor was calibrated.
+    let calibrationModeRaw: Int?
+    let summary: SensorAccuracySummary
+
+    /// Glucose model and calibration mode in the words of the device screen, when the sensor has them.
+    var algorithmTitles: [String] {
+        var titles = [String]()
+        if let raw = glucoseModelRaw, let model = Sibionics2GlucoseModel(rawValue: raw) { titles.append(model.title) }
+        if let raw = calibrationModeRaw, let mode = Sibionics2CalibrationMode(rawValue: raw) { titles.append(mode.title) }
+        return titles
+    }
+}
+
+struct SensorAccuracyReport: Equatable {
+    var overall: SensorAccuracySummary?
+    /// Newest sensor first.
+    var groups: [SensorAccuracyGroup] = []
+    /// Checks that were also entered as a calibration: the sensor was adjusted to them, so they say nothing about it.
+    var usedForCalibrationCount = 0
+    /// Checks old enough to have a reading, with none close to ten minutes after them.
+    var unpairedCount = 0
+
+    var isEmpty: Bool { overall == nil && usedForCalibrationCount == 0 && unpairedCount == 0 }
+}
+
+/// Port of xDrip+ `Accuracy` and `BloodTest.evaluateAccuracy` (GPL-3.0, NightscoutFoundation/xDrip): every blood glucose check is
+/// compared with the sensor reading shown `interstitialLag` after it, because interstitial glucose trails blood glucose.
+/// xDrip+ takes the nearest reading within five minutes of that time (`BgGraphBuilder.DEXCOM_PERIOD`).
+enum SensorAccuracyEngine {
+    /// xDrip+ `AddCalibration.estimatedInterstitialLagSeconds`.
+    static let interstitialLag: TimeInterval = 10 * 60
+    static let pairingTolerance: TimeInterval = 5 * 60
+    static let minimumReferenceMgDl = 40.0
+    static let maximumReferenceMgDl = 500.0
+    /// Below this meter value 15/15 and 20/20 are absolute limits in mg/dL, from it relative ones in percent (ISO 15197, Dexcom).
+    static let percentageThresholdMgDl = 100.0
+    static let calibrationWindow: TimeInterval = 10 * 60
+    /// Calibrations keep the unrounded mg/dL value, a BG check the value rounded in the display unit.
+    static let calibrationValueToleranceMgDl = 2.0
+
+    struct Pairing: Equatable {
+        var pairs: [SensorAccuracyPair] = []
+        var usedForCalibration = 0
+        var unpaired = 0
+    }
+
+    static func pair(checks: [SensorAccuracyCheck], readings: [SensorAccuracyReading], calibrations: [SensorAccuracyCalibration], now: Date = Date()) -> Pairing {
+        let sortedReadings = readings.sorted { $0.date < $1.date }
+        var result = Pairing()
+        for check in checks {
+            guard check.mgDl >= minimumReferenceMgDl, check.mgDl <= maximumReferenceMgDl else { continue }
+            let enteredAsCalibration = calibrations.contains { calibration in
+                abs(calibration.date.timeIntervalSince(check.date)) <= calibrationWindow
+                    && abs(calibration.mgDl - check.mgDl) <= calibrationValueToleranceMgDl
+            }
+            if enteredAsCalibration {
+                result.usedForCalibration += 1
+                continue
+            }
+            let target = check.date.addingTimeInterval(interstitialLag)
+            if let index = nearestIndex(to: target, in: sortedReadings),
+               abs(sortedReadings[index].date.timeIntervalSince(target)) <= pairingTolerance {
+                let reading = sortedReadings[index]
+                result.pairs.append(SensorAccuracyPair(
+                    checkDate: check.date,
+                    readingDate: reading.date,
+                    referenceMgDl: check.mgDl,
+                    readingMgDl: reading.mgDl,
+                    sensorID: reading.sensorID
+                ))
+            } else if target.addingTimeInterval(pairingTolerance) <= now {
+                // A check from the last minutes has no reading yet; it is neither counted nor lost.
+                result.unpaired += 1
+            }
+        }
+        return result
+    }
+
+    /// The reading closest to `target` in a list sorted by date; the earlier one when two are equally close.
+    static func nearestIndex(to target: Date, in readings: [SensorAccuracyReading]) -> Int? {
+        guard !readings.isEmpty else { return nil }
+        var low = 0
+        var high = readings.count
+        while low < high {
+            let middle = (low + high) / 2
+            if readings[middle].date < target {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        var best: Int?
+        for index in [low - 1, low] where readings.indices.contains(index) {
+            if let current = best {
+                let currentDistance = abs(readings[current].date.timeIntervalSince(target))
+                let candidateDistance = abs(readings[index].date.timeIntervalSince(target))
+                if candidateDistance < currentDistance { best = index }
+            } else {
+                best = index
+            }
+        }
+        return best
+    }
+
+    static func report(pairing: Pairing, sensors: [String: SensorAccuracySensorInfo]) -> SensorAccuracyReport {
+        var report = SensorAccuracyReport()
+        report.usedForCalibrationCount = pairing.usedForCalibration
+        report.unpairedCount = pairing.unpaired
+        report.overall = SensorAccuracySummary.make(from: pairing.pairs)
+
+        let bySensor = Dictionary(grouping: pairing.pairs) { $0.sensorID ?? "" }
+        var groups = [SensorAccuracyGroup]()
+        for (key, pairs) in bySensor {
+            guard let summary = SensorAccuracySummary.make(from: pairs) else { continue }
+            let info = key.isEmpty ? nil : sensors[key]
+            let calibrated = info?.hasCalibrations ?? false
+            groups.append(SensorAccuracyGroup(
+                id: key,
+                sensorStart: info?.startDate,
+                source: info?.label?.source,
+                glucoseModelRaw: info?.label?.glucoseModelRaw,
+                calibrationModeRaw: calibrated ? info?.label?.calibrationModeRaw : nil,
+                summary: summary
+            ))
+        }
+        groups.sort { lhs, rhs in
+            switch (lhs.sensorStart, rhs.sensorStart) {
+            case let (left?, right?):
+                return left != right ? left > right : lhs.id < rhs.id
+            case (nil, _?):
+                return false
+            case (_?, nil):
+                return true
+            case (nil, nil):
+                return lhs.id < rhs.id
+            }
+        }
+        report.groups = groups
+        return report
+    }
 }
