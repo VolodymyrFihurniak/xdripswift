@@ -99,6 +99,8 @@
 	<string>Read your workouts, steps and heart rate to log exercise and show activity next to glucose</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Store bloodglucose readings</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Adds the location of this iPhone to the message that asks for help when you do not answer a glucose alarm</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

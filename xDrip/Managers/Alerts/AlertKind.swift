@@ -1019,3 +1019,495 @@ enum SameDirectionAlertRule {
         return now.timeIntervalSince(lastFired.at) < TimeInterval(windowMinutes * 60)
     }
 }
+
+// MARK: - Alarm escalation (xDrip+ Emergency Assist)
+
+extension Notification.Name {
+    /// Posted when the person answers the location permission prompt of the alarm escalation.
+    static let alarmEscalationLocationAuthorizationChanged = Notification.Name("alarmEscalationLocationAuthorizationChanged")
+}
+
+/// Localised texts of the alarm escalation (SettingsViews table, `escalation.` keys).
+enum AlarmEscalationTexts {
+    static func text(_ key: String, _ english: String) -> String {
+        NSLocalizedString("escalation." + key, tableName: "SettingsViews", bundle: .main, value: english, comment: "")
+    }
+}
+
+/// Which alarms escalate. xDrip+ `EmergencyAssist.Reason`; `inactivity` and `missed readings` are
+/// declared there but nothing ever raises them, so they are not ported.
+enum AlarmEscalationReason: String, Codable, CaseIterable {
+    case lowestNotAcknowledged = "did_not_acknowledge_lowest_alert"
+    case lowNotAcknowledged = "did_not_acknowledge_low_alert"
+    case highNotAcknowledged = "did_not_acknowledge_high_alert"
+    case requestedAssistance = "requested_assistance"
+    case testing = "testing_feature"
+
+    /// The rate-limit group of the reasons that come from an alarm.
+    var group: AlarmEscalationGroup? {
+        switch self {
+        case .lowestNotAcknowledged, .lowNotAcknowledged: return .low
+        case .highNotAcknowledged: return .high
+        case .requestedAssistance, .testing: return nil
+        }
+    }
+}
+
+/// A low and a very low alarm share one rate limit, and so do a high and a very high one: a high
+/// escalation must not hold back a low one (xDrip+ has a single limit for everything).
+enum AlarmEscalationGroup: String, Codable {
+    case low
+    case high
+
+    static let kinds: [AlertKind] = [.verylow, .low, .high, .veryhigh]
+
+    /// The alarms that answer to each other: an answer to one of them answers the others.
+    var alertKinds: [AlertKind] {
+        switch self {
+        case .low: return [.verylow, .low]
+        case .high: return [.high, .veryhigh]
+        }
+    }
+
+    static func group(of kind: AlertKind) -> AlarmEscalationGroup? {
+        switch kind {
+        case .verylow, .low: return .low
+        case .high, .veryhigh: return .high
+        default: return nil
+        }
+    }
+}
+
+/// What the person set up. Off until they switch it on. Ranges are those of the xDrip+ sliders.
+struct AlarmEscalationSettings: Codable, Equatable {
+    var enabled = false
+    var userName = ""
+    var lowestEnabled = true
+    var lowEnabled = true
+    var highEnabled = false
+    var lowestMinutes = 60
+    var lowMinutes = 60
+    var highMinutes = 240
+    var includeLocation = false
+
+    static let lowRange = 5...360
+    static let highRange = 5...720
+
+    init() {}
+
+    // Every field is optional when reading, so a later version can add fields.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = (try? container.decode(Bool.self, forKey: .enabled)) ?? false
+        userName = (try? container.decode(String.self, forKey: .userName)) ?? ""
+        lowestEnabled = (try? container.decode(Bool.self, forKey: .lowestEnabled)) ?? true
+        lowEnabled = (try? container.decode(Bool.self, forKey: .lowEnabled)) ?? true
+        highEnabled = (try? container.decode(Bool.self, forKey: .highEnabled)) ?? false
+        lowestMinutes = Self.clamp((try? container.decode(Int.self, forKey: .lowestMinutes)) ?? 60, Self.lowRange)
+        lowMinutes = Self.clamp((try? container.decode(Int.self, forKey: .lowMinutes)) ?? 60, Self.lowRange)
+        highMinutes = Self.clamp((try? container.decode(Int.self, forKey: .highMinutes)) ?? 240, Self.highRange)
+        includeLocation = (try? container.decode(Bool.self, forKey: .includeLocation)) ?? false
+    }
+
+    private static func clamp(_ value: Int, _ range: ClosedRange<Int>) -> Int {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    func isEnabled(_ reason: AlarmEscalationReason) -> Bool {
+        switch reason {
+        case .lowestNotAcknowledged: return lowestEnabled
+        case .lowNotAcknowledged: return lowEnabled
+        case .highNotAcknowledged: return highEnabled
+        case .requestedAssistance, .testing: return false
+        }
+    }
+
+    /// How long the alarm may stay unacknowledged before a message goes out; nil for reasons that
+    /// are not about an alarm.
+    func minutes(for reason: AlarmEscalationReason) -> Int? {
+        switch reason {
+        case .lowestNotAcknowledged: return Self.clamp(lowestMinutes, Self.lowRange)
+        case .lowNotAcknowledged: return Self.clamp(lowMinutes, Self.lowRange)
+        case .highNotAcknowledged: return Self.clamp(highMinutes, Self.highRange)
+        case .requestedAssistance, .testing: return nil
+        }
+    }
+
+    /// xDrip+ writes "Name not set" when the person gave no name.
+    var resolvedName: String {
+        let trimmed = userName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? AlarmEscalationTexts.text("nameNotSet", "Name not set") : trimmed
+    }
+}
+
+/// An alarm that went off and has not been answered yet. The person answers by snoozing it, opening
+/// the app, or by their glucose leaving the alarm's zone.
+struct AlarmEscalationEpisode: Codable, Equatable {
+    /// The first time the alarm went off in this run.
+    var startedAt: Date
+    var lastRaisedAt: Date
+}
+
+/// What the last escalation did, shown on its settings screen.
+struct AlarmEscalationOutcome: Codable, Equatable {
+    var reason: AlarmEscalationReason
+    var at: Date
+    var delivered: Int
+    var total: Int
+    var error: String?
+}
+
+struct AlarmEscalationState: Codable, Equatable {
+    /// By `AlertKind` raw value, only `AlarmEscalationGroup.kinds`.
+    var episodes: [String: AlarmEscalationEpisode] = [:]
+    var lastAcknowledgedAt: Date?
+    /// A message reached at least one destination, by `AlarmEscalationGroup` raw value.
+    var lastSentAt: [String: Date] = [:]
+    /// A send was started (also when it failed), by group; paces the retries.
+    var lastAttemptAt: [String: Date] = [:]
+    var lastOutcome: AlarmEscalationOutcome?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        episodes = (try? container.decode([String: AlarmEscalationEpisode].self, forKey: .episodes)) ?? [:]
+        lastAcknowledgedAt = try? container.decode(Date.self, forKey: .lastAcknowledgedAt)
+        lastSentAt = (try? container.decode([String: Date].self, forKey: .lastSentAt)) ?? [:]
+        lastAttemptAt = (try? container.decode([String: Date].self, forKey: .lastAttemptAt)) ?? [:]
+        lastOutcome = try? container.decode(AlarmEscalationOutcome.self, forKey: .lastOutcome)
+    }
+}
+
+struct AlarmEscalationDue: Equatable {
+    var reason: AlarmEscalationReason
+    /// When the alarm first went unanswered.
+    var startedAt: Date
+}
+
+/// xDrip+ `AlertTracker` + `EmergencyAssist.checkAndActivate` as plain functions over a state value.
+/// There is no timer on iOS: the answer is worked out whenever a reading has been checked for alarms.
+enum AlarmEscalationPolicy {
+    /// xDrip+ `MIN_MESSAGE_FREQUENCY`: three hours between two messages.
+    static let minimumInterval: TimeInterval = 3 * 60 * 60
+    /// A send that reached nobody is tried again at the next reading, but not sooner than this
+    /// (xDrip+ sends SMS and never retries; a network request fails far more often).
+    static let retryInterval: TimeInterval = 5 * 60
+
+    /// The alarm of `kind` went off (a notification was raised).
+    static func noteRaised(_ state: inout AlarmEscalationState, kind: AlertKind, at date: Date) {
+        guard AlarmEscalationGroup.group(of: kind) != nil else { return }
+        let key = String(kind.rawValue)
+        if var episode = state.episodes[key] {
+            episode.lastRaisedAt = max(episode.lastRaisedAt, date)
+            state.episodes[key] = episode
+        } else {
+            state.episodes[key] = AlarmEscalationEpisode(startedAt: date, lastRaisedAt: date)
+        }
+    }
+
+    /// The condition of the alarm no longer holds (or the alarm is off): nothing is waiting for an answer.
+    static func noteConditionEnded(_ state: inout AlarmEscalationState, kind: AlertKind) {
+        state.episodes[String(kind.rawValue)] = nil
+    }
+
+    /// The person answered: they snoozed the alarm (`kinds`), or opened the app or cancelled the
+    /// picker (`kinds` nil, which answers everything).
+    static func acknowledge(_ state: inout AlarmEscalationState, kinds: [AlertKind]?, at date: Date) {
+        state.lastAcknowledgedAt = date
+        guard let kinds = kinds else {
+            state.episodes = [:]
+            return
+        }
+        for kind in kinds { state.episodes[String(kind.rawValue)] = nil }
+    }
+
+    /// Closes the episodes whose alarm is off (no threshold) or that glucose has clearly left
+    /// (`AlertKind.episodeIsResolved`). `thresholds` are the alarm values in mg/dL by `AlertKind` raw value.
+    static func reconcile(_ state: inout AlarmEscalationState, valueMgDl: Double, thresholds: [Int: Double]) {
+        for key in Array(state.episodes.keys) {
+            guard let raw = Int(key), let kind = AlertKind(rawValue: raw) else {
+                state.episodes[key] = nil
+                continue
+            }
+            guard let threshold = thresholds[raw] else {
+                state.episodes[key] = nil
+                continue
+            }
+            if AlertKind.episodeIsResolved(kind: kind, valueMgDl: valueMgDl, thresholdMgDl: threshold) == true {
+                state.episodes[key] = nil
+            }
+        }
+    }
+
+    /// The message to send now, if any. The lowest alarm is looked at first, then the low one (which
+    /// also covers a very low alarm that has run longer), then the high one.
+    static func due(state: AlarmEscalationState, settings: AlarmEscalationSettings, now: Date) -> AlarmEscalationDue? {
+        guard settings.enabled else { return nil }
+        let candidates: [(reason: AlarmEscalationReason, kinds: [AlertKind])] = [
+            (.lowestNotAcknowledged, [.verylow]),
+            (.lowNotAcknowledged, [.verylow, .low]),
+            (.highNotAcknowledged, [.high, .veryhigh])
+        ]
+        for candidate in candidates {
+            guard settings.isEnabled(candidate.reason), let minutes = settings.minutes(for: candidate.reason),
+                  let group = candidate.reason.group,
+                  let started = candidate.kinds.compactMap({ state.episodes[String($0.rawValue)]?.startedAt }).min(),
+                  now.timeIntervalSince(started) >= TimeInterval(minutes * 60) else { continue }
+            if let sent = state.lastSentAt[group.rawValue], now.timeIntervalSince(sent) < minimumInterval { continue }
+            if let attempt = state.lastAttemptAt[group.rawValue], now.timeIntervalSince(attempt) < retryInterval { continue }
+            return AlarmEscalationDue(reason: candidate.reason, startedAt: started)
+        }
+        return nil
+    }
+
+    static func markAttempt(_ state: inout AlarmEscalationState, group: AlarmEscalationGroup, at date: Date) {
+        state.lastAttemptAt[group.rawValue] = date
+    }
+
+    /// Keeps what a send did. The three-hour limit starts only when a destination got the message.
+    static func record(_ state: inout AlarmEscalationState, reason: AlarmEscalationReason, delivered: Int, total: Int,
+                       error: String?, at date: Date) {
+        state.lastOutcome = AlarmEscalationOutcome(reason: reason, at: date, delivered: delivered, total: total, error: error)
+        if delivered > 0, let group = reason.group { state.lastSentAt[group.rawValue] = date }
+    }
+}
+
+/// Where the phone was, for the message.
+struct AlarmEscalationLocation: Codable, Equatable {
+    var latitude: Double
+    var longitude: Double
+    /// Horizontal accuracy in metres, nil when unknown.
+    var accuracy: Double?
+    var date: Date
+    /// The street address when the geocoder answered.
+    var address: String?
+
+    /// xDrip+ `GetLocation.getMapUrl`.
+    var mapURL: String {
+        "https://maps.google.com/?q=" + String(format: "%.6f,%.6f", latitude, longitude)
+    }
+
+    /// xDrip+ `GPS: lat,lon (+/- Nm)`, the text used when there is no address.
+    var gpsText: String {
+        var text = "GPS: " + String(format: "%.6f,%.6f", latitude, longitude)
+        if let accuracy = accuracy, accuracy >= 0, accuracy.isFinite { text += " (+/- " + String(Int(accuracy.rounded())) + "m)" }
+        return text
+    }
+
+    /// The address when there is one, else the coordinates.
+    var placeText: String {
+        let trimmed = address?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? gpsText : trimmed
+    }
+
+    /// "5 Main Street, Springfield" from the parts of a placemark; nil when all are empty.
+    static func addressLine(subThoroughfare: String?, thoroughfare: String?, locality: String?) -> String? {
+        func clean(_ text: String?) -> String? {
+            let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        let street = [clean(subThoroughfare), clean(thoroughfare)].compactMap { $0 }.joined(separator: " ")
+        let parts = [street.isEmpty ? nil : street, clean(locality)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+}
+
+/// The text of a message (xDrip+ `EmergencyAssist.getExtendedReasonText`).
+enum AlarmEscalationMessage {
+    /// A location older than this is dated in the message.
+    static let freshLocationAge: TimeInterval = 10 * 60
+    /// A reading older than this is dated in the message.
+    static let freshReadingAge: TimeInterval = 10 * 60
+
+    static func reasonText(_ reason: AlarmEscalationReason, userName: String, durationText: String) -> String {
+        switch reason {
+        case .lowestNotAcknowledged:
+            return String(format: AlarmEscalationTexts.text("reasonLowest", "%1$@ did not acknowledge an urgent low glucose alert for %2$@"), userName, durationText)
+        case .lowNotAcknowledged:
+            return String(format: AlarmEscalationTexts.text("reasonLow", "%1$@ did not acknowledge a low glucose alert for %2$@"), userName, durationText)
+        case .highNotAcknowledged:
+            return String(format: AlarmEscalationTexts.text("reasonHigh", "%1$@ did not acknowledge a high glucose alert for %2$@"), userName, durationText)
+        case .requestedAssistance:
+            return String(format: AlarmEscalationTexts.text("reasonRequested", "%@ is requesting assistance"), userName)
+        case .testing:
+            return String(format: AlarmEscalationTexts.text("reasonTesting", "%@ is testing the assistance request feature"), userName)
+        }
+    }
+
+    /// "(glucose 54 mg/dL ↓)", dated when the reading is old; empty without a reading.
+    static func glucoseSummary(reading: OutboundApiReading?, now: Date, clock: (Date) -> String) -> String {
+        guard let reading = reading, reading.mgdl.isFinite, reading.mgdl > 0 else { return "" }
+        let value = reading.isMmol ? OutboundApiTemplate.number(reading.mmol, decimals: 1) : String(reading.roundedMgdl)
+        var inner = value + " " + (reading.isMmol ? "mmol/L" : "mg/dL")
+        if !reading.trendArrow.isEmpty { inner += " " + reading.trendArrow }
+        if now.timeIntervalSince(reading.timestamp) > freshReadingAge {
+            inner += " " + String(format: AlarmEscalationTexts.text("readingAt", "at %@"), clock(reading.timestamp))
+        }
+        return "(" + String(format: AlarmEscalationTexts.text("glucose", "glucose %@"), inner) + ")"
+    }
+
+    /// Reason, then "near <place> <map link>" when the location is known, then the glucose, then the
+    /// signature. Blank parts leave no double space.
+    static func compose(reason: AlarmEscalationReason, userName: String, durationText: String, location: AlarmEscalationLocation?,
+                        glucoseSummary: String, appName: String, now: Date, clock: (Date) -> String) -> String {
+        var parts = [reasonText(reason, userName: userName, durationText: durationText)]
+        if let location = location {
+            var near = String(format: AlarmEscalationTexts.text("near", "near %@"), location.placeText)
+            if now.timeIntervalSince(location.date) > freshLocationAge {
+                near += " " + String(format: AlarmEscalationTexts.text("locationOf", "(location of %@)"), clock(location.date))
+            }
+            parts.append(near)
+            parts.append(location.mapURL)
+        }
+        if !glucoseSummary.isEmpty { parts.append(glucoseSummary) }
+        parts.append(String(format: AlarmEscalationTexts.text("signature", "automatic message from %@"), appName))
+        return parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// "1 hour, 5 minutes" in the person's language.
+    static func durationText(seconds: TimeInterval) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        formatter.allowedUnits = [.hour, .minute]
+        formatter.zeroFormattingBehavior = .dropAll
+        formatter.maximumUnitCount = 2
+        let minutes = max(0, (seconds / 60).rounded(.down))
+        return formatter.string(from: minutes * 60) ?? String(Int(minutes))
+    }
+}
+
+/// The settings and the state of the alarm escalation, in UserDefaults. Safe to use from any
+/// thread: the alert pass may run off the main thread.
+final class AlarmEscalationStore {
+    static let shared = AlarmEscalationStore()
+    static let settingsKey = "alarmEscalationSettings"
+    static let stateKey = "alarmEscalationState"
+    static let locationKey = "alarmEscalationLastLocation"
+
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+    private var cachedSettings: AlarmEscalationSettings?
+    private var cachedState: AlarmEscalationState?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var settings: AlarmEscalationSettings {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadSettings()
+    }
+
+    var state: AlarmEscalationState {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadState()
+    }
+
+    /// Switching the feature off forgets what was waiting for an answer, so that switching it on
+    /// later cannot send a message about an alarm of hours ago.
+    func updateSettings(_ change: (inout AlarmEscalationSettings) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        let before = loadSettings()
+        var settings = before
+        change(&settings)
+        guard settings != before else { return }
+        cachedSettings = settings
+        defaults.set(try? JSONEncoder().encode(settings), forKey: Self.settingsKey)
+        if !settings.enabled {
+            var state = loadState()
+            if !state.episodes.isEmpty {
+                state.episodes = [:]
+                saveState(state)
+            }
+        }
+    }
+
+    func updateState(_ change: (inout AlarmEscalationState) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        let before = loadState()
+        var state = before
+        change(&state)
+        guard state != before else { return }
+        saveState(state)
+    }
+
+    /// The last place the phone was seen while the app was open, kept for a send in the background.
+    var lastLocation: AlarmEscalationLocation? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let data = defaults.data(forKey: Self.locationKey) else { return nil }
+            return try? JSONDecoder().decode(AlarmEscalationLocation.self, from: data)
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.locationKey)
+        }
+    }
+
+    // MARK: Called by the alert pass
+
+    /// An alarm of `kind` went off.
+    func noteRaised(kind: AlertKind, at date: Date = Date()) {
+        guard AlarmEscalationGroup.group(of: kind) != nil, settings.enabled else { return }
+        updateState { AlarmEscalationPolicy.noteRaised(&$0, kind: kind, at: date) }
+    }
+
+    /// The condition of the alarm of `kind` does not hold, or the alarm is off.
+    func noteConditionEnded(kind: AlertKind) {
+        guard AlarmEscalationGroup.group(of: kind) != nil, settings.enabled else { return }
+        updateState { AlarmEscalationPolicy.noteConditionEnded(&$0, kind: kind) }
+    }
+
+    /// The person snoozed the alarm of `kind`, or `kinds` is nil and they opened the app or cancelled a picker.
+    func acknowledge(kinds: [AlertKind]?, at date: Date = Date()) {
+        guard settings.enabled else { return }
+        updateState { AlarmEscalationPolicy.acknowledge(&$0, kinds: kinds, at: date) }
+    }
+
+    /// The person answered an alarm of `alertKind`: that answers every alarm of its direction.
+    func acknowledge(alertKind: AlertKind, at date: Date = Date()) {
+        guard let group = AlarmEscalationGroup.group(of: alertKind) else { return }
+        acknowledge(kinds: group.alertKinds, at: date)
+    }
+
+    func reconcile(valueMgDl: Double, thresholds: [Int: Double]) {
+        guard settings.enabled else { return }
+        updateState { AlarmEscalationPolicy.reconcile(&$0, valueMgDl: valueMgDl, thresholds: thresholds) }
+    }
+
+    // The helpers below expect the lock to be held.
+
+    private func loadSettings() -> AlarmEscalationSettings {
+        if let cached = cachedSettings { return cached }
+        var settings = AlarmEscalationSettings()
+        if let data = defaults.data(forKey: Self.settingsKey),
+           let decoded = try? JSONDecoder().decode(AlarmEscalationSettings.self, from: data) {
+            settings = decoded
+        }
+        cachedSettings = settings
+        return settings
+    }
+
+    private func loadState() -> AlarmEscalationState {
+        if let cached = cachedState { return cached }
+        var state = AlarmEscalationState()
+        if let data = defaults.data(forKey: Self.stateKey),
+           let decoded = try? JSONDecoder().decode(AlarmEscalationState.self, from: data) {
+            state = decoded
+        }
+        cachedState = state
+        return state
+    }
+
+    private func saveState(_ state: AlarmEscalationState) {
+        cachedState = state
+        defaults.set(try? JSONEncoder().encode(state), forKey: Self.stateKey)
+    }
+}

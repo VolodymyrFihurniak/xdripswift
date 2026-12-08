@@ -123,6 +123,13 @@ public class AlertManager: NSObject {
         // Opening the app acknowledges any sound still playing.
         ApplicationManager.shared.addClosureToRunWhenAppWillEnterForeground(key: applicationManagerKeyStopPlayingSound, closure: { [weak self] in
             self?.stopAlarmSound()
+            // Alarm escalation: someone opened the app, so no alarm is waiting for an answer. The place of the phone
+            // is looked up now, while the app is open, for a message that has to be sent later in the background.
+            AlarmEscalationStore.shared.acknowledge(kinds: nil)
+            let escalation = AlarmEscalationStore.shared.settings
+            if escalation.enabled, escalation.includeLocation {
+                Task { @MainActor in AlarmEscalationLocator.shared.refresh() }
+            }
         })
 
         // Saved settings can disable a repeating alarm between reading checks.
@@ -237,6 +244,9 @@ public class AlertManager: NSObject {
                     
                 // the missed reading alert will be a future planned alert
                 _ = checkAlertAndFireHelper(.missedreading)
+
+                // Alarm escalation: sends the message of an alarm that has gone unanswered for too long
+                evaluateAlarmEscalation(latestValueMgDl: lastBgReading.finalValue)
                 
             } else {
                 trace("in checkAlerts, latestBgReadings is older than %{public}@ seconds", log: log, category: ConstantsLog.categoryAlertManager, type: .info, maxAgeOfLastBgReadingInSeconds.description)
@@ -246,6 +256,20 @@ public class AlertManager: NSObject {
         }
         
         return immediateNotificationCreated
+    }
+
+    /// Alarm escalation (xDrip+ Emergency Assist): closes the alarms that glucose has clearly left or that are off,
+    /// then lets `AlarmEscalationManager` send the message that is due. Nothing happens while the feature is off.
+    private func evaluateAlarmEscalation(latestValueMgDl: Double) {
+        let escalation = AlarmEscalationStore.shared
+        guard escalation.settings.enabled else { return }
+        var thresholds = [Int: Double]()
+        for kind in AlarmEscalationGroup.kinds {
+            let (entry, _) = alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: kind, forWhen: Date(), alertTypesAccessor: alertTypesAccessor)
+            if !entry.isDisabled, entry.alertType.enabled { thresholds[kind.rawValue] = Double(entry.value) }
+        }
+        escalation.reconcile(valueMgDl: latestValueMgDl, thresholds: thresholds)
+        Task { @MainActor in AlarmEscalationManager.shared.evaluate() }
     }
 
     /// Raises the only sensor-health event that belongs in the alarm system.
@@ -452,6 +476,9 @@ public class AlertManager: NSObject {
                     
                     trace("in userNotificationCenter, received actionIdentifier : UNNotificationDefaultActionIdentifier (user clicked the notification which opens the app, but not the snooze action in this notification)", log: log, category: ConstantsLog.categoryAlertManager, type: .info)
 
+                    // Alarm escalation: tapping the notification answers the alarm
+                    AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
+
                     // create pickerViewData for the alertKind for which alert went off, and return it to the caller who in turn needs to allow the user to select a snoozeperiod
                     returnValue = createPickerViewData(forAlertKind: alertKind, content: response.notification.request.content, actionHandler: nil, cancelHandler: nil)
 
@@ -605,6 +632,9 @@ public class AlertManager: NSObject {
                                   )
                                   self.getSnoozeParameters(alertKind: alertKind).snooze(snoozePeriodInMinutes: snoozePeriod)
             
+                                  // Alarm escalation: the person answered the alarm
+                                  AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
+            
                                   // save changes in coredata
                                   self.coreDataManager.saveChanges()
             
@@ -630,6 +660,9 @@ public class AlertManager: NSObject {
             
                                   // if sound is currently playing then stop it
                                   self.stopAlarmSound(alertKind: alertKind, cycleID: pickerCycleID)
+            
+                                  // Alarm escalation: the person saw the alarm and closed the picker
+                                  AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
             
                                   // if cancelHandler supplied by caller not nil, then execute it
                                   cancelHandler?()
@@ -665,6 +698,11 @@ public class AlertManager: NSObject {
         // Missed reading alerts also need this state when a new reading rebuilds their notification.
         getSnoozeParameters(alertKind: alertKind).snooze(snoozePeriodInMinutes: snoozePeriodInMinutes)
         coreDataManager.saveChanges()
+
+        // Alarm escalation: only a snooze the person chose answers an alarm, not an automatic pre-snooze
+        if response != nil {
+            AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
+        }
 
         // if it's a missedreading alert, then reschedule the alert with a delay of snoozePeriodInMinutes, repeating, with same content
         if alertKind == .missedreading {
@@ -707,6 +745,8 @@ public class AlertManager: NSObject {
                 case UserDefaults.Key.snoozeAllAlertsUntilDate:
                     if let until = UserDefaults.standard.snoozeAllAlertsUntilDate, until > Date() {
                         stopAlarmSound()
+                        // Alarm escalation: snoozing every alarm is an answer
+                        AlarmEscalationStore.shared.acknowledge(kinds: nil)
                     }
 
                 case UserDefaults.Key.missedReadingAlertChanged:
@@ -991,6 +1031,7 @@ public class AlertManager: NSObject {
         // first we'll check if the user has intentionally disabled the alert kind. If so, then just return without doing any more
         if currentAlertEntry.isDisabled {
             trace("in checkAlertAndFire, alert '%{public}@' is disabled", log: log, category: ConstantsLog.categoryAlertManager, type: .info, alertKind.descriptionForLogging())
+            AlarmEscalationStore.shared.noteConditionEnded(kind: alertKind)
             return false
         }
         
@@ -1013,6 +1054,11 @@ public class AlertManager: NSObject {
                 .sorted { $0.date < $1.date }
         }
         let (alertNeeded, alertBody, alertTitle, delayInSeconds) = alertKind.alertNeeded(currentAlertEntry: currentAlertEntry, nextAlertEntry: nextAlertEntry, lastBgReading: lastBgReading, lastButOneBgReading, lastCalibration: lastCalibration, transmitterBatteryInfo: transmitterBatteryInfo, deviceStatus: deviceStatus, forecast: forecast, recentReadings: recentReadings)
+
+        // Alarm escalation: a low or high alarm whose condition no longer holds is not waiting for an answer
+        if !alertNeeded {
+            AlarmEscalationStore.shared.noteConditionEnded(kind: alertKind)
+        }
 
         // Experimental (after JugglucoNG's alert episodes): once glucose has clearly left a Low or
         // High alarm's zone, its snooze ends, so the next episode alarms at once. A snooze of all
@@ -1341,6 +1387,10 @@ public class AlertManager: NSObject {
             // if vibrate required , and if delay is nil, then vibrate
             if delayInSecondsToUse == 0, currentAlertEntry.alertType.vibrate, quietDelivery.allowsVibration {
                 AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            }
+            // Alarm escalation: this alarm now waits for an answer
+            if delayInSecondsToUse == 0 {
+                AlarmEscalationStore.shared.noteRaised(kind: alertKind)
             }
             if delayInSecondsToUse == 0, let direction = SameDirectionAlertRule.direction(of: alertKind) {
                 var lastFired = UserDefaults.standard.experimentalSameDirectionLastFired

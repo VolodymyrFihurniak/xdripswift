@@ -840,6 +840,16 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                             }
                         )
                     }
+                ),
+                SettingsGroupedRow(
+                    id: "alertsAndNotifications.escalation",
+                    title: AlarmEscalationTexts.text("title", "Alarm escalation"),
+                    detail: {
+                        AlarmEscalationSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        AlarmEscalationSettingsProvider.screen
+                    }
                 )
             ]
         )

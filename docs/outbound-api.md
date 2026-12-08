@@ -20,6 +20,9 @@ Every destination has a **Send a test message** button. It sends the newest read
 hours at once, whatever the trigger, the interval and the unchanged-value rule say, and shows
 whether the server accepted it.
 
+A destination can also receive the message of an unanswered alarm (switch **Send alarm escalations**),
+with or without the readings: see `docs/alarm-escalation.md`.
+
 ## When a reading is sent
 
 A reading is offered to the destinations when the app stores it: in the foreground, or during a

@@ -15,6 +15,7 @@
 //    Neither key is part of backups.
 //
 
+import CoreLocation
 import Foundation
 import os
 import Security
@@ -118,6 +119,9 @@ struct OutboundApiDestination: Codable, Equatable, Identifiable {
     var staleEnabled: Bool
     var staleThresholdMinutes: Int
     var missedThresholdMinutes: Int
+    /// Also gets the message of an alarm that was not acknowledged (`AlarmEscalationManager`),
+    /// whether or not the destination is on for readings.
+    var receivesEscalations: Bool
 
     init(id: String = UUID().uuidString,
          enabled: Bool = true,
@@ -135,7 +139,8 @@ struct OutboundApiDestination: Codable, Equatable, Identifiable {
          suppressDeltaBelowMgdl: Int = OutboundApiDefaults.suppressDeltaBelowMgdl,
          staleEnabled: Bool = true,
          staleThresholdMinutes: Int = OutboundApiDefaults.staleThresholdMinutes,
-         missedThresholdMinutes: Int = OutboundApiDefaults.missedThresholdMinutes) {
+         missedThresholdMinutes: Int = OutboundApiDefaults.missedThresholdMinutes,
+         receivesEscalations: Bool = false) {
         self.id = id
         self.enabled = enabled
         self.name = name
@@ -153,6 +158,7 @@ struct OutboundApiDestination: Codable, Equatable, Identifiable {
         self.staleEnabled = staleEnabled
         self.staleThresholdMinutes = staleThresholdMinutes
         self.missedThresholdMinutes = missedThresholdMinutes
+        self.receivesEscalations = receivesEscalations
     }
 
     /// A new destination with the defaults of its preset.
@@ -182,7 +188,8 @@ struct OutboundApiDestination: Codable, Equatable, Identifiable {
             suppressDeltaBelowMgdl: (try? container.decode(Int.self, forKey: .suppressDeltaBelowMgdl)) ?? OutboundApiDefaults.suppressDeltaBelowMgdl,
             staleEnabled: (try? container.decode(Bool.self, forKey: .staleEnabled)) ?? true,
             staleThresholdMinutes: (try? container.decode(Int.self, forKey: .staleThresholdMinutes)) ?? OutboundApiDefaults.staleThresholdMinutes,
-            missedThresholdMinutes: (try? container.decode(Int.self, forKey: .missedThresholdMinutes)) ?? OutboundApiDefaults.missedThresholdMinutes
+            missedThresholdMinutes: (try? container.decode(Int.self, forKey: .missedThresholdMinutes)) ?? OutboundApiDefaults.missedThresholdMinutes,
+            receivesEscalations: (try? container.decode(Bool.self, forKey: .receivesEscalations)) ?? false
         )
     }
 
@@ -247,6 +254,10 @@ struct OutboundApiDestinationState: Codable, Equatable {
     var lastError: String?
     /// Telegram: the last message per chat id.
     var bubbles: [String: OutboundApiBubble] = [:]
+    /// The last alarm escalation message sent to this destination, and how it went.
+    var lastEscalationAt: Date?
+    var lastEscalationSuccessAt: Date?
+    var lastEscalationError: String?
 
     init() {}
 
@@ -260,6 +271,9 @@ struct OutboundApiDestinationState: Codable, Equatable {
         lastResponseCode = (try? container.decode(Int.self, forKey: .lastResponseCode)) ?? 0
         lastError = try? container.decode(String.self, forKey: .lastError)
         bubbles = (try? container.decode([String: OutboundApiBubble].self, forKey: .bubbles)) ?? [:]
+        lastEscalationAt = try? container.decode(Date.self, forKey: .lastEscalationAt)
+        lastEscalationSuccessAt = try? container.decode(Date.self, forKey: .lastEscalationSuccessAt)
+        lastEscalationError = try? container.decode(String.self, forKey: .lastEscalationError)
     }
 }
 
@@ -286,6 +300,22 @@ struct OutboundApiReading: Equatable {
     static func makeEventId(sensorId: String, timeMillis: Int64, mgdl: Int) -> String {
         sensorId + ":" + String(timeMillis) + ":" + String(mgdl)
     }
+}
+
+/// One alarm escalation message, as the destinations see it.
+struct OutboundApiEscalation: Equatable {
+    var reason: AlarmEscalationReason
+    var userName: String
+    /// When the alarm first went unanswered; nil for a test and for a request for help.
+    var startedAt: Date?
+    var unacknowledgedSeconds: Int
+    /// The text a person reads: the Telegram message, and `message` of the webhook body.
+    var message: String
+    var reading: OutboundApiReading?
+    var location: AlarmEscalationLocation?
+    var test: Bool
+    var eventId: String
+    var createdAt: Date
 }
 
 enum OutboundApiTrend {
@@ -709,6 +739,47 @@ enum OutboundApiRequestBuilder {
     }
 }
 
+extension OutboundApiRequestBuilder {
+    /// The body a webhook gets for an alarm escalation, schema `xdrip.outbound.escalation.v1`. A body
+    /// template is for readings and does not apply here.
+    static func escalationBody(destination: OutboundApiDestination, escalation: OutboundApiEscalation) -> Data {
+        func millis(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
+        var body: [String: Any] = [:]
+        body["schema"] = "xdrip.outbound.escalation.v1"
+        body["type"] = "escalation"
+        body["destination_id"] = destination.id
+        body["destination_preset"] = destination.preset.rawValue
+        body["event_id"] = escalation.eventId
+        body["test"] = escalation.test
+        body["app"] = ConstantsHomeView.applicationName
+        body["reason"] = escalation.reason.rawValue
+        body["user_name"] = escalation.userName
+        body["timestamp"] = millis(escalation.createdAt)
+        body["unacknowledged_seconds"] = escalation.unacknowledgedSeconds
+        if let started = escalation.startedAt { body["started_at"] = millis(started) }
+        body["message"] = escalation.message
+        if let reading = escalation.reading {
+            body["sensor_id"] = reading.sensorId
+            body["reading_timestamp"] = reading.timeMillis
+            body["glucose_mgdl"] = reading.roundedMgdl
+            body["glucose_mmol"] = Double(OutboundApiTemplate.number(reading.mmol, decimals: 2)) ?? 0
+            body["display_value"] = reading.isMmol ? OutboundApiTemplate.number(reading.mmol, decimals: 1) : String(reading.roundedMgdl)
+            body["display_unit"] = reading.isMmol ? "mmol/L" : "mg/dL"
+            body["trend"] = reading.trendName
+            body["trend_arrow"] = reading.trendArrow
+        }
+        if let location = escalation.location {
+            body["latitude"] = location.latitude
+            body["longitude"] = location.longitude
+            if let accuracy = location.accuracy, accuracy >= 0, accuracy.isFinite { body["accuracy_m"] = accuracy }
+            body["location_timestamp"] = millis(location.date)
+            body["map_url"] = location.mapURL
+            if let address = location.address, !address.isEmpty { body["address"] = address }
+        }
+        return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+}
+
 struct OutboundApiResponse: Equatable {
     var code: Int
     var ok: Bool
@@ -960,6 +1031,20 @@ final class OutboundApiStore {
         return ready
     }
 
+    /// The destinations that get an alarm escalation and are complete. They need not be on for readings.
+    func escalationDestinations() -> [(destination: OutboundApiDestination, secrets: OutboundApiSecrets)] {
+        lock.lock()
+        defer { lock.unlock() }
+        var ready: [(destination: OutboundApiDestination, secrets: OutboundApiSecrets)] = []
+        for destination in loadDestinations() where destination.receivesEscalations {
+            let secrets = loadSecrets(id: destination.id)
+            if OutboundApiValidation.issue(for: destination, secrets: secrets) == nil {
+                ready.append((destination: destination, secrets: secrets))
+            }
+        }
+        return ready
+    }
+
     // The helpers below expect the lock to be held.
 
     private func loadDestinations() -> [OutboundApiDestination] {
@@ -1180,6 +1265,46 @@ final class OutboundApiDispatcher {
         return Self.result(from: await perform(request, isTelegram: false))
     }
 
+    // MARK: Alarm escalation
+
+    /// Sends one alarm escalation message to one destination (every chat of a Telegram destination)
+    /// and keeps how it went apart from the readings' state. Never edits a message: each is new.
+    func deliverEscalation(destination: OutboundApiDestination, secrets: OutboundApiSecrets, escalation: OutboundApiEscalation,
+                           now: Date) async -> OutboundApiDeliveryResult {
+        let result: OutboundApiDeliveryResult
+        switch destination.preset {
+        case .telegramBot:
+            var combined: OutboundApiDeliveryResult?
+            for recipient in destination.recipients {
+                let response = await postTelegram(method: "sendMessage", token: secrets.token,
+                                                  payload: ["chat_id": recipient, "text": escalation.message])
+                let one = Self.result(from: response)
+                if combined == nil || (combined?.ok == true && !one.ok) { combined = one }
+            }
+            result = combined ?? OutboundApiDeliveryResult(ok: false, code: -1,
+                                                           error: OutboundApiTexts.text("issueMissingChatId", "Enter a chat ID."))
+        case .customJSON:
+            if let url = OutboundApiValidation.webhookURL(secrets.url) {
+                let body = OutboundApiRequestBuilder.escalationBody(destination: destination, escalation: escalation)
+                let request = OutboundApiRequestBuilder.webhookRequest(url: url, headers: secrets.headers, body: body)
+                result = Self.result(from: await perform(request, isTelegram: false))
+            } else {
+                result = OutboundApiDeliveryResult(ok: false, code: -1, error: OutboundApiTexts.text("issueInvalidURL", "The webhook URL is not valid."))
+            }
+        }
+        let hidden = OutboundApiRedactor.hiddenValues(for: secrets)
+        store.updateState(id: destination.id) { state in
+            state.lastEscalationAt = now
+            if result.ok {
+                state.lastEscalationSuccessAt = now
+                state.lastEscalationError = nil
+            } else {
+                state.lastEscalationError = OutboundApiRedactor.redact(result.error ?? "", secrets: hidden)
+            }
+        }
+        return result
+    }
+
     // MARK: Shared
 
     private func perform(_ request: URLRequest, isTelegram: Bool) async -> OutboundApiResponse {
@@ -1302,6 +1427,11 @@ enum OutboundApiTestOutcome: Equatable {
         }
     }
 
+    /// The newest reading as a message sees it, for the alarm escalation. nil when it is older than `maxAge`.
+    func currentReading(maxAge: TimeInterval?, now: Date = Date()) -> OutboundApiReading? {
+        latestReading(maxAge: maxAge, test: false, now: now)
+    }
+
     private func latestReading(maxAge: TimeInterval?, test: Bool, now: Date) -> OutboundApiReading? {
         guard let accessor = bgReadingsAccessor else { return nil }
         let fromDate: Date? = maxAge.map { now.addingTimeInterval(-$0) }
@@ -1341,5 +1471,294 @@ enum OutboundApiTestOutcome: Equatable {
         let finished = identifier
         identifier = .invalid
         UIApplication.shared.endBackgroundTask(finished)
+    }
+}
+
+// MARK: - Alarm escalation
+
+/// What a send of an alarm escalation did.
+enum AlarmEscalationSendOutcome: Equatable {
+    case sent(delivered: Int, total: Int)
+    case noDestination
+    case failed(String)
+}
+
+/// Where the phone is, for the message (xDrip+ `GetLocation`).
+@MainActor protocol AlarmEscalationLocating: AnyObject {
+    func locate(now: Date) async -> AlarmEscalationLocation?
+}
+
+/// Resumes a continuation once, whichever of two callbacks comes first.
+private final class AlarmEscalationOneShot<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: Value) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
+    }
+}
+
+/// Asks CoreLocation for the phone's place when an escalation goes out. The permission is "while
+/// using the app": a send during a Bluetooth background wake may get no fresh fix, so the last place
+/// seen while the app was open (at most six hours old) is the fallback, dated in the message.
+@MainActor final class AlarmEscalationLocator: NSObject, CLLocationManagerDelegate, AlarmEscalationLocating {
+    static let shared = AlarmEscalationLocator()
+    /// A remembered place is used for at most this long.
+    static let maximumCachedAge: TimeInterval = 6 * 60 * 60
+
+    private let manager = CLLocationManager()
+    private let store: AlarmEscalationStore
+    private var pending: CheckedContinuation<CLLocation?, Never>?
+    private var pendingToken = 0
+
+    init(store: AlarmEscalationStore = .shared) {
+        self.store = store
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    }
+
+    var isAuthorized: Bool {
+        let status = manager.authorizationStatus
+        return status == .authorizedWhenInUse || status == .authorizedAlways
+    }
+
+    var isDenied: Bool {
+        let status = manager.authorizationStatus
+        return status == .denied || status == .restricted
+    }
+
+    func requestPermission() {
+        manager.requestWhenInUseAuthorization()
+    }
+
+    /// Looks for the place while the app is open, so that a send in the background has one to fall back on.
+    func refresh() {
+        guard isAuthorized, pending == nil else { return }
+        manager.requestLocation()
+    }
+
+    func locate(now: Date) async -> AlarmEscalationLocation? {
+        guard isAuthorized else { return nil }
+        var place: AlarmEscalationLocation?
+        if let fresh = await requestOnce(timeout: 8) {
+            place = Self.place(from: fresh)
+        } else if let cached = store.lastLocation, now.timeIntervalSince(cached.date) <= Self.maximumCachedAge {
+            place = cached
+        } else if let known = manager.location, now.timeIntervalSince(known.timestamp) <= Self.maximumCachedAge {
+            place = Self.place(from: known)
+        }
+        guard var found = place else { return nil }
+        if found.address == nil {
+            found.address = await address(for: found, timeout: 5)
+        }
+        store.lastLocation = found
+        return found
+    }
+
+    private static func place(from location: CLLocation) -> AlarmEscalationLocation {
+        AlarmEscalationLocation(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude,
+                                accuracy: location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : nil,
+                                date: location.timestamp, address: nil)
+    }
+
+    private func requestOnce(timeout: TimeInterval) async -> CLLocation? {
+        finishPending(nil)
+        pendingToken += 1
+        let token = pendingToken
+        return await withCheckedContinuation { (continuation: CheckedContinuation<CLLocation?, Never>) in
+            pending = continuation
+            manager.requestLocation()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard let self = self, self.pendingToken == token else { return }
+                self.finishPending(nil)
+            }
+        }
+    }
+
+    private func finishPending(_ location: CLLocation?) {
+        guard let continuation = pending else { return }
+        pending = nil
+        continuation.resume(returning: location)
+    }
+
+    private func received(_ location: CLLocation?) {
+        if let location = location, location.horizontalAccuracy >= 0 {
+            store.lastLocation = Self.place(from: location)
+        }
+        finishPending(location)
+    }
+
+    /// xDrip+ `getStreetLocation`; nil when the geocoder does not answer in time (it needs the network).
+    private func address(for place: AlarmEscalationLocation, timeout: TimeInterval) async -> String? {
+        let geocoder = CLGeocoder()
+        let location = CLLocation(latitude: place.latitude, longitude: place.longitude)
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            let once = AlarmEscalationOneShot<String?>(continuation)
+            geocoder.reverseGeocodeLocation(location) { placemarks, _ in
+                let mark = placemarks?.first
+                once.resume(AlarmEscalationLocation.addressLine(subThoroughfare: mark?.subThoroughfare,
+                                                                thoroughfare: mark?.thoroughfare, locality: mark?.locality))
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                geocoder.cancelGeocode()
+                once.resume(nil)
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let last = locations.last
+        Task { @MainActor [weak self] in
+            self?.received(last)
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor [weak self] in
+            self?.finishPending(nil)
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            NotificationCenter.default.post(name: .alarmEscalationLocationAuthorizationChanged, object: nil)
+        }
+    }
+}
+
+/// xDrip+ Emergency Assist as a message to the Outbound API destinations that are set to get it
+/// (iOS cannot send an SMS in the background). The alert pass calls `evaluate` after each reading
+/// has been checked for alarms: an alarm that has gone unanswered for the time set sends one message,
+/// at most once in three hours per kind of alarm. There is no timer, so nothing is sent while
+/// no readings arrive.
+@MainActor final class AlarmEscalationManager {
+    static let shared = AlarmEscalationManager()
+
+    private let escalationStore: AlarmEscalationStore
+    private let outboundStore: OutboundApiStore
+    private let dispatcher: OutboundApiDispatcher
+    private let locator: AlarmEscalationLocating
+    private let readingProvider: @MainActor (Date) -> OutboundApiReading?
+    private var sending = false
+    private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryOutboundApi)
+
+    init(escalationStore: AlarmEscalationStore = .shared, outboundStore: OutboundApiStore = .shared,
+         dispatcher: OutboundApiDispatcher? = nil, locator: AlarmEscalationLocating? = nil,
+         readingProvider: (@MainActor (Date) -> OutboundApiReading?)? = nil) {
+        self.escalationStore = escalationStore
+        self.outboundStore = outboundStore
+        self.dispatcher = dispatcher ?? OutboundApiDispatcher(store: outboundStore)
+        self.locator = locator ?? AlarmEscalationLocator.shared
+        if let readingProvider = readingProvider {
+            self.readingProvider = readingProvider
+        } else {
+            self.readingProvider = { now in OutboundApiManager.shared.currentReading(maxAge: 60 * 60, now: now) }
+        }
+    }
+
+    /// Looks at the alarms that wait for an answer and sends the message that is due, if any.
+    func evaluate(now: Date = Date()) {
+        guard !sending else { return }
+        let settings = escalationStore.settings
+        guard settings.enabled,
+              let due = AlarmEscalationPolicy.due(state: escalationStore.state, settings: settings, now: now),
+              let group = due.reason.group else { return }
+        guard !outboundStore.escalationDestinations().isEmpty else {
+            trace("in AlarmEscalationManager, an alarm is due for a message but no destination gets escalations", log: log,
+                  category: ConstantsLog.categoryOutboundApi, type: .info)
+            return
+        }
+        escalationStore.updateState { AlarmEscalationPolicy.markAttempt(&$0, group: group, at: now) }
+        sending = true
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let outcome = await self.send(reason: due.reason, startedAt: due.startedAt, test: false, now: now)
+            self.sending = false
+            self.record(reason: due.reason, outcome: outcome, at: now)
+            trace("in AlarmEscalationManager, reason %{public}@ sent = %{public}@", log: self.log, category: ConstantsLog.categoryOutboundApi,
+                  type: .info, due.reason.rawValue, String(describing: outcome))
+        }
+    }
+
+    /// A message that says it is a test, to every destination that gets escalations, whatever the settings say.
+    func sendTest(now: Date = Date()) async -> AlarmEscalationSendOutcome {
+        let outcome = await send(reason: .testing, startedAt: nil, test: true, now: now)
+        record(reason: .testing, outcome: outcome, at: now)
+        return outcome
+    }
+
+    /// xDrip+ `REQUESTED_ASSISTANCE`: the person asks for help now.
+    func requestAssistance(now: Date = Date()) async -> AlarmEscalationSendOutcome {
+        let outcome = await send(reason: .requestedAssistance, startedAt: nil, test: false, now: now)
+        record(reason: .requestedAssistance, outcome: outcome, at: now)
+        return outcome
+    }
+
+    /// Builds the message and sends it to every destination that gets escalations.
+    func send(reason: AlarmEscalationReason, startedAt: Date?, test: Bool, now: Date) async -> AlarmEscalationSendOutcome {
+        let destinations = outboundStore.escalationDestinations()
+        guard !destinations.isEmpty else { return .noDestination }
+        let settings = escalationStore.settings
+        let background = OutboundApiBackgroundTask()
+        background.begin()
+        defer { background.end() }
+
+        let reading = readingProvider(now)
+        // A follower phone is not with the person, so its place would mislead.
+        var location: AlarmEscalationLocation?
+        if settings.includeLocation, UserDefaults.standard.isMaster {
+            location = await locator.locate(now: now)
+        }
+        let seconds = startedAt.map { max(0, now.timeIntervalSince($0)) } ?? 0
+        let message = AlarmEscalationMessage.compose(
+            reason: reason, userName: settings.resolvedName, durationText: AlarmEscalationMessage.durationText(seconds: seconds),
+            location: location,
+            glucoseSummary: AlarmEscalationMessage.glucoseSummary(reading: reading, now: now, clock: { OutboundApiFormatting.clock($0) }),
+            appName: ConstantsHomeView.applicationName, now: now, clock: { OutboundApiFormatting.clock($0) })
+        let millis = Int64(((startedAt ?? now).timeIntervalSince1970 * 1000).rounded())
+        let eventPrefix: String
+        if startedAt != nil {
+            eventPrefix = "escalation:" + reason.rawValue + ":"
+        } else {
+            eventPrefix = test ? "test-" : "help-"
+        }
+        let eventId = eventPrefix + String(millis)
+        let escalation = OutboundApiEscalation(reason: reason, userName: settings.resolvedName, startedAt: startedAt,
+                                               unacknowledgedSeconds: Int(seconds), message: message, reading: reading,
+                                               location: location, test: test, eventId: eventId, createdAt: now)
+        var delivered = 0
+        var firstError: String?
+        for item in destinations {
+            let result = await dispatcher.deliverEscalation(destination: item.destination, secrets: item.secrets,
+                                                            escalation: escalation, now: now)
+            if result.ok {
+                delivered += 1
+            } else if firstError == nil {
+                firstError = OutboundApiRedactor.redact(result.error ?? "", secrets: OutboundApiRedactor.hiddenValues(for: item.secrets))
+            }
+        }
+        return delivered > 0 ? .sent(delivered: delivered, total: destinations.count) : .failed(firstError ?? "")
+    }
+
+    private func record(reason: AlarmEscalationReason, outcome: AlarmEscalationSendOutcome, at date: Date) {
+        switch outcome {
+        case .sent(let delivered, let total):
+            escalationStore.updateState { AlarmEscalationPolicy.record(&$0, reason: reason, delivered: delivered, total: total, error: nil, at: date) }
+        case .failed(let message):
+            let total = outboundStore.escalationDestinations().count
+            escalationStore.updateState { AlarmEscalationPolicy.record(&$0, reason: reason, delivered: 0, total: total, error: message, at: date) }
+        case .noDestination:
+            break
+        }
     }
 }
