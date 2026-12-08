@@ -2,9 +2,10 @@
 //  OutboundApiTests.swift
 //  xdripTests
 //
-//  Outbound API (Telegram bot and JSON webhook): template, trigger, interval, message editing,
+//  Outbound API (Telegram bot, JSON webhook and InfluxDB): template, trigger, interval, message editing,
 //  validation, requests, responses and the dispatcher. Expected values of the pure helpers come
-//  from a Python port of the same logic (scratchpad outbound_port.py), not from reading the code.
+//  from a Python port of the same logic (scratchpad outbound_port.py; the InfluxDB ones from
+//  tools/influx_line_protocol_reference.py), not from reading the code.
 //
 
 import XCTest
@@ -789,6 +790,357 @@ private final class FakeOutboundTransport: OutboundApiTransport {
         let destination = OutboundApiDestination(name: "Hook", preset: .customJSON)
         let result = await deliver(dispatcher, destination, OutboundApiSecrets(url: ""), reading(), now: t0)
         XCTAssertFalse(result.ok)
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    // MARK: InfluxDB
+    // Expected values come from tools/influx_line_protocol_reference.py (a Python port of the same rules).
+
+    private func influxReading(mgdl: Double, at seconds: Double, trend: String, slope: Double?, rawScaled: Double?) -> OutboundApiReading {
+        var item = reading(mgdl: mgdl, slope: slope, trend: trend, at: seconds)
+        item.rawScaled = rawScaled
+        return item
+    }
+
+    private func influxDestination(mode: OutboundApiTriggerMode = .always, interval: Int = 0) -> OutboundApiDestination {
+        OutboundApiDestination(name: "Influx", preset: .influxDB, minIntervalMinutes: interval, triggerMode: mode, influxDatabase: "xdrip")
+    }
+
+    private let influxSecrets = OutboundApiSecrets(url: "http://192.168.1.20:8086", username: "user", password: "p:ss")
+
+    func testInfluxFloatValuesAreNeverIntegers() {
+        XCTAssertEqual(OutboundApiInflux.float(123.4, decimals: 2), "123.4")
+        XCTAssertEqual(OutboundApiInflux.float(5.0, decimals: 3), "5.0")
+        XCTAssertEqual(OutboundApiInflux.float(-0.0004, decimals: 3), "0.0")
+        XCTAssertEqual(OutboundApiInflux.float(0.0, decimals: 1), "0.0")
+        XCTAssertEqual(OutboundApiInflux.float(6.85287, decimals: 3), "6.853")
+        XCTAssertEqual(OutboundApiInflux.float(100000.0, decimals: 1), "100000.0")
+        XCTAssertNil(OutboundApiInflux.float(Double.nan, decimals: 2))
+        XCTAssertNil(OutboundApiInflux.float(Double.infinity, decimals: 2))
+    }
+
+    func testInfluxGlucoseLineHasTheXDripPlusFieldsAndTypes() {
+        XCTAssertEqual(OutboundApiInflux.glucoseLine(influxReading(mgdl: 123.4, at: 1_800_000_000, trend: "FortyFiveDown", slope: -1.2345, rawScaled: 123000)),
+                       #"glucose value_mmol=6.849,value_mgdl=123.4,direction="FortyFiveDown",filtered=123000.0,unfiltered=123000.0,rssi=100i,noise=1i,delta=-6.172 1800000000000"#)
+        // an unknown trend is NONE, no raw value leaves filtered and unfiltered out, no slope leaves delta out
+        XCTAssertEqual(OutboundApiInflux.glucoseLine(influxReading(mgdl: 100, at: 1_800_000_060, trend: "", slope: nil, rawScaled: nil)),
+                       #"glucose value_mmol=5.55,value_mgdl=100.0,direction="NONE",rssi=100i,noise=1i 1800000060000"#)
+        XCTAssertEqual(OutboundApiInflux.glucoseLine(influxReading(mgdl: 180.55, at: 1_800_000_120.4, trend: "SingleUp", slope: 0, rawScaled: 181000)),
+                       #"glucose value_mmol=10.021,value_mgdl=180.55,direction="SingleUp",filtered=181000.0,unfiltered=181000.0,rssi=100i,noise=1i,delta=0.0 1800000120400"#)
+        XCTAssertNil(OutboundApiInflux.glucoseLine(influxReading(mgdl: 0, at: 1_800_000_000, trend: "Flat", slope: 0.1, rawScaled: nil)))
+    }
+
+    func testInfluxMeterAndCalibrationLines() {
+        let item = OutboundApiInfluxCalibration(timestamp: Date(timeIntervalSince1970: 1_800_000_030), bg: 105, slope: 0.5, intercept: 12,
+                                                deviceName: "xDrip4iOS")
+        XCTAssertEqual(OutboundApiInflux.meterLine(item), "meter,device=xDrip-xDrip4iOS,type=mbg mbg=105.0 1800000030000")
+        XCTAssertEqual(OutboundApiInflux.calibrationLine(item),
+                       "calibration,device=xDrip-xDrip4iOS,type=cal slope=2000.0,intercept=-24000.0,scale=1i 1800000030000")
+        var other = item
+        other.bg = 98.46
+        other.deviceName = "My phone,1=x"
+        XCTAssertEqual(OutboundApiInflux.meterLine(other), #"meter,device=xDrip-My\ phone\,1\=x,type=mbg mbg=98.46 1800000030000"#)
+        other.deviceName = ""
+        other.slope = 0.8
+        other.intercept = -35.5
+        XCTAssertEqual(OutboundApiInflux.calibrationLine(other),
+                       "calibration,device=xDrip-iOS,type=cal slope=1250.0,intercept=44375.0,scale=1i 1800000030000")
+    }
+
+    func testInfluxCalibrationWithoutACurveOrAMeterValueGetsNoPoint() {
+        var item = OutboundApiInfluxCalibration(timestamp: t0, bg: 0, slope: 0, intercept: 0, deviceName: "x")
+        XCTAssertNil(OutboundApiInflux.meterLine(item))
+        XCTAssertNil(OutboundApiInflux.calibrationLine(item))
+        item.bg = 110
+        XCTAssertNotNil(OutboundApiInflux.meterLine(item))
+        XCTAssertNil(OutboundApiInflux.calibrationLine(item))
+    }
+
+    func testInfluxBodyListsReadingsThenMeterThenCalibration() {
+        let readings = [influxReading(mgdl: 123.4, at: 1_800_000_000, trend: "FortyFiveDown", slope: -1.2345, rawScaled: 123000),
+                        influxReading(mgdl: 100, at: 1_800_000_060, trend: "", slope: nil, rawScaled: nil)]
+        let item = OutboundApiInfluxCalibration(timestamp: Date(timeIntervalSince1970: 1_800_000_030), bg: 105, slope: 0.5, intercept: 12,
+                                                deviceName: "xDrip4iOS")
+        let lines = OutboundApiInflux.lines(readings: readings, calibrations: [item])
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertTrue(lines[0].hasSuffix(" 1800000000000"))
+        XCTAssertTrue(lines[1].hasSuffix(" 1800000060000"))
+        XCTAssertTrue(lines[2].hasPrefix("meter,"))
+        XCTAssertTrue(lines[3].hasPrefix("calibration,"))
+        XCTAssertEqual(String(decoding: OutboundApiInflux.body(readings: readings, calibrations: [item]), as: UTF8.self), lines.joined(separator: "\n"))
+        XCTAssertTrue(OutboundApiInflux.body(readings: [], calibrations: []).isEmpty)
+    }
+
+    func testInfluxWriteURL() {
+        XCTAssertEqual(OutboundApiInflux.writeURL(base: "http://192.168.1.20:8086", database: "xdrip", retentionPolicy: "")?.absoluteString,
+                       "http://192.168.1.20:8086/write?db=xdrip&precision=ms")
+        XCTAssertEqual(OutboundApiInflux.writeURL(base: "https://example.com/influx/", database: " my db ", retentionPolicy: "autogen")?.absoluteString,
+                       "https://example.com/influx/write?db=my%20db&rp=autogen&precision=ms")
+        XCTAssertEqual(OutboundApiInflux.writeURL(base: "https://example.com/influx/write", database: "x", retentionPolicy: "a b")?.absoluteString,
+                       "https://example.com/influx/write?db=x&rp=a%20b&precision=ms")
+        XCTAssertNil(OutboundApiInflux.writeURL(base: "example.com", database: "x", retentionPolicy: ""))
+        XCTAssertNil(OutboundApiInflux.writeURL(base: "http://example.com", database: "  ", retentionPolicy: ""))
+    }
+
+    func testInfluxBasicAuthorization() {
+        XCTAssertEqual(OutboundApiInflux.basicAuthorization(username: "user", password: "p:ss"), "Basic dXNlcjpwOnNz")
+        XCTAssertNil(OutboundApiInflux.basicAuthorization(username: "  ", password: "x"))
+    }
+
+    func testInfluxRequestSendsLineProtocolWithBasicAuthAndLetsAHeaderOverrideIt() throws {
+        let url = try XCTUnwrap(URL(string: "http://192.168.1.20:8086/write?db=xdrip&precision=ms"))
+        let request = OutboundApiRequestBuilder.influxRequest(url: url, username: "user", password: "p:ss",
+                                                              headers: "X-Test: 1\nContent-Type: application/json", body: Data("a".utf8))
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "text/plain; charset=UTF-8")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Basic dXNlcjpwOnNz")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Test"), "1")
+        XCTAssertEqual(request.httpBody, Data("a".utf8))
+        let token = OutboundApiRequestBuilder.influxRequest(url: url, username: "user", password: "p", headers: "Authorization: Token abc123", body: Data())
+        XCTAssertEqual(token.value(forHTTPHeaderField: "Authorization"), "Token abc123")
+        let anonymous = OutboundApiRequestBuilder.influxRequest(url: url, username: "", password: "", headers: "", body: Data())
+        XCTAssertNil(anonymous.value(forHTTPHeaderField: "Authorization"))
+    }
+
+    func testInfluxResponses() {
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 204, body: Data()),
+                       OutboundApiResponse(code: 204, ok: true, retryable: false, error: nil, messageId: nil))
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 401, body: Data(#"{"error":"authorization failed"}"#.utf8)),
+                       OutboundApiResponse(code: 401, ok: false, retryable: false, error: "authorization failed", messageId: nil))
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 404, body: Data(#"{"error":"database not found: \"x\""}"#.utf8)),
+                       OutboundApiResponse(code: 404, ok: false, retryable: false, error: #"database not found: "x""#, messageId: nil))
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 502, body: Data("Bad Gateway".utf8)),
+                       OutboundApiResponse(code: 502, ok: false, retryable: true, error: "Bad Gateway", messageId: nil))
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 500, body: Data()),
+                       OutboundApiResponse(code: 500, ok: false, retryable: true, error: "HTTP 500", messageId: nil))
+    }
+
+    func testInfluxWritesAreFinishedWhenAcceptedOrRefusedForGood() {
+        XCTAssertTrue(OutboundApiInflux.writeIsFinished(code: 204, ok: true))
+        XCTAssertTrue(OutboundApiInflux.writeIsFinished(code: 400, ok: false))
+        for code in [-1, 401, 403, 404, 429, 500, 503] {
+            XCTAssertFalse(OutboundApiInflux.writeIsFinished(code: code, ok: false), "code \(code)")
+        }
+    }
+
+    func testInfluxConfigurationIssues() {
+        let destination = influxDestination()
+        XCTAssertNil(OutboundApiValidation.issue(for: destination, secrets: influxSecrets))
+        XCTAssertEqual(OutboundApiValidation.issue(for: destination, secrets: OutboundApiSecrets()), .missingURL)
+        XCTAssertEqual(OutboundApiValidation.issue(for: destination, secrets: OutboundApiSecrets(url: "192.168.1.20:8086")), .invalidURL)
+        var noDatabase = destination
+        noDatabase.influxDatabase = "  "
+        XCTAssertEqual(OutboundApiValidation.issue(for: noDatabase, secrets: influxSecrets), .missingDatabase)
+    }
+
+    func testANewInfluxDestinationWritesEveryReadingAndHasNoTemplate() {
+        let destination = OutboundApiDestination.make(preset: .influxDB)
+        XCTAssertEqual(destination.minIntervalMinutes, 0)
+        XCTAssertEqual(destination.resolvedTemplate, "")
+        XCTAssertEqual(destination.resolvedName, OutboundApiPreset.influxDB.defaultName)
+        XCTAssertEqual(OutboundApiDestination.make(preset: .customJSON).minIntervalMinutes, OutboundApiDefaults.minIntervalMinutes)
+    }
+
+    func testInfluxSecretsAndStateSurviveOlderStoredValues() throws {
+        let secrets = try JSONDecoder().decode(OutboundApiSecrets.self, from: Data(#"{"token":"t","url":"u"}"#.utf8))
+        XCTAssertEqual(secrets, OutboundApiSecrets(token: "t", url: "u"))
+        XCTAssertTrue(OutboundApiSecrets().isEmpty)
+        XCTAssertFalse(OutboundApiSecrets(password: "x").isEmpty)
+        let destination = try JSONDecoder().decode(OutboundApiDestination.self, from: Data(#"{"id":"a","preset":"custom_json","name":"Hook"}"#.utf8))
+        XCTAssertEqual(destination.influxDatabase, "")
+        XCTAssertEqual(destination.influxRetentionPolicy, "")
+        let state = try JSONDecoder().decode(OutboundApiDestinationState.self, from: Data("{}".utf8))
+        XCTAssertNil(state.influxWrittenUntil)
+        XCTAssertNil(state.influxCalibrationsUntil)
+    }
+
+    func testRedactionHidesTheInfluxUserNameAndPassword() {
+        let hidden = OutboundApiRedactor.hiddenValues(for: influxSecrets)
+        XCTAssertEqual(OutboundApiRedactor.redact("bad user for http://192.168.1.20:8086 and p:ss", secrets: hidden), "bad *** for *** and ***")
+    }
+
+    func testInfluxDestinationIsReadyOnlyWhenComplete() {
+        let (store, _) = makeStore()
+        let complete = influxDestination()
+        store.upsert(complete, secrets: influxSecrets)
+        var incomplete = influxDestination()
+        incomplete.influxDatabase = ""
+        store.upsert(incomplete, secrets: influxSecrets)
+        XCTAssertEqual(store.readyDestinations().map { $0.destination.id }, [complete.id])
+    }
+
+    // MARK: InfluxDB batch
+
+    private func earlierReadings() -> [OutboundApiReading] {
+        (0...10).map { reading(mgdl: 100 + Double($0), slope: nil, at: 1_800_000_000 + 60 * Double($0)) }
+    }
+
+    private func selected(_ destination: OutboundApiDestination, earlier: [OutboundApiReading], newestAt: Double = 1_800_000_600,
+                          cursor: Double?, now: Double = 1_800_000_610, throttle: Bool = false) -> [Int] {
+        let newest = reading(mgdl: 120, slope: nil, at: newestAt)
+        return OutboundApiInfluxBatchPlanner.select(newest: newest, earlier: earlier, destination: destination,
+                                                    cursor: cursor.map { Date(timeIntervalSince1970: $0) },
+                                                    now: Date(timeIntervalSince1970: now), powerSavingThrottle: throttle)
+            .map { Int($0.timestamp.timeIntervalSince1970) }
+    }
+
+    func testInfluxBatchWithoutACursorIsTheNewestReadingOnly() {
+        XCTAssertEqual(selected(influxDestination(), earlier: earlierReadings(), cursor: nil), [1_800_000_600])
+    }
+
+    func testInfluxBatchCarriesEveryReadingAfterTheCursor() {
+        XCTAssertEqual(selected(influxDestination(), earlier: earlierReadings(), cursor: 1_800_000_120),
+                       [1_800_000_180, 1_800_000_240, 1_800_000_300, 1_800_000_360, 1_800_000_420, 1_800_000_480, 1_800_000_540, 1_800_000_600])
+    }
+
+    func testInfluxBatchThinsEarlierReadingsByTheInterval() {
+        XCTAssertEqual(selected(influxDestination(interval: 5), earlier: earlierReadings(), cursor: 1_800_000_120), [1_800_000_420, 1_800_000_600])
+        XCTAssertEqual(selected(influxDestination(), earlier: earlierReadings(), cursor: 1_800_000_120, throttle: true), [1_800_000_420, 1_800_000_600])
+    }
+
+    func testInfluxBatchAppliesTheTriggerToEarlierReadingsButAlwaysKeepsTheNewestOne() {
+        let high = (0...9).map { reading(mgdl: 170 + Double($0) * 2, slope: nil, at: 1_800_000_000 + 60 * Double($0)) }
+        XCTAssertEqual(selected(influxDestination(mode: .atOrAbove), earlier: high, cursor: 1_800_000_060),
+                       [1_800_000_300, 1_800_000_360, 1_800_000_420, 1_800_000_480, 1_800_000_540, 1_800_000_600])
+    }
+
+    func testInfluxBatchDoesNotGoBackFurtherThanTheBackfillWindow() {
+        let earlier = [reading(mgdl: 110, slope: nil, at: 1_800_003_600), reading(mgdl: 111, slope: nil, at: 1_800_004_000),
+                       reading(mgdl: 112, slope: nil, at: 1_800_080_000)]
+        XCTAssertEqual(selected(influxDestination(), earlier: earlier, newestAt: 1_800_090_000, cursor: 1_800_000_000, now: 1_800_090_010),
+                       [1_800_004_000, 1_800_080_000, 1_800_090_000])
+    }
+
+    func testInfluxBatchIsCappedAtTheNewestReadings() {
+        let many = (0..<1600).map { reading(mgdl: 100, slope: nil, at: 1_800_000_000 + 10 * Double($0 + 1)) }
+        let result = selected(influxDestination(), earlier: many, newestAt: 1_800_020_000, cursor: 1_800_000_000, now: 1_800_020_010)
+        XCTAssertEqual(result.count, OutboundApiDefaults.influxMaxReadings)
+        XCTAssertEqual(result.last, 1_800_020_000)
+    }
+
+    // MARK: Dispatcher, InfluxDB
+
+    private func influxBatch() -> OutboundApiInfluxBatch {
+        OutboundApiInfluxBatch(
+            readings: [influxReading(mgdl: 123.4, at: 1_800_000_000, trend: "FortyFiveDown", slope: -1.2345, rawScaled: 123000),
+                       influxReading(mgdl: 100, at: 1_800_000_060, trend: "", slope: nil, rawScaled: nil)],
+            calibrations: [OutboundApiInfluxCalibration(timestamp: Date(timeIntervalSince1970: 1_800_000_030), bg: 105, slope: 0.5,
+                                                        intercept: 12, deviceName: "xDrip4iOS")])
+    }
+
+    func testInfluxWritesTheBatchAndMovesBothCursors() async throws {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        let batch = influxBatch()
+        transport.responses = [(204, "")]
+        var secrets = influxSecrets
+        secrets.headers = "X-Test: 1"
+        let result = await dispatcher.deliver(destination: destination, secrets: secrets, reading: batch.readings[1], influx: batch,
+                                              previousSeenAt: nil, now: t0, formatTime: { _ in "T" })
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(transport.requests.count, 1)
+        let request = transport.requests[0]
+        XCTAssertEqual(request.url?.absoluteString, "http://192.168.1.20:8086/write?db=xdrip&precision=ms")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Basic dXNlcjpwOnNz")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Test"), "1")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "text/plain; charset=UTF-8")
+        let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+        XCTAssertEqual(body, [
+            #"glucose value_mmol=6.849,value_mgdl=123.4,direction="FortyFiveDown",filtered=123000.0,unfiltered=123000.0,rssi=100i,noise=1i,delta=-6.172 1800000000000"#,
+            #"glucose value_mmol=5.55,value_mgdl=100.0,direction="NONE",rssi=100i,noise=1i 1800000060000"#,
+            "meter,device=xDrip-xDrip4iOS,type=mbg mbg=105.0 1800000030000",
+            "calibration,device=xDrip-xDrip4iOS,type=cal slope=2000.0,intercept=-24000.0,scale=1i 1800000030000"
+        ].joined(separator: "\n"))
+        let state = store.state(id: destination.id)
+        XCTAssertEqual(state.influxWrittenUntil, Date(timeIntervalSince1970: 1_800_000_060))
+        XCTAssertEqual(state.influxCalibrationsUntil, Date(timeIntervalSince1970: 1_800_000_030))
+        XCTAssertEqual(state.lastSuccessAt, t0)
+        XCTAssertEqual(state.lastResponseCode, 204)
+        XCTAssertNil(state.lastError)
+    }
+
+    func testInfluxWithoutABatchWritesTheSingleReading() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, _) = makeDispatcher(transport)
+        transport.responses = [(204, "")]
+        let single = influxReading(mgdl: 150, at: 1_800_003_600, trend: "Flat", slope: 0.5, rawScaled: nil)
+        let result = await deliver(dispatcher, influxDestination(), influxSecrets, single, now: t0)
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(String(decoding: transport.requests[0].httpBody ?? Data(), as: UTF8.self),
+                       #"glucose value_mmol=8.325,value_mgdl=150.0,direction="Flat",rssi=100i,noise=1i,delta=2.5 1800003600000"#)
+    }
+
+    func testInfluxKeepsTheCursorsWhenTheServerCannotTakeTheWrite() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        let batch = influxBatch()
+        for response in [(401, #"{"error":"authorization failed"}"#), (404, #"{"error":"database not found"}"#), (429, ""), (503, "down")] {
+            transport.responses = [response]
+            let result = await dispatcher.deliver(destination: destination, secrets: influxSecrets, reading: batch.readings[1], influx: batch,
+                                                  previousSeenAt: nil, now: t0, formatTime: { _ in "T" })
+            XCTAssertFalse(result.ok)
+            XCTAssertNil(store.state(id: destination.id).influxWrittenUntil, "code \(response.0)")
+        }
+        transport.failure = URLError(.notConnectedToInternet)
+        let offline = await dispatcher.deliver(destination: destination, secrets: influxSecrets, reading: batch.readings[1], influx: batch,
+                                               previousSeenAt: nil, now: t0, formatTime: { _ in "T" })
+        XCTAssertFalse(offline.ok)
+        XCTAssertEqual(offline.code, -1)
+        XCTAssertNil(store.state(id: destination.id).influxWrittenUntil)
+        XCTAssertNil(store.state(id: destination.id).influxCalibrationsUntil)
+        XCTAssertNotNil(store.state(id: destination.id).lastError)
+    }
+
+    func testInfluxGivesUpOnPointsTheServerRefusesWith400() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        let batch = influxBatch()
+        transport.responses = [(400, #"{"error":"partial write: field type conflict: input field \"rssi\" on measurement \"glucose\" is type integer, already exists as type float dropped=1"}"#)]
+        let result = await dispatcher.deliver(destination: destination, secrets: influxSecrets, reading: batch.readings[1], influx: batch,
+                                              previousSeenAt: nil, now: t0, formatTime: { _ in "T" })
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(result.code, 400)
+        let state = store.state(id: destination.id)
+        XCTAssertEqual(state.influxWrittenUntil, Date(timeIntervalSince1970: 1_800_000_060))
+        XCTAssertTrue(state.lastError?.hasPrefix("partial write: field type conflict") == true)
+    }
+
+    func testInfluxTestWriteDoesNotMoveTheCursor() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        transport.responses = [(204, "")]
+        let test = reading(mgdl: 120, slope: nil, test: true, at: 1_800_000_000)
+        let result = await deliver(dispatcher, destination, influxSecrets, test, now: t0)
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertNil(store.state(id: destination.id).influxWrittenUntil)
+        XCTAssertEqual(store.state(id: destination.id).lastSuccessAt, t0)
+    }
+
+    func testInfluxErrorIsRecordedWithoutTheCredentials() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        transport.responses = [(401, #"{"error":"unable to parse for user p:ss at http://192.168.1.20:8086"}"#)]
+        let result = await deliver(dispatcher, destination, influxSecrets, reading(), now: t0)
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(store.state(id: destination.id).lastError, "unable to parse for *** *** at ***")
+    }
+
+    func testInfluxWithoutADatabaseOrAnAddressSendsNothing() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, _) = makeDispatcher(transport)
+        var destination = influxDestination()
+        destination.influxDatabase = ""
+        let noDatabase = await deliver(dispatcher, destination, influxSecrets, reading(), now: t0)
+        XCTAssertFalse(noDatabase.ok)
+        let noAddress = await deliver(dispatcher, influxDestination(), OutboundApiSecrets(), reading(), now: t0)
+        XCTAssertFalse(noAddress.ok)
         XCTAssertTrue(transport.requests.isEmpty)
     }
 }

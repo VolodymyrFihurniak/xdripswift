@@ -326,6 +326,14 @@ with a background task); `ExperimentalPowerSaving` raises the interval to 5 min 
 (`OutboundApiKeychainSecretStore`, one item per destination), config/state in UserDefaults `outboundApiDestinations` / `outboundApiState`, all excluded
 from backups. iOS has no timer, so JugglucoNG's stale/missed message is a note posted before the next reading (`gapNotice`), never on time. Not ported:
 IOB/COB/raw/battery tokens, retries, Activity Log entries. Never compiled or tried against Telegram.
+Third destination **InfluxDB** (`docs/outbound-api.md` "InfluxDB", port of xDrip+ `InfluxDBUploader`, `OutboundApiPreset.influxDB`, **uncompiled, never tried against a
+server**): `OutboundApiInflux` builds line protocol with xDrip+'s measurements/tags/field names AND field types (`glucose`: floats + `rssi=100i`, `noise=1i`, string
+`direction`; `meter`; `calibration` with `scale=1i`; an integer field must stay an integer or InfluxDB refuses the point) and `POST <address>/write?db=&rp=&precision=ms`
+(path of the address kept, Basic auth from the user name/password, headers override). Unlike the other destinations a write is a **batch**: `OutboundApiInfluxBatchPlanner`
+adds the readings after `OutboundApiDestinationState.influxWrittenUntil` (24 h, 1500 max, trigger and interval applied, none on the first write) and
+`OutboundApiManager.influxBatch` adds the calibrations since `influxCalibrationsUntil`; both cursors move only on 2xx or 400, never for a test, so a failed write is made up
+later. User name/password are Keychain secrets (`OutboundApiSecrets`). Plain http to the local network needs `NSAllowsLocalNetworking` + `NSLocalNetworkUsageDescription`, added to
+Info.plist (remove them if the owner objects: then only https works). Test numbers: `tools/influx_line_protocol_reference.py`.
 
 Tidepool upload (`docs/tidepool.md`, xDrip+'s Tidepool uploader, no JugglucoNG counterpart, Settings → Sharing and services → Tidepool, off until signed in and switched on;
 **uncompiled, never tried against Tidepool**): `xDrip/Managers/Tidepool/Tidepool.swift` (pure maths: PKCE, authorization/token/refresh requests, time formats, `TidepoolDatumBuilder`
