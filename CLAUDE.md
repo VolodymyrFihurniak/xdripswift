@@ -310,6 +310,15 @@ usual amount in `TreatmentEditorViewModel` from xDrip-typed entries (`enteredBy`
 Glucose meters (`GlucoseMeterGATT`, `VerioMeterSession`, `GlucoseMeterLink` in ExperimentalTherapy.swift,
 `GlucoseMeterSettingsView`): own CBCentralManager, readings saved as BgCheck treatments
 (`GlucoseMeterImport`), paired meter in UserDefaults `experimentalGlucoseMeter`; Satellite = `SatelliteMeterProtocol`/`SatelliteMeterSession`.
+Meter readings as calibrations (`docs/meter-calibration.md`, xDrip+ `bluetooth_meter_for_calibrations(_auto)`, setting Off/Ask me/Automatic in
+`MeterCalibrationStore`, default off; **uncompiled, never tried with a meter**): `GlucoseMeterLink.finish` offers the newest new record
+(`MeterCalibrationStore.offer`, UserDefaults JSON, handled-until ledger) and posts `.meterCalibrationCandidateAvailable`;
+`RootApplicationCoordinator.evaluateMeterCalibration` (also after every new sensor reading while one waits) asks the pure
+`MeterCalibration.decide` (numbers verified by `tools/meter_calibration_reference.py`) and either opens the calibration prompt prefilled
+(`requestCalibration(meterReading:)`), calibrates through `submitCalibrationValue(valueInMgDl:)`, waits or drops it. Only for the direct sensors
+(`MeterCalibration.supports`, not MQ). Because xDrip4iOS calibrates against the latest reading at the current time, a reading is used only in
+a 20-minute window (Ask) or the 5 to 15 minute window after the measurement (Automatic), where xDrip+ can pair it with an older reading
+(12 h). Automatic needs an earlier calibration and none in the last hour, and a steady trend/noise by `CalibrationReadinessEvaluator`.
 
 Insulin pens (`xDrip/Managers/Therapy/InsulinPenReader.swift`): Swift port of JugglucoNG
 `NovoPen/opennov` (NFC Type 4 `PenT4` → `PenPHD` record → IEEE 11073 `PenMessage`/`PenMachine`,

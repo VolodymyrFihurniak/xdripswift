@@ -34,6 +34,8 @@ final class BackupService: @unchecked Sendable {
         "healthActivityImportedWorkouts", "healthActivityLastSync", "healthActivityImportedCount", "healthActivityLastProblem",
         // Vehicle mode: whether this phone is in a car now, and the name of its car's Bluetooth device.
         "vehicleModeState", "vehicleModeCarAudioName",
+        // Meter readings as calibrations: the waiting reading and what became of the last one belong to this phone's meter.
+        MeterCalibrationStore.pendingKey, MeterCalibrationStore.handledKey, MeterCalibrationStore.outcomeKey,
         UserDefaults.Key.nightscoutFollowerGapFillLastAuditEndDate.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillSite.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillCoverage.rawValue,
