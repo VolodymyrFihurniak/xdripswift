@@ -877,7 +877,9 @@ final class FoodPhotoMLXDownloadModel: ObservableObject {
             while !Task.isCancelled {
                 guard let model = self else { return }
                 let current = await FoodPhotoModelDownloader.shared.status(modelId: model.modelId)
-                model.status = current
+                // Only a change is published: `@Published` announces every assignment, even of an equal value, and the screen that
+                // observes this object would be redrawn every second while nothing happens (an open menu on it flickered).
+                if current != model.status { model.status = current }
                 // The phone stays awake while the files come in; the system goes on without us, but this is the sure way.
                 UIApplication.shared.isIdleTimerDisabled = current.phase == .downloading || current.phase == .preparing
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -1091,14 +1093,6 @@ struct FoodPhotoCloudModelPicker: View {
 struct FoodPhotoSettingsView: View {
     @State private var enabled = UserDefaults.standard.experimentalFoodPhotoEnabled
     @State private var useLocal = UserDefaults.standard.experimentalFoodPhotoLocal
-    @State private var useCloud = UserDefaults.standard.experimentalFoodPhotoCloud
-    @State private var provider = UserDefaults.standard.experimentalFoodPhotoProvider
-    @State private var model = UserDefaults.standard.foodPhotoModel(for: UserDefaults.standard.experimentalFoodPhotoProvider)
-    @State private var customBase = UserDefaults.standard.experimentalFoodPhotoCustomBase
-    @State private var newKey = ""
-    @State private var hasKey = FoodPhotoServices.keyStore(for: UserDefaults.standard.experimentalFoodPhotoProvider).apiKey() != nil
-    @State private var keyFailed = false
-    @State private var asksAboutCloud = false
     /// Changed to read Apple's availability again (the system does not announce when its model becomes ready).
     @State private var statusToken = 0
     @State private var localEngine = UserDefaults.standard.experimentalFoodPhotoLocalEngine
@@ -1124,8 +1118,7 @@ struct FoodPhotoSettingsView: View {
                 mlxDownloadSection
                 mlxCellularSection
             }
-            cloudSection
-            cloudModelSection
+            FoodPhotoCloudSettingsSections()
         }
         .navigationTitle(ExperimentalTexts.text("foodPhoto.title", "Food photo"))
         .navigationBarTitleDisplayMode(.inline)
@@ -1147,16 +1140,6 @@ struct FoodPhotoSettingsView: View {
         } message: {
             Text(String(format: ExperimentalTexts.text("foodPhoto.mlx.confirm.message", "The files come from Hugging Face (huggingface.co) and take about %@ of space. Wi-Fi is used unless you allow mobile data below. The download goes on with the screen locked. No photo is sent."),
                         FoodPhotoSizeText.file(selectedWeights)))
-        }
-        .alert(ExperimentalTexts.text("foodPhoto.cloud.confirm.title", "Allow the cloud fallback?"), isPresented: $asksAboutCloud) {
-            Button(ExperimentalTexts.text("foodPhoto.cloud.confirm.enable", "Allow")) {
-                useCloud = true
-                UserDefaults.standard.experimentalFoodPhotoCloud = true
-            }
-            Button(Texts_Common.Cancel, role: .cancel) {}
-        } message: {
-            Text(String(format: ExperimentalTexts.text("foodPhoto.cloud.confirm.message", "When the on-device model cannot answer, the app can offer to send the photo to %@. You are asked again for every photo."),
-                        provider.displayName))
         }
     }
 
@@ -1340,6 +1323,43 @@ struct FoodPhotoSettingsView: View {
             .buttonStyle(FoodPhotoButtonStyle(kind: .primary))
     }
 
+    // MARK: Actions
+
+    private var selectedWeights: Int64 {
+        FoodPhotoMLXCatalog.weightsBytes(for: mlxModel) ?? 0
+    }
+
+    private func choose(_ id: String, keepsCustomText: Bool = false) {
+        guard id != mlxModel else { return }
+        mlxModel = id
+        if !keepsCustomText { customModel = FoodPhotoSettingsView.customModelText(id) }
+        UserDefaults.standard.experimentalFoodPhotoMLXModel = id
+        download.watch(id)
+    }
+}
+
+// MARK: - Cloud service rows
+
+/// The cloud service rows of the settings screen ("Service" menu, key or sign-in, model). A view of its own, with its own
+/// state and no input, on purpose: `FoodPhotoSettingsView` is redrawn by everything that changes around it (the
+/// vision model's download progress, Apple's status after a return from Settings), and a menu picker whose view is
+/// redrawn while the menu is open flickers or closes. With no input to compare, SwiftUI leaves this view alone when
+/// the screen around it is redrawn, so the open "Service" menu stays still.
+private struct FoodPhotoCloudSettingsSections: View {
+    @State private var useCloud = UserDefaults.standard.experimentalFoodPhotoCloud
+    @State private var provider = UserDefaults.standard.experimentalFoodPhotoProvider
+    @State private var model = UserDefaults.standard.foodPhotoModel(for: UserDefaults.standard.experimentalFoodPhotoProvider)
+    @State private var customBase = UserDefaults.standard.experimentalFoodPhotoCustomBase
+    @State private var newKey = ""
+    @State private var hasKey = FoodPhotoServices.keyStore(for: UserDefaults.standard.experimentalFoodPhotoProvider).apiKey() != nil
+    @State private var keyFailed = false
+    @State private var asksAboutCloud = false
+
+    var body: some View {
+        cloudSection
+        cloudModelSection
+    }
+
     private var cloudSection: some View {
         Section(header: Text(ExperimentalTexts.text("foodPhoto.cloud.header", "Cloud model (optional)"))) {
             Toggle(ExperimentalTexts.text("foodPhoto.cloud.toggle", "Cloud fallback"), isOn: Binding(
@@ -1352,6 +1372,16 @@ struct FoodPhotoSettingsView: View {
                         UserDefaults.standard.experimentalFoodPhotoCloud = false
                     }
                 }))
+            .alert(ExperimentalTexts.text("foodPhoto.cloud.confirm.title", "Allow the cloud fallback?"), isPresented: $asksAboutCloud) {
+                Button(ExperimentalTexts.text("foodPhoto.cloud.confirm.enable", "Allow")) {
+                    useCloud = true
+                    UserDefaults.standard.experimentalFoodPhotoCloud = true
+                }
+                Button(Texts_Common.Cancel, role: .cancel) {}
+            } message: {
+                Text(String(format: ExperimentalTexts.text("foodPhoto.cloud.confirm.message", "When the on-device model cannot answer, the app can offer to send the photo to %@. You are asked again for every photo."),
+                            provider.displayName))
+            }
             Picker(ExperimentalTexts.text("foodPhoto.provider", "Service"), selection: Binding(
                 get: { provider },
                 set: { value in selectProvider(value) })) {
@@ -1446,18 +1476,6 @@ struct FoodPhotoSettingsView: View {
     }
 
     // MARK: Actions
-
-    private var selectedWeights: Int64 {
-        FoodPhotoMLXCatalog.weightsBytes(for: mlxModel) ?? 0
-    }
-
-    private func choose(_ id: String, keepsCustomText: Bool = false) {
-        guard id != mlxModel else { return }
-        mlxModel = id
-        if !keepsCustomText { customModel = FoodPhotoSettingsView.customModelText(id) }
-        UserDefaults.standard.experimentalFoodPhotoMLXModel = id
-        download.watch(id)
-    }
 
     private func selectProvider(_ value: FoodPhotoProvider) {
         provider = value
