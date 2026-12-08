@@ -840,6 +840,16 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                             }
                         )
                     }
+                ),
+                SettingsGroupedRow(
+                    id: "alertsAndNotifications.vehicleMode",
+                    title: VehicleModeText.text("title", "Vehicle mode"),
+                    detail: {
+                        VehicleModeSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        VehicleModeSettingsProvider.screen
+                    }
                 )
             ]
         )

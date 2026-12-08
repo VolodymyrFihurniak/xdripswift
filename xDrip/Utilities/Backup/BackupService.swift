@@ -26,6 +26,8 @@ final class BackupService: @unchecked Sendable {
         "foodPhotoChatGPTHostID", "foodPhotoChatGPTAccounts", "foodPhotoChatGPTWelcomeShown",
         // Apple Health activity: which workouts this phone already imported and when it last read them.
         "healthActivityImportedWorkouts", "healthActivityLastSync", "healthActivityImportedCount", "healthActivityLastProblem",
+        // Vehicle mode: whether this phone is in a car now, and the name of its car's Bluetooth device.
+        "vehicleModeState", "vehicleModeCarAudioName",
         UserDefaults.Key.nightscoutFollowerGapFillLastAuditEndDate.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillSite.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillCoverage.rawValue,

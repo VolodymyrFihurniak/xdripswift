@@ -59,6 +59,37 @@
 
 /// speak settings, where user can enable or disable speak delta
 "settingsviews_speakDelta" = "Озвучувати різницю";
+"vehicleMode.title" = "Режим водіння";
+"vehicleMode.introduction" = "Визначає, що ви за кермом. Поки він увімкнений, межі сигналів низької глюкози можна підняти, а кожен показник озвучувати, як у xDrip+.";
+"vehicleMode.enable" = "Режим водіння";
+"vehicleMode.enableFooter" = "Коли увімкнено, телефон шукає вибрані нижче ознаки водіння. Тип руху читається лише на телефоні, нічого нікуди не надсилається.";
+"vehicleMode.now" = "Зараз";
+"vehicleMode.driving" = "За кермом";
+"vehicleMode.notDriving" = "Не за кермом";
+"vehicleMode.sectionDetection" = "Визначення";
+"vehicleMode.detectMotion" = "Визначати водіння за рухом";
+"vehicleMode.motionAccess" = "Доступ до «Руху й фітнесу»";
+"vehicleMode.motionAllowed" = "Дозволено";
+"vehicleMode.motionDenied" = "Не дозволено: торкніться, щоб відкрити Налаштування";
+"vehicleMode.motionNotAsked" = "Ще не запитано";
+"vehicleMode.motionRestricted" = "Обмежено на цьому телефоні";
+"vehicleMode.motionUnavailable" = "Недоступно на цьому телефоні";
+"vehicleMode.motionFooter" = "iOS розпізнає тип руху (ходьба, біг, велосипед, авто) на телефоні й потребує доступу до «Руху й фітнесу». Ходьба або зупинка від п'яти хвилин завершує режим водіння.";
+"vehicleMode.detectCarAudio" = "Визначати аудіо авто";
+"vehicleMode.carDevice" = "Bluetooth-пристрій авто";
+"vehicleMode.notSet" = "Не задано";
+"vehicleMode.carDeviceMessage" = "Назва Bluetooth-аудіопристрою вашого авто. Спершу підключіть телефон до авто, і його назва підставиться сама. Залиште порожнім, щоб забути.";
+"vehicleMode.carAudioFooter" = "CarPlay і дротове підключення до авто розпізнаються самі. Авто з підключенням по Bluetooth розпізнається за назвою вище. Режим водіння діє, поки телефон відтворює звук в авто.";
+"vehicleMode.sectionBehaviour" = "Під час водіння";
+"vehicleMode.raiseLow" = "Підняти межі сигналів низької глюкози";
+"vehicleMode.speak" = "Озвучувати показники";
+"vehicleMode.notify" = "Сповіщати про початок";
+"vehicleMode.repeatNotice" = "Нагадувати кожні 90 хвилин";
+"vehicleMode.behaviourFooter" = "Підняти межі сигналів низької глюкози: за кермом сигнали дуже низької, низької й прогнозованої низької глюкози спрацьовують на 18 мг/дл (1 ммоль/л) раніше, як у xDrip+. Сигнали високої глюкози й графік не змінюються. Озвучувати показники: кожен новий показник озвучується за кермом, навіть коли «Промовляти глюкозу» вимкнено і поза її щоденним розкладом; мова, тренд, різниця й інтервал беруться з налаштувань озвучення.";
+"vehicleMode.notice.title" = "Режим водіння";
+"vehicleMode.notice.started" = "Виявлено водіння. Режим водіння увімкнено.";
+"vehicleMode.notice.still" = "Досі в режимі водіння, уже %ld хв.";
+"vehicleMode.homeAccessibility" = "Режим водіння увімкнено";
 
 /// nightscout settings, port to use
 "nightscoutPort" = "Порт";

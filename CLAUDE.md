@@ -495,6 +495,20 @@ rating (`AiDexWearProfile`: GX-01S 15, GX-02S 10, GX-03S 8, GXXXS 7/14/16), else
 `AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of Ottai the lifetime the sensor reported, else the material's, else 15. One number feeds Home,
 Sensor Management, Loop, watch and the two expiry reminders, so the reminders of an iCan sensor now aim at day 28, not at its rated end.
 
+## Vehicle mode
+
+Settings → Alerts and notifications → Vehicle mode (`docs/vehicle-mode.md`, xDrip+ `VehicleMode` / `ActivityRecognizedService`; no JugglucoNG counterpart;
+**uncompiled, never tried in a car or on a phone**): `xDrip/Managers/VehicleMode/VehicleMode.swift` = pure rules (`VehicleModeRules`: motion state machine, snapshot
+updates, repeat notice, car audio route match, raised limit; numbers from `tools/vehicle_mode_reference.py`), the static facade `VehicleMode`, `VehicleModeManager`
+(Core Motion automotive activity with the "Motion & Fitness" permission, `AVAudioSession` route, notices) and the native Settings screen (`VehicleModeSettingsProvider`).
+Keys are `VehicleModeKey` strings in UserDefaults (no `UserDefaults.Key` case); `vehicleModeState` and `vehicleModeCarAudioName` are excluded from backups.
+While driving with "Raise low alarm limits": Very low, Low and Predicted low use the alarm value + 18 mg/dL (`VehicleMode.lowAlarmValueMgDl`, called by
+`AlertKind.alertNeeded`, the Predicted low evidence check and the snooze-ends-when-resolved rule in `AlertManager`); with "Speak readings" `BGReadingSpeaker` speaks even
+when Speak readings is off or outside its schedule. Hooks: `RootApplicationCoordinator` (`VehicleModeManager.shared.start()`, `processNewReading()` before the alerts in
+the master and the follower path, `.vehicleModeDidChange` republishes Home), `RootHomeDataSourceState.showsVehicleModeIcon` (car symbol). A stop of 5 minutes ends the
+mode (fork addition), walking/running/cycling at once, 12 hours without a word from the motion source ends it. New file `VehicleMode.swift` + `VehicleModeTests.swift`
+use pbxproj ids `7B1C0DE5...`.
+
 ## Localisation
 
 Ukrainian and English are complete; other languages are left as upstream has them. Every new

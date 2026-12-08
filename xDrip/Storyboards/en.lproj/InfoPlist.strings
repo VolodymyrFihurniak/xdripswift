@@ -8,3 +8,4 @@
 "NSContactsUsageDescription" = "To update the contact photo with an image showing the current BG values";
 "NSHealthShareUsageDescription" = "Read your workouts, steps and heart rate to log exercise and show activity next to glucose";
 "NSHealthUpdateUsageDescription" = "Store bloodglucose readings";
+"NSMotionUsageDescription" = "Detect when you are driving, to raise the low alarm limits and speak readings (vehicle mode). The motion type is read on the phone only.";
