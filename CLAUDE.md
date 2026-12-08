@@ -450,6 +450,21 @@ transmitter owns its copy of the state: the screen calls `sensorMaterialsDidChan
 activation of a new sensor (command status 0-2 only hangs up and retries after 5 minutes), NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
 provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery.
 
+## Nightscout "Send history again" (xDrip+ NightscoutBackfillActivity)
+
+Settings → Nightscout → Upload options → Send History Again (`docs/nightscout-backfill.md`; **uncompiled, never tried against a real server**).
+The person picks a start date (default one day back, at most the 365-day retention) and the stored readings, calibrations (`cal` + `mbg`) and
+this phone's own treatments are sent again. Everything is at the end of `NightscoutSyncManager.swift`: `NightscoutBackfill` (pure helpers:
+spacing `thin`, `chunks`, `treatmentPlan`), `NightscoutBackfillEngine` (`@MainActor`, closure-based `NightscoutBackfillDependencies`, so tests
+run it without Core Data or a server), `NightscoutBackfillCenter` (singleton the screen talks to; the manager attaches itself in
+`registerNightscoutBackfill()`) and an extension of the manager that supplies the real fetches and uploads; the screen `NightscoutBackfillView`
+is at the end of `SettingsViewNightscoutSettingsViewModel.swift`, strings `nightscoutBackfill.*` in `SettingsViews.strings`. Nightscout upserts an
+entry by `sysTime` + `type` and a treatment by `_id`, so a second send replaces and never duplicates; entries go without `_id`. Readings are
+walked in windows of 300 after a persisted cursor (`BgReadingsAccessor.getBgReadingsOldestFirst`), spacing follows "Upload Every Reading", the
+regular upload's cursor is untouched; the progress (UserDefaults `nightscoutBackfillProgress`, excluded from backups) lets a failed, stopped or
+killed run continue (`resumeInterruptedRun` on app active, same Nightscout site only). Treatments downloaded from Nightscout (event type set,
+except notes and basal injections) are never put back, a PUT would replace them with a poorer record. Test numbers: `tools/nightscout_backfill_reference.py`.
+
 ## Nightscout API v3 (follower)
 
 Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,

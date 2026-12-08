@@ -1658,3 +1658,29 @@
 "experimental.healthActivity.heartRate" = "Пульс";
 "experimental.healthActivity.heartRateValue" = "%@ уд/хв";
 "experimental.healthActivity.stepsValue" = "%@ кроків/хв";
+
+/* Nightscout: Send History Again (NightscoutBackfill) */
+"nightscoutBackfill.title" = "Надіслати історію повторно";
+"nightscoutBackfill.introduction" = "Надсилає в Nightscout повторно показники глюкози, калібрування та записи лікування, збережені на цьому телефоні, починаючи з обраної дати. Nightscout замінює те, що вже має, тож нічого не дублюється. Використовуйте після очищення чи перенесення бази Nightscout або щоб заповнити прогалину. Не закривайте застосунок, доки все не буде надіслано.";
+"nightscoutBackfill.startFrom" = "Починаючи з";
+"nightscoutBackfill.sendButton" = "Надіслати історію";
+"nightscoutBackfill.confirmTitle" = "Надіслати історію в Nightscout?";
+"nightscoutBackfill.confirmMessage" = "Усе, що збережено на цьому телефоні з %@, буде надіслано повторно.";
+"nightscoutBackfill.notConfigured" = "Спершу увімкніть Nightscout і введіть його адресу та секрет API або токен.";
+"nightscoutBackfill.treatmentsOnly" = "У поточному режимі цей телефон не відвантажує глюкозу в Nightscout, тому надсилаються лише записи лікування.";
+"nightscoutBackfill.lastRun" = "Останній запуск";
+"nightscoutBackfill.status" = "Стан";
+"nightscoutBackfill.since" = "З";
+"nightscoutBackfill.readings" = "Надіслано показників глюкози";
+"nightscoutBackfill.calibrations" = "Надіслано калібрувань";
+"nightscoutBackfill.treatments" = "Надіслано записів лікування";
+"nightscoutBackfill.stop" = "Зупинити";
+"nightscoutBackfill.resume" = "Продовжити";
+"nightscoutBackfill.sendingReadings" = "Надсилання показників глюкози…";
+"nightscoutBackfill.sendingCalibrations" = "Надсилання калібрувань…";
+"nightscoutBackfill.sendingTreatments" = "Надсилання записів лікування…";
+"nightscoutBackfill.sendingShort" = "Надсилання…";
+"nightscoutBackfill.finished" = "Завершено %@";
+"nightscoutBackfill.nothingFound" = "З цієї дати нічого надсилати";
+"nightscoutBackfill.stopped" = "Зупинено. Натисніть «Продовжити», щоб надіслати решту.";
+"nightscoutBackfill.failed" = "Nightscout не прийняв дані. Натисніть «Продовжити», щоб спробувати ще раз.";

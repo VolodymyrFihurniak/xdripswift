@@ -1187,3 +1187,29 @@
 "experimental.healthActivity.heartRate" = "Heart rate";
 "experimental.healthActivity.heartRateValue" = "%@ bpm";
 "experimental.healthActivity.stepsValue" = "%@ steps/min";
+
+/* Nightscout: Send History Again (NightscoutBackfill) */
+"nightscoutBackfill.title" = "Send History Again";
+"nightscoutBackfill.introduction" = "Sends the glucose readings, calibrations and treatments stored on this phone to Nightscout again, from the date you choose. Nightscout replaces what it already has, so nothing is duplicated. Use it after the Nightscout database was cleared or moved, or to fill a gap. Keep the app open until it is done.";
+"nightscoutBackfill.startFrom" = "Start from";
+"nightscoutBackfill.sendButton" = "Send History";
+"nightscoutBackfill.confirmTitle" = "Send history to Nightscout?";
+"nightscoutBackfill.confirmMessage" = "Everything stored on this phone since %@ will be sent again.";
+"nightscoutBackfill.notConfigured" = "Turn Nightscout on and enter its address and the API secret or token first.";
+"nightscoutBackfill.treatmentsOnly" = "This phone does not upload glucose to Nightscout in its current mode, so only treatments are sent.";
+"nightscoutBackfill.lastRun" = "Last run";
+"nightscoutBackfill.status" = "Status";
+"nightscoutBackfill.since" = "Since";
+"nightscoutBackfill.readings" = "Glucose readings sent";
+"nightscoutBackfill.calibrations" = "Calibrations sent";
+"nightscoutBackfill.treatments" = "Treatments sent";
+"nightscoutBackfill.stop" = "Stop";
+"nightscoutBackfill.resume" = "Continue";
+"nightscoutBackfill.sendingReadings" = "Sending glucose readings…";
+"nightscoutBackfill.sendingCalibrations" = "Sending calibrations…";
+"nightscoutBackfill.sendingTreatments" = "Sending treatments…";
+"nightscoutBackfill.sendingShort" = "Sending…";
+"nightscoutBackfill.finished" = "Finished %@";
+"nightscoutBackfill.nothingFound" = "Nothing found to send since that date";
+"nightscoutBackfill.stopped" = "Stopped. Continue to send the rest.";
+"nightscoutBackfill.failed" = "Nightscout did not accept the data. Continue to try again.";

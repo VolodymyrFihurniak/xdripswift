@@ -215,6 +215,20 @@ class SettingsViewNightscoutSettingsViewModel {
                     ),
                     isVisible: nightscoutEnabled
                 ),
+                // xDrip+ "Nightscout Backfill": send the stored history again from a chosen date
+                SettingsRow(
+                    id: "nightscout.sendHistoryAgain",
+                    title: NightscoutBackfillTexts.title,
+                    accessory: .none,
+                    control: .custom(content: {
+                        AnyView(NavigationLink {
+                            NightscoutBackfillView()
+                        } label: {
+                            NightscoutBackfillRowLabel()
+                        })
+                    }),
+                    isVisible: nightscoutEnabled && UserDefaults.standard.nightscoutUrl != nil
+                ),
                 nativeSettingsRow(id: "nightscout.uploadSensorStartTime", index: Setting.uploadSensorStartTime.rawValue, sectionID: sectionID, isVisible: sensorStartTimeRowVisible),
                 nativeSettingsRow(id: "nightscout.useSchedule", index: Setting.useSchedule.rawValue, sectionID: sectionID, isVisible: masterModeRowsVisible),
                 nativeSettingsRow(
@@ -941,4 +955,166 @@ extension SettingsViewNightscoutSettingsViewModel: TimeSchedule {
     }
     
     
+}
+
+// MARK: - Send history again
+
+/// Texts of the "Send history again" screen (`NightscoutBackfill`, docs/nightscout-backfill.md). English defaults here, Ukrainian in
+/// `uk.lproj/SettingsViews.strings` under `nightscoutBackfill.<key>`.
+enum NightscoutBackfillTexts {
+    static func text(_ key: String, _ english: String) -> String {
+        NSLocalizedString("nightscoutBackfill." + key, tableName: "SettingsViews", bundle: .main, value: english, comment: "")
+    }
+
+    static var title: String { text("title", "Send History Again") }
+    static var introduction: String {
+        text("introduction", "Sends the glucose readings, calibrations and treatments stored on this phone to Nightscout again, from the date you choose. Nightscout replaces what it already has, so nothing is duplicated. Use it after the Nightscout database was cleared or moved, or to fill a gap. Keep the app open until it is done.")
+    }
+    static var startFrom: String { text("startFrom", "Start from") }
+    static var sendButton: String { text("sendButton", "Send History") }
+    static var confirmTitle: String { text("confirmTitle", "Send history to Nightscout?") }
+    /// one %@: the start date and time
+    static var confirmMessage: String { text("confirmMessage", "Everything stored on this phone since %@ will be sent again.") }
+    static var notConfigured: String { text("notConfigured", "Turn Nightscout on and enter its address and the API secret or token first.") }
+    static var treatmentsOnly: String { text("treatmentsOnly", "This phone does not upload glucose to Nightscout in its current mode, so only treatments are sent.") }
+    static var lastRun: String { text("lastRun", "Last run") }
+    static var status: String { text("status", "Status") }
+    static var since: String { text("since", "Since") }
+    static var readings: String { text("readings", "Glucose readings sent") }
+    static var calibrations: String { text("calibrations", "Calibrations sent") }
+    static var treatments: String { text("treatments", "Treatments sent") }
+    static var stop: String { text("stop", "Stop") }
+    static var resume: String { text("resume", "Continue") }
+    static var sendingReadings: String { text("sendingReadings", "Sending glucose readings…") }
+    static var sendingCalibrations: String { text("sendingCalibrations", "Sending calibrations…") }
+    static var sendingTreatments: String { text("sendingTreatments", "Sending treatments…") }
+    static var sendingShort: String { text("sendingShort", "Sending…") }
+    /// one %@: when the run finished
+    static var finished: String { text("finished", "Finished %@") }
+    static var nothingFound: String { text("nothingFound", "Nothing found to send since that date") }
+    static var stopped: String { text("stopped", "Stopped. Continue to send the rest.") }
+    static var failed: String { text("failed", "Nightscout did not accept the data. Continue to try again.") }
+}
+
+/// The row's right-hand side: nothing while idle, "Sending…" while a run goes on.
+struct NightscoutBackfillRowLabel: View {
+    @ObservedObject private var center = NightscoutBackfillCenter.shared
+
+    var body: some View {
+        LabeledContent(NightscoutBackfillTexts.title, value: center.isRunning ? NightscoutBackfillTexts.sendingShort : "")
+    }
+}
+
+/// Settings > Nightscout > Upload options > Send History Again (xDrip+ `NightscoutBackfillActivity`): pick a date, confirm, watch the progress.
+struct NightscoutBackfillView: View {
+    @ObservedObject private var center = NightscoutBackfillCenter.shared
+    @State private var startDate = NightscoutBackfill.defaultStart(now: Date())
+    @State private var confirming = false
+
+    /// the picker offers the span housekeeping keeps data for, up to now
+    private var pickerRange: ClosedRange<Date> {
+        let now = Date()
+        return NightscoutBackfill.earliestStart(now: now)...now
+    }
+
+    private var canStart: Bool {
+        if case .ready = center.availability { return !center.isRunning }
+        return false
+    }
+
+    var body: some View {
+        Form {
+            Section(footer: Text(NightscoutBackfillTexts.introduction)) {
+                DatePicker(NightscoutBackfillTexts.startFrom, selection: $startDate, in: pickerRange, displayedComponents: [.date, .hourAndMinute])
+                    .disabled(center.isRunning)
+                Button(NightscoutBackfillTexts.sendButton) {
+                    confirming = true
+                }
+                .disabled(!canStart)
+            }
+
+            if let note = availabilityNote(center.availability) {
+                Section {
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let progress = center.progress {
+                progressSection(progress)
+            }
+        }
+        .navigationTitle(NightscoutBackfillTexts.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(NightscoutBackfillTexts.confirmTitle, isPresented: $confirming, titleVisibility: .visible) {
+            Button(NightscoutBackfillTexts.sendButton) {
+                center.start(from: startDate)
+            }
+            Button(Texts_Common.Cancel, role: .cancel) {}
+        } message: {
+            Text(String(format: NightscoutBackfillTexts.confirmMessage, Self.formatted(startDate)))
+        }
+    }
+
+    private func availabilityNote(_ availability: NightscoutBackfillAvailability) -> String? {
+        switch availability {
+        case .notConfigured:
+            return NightscoutBackfillTexts.notConfigured
+        case .ready(let includesGlucose):
+            return includesGlucose ? nil : NightscoutBackfillTexts.treatmentsOnly
+        }
+    }
+
+    @ViewBuilder private func progressSection(_ progress: NightscoutBackfillProgress) -> some View {
+        Section(header: Text(NightscoutBackfillTexts.lastRun)) {
+            LabeledContent(NightscoutBackfillTexts.status, value: statusText(progress))
+            LabeledContent(NightscoutBackfillTexts.since, value: Self.formatted(progress.from))
+            if progress.outcome == .running {
+                if let fraction = NightscoutBackfill.readingsFraction(progress) {
+                    ProgressView(value: fraction)
+                } else {
+                    ProgressView()
+                }
+            }
+            if progress.includesGlucose {
+                LabeledContent(NightscoutBackfillTexts.readings, value: progress.readingsSent.description)
+                LabeledContent(NightscoutBackfillTexts.calibrations, value: progress.calibrationsSent.description)
+            }
+            LabeledContent(NightscoutBackfillTexts.treatments, value: progress.treatmentsSent.description)
+            if center.isRunning {
+                Button(NightscoutBackfillTexts.stop, role: .destructive) {
+                    center.cancel()
+                }
+            } else if center.canContinue {
+                Button(NightscoutBackfillTexts.resume) {
+                    center.resume()
+                }
+            }
+        }
+    }
+
+    private func statusText(_ progress: NightscoutBackfillProgress) -> String {
+        switch progress.outcome {
+        case .running:
+            switch progress.stage {
+            case .readings: return NightscoutBackfillTexts.sendingReadings
+            case .calibrations: return NightscoutBackfillTexts.sendingCalibrations
+            case .treatments, .finished: return NightscoutBackfillTexts.sendingTreatments
+            }
+        case .finished:
+            if progress.readingsSent + progress.calibrationsSent + progress.treatmentsSent == 0 {
+                return NightscoutBackfillTexts.nothingFound
+            }
+            return String(format: NightscoutBackfillTexts.finished, Self.formatted(progress.finishedAt ?? progress.startedAt))
+        case .stopped:
+            return NightscoutBackfillTexts.stopped
+        case .failed:
+            return NightscoutBackfillTexts.failed
+        }
+    }
+
+    private static func formatted(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .shortened)
+    }
 }
