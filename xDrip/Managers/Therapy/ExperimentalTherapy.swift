@@ -3753,7 +3753,12 @@ enum GlucoseMeterImport {
 
     @discardableResult
     static func save(_ records: [GlucoseMeterRecord], meterName: String, coreDataManager: CoreDataManager) -> Int {
-        guard let earliest = records.map(\.date).min() else { return 0 }
+        saveRecords(records, meterName: meterName, coreDataManager: coreDataManager).count
+    }
+
+    /// Saves what is new and returns exactly those records (oldest first), so that the newest can be offered for calibration.
+    static func saveRecords(_ records: [GlucoseMeterRecord], meterName: String, coreDataManager: CoreDataManager) -> [GlucoseMeterRecord] {
+        guard let earliest = records.map(\.date).min() else { return [] }
         let context = coreDataManager.mainManagedObjectContext
         let existing = TreatmentEntryAccessor(coreDataManager: coreDataManager)
             .getLatestTreatments(limit: nil, fromDate: earliest.addingTimeInterval(-120))
@@ -3765,7 +3770,226 @@ enum GlucoseMeterImport {
                                enteredBy: meterName, notes: nil, nsManagedObjectContext: context)
         }
         if !fresh.isEmpty { coreDataManager.saveChanges() }
-        return fresh.count
+        return fresh
+    }
+}
+
+// MARK: - Meter readings as calibrations
+
+extension Notification.Name {
+    /// Posted when a meter read left a reading that may calibrate the sensor (`MeterCalibrationStore.offer`).
+    static let meterCalibrationCandidateAvailable = Notification.Name("meterCalibrationCandidateAvailable")
+}
+
+/// What a new reading from the paired Bluetooth meter does to the calibration. Port of xDrip+
+/// `bluetooth_meter_for_calibrations` (`ask`: the calibration prompt opens with the meter's value) and
+/// `bluetooth_meter_for_calibrations_auto` (`automatic`: `BloodTest.opportunisticCalibration`). Off by default.
+enum MeterCalibrationMode: Int, CaseIterable {
+    case off = 0
+    case ask = 1
+    case automatic = 2
+}
+
+/// The newest reading a meter has delivered and nobody has dealt with yet.
+struct MeterCalibrationCandidate: Codable, Equatable {
+    let date: Date
+    let mgDl: Double
+    let meterName: String
+}
+
+/// What became of the last candidate, shown on the meter screen. `result` is "calibrated", "asked", "failed" or a
+/// `MeterCalibration.Reason` raw value.
+struct MeterCalibrationOutcome: Codable, Equatable {
+    let result: String
+    let measured: Date
+    let mgDl: Double
+    let recordedAt: Date
+}
+
+/// The decision rules (xDrip+ `BluetoothGlucoseMeter.evaluateLastRecords`, `BloodTest.opportunisticCalibration`,
+/// `AddCalibration`). Differences from xDrip+, all because xDrip4iOS pairs a calibration with the latest reading and
+/// stamps it with the current time (`Calibrator.createNewCalibration`), where xDrip+ can pair it with an older reading:
+/// - ask: the prompt opens only for a reading at most `askWindow` old (xDrip+: 12 hours);
+/// - automatic: waits for the sensor reading that corresponds to the measurement (`interstitialLag` later, within
+///   `pairingTolerance`, as xDrip+) and gives up when the latest reading is already past that window, instead of using an
+///   older reading;
+/// - automatic: the trend must be steady by the Home calibration guidance (`CalibrationReadinessEvaluator`: at most
+///   1 mg/dL per minute over the last 30 minutes, xDrip+ looks at one reading's slope) and the sensor noise not bad.
+enum MeterCalibration {
+    /// xDrip+ `AddCalibration.estimatedInterstitialLagSeconds`: the sensor follows blood glucose about 10 minutes late.
+    static let interstitialLag: TimeInterval = 600
+    /// xDrip+ `BgGraphBuilder.DEXCOM_PERIOD`: how far a sensor reading may be from the moment it is paired with.
+    static let pairingTolerance: TimeInterval = 300
+    /// xDrip+ `opportunisticCalibration`: no automatic calibration within an hour of the last one.
+    static let minimumIntervalAfterCalibration: TimeInterval = 3600
+    /// xDrip+ `BloodTest.create`: a reading up to 10 minutes ahead of the phone's clock counts as taken now.
+    static let futureTolerance: TimeInterval = 600
+    /// xDrip+ `evaluateLastRecords`: a reading older than 12 hours is ignored.
+    static let maximumAge: TimeInterval = 12 * 3600
+    /// Ask mode: the oldest reading that still opens the prompt.
+    static let askWindow: TimeInterval = 20 * 60
+    /// xDrip+ `BloodTest.createFromCal`: the values it accepts.
+    static let valueRange: ClosedRange<Double> = 40...400
+
+    /// Sensors whose own mg/dL value a fingerstick moves in the app (`getCalibrator`: `Sibionics2XDripCalibrator`).
+    /// MQ is not in the list on purpose: its driver takes the fingerstick itself.
+    static func supports(_ type: CGMTransmitterType) -> Bool {
+        switch type {
+        case .sibionics2, .iCan, .aiDex, .anytime, .ottai, .careSensAir: return true
+        default: return false
+        }
+    }
+
+    enum Reason: String, Equatable {
+        case off, future, tooOld, valueOutOfRange, notNewerThanCalibration, tooLateForLatestReading
+        case noCalibration, recentCalibration, missedWindow, unsupported
+    }
+
+    enum Decision: Equatable {
+        /// Forget the reading, for this reason.
+        case discard(Reason)
+        /// Keep it and decide again at the next sensor reading.
+        case wait
+        /// Open the calibration prompt with the meter's value.
+        case prompt
+        /// Calibrate now.
+        case calibrate
+    }
+
+    struct Context: Equatable {
+        var mode: MeterCalibrationMode
+        var now: Date
+        /// The newest visible reading of the active sensor (nil when there is none in the last half hour).
+        var latestReadingDate: Date?
+        /// The newest real calibration of the active sensor.
+        var lastCalibrationDate: Date?
+        /// The Home calibration guidance calls the trend steady.
+        var trendIsStable: Bool
+        /// The Home calibration guidance does not call the sensor noise bad.
+        var noiseIsAcceptable: Bool
+    }
+
+    static func decide(_ candidate: MeterCalibrationCandidate, in context: Context) -> Decision {
+        guard context.mode != .off else { return .discard(.off) }
+        let age = context.now.timeIntervalSince(candidate.date)
+        if age < -futureTolerance { return .discard(.future) }
+        if age > maximumAge { return .discard(.tooOld) }
+        guard valueRange.contains(candidate.mgDl) else { return .discard(.valueOutOfRange) }
+        let measured = min(candidate.date, context.now)
+        if let last = context.lastCalibrationDate, measured <= last { return .discard(.notNewerThanCalibration) }
+        switch context.mode {
+        case .off:
+            return .discard(.off)
+        case .ask:
+            return age > askWindow ? .discard(.tooLateForLatestReading) : .prompt
+        case .automatic:
+            guard let last = context.lastCalibrationDate else { return .discard(.noCalibration) }
+            if context.now.timeIntervalSince(last) < minimumIntervalAfterCalibration { return .discard(.recentCalibration) }
+            let target = measured.addingTimeInterval(interstitialLag)
+            guard let latest = context.latestReadingDate else { return .wait }
+            if latest < target.addingTimeInterval(-pairingTolerance) { return .wait }
+            if latest > target.addingTimeInterval(pairingTolerance) { return .discard(.missedWindow) }
+            return context.trendIsStable && context.noiseIsAcceptable ? .calibrate : .wait
+        }
+    }
+
+    // MARK: Texts
+
+    static func title(for mode: MeterCalibrationMode) -> String {
+        switch mode {
+        case .off: return ExperimentalTexts.text("meterCalibration.off", "Off")
+        case .ask: return ExperimentalTexts.text("meterCalibration.ask", "Ask me")
+        case .automatic: return ExperimentalTexts.text("meterCalibration.automatic", "Automatic")
+        }
+    }
+
+    static func reasonText(_ reason: Reason) -> String {
+        switch reason {
+        case .off: return ExperimentalTexts.text("meterCalibration.reason.off", "calibrating from the meter is off")
+        case .future: return ExperimentalTexts.text("meterCalibration.reason.future", "the meter's clock is more than 10 minutes ahead of the phone")
+        case .tooOld: return ExperimentalTexts.text("meterCalibration.reason.tooOld", "the reading is more than 12 hours old")
+        case .valueOutOfRange: return ExperimentalTexts.text("meterCalibration.reason.valueOutOfRange", "the value is outside 40 to 400 mg/dL (2.2 to 22.2 mmol/L)")
+        case .notNewerThanCalibration: return ExperimentalTexts.text("meterCalibration.reason.notNewer", "it is not newer than the last calibration")
+        case .tooLateForLatestReading: return ExperimentalTexts.text("meterCalibration.reason.tooLate", "it was read more than 20 minutes after the measurement")
+        case .noCalibration: return ExperimentalTexts.text("meterCalibration.reason.noCalibration", "the sensor has no calibration yet, and the first one is yours to enter")
+        case .recentCalibration: return ExperimentalTexts.text("meterCalibration.reason.recent", "the last calibration is less than an hour old")
+        case .missedWindow: return ExperimentalTexts.text("meterCalibration.reason.missedWindow", "no steady, quiet moment came within 15 minutes of the measurement")
+        case .unsupported: return ExperimentalTexts.text("meterCalibration.reason.unsupported", "there is no active sensor here that a meter reading can calibrate")
+        }
+    }
+
+    /// One sentence for the meter screen, `glucose` and `time` already formatted for the person.
+    static func outcomeText(_ outcome: MeterCalibrationOutcome, glucose: String, time: String) -> String {
+        switch outcome.result {
+        case "calibrated":
+            return String(format: ExperimentalTexts.text("meterCalibration.outcome.calibrated", "Calibrated to the meter reading %@ (measured %@)."), glucose, time)
+        case "asked":
+            return String(format: ExperimentalTexts.text("meterCalibration.outcome.asked", "Asked whether to calibrate to the meter reading %@ (measured %@)."), glucose, time)
+        case "failed":
+            return String(format: ExperimentalTexts.text("meterCalibration.outcome.failed", "Could not calibrate to the meter reading %@ (measured %@)."), glucose, time)
+        default:
+            let reason = Reason(rawValue: outcome.result).map(reasonText) ?? outcome.result
+            return String(format: ExperimentalTexts.text("meterCalibration.outcome.skipped", "The meter reading %@ (measured %@) was not used: %@."), glucose, time, reason)
+        }
+    }
+
+    static func promptMessage(for candidate: MeterCalibrationCandidate, isMgDl: Bool) -> String {
+        String(format: ExperimentalTexts.text("meterCalibration.prompt", "From %@: %@, measured at %@. Check the value before you confirm."),
+               candidate.meterName, candidate.mgDl.mgDlToMmolAndToString(mgDl: isMgDl),
+               candidate.date.formatted(date: .omitted, time: .shortened))
+    }
+}
+
+/// The meter-calibration setting, the reading waiting for a decision, and what happened to the last one (UserDefaults).
+/// Nothing here is part of a backup: it describes this phone's meter.
+enum MeterCalibrationStore {
+    static let modeKey = "experimentalMeterCalibrationMode"
+    static let pendingKey = "experimentalMeterCalibrationPending"
+    static let handledKey = "experimentalMeterCalibrationHandled"
+    static let outcomeKey = "experimentalMeterCalibrationOutcome"
+
+    static func mode(defaults: UserDefaults = .standard) -> MeterCalibrationMode {
+        MeterCalibrationMode(rawValue: defaults.integer(forKey: modeKey)) ?? .off
+    }
+
+    static func setMode(_ mode: MeterCalibrationMode, defaults: UserDefaults = .standard) {
+        defaults.set(mode.rawValue, forKey: modeKey)
+    }
+
+    static func pending(defaults: UserDefaults = .standard) -> MeterCalibrationCandidate? {
+        defaults.data(forKey: pendingKey).flatMap { try? JSONDecoder().decode(MeterCalibrationCandidate.self, from: $0) }
+    }
+
+    /// The newest measurement time already dealt with: a reading that is not newer is never offered again (a deleted BG check
+    /// that a later read brings back, a meter that sends its records again).
+    static func handledUntil(defaults: UserDefaults = .standard) -> Date? {
+        defaults.object(forKey: handledKey) == nil ? nil : Date(timeIntervalSince1970: defaults.double(forKey: handledKey))
+    }
+
+    static func lastOutcome(defaults: UserDefaults = .standard) -> MeterCalibrationOutcome? {
+        defaults.data(forKey: outcomeKey).flatMap { try? JSONDecoder().decode(MeterCalibrationOutcome.self, from: $0) }
+    }
+
+    /// Keeps the newest of the records a read has just brought as the candidate. xDrip+ looks only at the newest record of a read.
+    /// - returns: true when a candidate is waiting for a decision
+    @discardableResult
+    static func offer(_ records: [GlucoseMeterRecord], meterName: String, defaults: UserDefaults = .standard) -> Bool {
+        guard mode(defaults: defaults) != .off, let newest = records.max(by: { $0.date < $1.date }) else { return false }
+        if let handled = handledUntil(defaults: defaults), newest.date <= handled { return false }
+        if let current = pending(defaults: defaults), current.date >= newest.date { return true }
+        let candidate = MeterCalibrationCandidate(date: newest.date, mgDl: newest.mgDl, meterName: meterName)
+        guard let data = try? JSONEncoder().encode(candidate) else { return false }
+        defaults.set(data, forKey: pendingKey)
+        return true
+    }
+
+    /// The candidate is dealt with: it is not offered again, and `result` is what the meter screen says about it.
+    static func conclude(_ candidate: MeterCalibrationCandidate, result: String, now: Date = Date(), defaults: UserDefaults = .standard) {
+        let handled = max(handledUntil(defaults: defaults)?.timeIntervalSince1970 ?? 0, candidate.date.timeIntervalSince1970)
+        defaults.set(handled, forKey: handledKey)
+        if pending(defaults: defaults) == candidate { defaults.removeObject(forKey: pendingKey) }
+        let outcome = MeterCalibrationOutcome(result: result, measured: candidate.date, mgDl: candidate.mgDl, recordedAt: now)
+        if let data = try? JSONEncoder().encode(outcome) { defaults.set(data, forKey: outcomeKey) }
     }
 }
 
@@ -3899,7 +4123,12 @@ final class GlucoseMeterLink: NSObject, ObservableObject {
         disconnect()
         var imported = 0
         if var saved = meter, let coreDataManager {
-            imported = GlucoseMeterImport.save(records, meterName: saved.name, coreDataManager: coreDataManager)
+            let fresh = GlucoseMeterImport.saveRecords(records, meterName: saved.name, coreDataManager: coreDataManager)
+            imported = fresh.count
+            // The newest new reading may calibrate the sensor (Settings > Experimental features > Treatments and devices > Glucose meters).
+            if MeterCalibrationStore.offer(fresh, meterName: saved.name) {
+                NotificationCenter.default.post(name: .meterCalibrationCandidateAvailable, object: nil)
+            }
             switch saved.kind {
             case .gatt:
                 saved.lastSequence = GlucoseMeterStore.nextCursor(previous: saved.lastSequence, read: Set(records.map(\.sequence)),

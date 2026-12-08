@@ -26,6 +26,8 @@ final class BackupService: @unchecked Sendable {
         "foodPhotoChatGPTHostID", "foodPhotoChatGPTAccounts", "foodPhotoChatGPTWelcomeShown",
         // Apple Health activity: which workouts this phone already imported and when it last read them.
         "healthActivityImportedWorkouts", "healthActivityLastSync", "healthActivityImportedCount", "healthActivityLastProblem",
+        // Meter readings as calibrations: the waiting reading and what became of the last one belong to this phone's meter.
+        MeterCalibrationStore.pendingKey, MeterCalibrationStore.handledKey, MeterCalibrationStore.outcomeKey,
         UserDefaults.Key.nightscoutFollowerGapFillLastAuditEndDate.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillSite.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillCoverage.rawValue,

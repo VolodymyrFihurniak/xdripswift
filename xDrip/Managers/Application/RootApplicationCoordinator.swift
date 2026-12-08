@@ -604,6 +604,9 @@ import AppIntents
         // a short visit to the app, leaving the old activity and its expiry warning in place.
         NotificationCenter.default.addObserver(self, selector: #selector(restartLiveActivityWhenActive), name: UIApplication.didBecomeActiveNotification, object: nil)
 
+        // a Bluetooth meter reading that may calibrate the sensor (Settings > Experimental features > Treatments and devices > Glucose meters)
+        NotificationCenter.default.addObserver(self, selector: #selector(evaluateMeterCalibration), name: .meterCalibrationCandidateAvailable, object: nil)
+
         // update the home screen when returning to the foreground
         ApplicationManager.shared.addClosureToRunWhenAppWillEnterForeground(key: applicationManagerKeyUpdateLabelsAndChart, closure: {
             self.shouldRenewLiveActivityOnActivation = true
@@ -1508,6 +1511,11 @@ import AppIntents
                 // reads new workouts from Apple Health at most every five minutes
                 healthKitActivityManager?.sync(force: false)
                 
+                // a Bluetooth meter reading may be waiting for the sensor reading that goes with it
+                if MeterCalibrationStore.pending() != nil {
+                    DispatchQueue.main.async { [weak self] in self?.evaluateMeterCalibration() }
+                }
+                
                 bgReadingSpeaker?.speakNewReading(lastConnectionStatusChangeTimeStamp: lastConnectionStatusChangeTimeStamp())
                 
                 dexcomShareUploadManager?.uploadLatestBgReadings(lastConnectionStatusChangeTimeStamp: lastConnectionStatusChangeTimeStamp())
@@ -1891,7 +1899,8 @@ import AppIntents
     /// opens an alert, that requests user to enter a calibration value, and calibrates
     /// - parameters:
     ///     - userRequested : if true, it's a requestCalibration initiated by user clicking on the calibrate button in the homescreen
-    private func requestCalibration(userRequested:Bool, expectedDexcomInitialCalibrationState: DexcomAlgorithmState? = nil) {
+    ///     - meterReading : a reading from the paired Bluetooth meter: the prompt opens with its value and says where it comes from
+    private func requestCalibration(userRequested:Bool, expectedDexcomInitialCalibrationState: DexcomAlgorithmState? = nil, meterReading: MeterCalibrationCandidate? = nil) {
         // unwrap calibrationsAccessor, coreDataManager , bgReadingsAccessor
         guard let calibrationsAccessor = calibrationsAccessor, let coreDataManager = self.coreDataManager, let bgReadingsAccessor = self.bgReadingsAccessor else {
             trace("in requestCalibration, calibrationsAccessor or coreDataManager or bgReadingsAccessor is nil, no further processing", log: log, category: ConstantsLog.categoryRootView, type: .error)
@@ -1939,11 +1948,13 @@ import AppIntents
             title: Texts_Calibrations.enterCalibrationValue + calibrationStage,
             placeholder: "...",
             usesDecimalKeyboard: !UserDefaults.standard.bloodGlucoseUnitIsMgDl,
-            initialText: prefill?.valueInMgDl.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl) ?? "",
-            message: prefill.map {
-                String(format: Texts_Calibrations.previousCalibrationPrefillMessage,
-                       $0.enteredAt.toStringInUserLocale(timeStyle: .short, dateStyle: .none))
-            }
+            initialText: meterReading?.mgDl.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
+                ?? prefill?.valueInMgDl.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl) ?? "",
+            message: meterReading.map { MeterCalibration.promptMessage(for: $0, isMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl) }
+                ?? prefill.map {
+                    String(format: Texts_Calibrations.previousCalibrationPrefillMessage,
+                           $0.enteredAt.toStringInUserLocale(timeStyle: .short, dateStyle: .none))
+                }
         ) { text in
             if let expectedDexcomInitialCalibrationState {
                 guard self.activeSensor?.id == activeSensor.id,
@@ -1985,6 +1996,7 @@ import AppIntents
     private func submitCalibrationValue(
         _ valueAsDouble: Double,
         readinessEvaluation: CalibrationReadinessEvaluation? = nil,
+        valueInMgDl: Double? = nil,
         calibrationsAccessor: CalibrationsAccessor,
         coreDataManager: CoreDataManager,
         bgReadingsAccessor: BgReadingsAccessor,
@@ -1992,7 +2004,8 @@ import AppIntents
         activeSensor: Sensor,
         deviceName: String?
     ) -> String? {
-        let valueAsDoubleConvertedToMgDl = valueAsDouble.mmolToMgdl(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
+        // `valueInMgDl` is a value that is already in mg/dL (a Bluetooth meter reading): no round trip through the person's unit
+        let valueAsDoubleConvertedToMgDl = valueInMgDl ?? valueAsDouble.mmolToMgdl(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
         let readinessTrace = readinessEvaluation?.traceDescription ?? "not evaluated by calibration guidance"
         trace(
             "calibration processing started. value = %{public}@ mg/dL, readiness: %{public}@",
@@ -2975,6 +2988,96 @@ import AppIntents
         )
     }
     
+    /// A reading from the paired Bluetooth meter and what it does to the calibration: xDrip+ `bluetooth_meter_for_calibrations`
+    /// (ask) and `bluetooth_meter_for_calibrations_auto`. `MeterCalibration.decide` holds the rules. Runs when a meter read brings a
+    /// new reading and after every new sensor reading while a reading waits for the sensor reading that goes with it.
+    /// Never compiled, never tried with a real meter.
+    @objc private func evaluateMeterCalibration() {
+        guard let candidate = MeterCalibrationStore.pending() else { return }
+        let mode = MeterCalibrationStore.mode()
+        guard mode != .off else {
+            MeterCalibrationStore.conclude(candidate, result: MeterCalibration.Reason.off.rawValue)
+            return
+        }
+        guard let calibrationsAccessor = calibrationsAccessor, let coreDataManager = self.coreDataManager, let bgReadingsAccessor = self.bgReadingsAccessor else { return }
+
+        guard UserDefaults.standard.isMaster,
+              let cgmTransmitter = bluetoothPeripheralManager?.getCGMTransmitter(),
+              let bluetoothTransmitter = cgmTransmitter as? BluetoothTransmitter,
+              let activeSensor = activeSensor,
+              MeterCalibration.supports(cgmTransmitter.cgmTransmitterType()),
+              cgmTransmitter.overruleIsWebOOPEnabled(),
+              cgmTransmitter.transmitterCalibrationStatus()?.preventsCalibrationSubmission != true else {
+            trace("in evaluateMeterCalibration, no active sensor that a meter reading can calibrate, reading dropped", log: self.log, category: ConstantsLog.categoryRootView, type: .info)
+            MeterCalibrationStore.conclude(candidate, result: MeterCalibration.Reason.unsupported.rawValue)
+            return
+        }
+
+        // The same steadiness and noise checks as the calibration guidance on the sensor screen
+        let now = Date()
+        let recentReadings = bgReadingsAccessor.getLatestBgReadingSnapshots(
+            limit: nil,
+            fromDate: now.addingTimeInterval(-CalibrationReadinessConstants.trendLookback),
+            forSensor: activeSensor,
+            ignoreRawData: true,
+            ignoreCalculatedValue: false
+        )
+        let noiseState = ConstantsSensorNoise.displayState(
+            rawState: SensorNoiseState(rawValue: activeSensor.noiseStateRaw) ?? .collecting,
+            shortTermNoise: activeSensor.shortTermNoise?.doubleValue,
+            longTermNoise: activeSensor.longTermNoise?.doubleValue,
+            sensitivity: UserDefaults.standard.sensorNoiseSensitivity
+        )
+        let readiness = CalibrationReadinessEvaluator(now: now).evaluate(
+            hasActiveSensor: true,
+            recentReadings: recentReadings.map { CalibrationReadinessReading(timeStamp: $0.timeStamp, valueInMgDl: $0.finalValue) },
+            noiseState: noiseState
+        )
+        let context = MeterCalibration.Context(
+            mode: mode,
+            now: now,
+            latestReadingDate: recentReadings.map { $0.timeStamp }.max(),
+            lastCalibrationDate: calibrationsAccessor.lastCalibrationForActiveSensor(withActivesensor: activeSensor)?.timeStamp,
+            trendIsStable: readiness.stableTrend.level == .good,
+            noiseIsAcceptable: readiness.sensorNoise.level != .bad
+        )
+
+        switch MeterCalibration.decide(candidate, in: context) {
+        case .wait:
+            trace("in evaluateMeterCalibration, meter reading %{public}@ mg/dL waits for the sensor reading that goes with it", log: self.log, category: ConstantsLog.categoryRootView, type: .info, candidate.mgDl.description)
+
+        case .discard(let reason):
+            trace("in evaluateMeterCalibration, meter reading %{public}@ mg/dL not used: %{public}@", log: self.log, category: ConstantsLog.categoryRootView, type: .info, candidate.mgDl.description, reason.rawValue)
+            MeterCalibrationStore.conclude(candidate, result: reason.rawValue)
+
+        case .prompt:
+            trace("in evaluateMeterCalibration, asking whether to calibrate to meter reading %{public}@ mg/dL", log: self.log, category: ConstantsLog.categoryRootView, type: .info, candidate.mgDl.description)
+            MeterCalibrationStore.conclude(candidate, result: "asked")
+            requestCalibration(userRequested: true, meterReading: candidate)
+
+        case .calibrate:
+            trace("in evaluateMeterCalibration, calibrating to meter reading %{public}@ mg/dL", log: self.log, category: ConstantsLog.categoryRootView, type: .info, candidate.mgDl.description)
+            // The reading is dealt with before the calibration is made, so that nothing can calibrate twice with it
+            MeterCalibrationStore.conclude(candidate, result: "failed")
+            let errorMessage = submitCalibrationValue(
+                0,
+                readinessEvaluation: readiness.evaluating(calibrationValueInMgDl: candidate.mgDl),
+                valueInMgDl: candidate.mgDl,
+                calibrationsAccessor: calibrationsAccessor,
+                coreDataManager: coreDataManager,
+                bgReadingsAccessor: bgReadingsAccessor,
+                cgmTransmitter: cgmTransmitter,
+                activeSensor: activeSensor,
+                deviceName: bluetoothTransmitter.deviceName
+            )
+            if let errorMessage {
+                trace("in evaluateMeterCalibration, calibration to the meter reading failed: %{public}@", log: self.log, category: ConstantsLog.categoryRootView, type: .error, errorMessage)
+            } else {
+                MeterCalibrationStore.conclude(candidate, result: "calibrated")
+            }
+        }
+    }
+
     /// use the same warm-up durations as Home, only for sources with known sensor timing
     private func liveActivitySensorWarmupEndDate(sensorStartDate: Date? = nil) -> Date? {
         let now = Date()

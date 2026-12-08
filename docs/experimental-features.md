@@ -452,7 +452,7 @@ sensor the camera draws a live distance-coloured outline of the objects and tell
 Settings → Experimental features → Treatments and devices → Glucose meters (after JugglucoNG's meter support). One meter is
 paired: search, tap it, and iOS asks for its PIN when the meter needs one. Its finger-stick readings
 are logged as **BG checks** (entered by the meter's name), so they show on the chart and go to
-Nightscout like any BG check; they are not used to calibrate. Supported: meters with the standard
+Nightscout like any BG check; by default they are not used to calibrate (see "Calibrate from meter readings" below). Supported: meters with the standard
 Bluetooth Glucose Profile (service 0x1808: Contour Next One, Accu-Chek Guide/Instant, CareSens and
 others) through the Record Access Control Point, OneTouch Verio (vendor protocol ported from
 JugglucoNG `VerioSession`: at most 15 records per connection, newest first). Only records newer than
@@ -463,6 +463,14 @@ a measurement). ELTA Satellite (Сателлит+, Nordic UART, JugglucoNG `Sate
 the code printed on the meter (or its three-digit PIN) when paired; it sets the meter's clock and
 reads up to ten records, newest first, converting capillary to plasma (×1.12) as JugglucoNG does.
 Never tried on a real meter.
+
+### Calibrate from meter readings
+
+Settings → Experimental features → Treatments and devices → Glucose meters → **Calibrate from meter readings**: Off (default),
+Ask me, Automatic. Port of xDrip+'s `bluetooth_meter_for_calibrations` (Ask me) and `bluetooth_meter_for_calibrations_auto`
+(Automatic, `BloodTest.opportunisticCalibration`). Details and the places where this differs from xDrip+: `docs/meter-calibration.md`.
+Only the newest new reading of a meter read is considered, and only for Sibionics 1/2, iCan, AiDex, Anytime, Ottai and CareSens Air in
+master mode. **Never compiled, never tried with a real meter or sensor.**
 
 ## IOB and COB through Nightscout
 

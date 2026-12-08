@@ -3314,3 +3314,164 @@ final class TrendEngineStoredReadingsTests: XCTestCase {
         XCTAssertEqual(last.finalValue, 100 + 3 * 10)
     }
 }
+
+/// Bluetooth meter readings as calibrations (xDrip+ `bluetooth_meter_for_calibrations(_auto)`). The decision table comes from
+/// `tools/meter_calibration_reference.py`, an independent Python port of the rules; times are seconds from the measurement.
+final class MeterCalibrationTests: XCTestCase {
+    private let measured = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func decision(_ mode: MeterCalibrationMode, mgDl: Double, now: TimeInterval, latest: TimeInterval?, last: TimeInterval?,
+                          stable: Bool, quiet: Bool) -> MeterCalibration.Decision {
+        let candidate = MeterCalibrationCandidate(date: measured, mgDl: mgDl, meterName: "Test meter")
+        let context = MeterCalibration.Context(
+            mode: mode,
+            now: measured.addingTimeInterval(now),
+            latestReadingDate: latest.map { measured.addingTimeInterval($0) },
+            lastCalibrationDate: last.map { measured.addingTimeInterval($0) },
+            trendIsStable: stable,
+            noiseIsAcceptable: quiet
+        )
+        return MeterCalibration.decide(candidate, in: context)
+    }
+
+    func testDecisionTableMatchesThePythonReference() {
+        var failures: [String] = []
+        func add(_ mode: MeterCalibrationMode, _ mgDl: Double, _ now: TimeInterval, _ latest: TimeInterval?, _ last: TimeInterval?,
+                 _ stable: Bool, _ quiet: Bool, _ expected: MeterCalibration.Decision, line: UInt = #line) {
+            let actual = decision(mode, mgDl: mgDl, now: now, latest: latest, last: last, stable: stable, quiet: quiet)
+            if actual != expected { failures.append("line \(line): expected \(expected), got \(actual)") }
+        }
+        // off ignores everything
+        add(.off, 120, 60, 60, nil, true, true, .discard(.off))
+        // ask, a minute old
+        add(.ask, 120, 60, 60, nil, true, true, .prompt)
+        // ask, exactly at the window
+        add(.ask, 120, 1200, 1200, nil, true, true, .prompt)
+        // ask, one second past the window
+        add(.ask, 120, 1201, 1201, nil, true, true, .discard(.tooLateForLatestReading))
+        // ask, calibration made at the same moment
+        add(.ask, 120, 60, 60, 0, true, true, .discard(.notNewerThanCalibration))
+        // ask, calibration made a second earlier
+        add(.ask, 120, 60, 60, -1, true, true, .prompt)
+        // ask, meter clock 601 s ahead
+        add(.ask, 120, -601, nil, nil, true, true, .discard(.future))
+        // ask, meter clock 600 s ahead counts as now
+        add(.ask, 120, -600, nil, nil, true, true, .prompt)
+        // ask, 12 hours and a second old
+        add(.ask, 120, 43201, 43201, nil, true, true, .discard(.tooOld))
+        // ask, 39.9 mg/dL
+        add(.ask, 39.9, 60, 60, nil, true, true, .discard(.valueOutOfRange))
+        // ask, 40 mg/dL
+        add(.ask, 40, 60, 60, nil, true, true, .prompt)
+        // ask, 400 mg/dL
+        add(.ask, 400, 60, 60, nil, true, true, .prompt)
+        // ask, 400.1 mg/dL
+        add(.ask, 400.1, 60, 60, nil, true, true, .discard(.valueOutOfRange))
+        // ask needs no earlier calibration or steady trend
+        add(.ask, 120, 600, nil, nil, false, false, .prompt)
+        // automatic, no calibration yet
+        add(.automatic, 120, 600, 600, nil, true, true, .discard(.noCalibration))
+        // automatic, calibration 3599 s before now
+        add(.automatic, 120, 600, 600, -2999, true, true, .discard(.recentCalibration))
+        // automatic, calibration exactly an hour before now
+        add(.automatic, 120, 600, 600, -3000, true, true, .calibrate)
+        // automatic, no reading in the last half hour
+        add(.automatic, 120, 600, nil, -7200, true, true, .wait)
+        // automatic, latest reading 5 s before the window
+        add(.automatic, 120, 600, 295, -7200, true, true, .wait)
+        // automatic, latest reading at the start of the window
+        add(.automatic, 120, 600, 300, -7200, true, true, .calibrate)
+        // automatic, latest reading at the target
+        add(.automatic, 120, 660, 600, -7200, true, true, .calibrate)
+        // automatic, latest reading at the end of the window
+        add(.automatic, 120, 900, 900, -7200, true, true, .calibrate)
+        // automatic, latest reading a second past the window
+        add(.automatic, 120, 901, 901, -7200, true, true, .discard(.missedWindow))
+        // automatic, trend not steady
+        add(.automatic, 120, 660, 600, -7200, false, true, .wait)
+        // automatic, sensor noisy
+        add(.automatic, 120, 660, 600, -7200, true, false, .wait)
+        // automatic, 39.9 mg/dL
+        add(.automatic, 39.9, 660, 600, -7200, true, true, .discard(.valueOutOfRange))
+        // automatic, calibration after the measurement
+        add(.automatic, 120, 660, 600, 30, true, true, .discard(.notNewerThanCalibration))
+        XCTAssertEqual(failures, [])
+    }
+
+    func testOnlyDirectSensorsCanBeCalibratedFromAMeter() {
+        for type in [CGMTransmitterType.sibionics2, .iCan, .aiDex, .anytime, .ottai, .careSensAir] {
+            XCTAssertTrue(MeterCalibration.supports(type), "\(type)")
+        }
+        // MQ's driver applies the fingerstick itself; Dexcom, Libre and the rest keep the manual calibration only.
+        for type in [CGMTransmitterType.mq, .dexcom, .dexcomG7, .miaomiao, .Libre2] {
+            XCTAssertFalse(MeterCalibration.supports(type), "\(type)")
+        }
+    }
+
+    private func isolatedDefaults(_ name: String) -> UserDefaults {
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    func testOfferKeepsOnlyTheNewestRecordAndOnlyWhenTheModeIsOn() {
+        let defaults = isolatedDefaults("MeterCalibrationTests.offer")
+        defer { defaults.removePersistentDomain(forName: "MeterCalibrationTests.offer") }
+        let records = [GlucoseMeterRecord(sequence: 1, date: measured, mgDl: 100),
+                       GlucoseMeterRecord(sequence: 3, date: measured.addingTimeInterval(600), mgDl: 130),
+                       GlucoseMeterRecord(sequence: 2, date: measured.addingTimeInterval(300), mgDl: 110)]
+
+        XCTAssertEqual(MeterCalibrationStore.mode(defaults: defaults), .off)
+        XCTAssertFalse(MeterCalibrationStore.offer(records, meterName: "Meter", defaults: defaults))
+        XCTAssertNil(MeterCalibrationStore.pending(defaults: defaults))
+
+        MeterCalibrationStore.setMode(.automatic, defaults: defaults)
+        XCTAssertEqual(MeterCalibrationStore.mode(defaults: defaults), .automatic)
+        XCTAssertTrue(MeterCalibrationStore.offer(records, meterName: "Meter", defaults: defaults))
+        XCTAssertEqual(MeterCalibrationStore.pending(defaults: defaults),
+                       MeterCalibrationCandidate(date: measured.addingTimeInterval(600), mgDl: 130, meterName: "Meter"))
+        // An older record does not replace a newer one that is waiting.
+        XCTAssertTrue(MeterCalibrationStore.offer([records[0]], meterName: "Meter", defaults: defaults))
+        XCTAssertEqual(MeterCalibrationStore.pending(defaults: defaults)?.mgDl, 130)
+        XCTAssertFalse(MeterCalibrationStore.offer([], meterName: "Meter", defaults: defaults))
+    }
+
+    func testConcludedReadingIsNeverOfferedAgain() throws {
+        let defaults = isolatedDefaults("MeterCalibrationTests.conclude")
+        defer { defaults.removePersistentDomain(forName: "MeterCalibrationTests.conclude") }
+        MeterCalibrationStore.setMode(.ask, defaults: defaults)
+        let record = GlucoseMeterRecord(sequence: 1, date: measured, mgDl: 120)
+        XCTAssertTrue(MeterCalibrationStore.offer([record], meterName: "Meter", defaults: defaults))
+        let candidate = try XCTUnwrap(MeterCalibrationStore.pending(defaults: defaults))
+
+        let now = measured.addingTimeInterval(90)
+        MeterCalibrationStore.conclude(candidate, result: "asked", now: now, defaults: defaults)
+        XCTAssertNil(MeterCalibrationStore.pending(defaults: defaults))
+        XCTAssertEqual(MeterCalibrationStore.handledUntil(defaults: defaults), measured)
+        XCTAssertEqual(MeterCalibrationStore.lastOutcome(defaults: defaults),
+                       MeterCalibrationOutcome(result: "asked", measured: measured, mgDl: 120, recordedAt: now))
+
+        // The same reading again (a deleted BG check that a later read brings back), and an older one: neither is offered.
+        XCTAssertFalse(MeterCalibrationStore.offer([record], meterName: "Meter", defaults: defaults))
+        XCTAssertFalse(MeterCalibrationStore.offer([GlucoseMeterRecord(sequence: 0, date: measured.addingTimeInterval(-60), mgDl: 99)],
+                                                   meterName: "Meter", defaults: defaults))
+        XCTAssertNil(MeterCalibrationStore.pending(defaults: defaults))
+        // A newer one is.
+        XCTAssertTrue(MeterCalibrationStore.offer([GlucoseMeterRecord(sequence: 2, date: measured.addingTimeInterval(1), mgDl: 99)],
+                                                  meterName: "Meter", defaults: defaults))
+    }
+
+    func testEveryReasonHasATextAndEveryOutcomeAnImportedSentence() {
+        let reasons: [MeterCalibration.Reason] = [.off, .future, .tooOld, .valueOutOfRange, .notNewerThanCalibration, .tooLateForLatestReading,
+                                                  .noCalibration, .recentCalibration, .missedWindow, .unsupported]
+        for reason in reasons {
+            XCTAssertFalse(MeterCalibration.reasonText(reason).isEmpty, reason.rawValue)
+            let outcome = MeterCalibrationOutcome(result: reason.rawValue, measured: measured, mgDl: 120, recordedAt: measured)
+            XCTAssertTrue(MeterCalibration.outcomeText(outcome, glucose: "120 mg/dL", time: "14:03").contains("120 mg/dL"), reason.rawValue)
+        }
+        for result in ["calibrated", "asked", "failed"] {
+            let outcome = MeterCalibrationOutcome(result: result, measured: measured, mgDl: 120, recordedAt: measured)
+            XCTAssertTrue(MeterCalibration.outcomeText(outcome, glucose: "120 mg/dL", time: "14:03").contains("14:03"), result)
+        }
+    }
+}

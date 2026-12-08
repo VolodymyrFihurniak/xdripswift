@@ -65,7 +65,7 @@ extension SettingsViewGroupedSettingsViewModel {
 }
 
 struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
-    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, foodPhoto, healthActivity }
+    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, meterCalibration, foodPhoto, healthActivity }
     let group: Group
 
     /// How the Home chart draws glucose, and what Home shows about the sensor.
@@ -183,7 +183,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     static var metersScreen: SettingsScreen {
         SettingsScreen(title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
                        introduction: { ExperimentalTexts.text("meter.introduction", "Experimental and not yet confirmed on a real meter. Reads finger-stick readings from a Bluetooth glucose meter (the standard Glucose Profile: Contour Next One, Accu-Chek Guide and Instant, CareSens and others; or OneTouch Verio) and logs them as BG checks.") },
-                       providers: { [ExperimentalSettingsViewModel(group: .meters)] })
+                       providers: { [ExperimentalSettingsViewModel(group: .meters), ExperimentalSettingsViewModel(group: .meterCalibration)] })
     }
 
     static var foodPhotoScreen: SettingsScreen {
@@ -487,6 +487,18 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                 SettingsRow(id: "experimental.meters.open", title: ExperimentalTexts.text("meter.open", "Meter and readings"),
                             control: .custom(content: {
                                 AnyView(NavigationLink(ExperimentalTexts.text("meter.open", "Meter and readings")) { GlucoseMeterSettingsView() })
+                            }))
+            ]
+        case .meterCalibration:
+            return [
+                SettingsRow(id: "experimental.meterCalibration.mode", title: ExperimentalTexts.text("meterCalibration.title", "Calibrate from meter readings"), accessory: .none,
+                            control: .menu(options: {
+                                let selected = MeterCalibrationStore.mode()
+                                return MeterCalibrationMode.allCases.map { SettingsMenuOption(title: MeterCalibration.title(for: $0), isSelected: $0 == selected) }
+                            }, selectOption: { index in
+                                let choices = MeterCalibrationMode.allCases
+                                guard choices.indices.contains(index) else { return }
+                                MeterCalibrationStore.setMode(choices[index])
                             }))
             ]
         case .foodPhoto:
@@ -806,6 +818,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     func sectionTitle() -> String? {
         switch group {
         case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
+        case .meterCalibration: return ExperimentalTexts.text("meterCalibration.title", "Calibrate from meter readings")
         case .chartMain: return ExperimentalTexts.text("chartSection", "Main chart")
         case .chartRibbon: return ExperimentalTexts.text("ribbonSection", "Sibionics Adaptive V2")
         case .homeSensor: return ExperimentalTexts.text("sensorSection", "Sensor")
@@ -850,6 +863,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             return ExperimentalTexts.text("nightscoutIobFooter", "Upload sends the insulin on board (IOB), how much of it is acting now (eIOB) and the carbs on board (COB) every five minutes while insulin is on board or a value changes, and every ten minutes while everything is zero. They come from the treatments logged on this phone and its insulin curves, only while a rapid insulin dose of the last 24 hours is logged. Not available while xDrip follows an AID's status from Nightscout.")
                 + "\n\n" + ExperimentalTexts.text("nightscoutIobFollowFooter", "Show the main phone's IOB and COB is for a phone that follows Nightscout and has no treatments of its own to work them out from. It shows the newest upload that is under 15 minutes old, labelled Remote, on the Home screen only. A phone that has its own treatments keeps its own numbers, and remote and local values are never shown together.")
         case .restricted, .pens, .meters, .foodPhoto: return nil
+        case .meterCalibration:
+            return ExperimentalTexts.text("meterCalibration.footer", "Ask me: when a meter read brings a new reading, the calibration prompt opens with its value filled in. Automatic: the reading calibrates the sensor by itself, between 5 and 15 minutes after the measurement (the sensor follows the blood a little late), once the trend of the last half hour is steady and the sensor not noisy. Both use the reading as a fingerstick made now, so only a reading that is read soon after the measurement is used: at most 20 minutes for Ask me, and for Automatic within 15 minutes. A reading is not used when it is not newer than the last calibration, is outside 40 to 400 mg/dL (2.2 to 22.2 mmol/L), or, for Automatic, when the sensor has no calibration yet or the last calibration is under an hour old. Works for Sibionics, iCan, AiDex, Anytime, Ottai and CareSens Air in master mode. The meter is read when the app opens, at most every 30 minutes, or with Read now. The result of the last reading is shown on the meter screen.")
         case .healthActivity:
             return ExperimentalTexts.text("healthActivity.footer", "Workouts as exercise reads the finished workouts of the last 14 days when the app opens and about every five minutes while glucose readings arrive, and logs each new one as an exercise treatment starting when the workout started. Its intensity comes from the workout's average METs when it has them (light under 3, vigorous from 6), otherwise from the kind of activity. A workout is skipped when an exercise entry already covers its time, and one you delete or edit is never imported again. Imported workouts are treatments like any other and go to Nightscout with the others. Steps and heart rate are only drawn, never stored or used for the forecast. Apple Health cannot be read while the phone is locked, and it never tells an app whether reading was allowed: if nothing appears, open Settings > Health > Data Access & Devices > xDrip and allow Workouts, Steps and Heart Rate.")
         case .quietWindow:
@@ -1375,6 +1390,12 @@ struct GlucoseMeterSettingsView: View {
                     }
                 }
             }
+            if let outcome = MeterCalibrationStore.lastOutcome() {
+                Section(header: Text(ExperimentalTexts.text("meterCalibration.last", "Last meter reading and calibration"))) {
+                    Text(MeterCalibration.outcomeText(outcome, glucose: glucoseText(outcome.mgDl),
+                                                      time: outcome.measured.formatted(date: .abbreviated, time: .shortened)))
+                }
+            }
         }
         .navigationTitle(ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"))
         .onChange(of: link.state) { _ in meter = GlucoseMeterStore.meter() }
@@ -1400,6 +1421,11 @@ struct GlucoseMeterSettingsView: View {
     private var isBusy: Bool {
         if case .reading = link.state { return true }
         return link.state == .scanning
+    }
+
+    private func glucoseText(_ mgDl: Double) -> String {
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+        return mgDl.mgDlToMmolAndToString(mgDl: isMgDl) + " " + (isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
     }
 
     private var statusText: String? {
