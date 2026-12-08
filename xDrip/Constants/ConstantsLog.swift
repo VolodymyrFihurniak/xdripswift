@@ -215,6 +215,9 @@ enum ConstantsLog {
     
     /// libre NFC
     static let categoryLibreNFC =                           "categoryLibreNFC              "
+
+    /// GlucoMen NFC meter
+    static let categoryGlucoMen =                           "categoryGlucoMen              "
     
     /// for use in cgm transmitter bubble
     static let categoryLibreSensorType =                    "categoryLibreSensorType       "

@@ -65,7 +65,7 @@ extension SettingsViewGroupedSettingsViewModel {
 }
 
 struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
-    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, foodPhoto, healthActivity }
+    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, glucoMen, foodPhoto, healthActivity }
     let group: Group
 
     /// How the Home chart draws glucose, and what Home shows about the sensor.
@@ -91,7 +91,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsInsulin", "Insulin"),
                                                                 rows: [ExperimentalSettingsViewModel.insulinsGroupedRow(), ExperimentalSettingsViewModel.pensGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsGlucose", "Glucose"),
-                                                                rows: [ExperimentalSettingsViewModel.metersGroupedRow()]),
+                                                                rows: [ExperimentalSettingsViewModel.metersGroupedRow(), ExperimentalSettingsViewModel.glucoMenGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: "Nightscout", rows: [ExperimentalSettingsViewModel.nightscoutIobGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsMeals", "Meals"),
                                                                 rows: [ExperimentalSettingsViewModel.foodPhotoGroupedRow()]),
@@ -124,6 +124,15 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
             detail: { GlucoseMeterStore.meter()?.name ?? "" },
             settingsScreen: { ExperimentalSettingsViewModel.metersScreen }
+        )
+    }
+
+    private static func glucoMenGroupedRow() -> SettingsGroupedRow {
+        SettingsGroupedRow(
+            id: "experimental.glucoMen",
+            title: ExperimentalTexts.text("glucoMen.title", "GlucoMen (NFC)"),
+            detail: { String(GlucoMenStore.meters().count) },
+            settingsScreen: { ExperimentalSettingsViewModel.glucoMenScreen }
         )
     }
 
@@ -184,6 +193,12 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         SettingsScreen(title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
                        introduction: { ExperimentalTexts.text("meter.introduction", "Experimental and not yet confirmed on a real meter. Reads finger-stick readings from a Bluetooth glucose meter (the standard Glucose Profile: Contour Next One, Accu-Chek Guide and Instant, CareSens and others; or OneTouch Verio) and logs them as BG checks.") },
                        providers: { [ExperimentalSettingsViewModel(group: .meters)] })
+    }
+
+    static var glucoMenScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("glucoMen.title", "GlucoMen (NFC)"),
+                       introduction: { ExperimentalTexts.text("glucoMen.introduction", "Experimental and not yet confirmed on a real meter. Reads the results stored in a GlucoMen Aero 2K over NFC and logs the glucose results as BG checks and the ketone results as notes. Ported from xDrip+.") },
+                       providers: { [ExperimentalSettingsViewModel(group: .glucoMen)] })
     }
 
     static var foodPhotoScreen: SettingsScreen {
@@ -487,6 +502,13 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                 SettingsRow(id: "experimental.meters.open", title: ExperimentalTexts.text("meter.open", "Meter and readings"),
                             control: .custom(content: {
                                 AnyView(NavigationLink(ExperimentalTexts.text("meter.open", "Meter and readings")) { GlucoseMeterSettingsView() })
+                            }))
+            ]
+        case .glucoMen:
+            return [
+                SettingsRow(id: "experimental.glucoMen.open", title: ExperimentalTexts.text("glucoMen.open", "Meter and scanning"),
+                            control: .custom(content: {
+                                AnyView(NavigationLink(ExperimentalTexts.text("glucoMen.open", "Meter and scanning")) { GlucoMenSettingsView() })
                             }))
             ]
         case .foodPhoto:
@@ -808,7 +830,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
 
     func sectionTitle() -> String? {
         switch group {
-        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
+        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .glucoMen, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
         case .chartMain: return ExperimentalTexts.text("chartSection", "Main chart")
         case .chartRibbon: return ExperimentalTexts.text("ribbonSection", "Sibionics Adaptive V2")
         case .homeSensor: return ExperimentalTexts.text("sensorSection", "Sensor")
@@ -852,7 +874,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         case .nightscoutIob:
             return ExperimentalTexts.text("nightscoutIobFooter", "Upload sends the insulin on board (IOB), how much of it is acting now (eIOB) and the carbs on board (COB) every five minutes while insulin is on board or a value changes, and every ten minutes while everything is zero. They come from the treatments logged on this phone and its insulin curves, only while a rapid insulin dose of the last 24 hours is logged. Not available while xDrip follows an AID's status from Nightscout.")
                 + "\n\n" + ExperimentalTexts.text("nightscoutIobFollowFooter", "Show the main phone's IOB and COB is for a phone that follows Nightscout and has no treatments of its own to work them out from. It shows the newest upload that is under 15 minutes old, labelled Remote, on the Home screen only. A phone that has its own treatments keeps its own numbers, and remote and local values are never shown together.")
-        case .restricted, .pens, .meters, .foodPhoto: return nil
+        case .restricted, .pens, .meters, .glucoMen, .foodPhoto: return nil
         case .healthActivity:
             return ExperimentalTexts.text("healthActivity.footer", "Workouts as exercise reads the finished workouts of the last 14 days when the app opens and about every five minutes while glucose readings arrive, and logs each new one as an exercise treatment starting when the workout started. Its intensity comes from the workout's average METs when it has them (light under 3, vigorous from 6), otherwise from the kind of activity. A workout is skipped when an exercise entry already covers its time, and one you delete or edit is never imported again. Imported workouts are treatments like any other and go to Nightscout with the others. Steps and heart rate are only drawn, never stored or used for the forecast. Apple Health cannot be read while the phone is locked, and it never tells an app whether reading was allowed: if nothing appears, open Settings > Health > Data Access & Devices > xDrip and allow Workouts, Steps and Heart Rate.")
         case .quietWindow:

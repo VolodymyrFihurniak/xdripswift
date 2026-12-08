@@ -153,4 +153,8 @@ hardware first, roughly in order of risk:
 10. Nightscout "Send History Again" (`docs/nightscout-backfill.md`): a run from a date three days back against a real server (are entries replaced, not
    duplicated, are treatments put back under their ids, does a killed app continue), and a run against a freshly wiped Nightscout.
 
+10. GlucoMen NFC (`docs/glucomen.md`): the first scan of a real Aero 2K (is the meter recognised by its identifier, does the
+    extended read or the raw `sendRequest` fallback answer, how long a scan of a full meter takes against the 50-second budget),
+    a second scan stopping at the first known result, and the BG checks and ketone notes appearing on Home and in Nightscout.
+
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

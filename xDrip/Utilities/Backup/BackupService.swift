@@ -26,6 +26,8 @@ final class BackupService: @unchecked Sendable {
         "tidepoolState", "tidepoolDeviceId", "tidepoolLastEmail",
         // Sign in with ChatGPT (food photo): the host id and the issued client belong to this phone; the tokens are in the Keychain.
         "foodPhotoChatGPTHostID", "foodPhotoChatGPTAccounts", "foodPhotoChatGPTWelcomeShown",
+        // GlucoMen NFC meters: which meters this phone read, when, and how many results it took from each.
+        "glucoMenMeters",
         // Apple Health activity: which workouts this phone already imported and when it last read them.
         "healthActivityImportedWorkouts", "healthActivityLastSync", "healthActivityImportedCount", "healthActivityLastProblem",
         // Vehicle mode: whether this phone is in a car now, and the name of its car's Bluetooth device.
