@@ -1488,6 +1488,23 @@ private final class FakeOutboundTransport: OutboundApiTransport {
         XCTAssertEqual(old?.receivesEscalations, false)
     }
 
+    /// The InfluxDB destination (xDrip+ port) and the alarm escalation (xDrip+ port) were written on separate branches: a database
+    /// holds readings, not messages, so it is never offered an escalation even when the switch was stored as on.
+    func testAnInfluxDatabaseIsNeverOfferedAnEscalation() async {
+        let transport = FakeOutboundTransport()
+        let store = OutboundApiStore(defaults: defaults, secretStore: OutboundApiMemorySecretStore())
+        var database = OutboundApiDestination(name: "Grafana", preset: .influxDB, influxDatabase: "xdrip")
+        database.receivesEscalations = true
+        let secrets = OutboundApiSecrets(url: "http://192.168.1.20:8086")
+        store.upsert(database, secrets: secrets)
+        XCTAssertNil(OutboundApiValidation.issue(for: database, secrets: secrets))
+        XCTAssertTrue(store.escalationDestinations().isEmpty)
+        let dispatcher = OutboundApiDispatcher(store: store, transport: transport)
+        let result = await dispatcher.deliverEscalation(destination: database, secrets: secrets, escalation: escalation(), now: t0)
+        XCTAssertFalse(result.ok)
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
     func testTelegramGetsOneNewMessagePerChatAndTheStateIsKeptApart() async {
         let transport = FakeOutboundTransport()
         let store = OutboundApiStore(defaults: defaults, secretStore: OutboundApiMemorySecretStore())

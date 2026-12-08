@@ -19,7 +19,8 @@ Settings → Alerts and notifications → **Alarm escalation** (a screen in `Out
 The messages go to the destinations of the Outbound API (`docs/outbound-api.md`) that have the switch
 **Send alarm escalations**. A destination can get the readings, the escalations, or both: its own
 "enabled" switch is only about the readings. A destination that gets only escalations shows
-"Alarm escalation only" in the list.
+"Alarm escalation only" in the list. An InfluxDB destination never gets escalations (a database holds
+readings, not messages): it has no switch and `escalationDestinations()` skips it.
 
 ## What counts as "not answered"
 

@@ -152,19 +152,25 @@ hardware first, roughly in order of risk:
    numbers (`CareSensAirEngineBridgeTests` is the first check), and a restart replaying the record journal.
 10. Nightscout "Send History Again" (`docs/nightscout-backfill.md`): a run from a date three days back against a real server (are entries replaced, not
    duplicated, are treatments put back under their ids, does a killed app continue), and a run against a freshly wiped Nightscout.
-
-10. GlucoMen NFC (`docs/glucomen.md`): the first scan of a real Aero 2K (is the meter recognised by its identifier, does the
+11. GlucoMen NFC (`docs/glucomen.md`): the first scan of a real Aero 2K (is the meter recognised by its identifier, does the
     extended read or the raw `sendRequest` fallback answer, how long a scan of a full meter takes against the 50-second budget),
     a second scan stopping at the first known result, and the BG checks and ketone notes appearing on Home and in Nightscout.
-10. Accu-Chek SmartGuide (`docs/smartguide.md`): the system pairing dialog and PIN on the first subscribe (and the retry after
+12. Accu-Chek SmartGuide (`docs/smartguide.md`): the system pairing dialog and PIN on the first subscribe (and the retry after
    a dismissed dialog), the Nordic status-octet mapping against the Bluetooth specification, the record access control point
    range for backfill, the fingerstick write on `2AAC` (type/location byte `0x11`, xDrip+ writes `0x01`), the opt-in session
    start write, and the SFLOAT / CRC decoding of real records.
-10. Dexcom G6 session restart (`docs/dexcom-g6-session-restart.md`, off by default): does the firmware take a start
+13. Dexcom G6 session restart (`docs/dexcom-g6-session-restart.md`, off by default): does the firmware take a start
     in the past, do the stop/start answers match what `CGMG5Transmitter` expects, and is the new session bound to the
     running sensor (no new-sensor reset, calibrations kept) once the transmitter reports it.
-10. Nocturne upload (`docs/nocturne.md`): the device-code sign-in against a real instance (the `Origin` header,
+14. Nocturne upload (`docs/nocturne.md`): the device-code sign-in against a real instance (the `Origin` header,
    the approval page opening), a first backfill, an edited and a deleted treatment (replaced and deleted at the
    server, not duplicated), a BG check deleted by its server id, and a sync during a Bluetooth background wake.
+15. Alarm escalation (`docs/alarm-escalation.md`): an unanswered Low sends one Telegram or webhook message after the set time, an answered one
+   (snooze, tap, opening the app) sends nothing, the location line, and the limit of one message per direction every 3 h.
+16. Vehicle mode (`docs/vehicle-mode.md`): the motion permission prompt, the car symbol on Home, raised low limits while driving, speech through the car's
+   Bluetooth audio, and the mode ending 5 minutes after stopping.
+17. Bluetooth pens (`docs/ble-pens.md`): an InPen and a Pendiq 2.0 against the real pens (the InPen advertisement bytes are a guess), doses imported once.
+18. Meter readings as calibrations (`docs/meter-calibration.md`), custom reminders and treatment dictation (`docs/custom-reminders.md`,
+   `docs/treatment-dictation.md`): a real meter read offering a prefilled calibration, a reminder notification with Done / Snooze, a dictated sentence.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

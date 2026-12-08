@@ -320,6 +320,18 @@ Meter readings as calibrations (`docs/meter-calibration.md`, xDrip+ `bluetooth_m
 a 20-minute window (Ask) or the 5 to 15 minute window after the measurement (Automatic), where xDrip+ can pair it with an older reading
 (12 h). Automatic needs an earlier calibration and none in the last hour, and a steady trend/noise by `CalibrationReadinessEvaluator`.
 
+GlucoMen Aero 2K NFC meter (`docs/glucomen.md`, xDrip+ `glucosemeter/glucomen`; Settings → Experimental features → Treatments and devices → Glucose → GlucoMen (NFC);
+**uncompiled, never tried on a real meter or an iPhone**): `xDrip/Managers/Therapy/GlucoMenMeter.swift` holds everything. Pure parts: `GlucoMenDevice` (identified by the ISO 15693 tag identifier,
+`E0 02 26` in its last bytes, either byte order; memory map in blocks: serial 6, index 8, ketone records 9 (max 100), glucose records 209, two blocks a record), `GlucoMenCommand`
+(request `02 33 <block> <count-1>`, xDrip+ `T5StRead`), `GlucoMenSerial` / `GlucoMenIndex` / `GlucoMenRecord` (8 data bytes, check digit `d0+d1+d2+d3+10*d4+d5+d6`, value in tenths
+of mmol/L, mg/dL records not read), `GlucoMenWalk` (xDrip+ `ProcessingThread` stop rules: first known result unless the memory is full, first result older than 30 days) and
+`GlucoMenReader` (serial → index → glucose newest first → ketones, three tries a read, 50 s budget because the NFC session ends at 60 s, over a `GlucoMenBlockSource`). The CoreNFC
+`GlucoMenScanner` tries `extendedReadMultipleBlocks` first and, if nothing has been read yet, the raw `sendRequest` bytes xDrip+ sends. Results become BG checks through
+`GlucoseMeterImport` (`enteredBy` "GlucoMen <serial>") and ketones Note treatments ("Ketone 2.4 mmol/L"); `defaults.nightscoutSyncRequired` is set. Meters read are in UserDefaults
+`glucoMenMeters` (excluded from backups), the ketone choice in `glucoMenReadKetones`. Vectors in `GlucoMenTests` come from the unchanged Java on the JVM
+(`tools/glucomen_reference/run.py`). Unverified: how CoreNFC sets the request flags of an extended command, the tag identifier byte order on iOS, a long run of single reads without a
+lost tag (an ST forum thread mentions `restartPolling`), the meter's real record count and ordering when its memory is full.
+
 Insulin pens (`xDrip/Managers/Therapy/InsulinPenReader.swift`): Swift port of JugglucoNG
 `NovoPen/opennov` (NFC Type 4 `PenT4` → `PenPHD` record → IEEE 11073 `PenMessage`/`PenMachine`,
 run by `PenSession` over a `PenTransport`), `PenDoseParser`, `InsulinPenStore` (UserDefaults JSON,
@@ -533,17 +545,6 @@ walked in windows of 300 after a persisted cursor (`BgReadingsAccessor.getBgRead
 regular upload's cursor is untouched; the progress (UserDefaults `nightscoutBackfillProgress`, excluded from backups) lets a failed, stopped or
 killed run continue (`resumeInterruptedRun` on app active, same Nightscout site only). Treatments downloaded from Nightscout (event type set,
 except notes and basal injections) are never put back, a PUT would replace them with a poorer record. Test numbers: `tools/nightscout_backfill_reference.py`.
-GlucoMen Aero 2K NFC meter (`docs/glucomen.md`, xDrip+ `glucosemeter/glucomen`; Settings → Experimental features → Treatments and devices → Glucose → GlucoMen (NFC);
-**uncompiled, never tried on a real meter or an iPhone**): `xDrip/Managers/Therapy/GlucoMenMeter.swift` holds everything. Pure parts: `GlucoMenDevice` (identified by the ISO 15693 tag identifier,
-`E0 02 26` in its last bytes, either byte order; memory map in blocks: serial 6, index 8, ketone records 9 (max 100), glucose records 209, two blocks a record), `GlucoMenCommand`
-(request `02 33 <block> <count-1>`, xDrip+ `T5StRead`), `GlucoMenSerial` / `GlucoMenIndex` / `GlucoMenRecord` (8 data bytes, check digit `d0+d1+d2+d3+10*d4+d5+d6`, value in tenths
-of mmol/L, mg/dL records not read), `GlucoMenWalk` (xDrip+ `ProcessingThread` stop rules: first known result unless the memory is full, first result older than 30 days) and
-`GlucoMenReader` (serial → index → glucose newest first → ketones, three tries a read, 50 s budget because the NFC session ends at 60 s, over a `GlucoMenBlockSource`). The CoreNFC
-`GlucoMenScanner` tries `extendedReadMultipleBlocks` first and, if nothing has been read yet, the raw `sendRequest` bytes xDrip+ sends. Results become BG checks through
-`GlucoseMeterImport` (`enteredBy` "GlucoMen <serial>") and ketones Note treatments ("Ketone 2.4 mmol/L"); `defaults.nightscoutSyncRequired` is set. Meters read are in UserDefaults
-`glucoMenMeters` (excluded from backups), the ketone choice in `glucoMenReadKetones`. Vectors in `GlucoMenTests` come from the unchanged Java on the JVM
-(`tools/glucomen_reference/run.py`). Unverified: how CoreNFC sets the request flags of an extended command, the tag identifier byte order on iOS, a long run of single reads without a
-lost tag (an ST forum thread mentions `restartPolling`), the meter's real record count and ordering when its memory is full.
 ## Dexcom G6 session restart
 
 Optional, **off-label** "Restart session ahead of its end" on the Dexcom G6 device screen (`docs/dexcom-g6-session-restart.md`, xDrip+
@@ -564,6 +565,8 @@ no new Swift file (everything sits in `DexcomTransmitterTimeRxMessage.swift`, `C
   `DexcomSensorSessionIdentity` (`adoptPreemptiveRestartIfConfirmed`, counter within ±120 s of the clock value sent). Anything else is left to the normal
   new-session handling. A user's start/stop of the sensor drops a pending request; switching the setting off does not (a half-done restart must finish).
 - G6 only, extended time travel (3 d 2 h) only for firmware 1.6.5.25, and `maxSensorAgeInDays()` reuses the Anubis override while the restart is on.
+## Reminders, treatment dictation and sensor site log
+
 Custom reminders (`docs/custom-reminders.md`, xDrip+ `models/Reminder.java` + `Reminders.java`, Settings → Alerts and notifications → Reminders; **uncompiled, never tried on a phone**):
 `xDrip/Managers/Reminders/CustomReminders.swift` (`CustomReminder` + the xDrip+ schedule rules, `CustomReminderPlanner` turns the list into the notifications that will be delivered,
 `CustomReminderStore` JSON in UserDefaults `customReminders`/`customReminderSettings`, `CustomReminderScheduler` replaces every pending `customReminder.`-prefixed notification with the plan)
