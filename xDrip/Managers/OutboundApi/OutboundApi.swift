@@ -1319,7 +1319,7 @@ final class OutboundApiStore {
         lock.lock()
         defer { lock.unlock() }
         var ready: [(destination: OutboundApiDestination, secrets: OutboundApiSecrets)] = []
-        for destination in loadDestinations() where destination.receivesEscalations {
+        for destination in loadDestinations() where destination.receivesEscalations && destination.preset != .influxDB {
             let secrets = loadSecrets(id: destination.id)
             if OutboundApiValidation.issue(for: destination, secrets: secrets) == nil {
                 ready.append((destination: destination, secrets: secrets))
@@ -1607,10 +1607,14 @@ final class OutboundApiDispatcher {
             if let url = OutboundApiValidation.webhookURL(secrets.url) {
                 let body = OutboundApiRequestBuilder.escalationBody(destination: destination, escalation: escalation)
                 let request = OutboundApiRequestBuilder.webhookRequest(url: url, headers: secrets.headers, body: body)
-                result = Self.result(from: await perform(request, isTelegram: false))
+                result = Self.result(from: await perform(request, kind: .customJSON))
             } else {
                 result = OutboundApiDeliveryResult(ok: false, code: -1, error: OutboundApiTexts.text("issueInvalidURL", "The webhook URL is not valid."))
             }
+        case .influxDB:
+            // A database holds readings, not messages: `escalationDestinations()` never offers one.
+            result = OutboundApiDeliveryResult(ok: false, code: -1,
+                                               error: AlarmEscalationTexts.text("influxNoMessages", "An InfluxDB database cannot carry an alarm message."))
         }
         let hidden = OutboundApiRedactor.hiddenValues(for: secrets)
         store.updateState(id: destination.id) { state in

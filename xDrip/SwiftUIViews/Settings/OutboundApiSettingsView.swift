@@ -184,7 +184,9 @@ struct OutboundApiDestinationEditor: View {
     private var generalSection: some View {
         Section(footer: Text(AlarmEscalationTexts.text("destinationFooter", "A destination can get the readings, the message of an alarm that nobody answered (Settings > Alerts and notifications > Alarm escalation), or both."))) {
             Toggle(OutboundApiTexts.text("enabled", "Send readings"), isOn: $destination.enabled)
-            Toggle(AlarmEscalationTexts.text("destinationToggle", "Send alarm escalations"), isOn: $destination.receivesEscalations)
+            if !isInflux {
+                Toggle(AlarmEscalationTexts.text("destinationToggle", "Send alarm escalations"), isOn: $destination.receivesEscalations)
+            }
             TextField(OutboundApiTexts.text("name", "Name"), text: $destination.name)
         }
     }
@@ -596,11 +598,11 @@ struct AlarmEscalationSettingsView: View {
     private var destinationsSection: some View {
         Section(header: Text(AlarmEscalationTexts.text("sendTo", "Send to")),
                 footer: Text(AlarmEscalationTexts.text("sendToFooter", "Telegram bots and webhooks of the Outbound API. A destination can get alarm escalations without getting the readings."))) {
-            if destinations.isEmpty {
+            if destinations.allSatisfy({ $0.preset == .influxDB }) {
                 Text(OutboundApiTexts.text("none", "No destination yet."))
                     .foregroundStyle(.secondary)
             }
-            ForEach(destinations) { destination in
+            ForEach(destinations.filter { $0.preset != .influxDB }) { destination in
                 Toggle(isOn: destinationBinding(id: destination.id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(destination.resolvedName)
@@ -627,7 +629,7 @@ struct AlarmEscalationSettingsView: View {
     }
 
     private var hasDestination: Bool {
-        destinations.contains { $0.receivesEscalations }
+        destinations.contains { $0.receivesEscalations && $0.preset != .influxDB }
     }
 
     private var actionsSection: some View {

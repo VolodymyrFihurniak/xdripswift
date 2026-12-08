@@ -1511,3 +1511,4 @@
 "nocturne.sendAgain" = "Send the last %@ again";
 "nocturne.statusHeader" = "Status";
 "nocturne.statusFooter" = "A record that Nocturne refuses is skipped and counted, the rest is sent.";
+"escalation.influxNoMessages" = "An InfluxDB database cannot carry an alarm message.";

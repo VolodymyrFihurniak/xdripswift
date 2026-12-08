@@ -1982,3 +1982,4 @@
 "nocturne.sendAgain" = "Надіслати знову останні %@";
 "nocturne.statusHeader" = "Стан";
 "nocturne.statusFooter" = "Запис, який Nocturne відхиляє, пропускається й рахується, решта надсилається.";
+"escalation.influxNoMessages" = "База даних InfluxDB не може передати повідомлення про оповіщення.";
