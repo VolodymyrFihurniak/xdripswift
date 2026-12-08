@@ -860,6 +860,16 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                     settingsScreen: {
                         AlarmEscalationSettingsProvider.screen
                     }
+                ),
+                SettingsGroupedRow(
+                    id: "alertsAndNotifications.customReminders",
+                    title: CustomReminderTexts.text("title", "Reminders"),
+                    detail: {
+                        CustomRemindersSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        CustomRemindersSettingsProvider.screen
+                    }
                 )
             ]
         )

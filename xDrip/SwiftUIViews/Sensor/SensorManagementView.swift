@@ -145,6 +145,20 @@ struct SensorManagementView: View {
                             }
                         }
 
+                        if let sensorStartDate = state.sensorStartDate {
+                            Section {
+                                NavigationLink {
+                                    SensorSiteView(sensorStartDate: sensorStartDate, onChanged: { refreshView.toggle() })
+                                } label: {
+                                    row(
+                                        title: SensorSiteTexts.text("title", "Sensor site"),
+                                        data: SensorSiteLogStore.shared.entry(forSensorStart: sensorStartDate)?.summary ?? nilString
+                                    )
+                                    .id(refreshView)
+                                }
+                            }
+                        }
+
                         if state.showsNoise {
                             Section(header: Text(Texts_HomeView.sensorManagementNoiseTitle)) {
                                 if let sensorID = state.sensorID, let sensorStartDate = state.sensorStartDate {

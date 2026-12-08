@@ -540,6 +540,21 @@ no new Swift file (everything sits in `DexcomTransmitterTimeRxMessage.swift`, `C
   `DexcomSensorSessionIdentity` (`adoptPreemptiveRestartIfConfirmed`, counter within ±120 s of the clock value sent). Anything else is left to the normal
   new-session handling. A user's start/stop of the sensor drops a pending request; switching the setting off does not (a half-done restart must finish).
 - G6 only, extended time travel (3 d 2 h) only for firmware 1.6.5.25, and `maxSensorAgeInDays()` reuses the Anubis override while the restart is on.
+Custom reminders (`docs/custom-reminders.md`, xDrip+ `models/Reminder.java` + `Reminders.java`, Settings → Alerts and notifications → Reminders; **uncompiled, never tried on a phone**):
+`xDrip/Managers/Reminders/CustomReminders.swift` (`CustomReminder` + the xDrip+ schedule rules, `CustomReminderPlanner` turns the list into the notifications that will be delivered,
+`CustomReminderStore` JSON in UserDefaults `customReminders`/`customReminderSettings`, `CustomReminderScheduler` replaces every pending `customReminder.`-prefixed notification with the plan)
+and `xDrip/SwiftUIViews/Settings/CustomRemindersView.swift`. iOS has no timer for a suspended app, so xDrip+'s "alert again every 10 min x alerts" becomes follow-ups scheduled in advance (10, 30, 60,
+100, 150 min) for a reminder that needs an answer; Done / Snooze are notification actions handled in `RootApplicationCoordinator.didReceive`; `refresh` runs on foreground and after every change; at most 40 pending
+(iOS keeps 64 per app). Weekdays/weekends (stored but unused in xDrip+) are implemented as day skipping. "Mark on chart" queues a `.Note` treatment "Reminder: title" written the next time the app runs. Python port for the test numbers:
+`tools/custom_reminders_reference.py` (UTC, now = 1796731200).
+
+Treatment dictation (`docs/treatment-dictation.md`, Treatments tab microphone button + `LogTreatmentFromTextIntent` in AppShortcuts.swift; **uncompiled, never tried with dictation or Siri**):
+`xDrip/SwiftUIViews/Treatments/TreatmentDictation.swift`. One sentence ("30 g carbs and 4 units insulin at 14:30", English and Ukrainian) → carbs / insulin / exercise / glucose check / note entries. Uses the keyboard's own dictation (no speech permission).
+The parser never guesses: a number without a unit or keyword goes to `unrecognised` and blocks saving (sheet and intent); every entry is checked against the editor's limits (`TreatmentDictationValidator`, carbs/insulin reuse `QuickTreatmentLog` ranges).
+`TreatmentDictationSaver` writes plain `TreatmentEntry` rows like the editor (glucose stored as mg/dL, rounded as the editor rounds). Python port for the test numbers: `tools/treatment_dictation_reference.py`.
+
+Sensor site log (`docs/sensor-site-log.md`, Sensor management → Sensor site; xDrip+ `NewSensorLocation`): `xDrip/SwiftUIViews/Sensor/SensorSiteLog.swift`, one entry per sensor start date in UserDefaults `sensorSiteLog` (newest 30),
+local only, records and never advises where the next sensor should go.
 
 ## Nightscout API v3 (follower)
 
