@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		7B1C0DE50000000000000B01 /* VehicleMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1C0DE50000000000000F01 /* VehicleMode.swift */; };
+		7B1C0DE50000000000000B02 /* VehicleModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1C0DE50000000000000F02 /* VehicleModeTests.swift */; };
 		CA5A10020000000000000001 /* CareSensAirProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10010000000000000001 /* CareSensAirProtocol.swift */; };
 		CA5A10040000000000000001 /* CareSensAirSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10030000000000000001 /* CareSensAirSession.swift */; };
 		CA5A10060000000000000001 /* CareSensAirKotlinEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */; };
@@ -1111,6 +1113,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		7B1C0DE50000000000000F01 /* VehicleMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleMode.swift; sourceTree = "<group>"; };
+		7B1C0DE50000000000000F02 /* VehicleModeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleModeTests.swift; sourceTree = "<group>"; };
 		CA5A10010000000000000001 /* CareSensAirProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirProtocol.swift"; sourceTree = "<group>"; };
 		CA5A10030000000000000001 /* CareSensAirSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirSession.swift"; sourceTree = "<group>"; };
 		CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirKotlinEngine.swift"; sourceTree = "<group>"; };
@@ -2518,6 +2522,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		7B1C0DE50000000000000C01 /* VehicleMode */ = {
+			isa = PBXGroup;
+			children = (
+				7B1C0DE50000000000000F01 /* VehicleMode.swift */,
+			);
+			path = VehicleMode;
+			sourceTree = "<group>";
+		};
 		065EEDCFBA12133E67945FEA /* CareLink */ = {
 			isa = PBXGroup;
 			children = (
@@ -3149,6 +3161,7 @@
 				3C58142BB54891C87BB6CA2C /* ExperimentalFeaturesTests.swift */,
 				0B7A1D0100000000000000A3 /* OutboundApiTests.swift */,
 				7D1E40A1000000000000A003 /* TidepoolTests.swift */,
+				7B1C0DE50000000000000F02 /* VehicleModeTests.swift */,
 				50E2401E5ED94424A2FEC5E8 /* xDrip Tests/TherapyMetricsTests.swift */,
 			);
 			path = "xDrip Tests";
@@ -3548,6 +3561,7 @@
 				F821CF4F229BF43A005C1E43 /* Nightscout */,
 				0B7A1D0100000000000000C1 /* OutboundApi */,
 				7D1E40A1000000000000C001 /* Tidepool */,
+				7B1C0DE50000000000000C01 /* VehicleMode */,
 				4A9B10212F0A000100000001 /* PostProcessing */,
 				F64039AE281C3F8D0051EFFE /* QuickActions */,
 				4F2500213002000100000001 /* SensorHealth */,
@@ -5331,6 +5345,7 @@
 				A746A9242623F6B1163BB84B /* ExperimentalFeaturesTests.swift in Sources */,
 				0B7A1D0100000000000000B3 /* OutboundApiTests.swift in Sources */,
 				7D1E40A1000000000000B003 /* TidepoolTests.swift in Sources */,
+				7B1C0DE50000000000000B02 /* VehicleModeTests.swift in Sources */,
 				A50000030000000000000001 /* OnlineHelpTests.swift in Sources */,
 				FBA100040000000000000001 /* FollowerBackgroundKeepAliveManagerTests.swift in Sources */,
 				BA0000020000000000000002 /* NightscoutFollowerGapFillTests.swift in Sources */,
@@ -5833,6 +5848,7 @@
 				0B7A1D0100000000000000B1 /* OutboundApi.swift in Sources */,
 				0B7A1D0100000000000000B2 /* OutboundApiSettingsView.swift in Sources */,
 				7D1E40A1000000000000B001 /* Tidepool.swift in Sources */,
+				7B1C0DE50000000000000B01 /* VehicleMode.swift in Sources */,
 				7D1E40A1000000000000B002 /* TidepoolSettingsView.swift in Sources */,
 				B3DBAE6F4DF8465BBF554DE4 /* TherapyMetricsManager.swift in Sources */,
 				4D20C0042FF1000100000001 /* RootHomeView.swift in Sources */,

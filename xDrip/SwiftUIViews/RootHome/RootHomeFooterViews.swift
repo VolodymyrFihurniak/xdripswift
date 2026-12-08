@@ -154,6 +154,14 @@ struct RootHomeDataSourceView: View {
                         .foregroundStyle(state.keepAliveColor)
                 }
 
+                if state.showsVehicleModeIcon {
+                    Image(systemName: "car.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(ConstantsAppColors.dataSourceText)
+                        .fixedSize()
+                        .accessibilityLabel(VehicleModeText.text("homeAccessibility", "Vehicle mode is on"))
+                }
+
                 if let mode = state.dexcomConnectionMode {
                     Image(systemName: mode.systemImage)
                         .foregroundStyle(mode.color)

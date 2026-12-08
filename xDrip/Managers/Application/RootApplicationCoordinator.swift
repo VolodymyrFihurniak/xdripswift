@@ -824,6 +824,10 @@ import AppIntents
         // setup the Apple Health activity importer, it does nothing unless the experimental setting is on
         healthKitActivityManager = HealthKitActivityManager(coreDataManager: coreDataManager)
         
+        // vehicle mode: watches motion and the audio route, does nothing unless the user switched it on in Settings
+        VehicleModeManager.shared.start()
+        NotificationCenter.default.addObserver(self, selector: #selector(vehicleModeDidChange), name: .vehicleModeDidChange, object: nil)
+        
         // setup bgPostProcessingManager
         bgPostProcessingManager = BgPostProcessingManager(coreDataManager: coreDataManager, nightscoutSyncManager: nightscoutSyncManager, healthKitManager: healthKitManager)
         if UserDefaults.standard.enableSmoothing || UserDefaults.standard.enableLatestReadingSmoothing {
@@ -1464,6 +1468,10 @@ import AppIntents
                 }
 
                 guard shouldProcessDownstream else { return }
+
+                // vehicle mode reads the audio route and the motion history at every reading (the app may have been
+                // suspended in between), before the alerts are checked and the reading is spoken
+                VehicleModeManager.shared.processNewReading()
 
                 sensorNoiseManager?.update(activeSensor: activeSensor)
 
@@ -3034,6 +3042,11 @@ import AppIntents
         return endDate > now || confirmationUntil != nil ? endDate : nil
     }
 
+    /// vehicle mode started or ended: Home shows a car symbol while it is on
+    @objc private func vehicleModeDidChange() {
+        publishRootHomeState()
+    }
+
     @objc private func restartLiveActivityWhenActive() {
         // only renew once per foreground visit, even if the app becomes active again
         guard shouldRenewLiveActivityOnActivation else { return }
@@ -3899,6 +3912,9 @@ extension RootApplicationCoordinator: @preconcurrency FollowerDelegate {
                 // and it avoids RootView having to predict whether a previous
                 // post processing pass already covered the newest reading.
                 nightscoutSyncManager?.uploadLatestBgReadings(lastConnectionStatusChangeTimeStamp: lastConnectionStatusChangeTimeStamp())
+                
+                // vehicle mode: the follower's phone is the one in the car, so the same rules apply
+                VehicleModeManager.shared.processNewReading()
                 
                 // check alerts, create notification, set app badge
                 checkAlertsCreateNotificationAndSetAppBadge()

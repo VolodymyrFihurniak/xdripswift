@@ -9,3 +9,4 @@
 "NSHealthShareUsageDescription" = "Read your workouts, steps and heart rate to log exercise and show activity next to glucose";
 "NSHealthUpdateUsageDescription" = "Store bloodglucose readings";
 "NSLocalNetworkUsageDescription" = "Reach an InfluxDB server on your local network to write glucose readings to it";
+"NSMotionUsageDescription" = "Detect when you are driving, to raise the low alarm limits and speak readings (vehicle mode). The motion type is read on the phone only.";

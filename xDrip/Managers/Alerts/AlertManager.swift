@@ -931,7 +931,8 @@ public class AlertManager: NSObject {
         // JugglucoNG's optional evidence check: a forecast that is not confirmed yet does not alert.
         if wantsLow, UserDefaults.standard.experimentalPredictedLowEvidence {
             let decision = PredictedLowEvidence.decide(
-                forecast: forecast, readings: readings, treatments: treatments, thresholdMgDl: Double(lowEntry.value),
+                forecast: forecast, readings: readings, treatments: treatments,
+                thresholdMgDl: VehicleMode.lowAlarmValueMgDl(for: .predictedLow, entryValue: Double(lowEntry.value)),
                 leadMinutes: UserDefaults.standard.experimentalPredictedLowLeadMinutes, model: model)
             if !decision.allowsAlert { low = nil }
         }
@@ -1020,7 +1021,7 @@ public class AlertManager: NSObject {
         if !alertNeeded, snoozeValue.isSnoozed, UserDefaults.standard.experimentalSnoozeEndsWhenResolved,
            let lastBgReading,
            AlertKind.episodeIsResolved(kind: alertKind, valueMgDl: lastBgReading.finalValue,
-                                       thresholdMgDl: Double(currentAlertEntry.value)) == true {
+                                       thresholdMgDl: VehicleMode.lowAlarmValueMgDl(for: alertKind, entryValue: Double(currentAlertEntry.value))) == true {
             trace("alert '%{public}@' episode is over, ending its snooze", log: log, category: ConstantsLog.categoryAlertManager,
                   type: .info, alertKind.descriptionForLogging())
             unSnooze(alertKind: alertKind)

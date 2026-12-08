@@ -104,6 +104,8 @@
 	<string>Read your workouts, steps and heart rate to log exercise and show activity next to glucose</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Store bloodglucose readings</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Detect when you are driving, to raise the low alarm limits and speak readings (vehicle mode). The motion type is read on the phone only.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

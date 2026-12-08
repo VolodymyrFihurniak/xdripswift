@@ -149,6 +149,9 @@ enum ConstantsLog {
     /// Tidepool upload
     static let categoryTidepool =                           "Tidepool                      "
 
+    /// vehicle mode (driving detection, raised low limits, spoken readings)
+    static let categoryVehicleMode =                        "VehicleMode                   "
+
     /// for use in the food photo flow (which engine named what, never the photo)
     static let categoryFoodPhoto =                          "FoodPhoto                     "
     

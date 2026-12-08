@@ -403,7 +403,7 @@ public enum AlertKind: Int, CaseIterable {
             if !currentAlertEntry.alertType.enabled { return (false, nil, nil, nil) }
             guard let lastBgReading = lastBgReading, lastBgReading.finalValue > 0, let forecast = forecast,
                   let crossing = PredictedLowAlert.crossing(forecast: forecast, currentMgDl: lastBgReading.finalValue,
-                                                            thresholdMgDl: Double(currentAlertEntry.value),
+                                                            thresholdMgDl: VehicleMode.lowAlarmValueMgDl(for: self, entryValue: Double(currentAlertEntry.value)),
                                                             leadMinutes: UserDefaults.standard.experimentalPredictedLowLeadMinutes)
             else { return (false, nil, nil, nil) }
             let body = createAlertBodyForBgReadingAlerts(bgReading: lastBgReading, alertKind: self) + " → "
@@ -441,7 +441,9 @@ public enum AlertKind: Int, CaseIterable {
                 // first check if lastBgReading not nil and calculatedValue > 0.0, never know that it's not been checked by caller
                 if lastBgReading.finalValue == 0.0 { return (false, nil, nil, nil) }
                 // now do the actual check if alert is applicable or not
-                if lastBgReading.finalValue.bgValueRounded(mgDl: isMgDl) < Double(currentAlertEntry.value).bgValueRounded(mgDl: isMgDl) {
+                // Vehicle mode (after xDrip+): while driving, with the option on, the limit is 18 mg/dL higher.
+                let limit = VehicleMode.lowAlarmValueMgDl(for: self, entryValue: Double(currentAlertEntry.value))
+                if lastBgReading.finalValue.bgValueRounded(mgDl: isMgDl) < limit.bgValueRounded(mgDl: isMgDl) {
                     return (true, createAlertBodyForBgReadingAlerts(bgReading: lastBgReading, alertKind: self), createAlertTitleForBgReadingAlerts(alertKind: self), nil)
                 } else { return (false, nil, nil, nil) }
             } else { return (false, nil, nil, nil) }
