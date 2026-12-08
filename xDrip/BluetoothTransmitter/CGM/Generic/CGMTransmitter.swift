@@ -219,6 +219,9 @@ enum CGMTransmitterType:String, CaseIterable {
     /// CareSens Air (i-SENS) CGM. Keep this raw value stable because it is persisted in UserDefaults.
     case careSensAir = "CareSensAir"
 
+    /// Accu-Chek SmartGuide CGM. Keep this raw value stable because it is persisted in UserDefaults.
+    case smartGuide = "SmartGuide"
+
     /// Direct Medtrum Nano glucose is already consumed by the connected pump and must not be
     /// exported as an independent CGM source to another OS-AID system.
     var osAidSharingPolicy: OSAidSharingPolicy {
@@ -264,6 +267,9 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .careSensAir:
             return .careSensAir
+
+        case .smartGuide:
+            return .smartGuide
 
         }
         
@@ -325,6 +331,10 @@ enum CGMTransmitterType:String, CaseIterable {
             // a new sensor is a new transmitter: the driver announces the session start the transmitter reports
             return true
 
+        case .smartGuide:
+            // the session start is derived from the sensor's own clock (CGM Status time offset), a changed start is a new sensor
+            return true
+
         }
     }
     
@@ -375,6 +385,10 @@ enum CGMTransmitterType:String, CaseIterable {
             // the sensor starts itself when it is applied, xDrip only follows its session
             return false
 
+        case .smartGuide:
+            // the sensor is started with the vendor app, xDrip only follows its session
+            return false
+
         }
     }
         
@@ -420,6 +434,9 @@ enum CGMTransmitterType:String, CaseIterable {
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
 
         case .careSensAir:
+            return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
+
+        case .smartGuide:
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
 
         }
@@ -468,6 +485,9 @@ enum CGMTransmitterType:String, CaseIterable {
             return ""
 
         case .careSensAir:
+            return ""
+
+        case .smartGuide:
             return ""
 
         }
@@ -542,6 +562,9 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .careSensAir:
             return CareSensAirConstants.displayName
+
+        case .smartGuide:
+            return SmartGuideConstants.displayName
             
         default:
             return self.rawValue

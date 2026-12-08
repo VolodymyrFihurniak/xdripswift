@@ -969,6 +969,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             return makeOttaiSections(bluetoothPeripheral: bluetoothPeripheral)
         case .careSensAirType:
             return makeCareSensAirSections(bluetoothPeripheral: bluetoothPeripheral)
+        case .smartGuideType:
+            return makeSmartGuideSections(bluetoothPeripheral: bluetoothPeripheral)
         case .M5StackType:
             return makeM5StackSections(bluetoothPeripheral: bluetoothPeripheral, includesSpecificM5StackSection: true)
         case .M5StickCType:
@@ -4124,6 +4126,133 @@ private extension BluetoothPeripheralDetailState {
         ]
     }
 
+    /// Status of an Accu-Chek SmartGuide, read from the per-address state the transmitter keeps (no connection needed), and the one
+    /// switch the driver has: whether the session start time is written to the sensor (xDrip+ does it by itself, here it is off
+    /// until switched on).
+    func makeSmartGuideSections(bluetoothPeripheral: BluetoothPeripheral) -> [BluetoothPeripheralDetailSection] {
+        guard bluetoothPeripheral is SmartGuide else { return [] }
+
+        let address = bluetoothPeripheral.blePeripheral.address
+        let state = SmartGuideDeviceStore.load(address: address)
+        let formatter = RelativeDateTimeFormatter()
+        let now = Date()
+
+        var sessionStart: Date?
+        if state.sensorStartSeconds > 0 {
+            sessionStart = Date(timeIntervalSince1970: Double(state.sensorStartSeconds))
+        }
+        var sessionLabel: Date?
+        if let label = state.sessionStartLabelSeconds {
+            sessionLabel = Date(timeIntervalSince1970: Double(label))
+        }
+
+        var lastReadingDetail = Texts_BluetoothPeripheralView.smartGuideWaitingForReading
+        if let date = state.lastReadingDate {
+            lastReadingDetail = formatter.localizedString(for: date, relativeTo: now)
+        }
+
+        var calibrationDetail: String?
+        if let outcome = state.calibrationOutcome {
+            calibrationDetail = Texts_BluetoothPeripheralView.smartGuideOutcome(outcome)
+            if let date = state.calibrationOutcomeDate {
+                calibrationDetail = (calibrationDetail ?? "") + " \u{00B7} " + formatter.localizedString(for: date, relativeTo: now)
+            }
+        }
+
+        var backfillDetail = Texts_BluetoothPeripheralView.smartGuideNoBackfill
+        if let range = state.lastBackfill, state.lastBackfillSeconds > 0 {
+            let when = formatter.localizedString(for: Date(timeIntervalSince1970: Double(state.lastBackfillSeconds)), relativeTo: now)
+            backfillDetail = String(format: Texts_BluetoothPeripheralView.smartGuideBackfillFormat, Int32(range.startMinutes), Int32(range.endMinutes), when)
+        }
+
+        var problemDetail = Texts_BluetoothPeripheralView.smartGuideNoLinkProblem
+        if let problem = state.problem {
+            problemDetail = Texts_BluetoothPeripheralView.smartGuideProblem(problem)
+            if let problemDate = state.problemDate {
+                problemDetail += " \u{00B7} " + formatter.localizedString(for: problemDate, relativeTo: now)
+            }
+        }
+
+        var rows = [
+            row(id: "smartguide-name", title: Texts_BluetoothPeripheralView.smartGuideBluetoothName, detail: state.advertisedName),
+            row(id: "smartguide-serial", title: Texts_BluetoothPeripheralView.smartGuideSerial, detail: state.serial),
+            row(id: "smartguide-model", title: Texts_BluetoothPeripheralView.smartGuideModel, detail: state.model),
+            row(id: "smartguide-manufacturer", title: Texts_BluetoothPeripheralView.smartGuideManufacturer, detail: state.manufacturer),
+            row(id: "smartguide-firmware", title: Texts_BluetoothPeripheralView.smartGuideFirmware, detail: state.firmware),
+            row(id: "smartguide-hardware", title: Texts_BluetoothPeripheralView.smartGuideHardware, detail: state.hardware),
+            row(id: "smartguide-session-start", title: Texts_BluetoothPeripheralView.smartGuideSessionStart, detail: sessionStart?.formatted()),
+            row(id: "smartguide-session-label", title: Texts_BluetoothPeripheralView.smartGuideSessionLabel, detail: sessionLabel?.formatted()),
+            row(
+                id: "smartguide-session-length",
+                title: Texts_BluetoothPeripheralView.smartGuideSessionLength,
+                detail: state.sessionHours.map { _ in
+                    String(format: Texts_BluetoothPeripheralView.smartGuideSessionHoursFormat, Int32(SmartGuideSessionRunTime.effectiveHours(state.sessionHours)))
+                }
+            ),
+            row(
+                id: "smartguide-period",
+                title: Texts_BluetoothPeripheralView.smartGuideReportingPeriod,
+                detail: state.periodMinutes.map { String(format: Texts_BluetoothPeripheralView.smartGuidePeriodFormat, Int32($0)) }
+            ),
+            row(id: "smartguide-last-reading", title: Texts_BluetoothPeripheralView.smartGuideLastReading, detail: lastReadingDetail),
+            row(
+                id: "smartguide-trend",
+                title: Texts_BluetoothPeripheralView.smartGuideTrend,
+                detail: state.lastTrendMgdlPerMinute.map { String(format: Texts_BluetoothPeripheralView.smartGuideTrendFormat, $0) }
+            ),
+            row(
+                id: "smartguide-quality",
+                title: Texts_BluetoothPeripheralView.smartGuideQuality,
+                detail: state.lastQualityPercent.map { String(format: Texts_BluetoothPeripheralView.smartGuideQualityFormat, $0) }
+            ),
+            row(
+                id: "smartguide-status",
+                title: Texts_BluetoothPeripheralView.smartGuideSensorStatus,
+                detail: Texts_BluetoothPeripheralView.smartGuideStatus(state.annunciation),
+                detailIndicator: state.annunciation.isClear ? nil : SettingsIndicator(color: Color.orange),
+                detailLineLimit: 4
+            ),
+            row(id: "smartguide-calibration", title: Texts_BluetoothPeripheralView.smartGuideCalibration, detail: calibrationDetail, detailLineLimit: 3),
+            row(id: "smartguide-backfill", title: Texts_BluetoothPeripheralView.smartGuideLastBackfill, detail: backfillDetail, detailLineLimit: 3)
+        ]
+
+        if state.skippedFaultRecords > 0 {
+            rows.append(row(
+                id: "smartguide-fault-records",
+                title: Texts_BluetoothPeripheralView.smartGuideFaultRecords,
+                detail: String(format: Texts_BluetoothPeripheralView.smartGuideFaultRecordsFormat, Int32(state.skippedFaultRecords))
+            ))
+        }
+
+        rows.append(toggleRow(
+            id: "smartguide-write-session-start",
+            title: Texts_BluetoothPeripheralView.smartGuideWriteSessionStart,
+            isOn: state.writesSessionStart,
+            setValue: { [weak self] isOn in
+                guard isOn != SmartGuideDeviceStore.load(address: address).writesSessionStart else { return }
+                SmartGuideDeviceStore.update(address: address) { $0.writesSessionStart = isOn }
+                self?.refresh()
+            }
+        ))
+
+        rows.append(row(
+            id: "smartguide-last-link-problem",
+            title: Texts_BluetoothPeripheralView.smartGuideLastLinkProblem,
+            detail: problemDetail,
+            detailIndicator: state.problem != nil ? SettingsIndicator(color: Color.orange) : nil,
+            detailLineLimit: 3
+        ))
+
+        return [
+            BluetoothPeripheralDetailSection(
+                id: "smartguide",
+                title: Texts_BluetoothPeripheralView.smartGuideSectionTitle,
+                footer: Texts_BluetoothPeripheralView.smartGuideSectionFooter,
+                rows: rows
+            )
+        ]
+    }
+
     /// Status of an Ottai transmitter, read from the per-address state the transmitter keeps, and the sensor
     /// material (keys and coefficients) that the manufacturer's online service would issue (this app does
     /// not use it, the user imports the material).
@@ -4734,6 +4863,12 @@ private extension BluetoothPeripheralType {
             return BluetoothPeripheralScanPreparationNotice(
                 title: Texts_BluetoothPeripheralView.caresensAirScanNoticeTitle,
                 message: Texts_BluetoothPeripheralView.caresensAirScanNoticeMessage
+            )
+
+        case .smartGuideType:
+            return BluetoothPeripheralScanPreparationNotice(
+                title: Texts_BluetoothPeripheralView.smartGuideScanNoticeTitle,
+                message: Texts_BluetoothPeripheralView.smartGuideScanNoticeMessage
             )
 
         default:

@@ -803,6 +803,11 @@ class Trace {
                             traceInfo.appendStringAndNewLine("        Type: " + bluetoothPeripheralType.rawValue)
                         }
 
+                    case .smartGuideType:
+                        if blePeripheral.smartGuide != nil {
+                            traceInfo.appendStringAndNewLine("        Type: " + bluetoothPeripheralType.rawValue)
+                        }
+
                     case .MedtrumTouchCareNanoType:
                         if let medtrumNano = blePeripheral.medtrumTouchCareNano {
 

@@ -156,5 +156,9 @@ hardware first, roughly in order of risk:
 10. GlucoMen NFC (`docs/glucomen.md`): the first scan of a real Aero 2K (is the meter recognised by its identifier, does the
     extended read or the raw `sendRequest` fallback answer, how long a scan of a full meter takes against the 50-second budget),
     a second scan stopping at the first known result, and the BG checks and ketone notes appearing on Home and in Nightscout.
+10. Accu-Chek SmartGuide (`docs/smartguide.md`): the system pairing dialog and PIN on the first subscribe (and the retry after
+   a dismissed dialog), the Nordic status-octet mapping against the Bluetooth specification, the record access control point
+   range for backfill, the fingerstick write on `2AAC` (type/location byte `0x11`, xDrip+ writes `0x01`), the opt-in session
+   start write, and the SFLOAT / CRC decoding of real records.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

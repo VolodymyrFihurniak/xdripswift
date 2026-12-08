@@ -124,6 +124,9 @@ enum ConstantsLog {
     /// CareSens Air cgm
     static let categoryCGMCareSensAir =                     "CGMCareSensAir                "
 
+    /// Accu-Chek SmartGuide cgm
+    static let categoryCGMSmartGuide =                      "CGMSmartGuide                 "
+
     /// alertmanager
     static let categoryAlertManager =                       "AlertManager                  "
     

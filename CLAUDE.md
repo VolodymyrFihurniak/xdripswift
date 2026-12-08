@@ -35,9 +35,9 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   upstream added its own v38, so it was renamed: upstream's file names stay untouched and the fork's get
   a suffix, otherwise both sides add the same path and upstream's `xdrip v38.mom` test reads the wrong
   model). The current model is the latest upstream model **plus** the fork entities (`Sibionics2`
-  with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, `CareSensAir`, each with a
+  with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, `CareSensAir`, `SmartGuide`, each with a
   `blePeripheral` relationship) and the optional cascade relationships on `BLEPeripheral`. It is
-  currently `xdrip v45 CareSensAir` = `xdrip v44 Upstream39` (upstream v39 + those additions) + the `CareSensAir` entity (if a parallel branch also added a version, renumber one and merge the
+  currently `xdrip v46 SmartGuide` = `xdrip v45 CareSensAir` (= `xdrip v44 Upstream39`, upstream v39 + those additions, + the `CareSensAir` entity) + the `SmartGuide` entity (if a parallel branch also added a version, renumber one and merge the
   `XCVersionGroup`). When upstream adds a version,
   create a new fork version = upstream latest + those additions (apply upstream's last diff to the
   fork's current contents), set it current in `.xccurrentversion` and in the pbxproj `XCVersionGroup`
@@ -141,8 +141,8 @@ button is active for them. `getCalibrator` gives them `Sibionics2XDripCalibrator
 curve used by Sibionics 2 in xDrip+ mode; the slope limits hold the slope at 1, so a fingerstick is an offset `bg - sensor value`, nothing
 is written to the sensor). Before this they used `NoCalibrator`, whose calibration rows have slope 0, intercept 0 and zero confidences
 (`Calibration.isNoCalibratorPlaceholder`): the entered value moved no reading, and `firstCalibrationForActiveSensor` (confidence != 0) never
-found it, so the second and later fingersticks were dropped without a message. MQ keeps `NoCalibrator` because its driver applies the
-fingerstick itself (`calibrate(calibration:)`). Rules that came out of that:
+found it, so the second and later fingersticks were dropped without a message. MQ and SmartGuide keep `NoCalibrator` because their drivers apply the
+fingerstick themselves (`calibrate(calibration:)`). Rules that came out of that:
 - `RootApplicationCoordinator.calibrationsForCurveFitting` hides placeholder rows from a curve-fitting calibrator (old sensors still
   have them); `submitCalibrationValue` falls back to the oldest stored calibration when no calibration has confidence (MQ, Dexcom G7) and
   answers `sensorManagementCalibrationNeedsReadings` instead of "saved" when the calibrator creates nothing.
@@ -547,9 +547,26 @@ run by Juggluco's native code. Vectors: Swift tests compare the native bridge wi
 `tools/caresens_factory_reference.py` (independent Python port of the native builder), the engine fixtures are JugglucoNG's. Open risks: Kotlin/Native floating point against the JVM (tests allow 1e-9), the
 pairing dialog, the handshake timing inside the advertising window, the hand-written pbxproj entries (ids `CA5A1001...`).
 
+Accu-Chek SmartGuide CGM (`docs/smartguide.md`, xDrip+ "GluPro": `libglupro` `GluProBle` + `cgm/glupro`; **uncompiled, never tried on a real sensor or a phone**):
+the sensor is a plain Bluetooth CGM Profile device (service `181F`, measurement `2AA7`, status `2AA9`, session start `2AAA`, run time `2AAB`, control point `2AAC`, RACP `2A52`,
+Device Information `180A`) that reports its own finished mg/dL value every period (5 min) over a link it keeps open. `xDrip/BluetoothTransmitter/CGM/SmartGuide/SmartGuideProtocol.swift`
+(pure: CRC-16/MCRF4XX check `123456789` -> `0x6F91`, SFLOAT, measurement records with trend/quality/annunciation flags, status and session start frames, RACP and control point builders and parsers),
+`SmartGuideSession.swift` (pure: session clock and start hysteresis, reading policy, offset ledger + backfill planner + gate, fingerstick policy, connection policy, `SmartGuideDeviceState` JSON per address
+in UserDefaults `smartguide.deviceState.<address>`, cleared with the peripheral) and `CGMSmartGuideTransmitter.swift` (connection: a stage machine with a generation guard and a step list, each step with a
+deadline; the first subscribe (`2AA7`) is the first protected characteristic so iOS shows its pairing dialog and the person types the PIN, up to 3 attempts 3 s apart, 60 s pairing deadline; records held
+until the session start is known; 1 s debounced delivery; silence watchdog max(20 min, 2 x (period + 5) min); failure backoff 5..80 s). Own Core Data entity `SmartGuide` (model `xdrip v46 SmartGuide` = v45 + entity,
+only a link to `BLEPeripheral`), `BluetoothPeripheralType.smartGuideType`, `CGMTransmitterType.smartGuide` (**`NoCalibrator`**, like MQ and G7: values are the sensor's, `overruleIsWebOOPEnabled()` true so xDrip's
+calibration button reaches the transmitter's `calibrate(calibration:)`, which queues the fingerstick and writes it to the sensor itself over `2AAC`; 5-minute readings, `sensorWarmupDurationInMinutes()` 0, max
+age from the sensor's run time). Rules ported from xDrip+: LOW (-inf) stored as 38 mg/dL, NaN / +inf / non-positive / above 600 skipped, a time is the session start + offset and never later than now, the start is
+`now - status time offset` (kept within 120 s of the stored one, a jump over 1 h = new sensor), backfill of the newest hole of the last 8 h with 5 min of margin (at most the same range per hour), fingerstick 40...400
+mg/dL, at most 1 h old, written within 8 h, next calibration +12 h. **Fork decisions**: a record flagged sensor malfunction or general device fault is withheld (xDrip+ stores it) and counted; the session start is
+written to the sensor only with the device-screen switch (`writesSessionStart`, off); holes are found from a ledger of received record offsets (9 h), not from stored readings; the calibration frame uses
+type/location `0x11` (xDrip+ `0x01`). Unverified: the pairing dialog, the Nordic status-octet mapping against the specification, the control point and RACP behaviour of the real sensor, the hand-written
+pbxproj ids (`5DA5...`). Vectors from `tools/smartguide_reference.py` (Python port).
+
 ## Sensor discovery list
 
-Sibionics 1/2, iCan, AiDex, Anytime, MQ, Ottai and CareSens Air list every nearby sensor of their kind on the add screen and connect only to the one the
+Sibionics 1/2, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and SmartGuide list every nearby sensor of their kind on the add screen and connect only to the one the
 user picks (`BluetoothPeripheralType.offersDiscoveryList`). The mechanism is in the base class: a transmitter's `didDiscover` (no stored
 address) runs its own name checks, then calls `offerDiscoveredPeripheral(_:name:rssi:)` instead of connecting; the add screen
 (`BluetoothPeripheralDetailState`, `makeDiscoverySection`, searchable) calls `selectDiscoveredPeripheral(identifier:)`, which connects and
@@ -563,7 +580,7 @@ Maximum sensor days of the new drivers (`docs/sensor-life.md`, JugglucoNG `Manag
 expected end, else the official end, else 14 days): `maxSensorAgeInDays()` of iCan is the 28-day advisory horizon of every family
 (`ICanConstants.advisoryLifetimeDays`; the rated life is only the device screen's "Rated end"), of AiDex the sensor's own wear time, else the model's
 rating (`AiDexWearProfile`: GX-01S 15, GX-02S 10, GX-03S 8, GXXXS 7/14/16), else 15, of Anytime the rated whole days (CT2/CT4) or 16 d 45 min (CT5,
-`AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of Ottai the lifetime the sensor reported, else the material's, else 15. One number feeds Home,
+`AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of SmartGuide the session run time the sensor reported (hours / 24, default 336 h = 14 d), of Ottai the lifetime the sensor reported, else the material's, else 15. One number feeds Home,
 Sensor Management, Loop, watch and the two expiry reminders, so the reminders of an iCan sensor now aim at day 28, not at its rated end.
 
 ## Vehicle mode

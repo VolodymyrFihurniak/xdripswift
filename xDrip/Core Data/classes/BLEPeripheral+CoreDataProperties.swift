@@ -87,6 +87,9 @@ extension BLEPeripheral {
 
     /// CareSens Air (i-SENS) CGM peripheral.
     @NSManaged public var careSensAir: CareSensAir?
+
+    /// Accu-Chek SmartGuide CGM peripheral.
+    @NSManaged public var smartGuide: SmartGuide?
     
     /// sensorSerialNumber of last sensor that was read
     @NSManaged public var sensorSerialNumber: String?
