@@ -840,6 +840,16 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                             }
                         )
                     }
+                ),
+                SettingsGroupedRow(
+                    id: "alertsAndNotifications.customReminders",
+                    title: CustomReminderTexts.text("title", "Reminders"),
+                    detail: {
+                        CustomRemindersSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        CustomRemindersSettingsProvider.screen
+                    }
                 )
             ]
         )

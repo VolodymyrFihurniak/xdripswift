@@ -310,6 +310,9 @@ import AppIntents
             
             self.setupApplicationData()
 
+            // custom reminders: catch up with the time the app did not run and replace the pending notifications
+            CustomReminderScheduler.refresh(coreDataManager: self.coreDataManager)
+
             // A minute after launch, so the backup does not compete with the first readings.
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
                 if let coreDataManager = self.coreDataManager { AutomaticBackup.runIfDue(coreDataManager: coreDataManager) }
@@ -622,6 +625,7 @@ import AppIntents
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 if let coreDataManager = self.coreDataManager { AutomaticBackup.runIfDue(coreDataManager: coreDataManager) }
                 GlucoseMeterLink.shared.syncIfDue()
+                CustomReminderScheduler.refresh(coreDataManager: self.coreDataManager)
                 self.repairStoredSibionicsReadings()
                 self.updateLabelsAndChart(overrideApplicationState: true)
                 self.updateMiniChart()
@@ -3573,6 +3577,9 @@ extension RootApplicationCoordinator: @preconcurrency UNUserNotificationCenterDe
         } else if notification.request.identifier.hasPrefix(SensorExpiryReminderManager.notificationPrefix)
                     || notification.request.identifier.hasPrefix(Sibionics2ResetReminder.notificationPrefix) {
             completionHandler([.banner, .list, .sound])
+        } else if notification.request.identifier.hasPrefix(CustomReminderPlanner.identifierPrefix) {
+            // a custom reminder: banner with sound unless the reminder is silent; spoken when the reminder says so
+            completionHandler(CustomReminderScheduler.presentationOptions(for: notification))
         } else if notification.request.identifier == BluetoothPeripheralManager.bluetoothOffNotificationIdentifier {
             // Bluetooth was switched off while the app is open (possibly on another screen than Home): show the banner, without sound
             completionHandler([.banner, .list])
@@ -3620,6 +3627,9 @@ extension RootApplicationCoordinator: @preconcurrency UNUserNotificationCenterDe
             center.removeDeliveredNotifications(withIdentifiers: [identifier])
         } else if response.notification.request.identifier.hasPrefix(Sibionics2ResetReminder.notificationPrefix) {
             handleSibionics2ResetReminder(response)
+        } else if response.notification.request.identifier.hasPrefix(CustomReminderPlanner.identifierPrefix) {
+            // Done / Snooze on a custom reminder (a tap only opens the app)
+            CustomReminderScheduler.handle(response, coreDataManager: coreDataManager)
         } else if response.notification.request.identifier.hasPrefix(SensorHealthIssueManager.notificationIdentifierPrefix) {
             let notificationIdentifier = response.notification.request.identifier
             let isTerminal = response.notification.request.content.userInfo[SensorHealthIssueManager.notificationIsTerminalUserInfoKey] as? Bool == true

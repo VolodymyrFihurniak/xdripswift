@@ -222,3 +222,12 @@
 "directWatchBlockPhoneSyncAdvice" = "Вимкнути синхронізацію Watch зупинить передавання показників із Watch на iPhone, щоб можна було перевірити надсилання з Watch, якщо цю функцію ввімкнено.";
 "directWatchCloudUpload" = "Дозволити завантаження в хмару";
 "directWatchCloudUploadAdvice" = "Якщо цю опцію ввімкнено, годинник намагатиметься завантажувати показники до кожної налаштованої хмарної служби за наявності підключення до інтернету.";
+
+"Log treatment" = "Записати лікування";
+"Text" = "Текст";
+"What did you eat, inject or do?" = "Що ви з’їли, вкололи чи зробили?";
+"Adds the entries described in a sentence, such as \"30 grams carbs and 4 units insulin\", as the treatment editor does. Add a time such as \"at 14:30\" or \"20 minutes ago\"; without one the entries are for now. It records what already happened; it does not deliver insulin." = "Додає записи, описані одним реченням, наприклад \"30 грамів вуглеводів і 4 одиниці інсуліну\", як редактор записів. Додайте час, наприклад \"о 14:30\" або \"20 хвилин тому\"; без нього записи будуть на поточний час. Це фіксує те, що вже сталося, і не вводить інсулін.";
+"Log ${text}" = "Записати ${text}";
+"Logged %@" = "Записано: %@";
+"No amount was understood. Say what and how much, for example 30 g carbs." = "Жодної кількості не розпізнано. Скажіть, що і скільки, наприклад 30 г вуглеводів.";
+"Some numbers were not understood, so nothing was saved. Say what each number is, for example 30 g carbs." = "Деякі числа не розпізнано, тому нічого не збережено. Скажіть, що означає кожне число, наприклад 30 г вуглеводів.";

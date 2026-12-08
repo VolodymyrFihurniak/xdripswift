@@ -16,6 +16,7 @@ struct TreatmentsView: View {
 
     @StateObject private var viewModel: TreatmentsViewModel
     @State private var treatmentEditorState: TreatmentEditorState?
+    @State private var showsDictation = false
 
     // MARK: - initialization
 
@@ -30,6 +31,9 @@ struct TreatmentsView: View {
             viewModel: viewModel,
             onAddTreatment: {
                 treatmentEditorState = .add
+            },
+            onDictateTreatment: {
+                showsDictation = true
             },
             onSelectTreatment: { treatment in
                 treatmentEditorState = .edit(treatment)
@@ -48,6 +52,18 @@ struct TreatmentsView: View {
                 }
             )
         }
+        .sheet(isPresented: $showsDictation) {
+            TreatmentDictationView(
+                coreDataManager: viewModel.coreDataManager,
+                onSave: {
+                    viewModel.reloadTreatments()
+                    showsDictation = false
+                },
+                onCancel: {
+                    showsDictation = false
+                }
+            )
+        }
     }
 }
 
@@ -63,6 +79,7 @@ struct TreatmentsListView: View {
     private let scrollToTopButtonThresholdIndex = 4
 
     let onAddTreatment: () -> Void
+    let onDictateTreatment: () -> Void
     let onSelectTreatment: (TreatmentSnapshot) -> Void
 
     // MARK: - SwiftUI views
@@ -113,6 +130,12 @@ struct TreatmentsListView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     OnlineHelpButton(topic: .treatments)
+
+                    Button(action: onDictateTreatment) {
+                        Image(systemName: "mic")
+                    }
+                    .tint(ConstantsAppColors.toolbarAction)
+                    .accessibilityLabel(TreatmentDictationTexts.text("title", "Dictate treatment"))
 
                     Button(action: onAddTreatment) {
                         Image(systemName: "plus")
