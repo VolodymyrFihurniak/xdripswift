@@ -739,7 +739,7 @@
 "experimental.meter.pair" = "Pair";
 "experimental.meter.satelliteCodeMessage" = "Enter the code printed on the meter (a letter and at least seven digits) or its three-digit PIN.";
 "experimental.meter.pinRejected" = "The meter refused the code.";
-"experimental.alertsIntroduction" = "Experimental additions to the alarms, from JugglucoNG. All are off by default.";
+"experimental.alertsIntroduction" = "Experimental additions to the alarms, from JugglucoNG and xDrip+. All are off by default.";
 "experimental.muteHighFalling" = "No High alarm while falling";
 "experimental.signalRestored" = "Notify when signal is restored";
 "experimental.alertsFooter" = "No High alarm while falling: the High alarm stays quiet while glucose is already falling by at least 0.5 mg/dL (0.03 mmol/L) a minute; Very High always alarms. Notify when signal is restored: one silent notification when readings come back after a gap at least as long as the Missed Reading alarm's delay (30 minutes when that alarm is off).";
@@ -1187,3 +1187,5 @@
 "experimental.healthActivity.heartRate" = "Heart rate";
 "experimental.healthActivity.heartRateValue" = "%@ bpm";
 "experimental.healthActivity.stepsValue" = "%@ steps/min";
+"experimental.smartAlerting" = "Smart alarms";
+"experimental.alertsSmartFooter" = "Smart alarms (xDrip+ smart alerting): a Low or High alarm is not raised while glucose is already moving back out of its zone. A Low is skipped when glucose has risen by more than 4 mg/dL (0.2 mmol/L) in the last 5 minutes or by more than 10 mg/dL (0.6 mmol/L) in the last 10; a High when it has fallen by more than 1 mg/dL (0.06 mmol/L) in 5 minutes or by more than 2 mg/dL (0.1 mmol/L) in 10. The change is measured over 5 and 10 minutes whatever the sensor's interval, so a sensor that reads every minute and one that reads every 5 minutes mean the same. Nothing is snoozed: the next reading decides again, so the alarm comes as usual when glucose stops recovering. Very Low and Very High always alarm, and so does a Low or High when there are not enough recent readings to see the trend. The High limits are small: a High alarm is skipped as soon as glucose falls at all.";

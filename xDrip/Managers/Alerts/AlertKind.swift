@@ -1019,3 +1019,69 @@ enum SameDirectionAlertRule {
         return now.timeIntervalSince(lastFired.at) < TimeInterval(windowMinutes * 60)
     }
 }
+
+/// xDrip+ "smart alerting" (`BgReading.trendingToAlertEnd` and its use in `Notifications` / `AlertPlayer`,
+/// NightscoutFoundation/xDrip, GPL-3.0): a Low or High alarm is not raised while glucose is already
+/// moving back out of the alarm zone, because the alarm would only announce something that is
+/// resolving. xDrip+ takes the last three readings, which are 5 minutes apart: a Low is skipped when the
+/// newest is more than 4 mg/dL above the previous one or more than 10 above the one before that, a High
+/// when it is more than 1 below the previous one or more than 2 below the one before that.
+///
+/// Differences from xDrip+: only Low and High are covered (Urgent Low and Urgent High always alarm,
+/// like the existing "No High alarm while falling" leaves Very High alone), and the readings are picked
+/// by age instead of by position so that a sensor that reads every minute and one that reads every five
+/// minutes mean the same. The change is measured against the newest reading at least 4 minutes older
+/// (5 minutes in xDrip+) and against the newest at least 9 minutes older (10 minutes in xDrip+), then
+/// scaled to exactly 5 and 10 minutes, so a lost packet (a reference 10 minutes old instead of 5) does
+/// not double the change. Without both references nothing is skipped, as xDrip+ needs three readings.
+enum SmartAlerting {
+    /// Readings fetched for the decision: the long reference can be 20 minutes older than the newest
+    /// reading, which can itself be a few minutes old.
+    static let history: TimeInterval = 30 * 60
+
+    static let shortWindow: TimeInterval = 5 * 60
+    static let longWindow: TimeInterval = 10 * 60
+    /// A reference reading must be at least this much older than the newest one ...
+    static let shortMinimumGap: TimeInterval = 4 * 60
+    static let longMinimumGap: TimeInterval = 9 * 60
+    /// ... and at most this much (one lost packet on a five-minute sensor).
+    static let shortMaximumGap: TimeInterval = 10 * 60
+    static let longMaximumGap: TimeInterval = 20 * 60
+
+    /// xDrip+ thresholds in mg/dL: a rise above them for a Low, a fall beyond them for a High.
+    static let lowShortRise = 4.0
+    static let lowLongRise = 10.0
+    static let highShortFall = 1.0
+    static let highLongFall = 2.0
+
+    /// Only the Low and High alarms; the urgent ones always alarm.
+    static func appliesTo(_ kind: AlertKind) -> Bool {
+        kind == .low || kind == .high
+    }
+
+    /// Change of glucose, scaled to `window`, between the newest reading and the newest reading at least
+    /// `minimumGap` older; nil when there is none or it is more than `maximumGap` older.
+    /// `readings` need not be sorted.
+    static func change(_ readings: [(date: Date, mgDl: Double)], window: TimeInterval, minimumGap: TimeInterval,
+                       maximumGap: TimeInterval) -> Double? {
+        let ordered = readings.filter { $0.mgDl > 0 }.sorted { $0.date < $1.date }
+        guard let newest = ordered.last,
+              let reference = ordered.last(where: { newest.date.timeIntervalSince($0.date) >= minimumGap }) else { return nil }
+        let gap = newest.date.timeIntervalSince(reference.date)
+        guard gap <= maximumGap else { return nil }
+        return (newest.mgDl - reference.mgDl) * (window / gap)
+    }
+
+    /// Whether the alarm of `kind` would only announce a glucose that is already leaving its zone.
+    /// `readings` are the recent readings of the active sensor, in any order.
+    static func isTrendingToEnd(_ readings: [(date: Date, mgDl: Double)], kind: AlertKind) -> Bool {
+        guard appliesTo(kind),
+              let fiveMinutes = change(readings, window: shortWindow, minimumGap: shortMinimumGap, maximumGap: shortMaximumGap),
+              let tenMinutes = change(readings, window: longWindow, minimumGap: longMinimumGap, maximumGap: longMaximumGap)
+        else { return false }
+        if kind == .low {
+            return fiveMinutes > lowShortRise || tenMinutes > lowLongRise
+        }
+        return -fiveMinutes > highShortFall || -tenMinutes > highLongFall
+    }
+}
