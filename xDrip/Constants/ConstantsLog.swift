@@ -149,6 +149,9 @@ enum ConstantsLog {
     /// Tidepool upload
     static let categoryTidepool =                           "Tidepool                      "
 
+    /// Nocturne upload (new .NET Nightscout)
+    static let categoryNocturne =                           "Nocturne                      "
+
     /// for use in the food photo flow (which engine named what, never the photo)
     static let categoryFoodPhoto =                          "FoodPhoto                     "
     

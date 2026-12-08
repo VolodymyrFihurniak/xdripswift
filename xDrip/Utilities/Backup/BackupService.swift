@@ -22,6 +22,8 @@ final class BackupService: @unchecked Sendable {
         "outboundApiDestinations", "outboundApiState",
         // Tidepool: what was uploaded and the device name belong to this phone; the sign-in is in the Keychain.
         "tidepoolState", "tidepoolDeviceId", "tidepoolLastEmail",
+        // Nocturne: the cursors, the treatment ledger and the issued client id belong to this phone; the sign-in is in the Keychain.
+        "nocturneState", "nocturneTreatmentLedger", "nocturneRegistration",
         // Sign in with ChatGPT (food photo): the host id and the issued client belong to this phone; the tokens are in the Keychain.
         "foodPhotoChatGPTHostID", "foodPhotoChatGPTAccounts", "foodPhotoChatGPTWelcomeShown",
         // Apple Health activity: which workouts this phone already imported and when it last read them.

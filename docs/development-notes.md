@@ -146,5 +146,8 @@ hardware first, roughly in order of risk:
 9. CareSens Air (`docs/caresens-air.md`): the system pairing dialog and PIN on the first connection, the handshake
    inside the transmitter's short advertising window, the Kotlin/Native calibration engine against the JVM
    numbers (`CareSensAirEngineBridgeTests` is the first check), and a restart replaying the record journal.
+10. Nocturne upload (`docs/nocturne.md`): the device-code sign-in against a real instance (the `Origin` header,
+   the approval page opening), a first backfill, an edited and a deleted treatment (replaced and deleted at the
+   server, not duplicated), a BG check deleted by its server id, and a sync during a Bluetooth background wake.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

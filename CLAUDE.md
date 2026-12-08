@@ -338,6 +338,21 @@ day-long chunks, cursor moved per finished chunk, readings overlap 3 h, treatmen
 refused datum is skipped and counted; 401 refreshes once; 403/404 on the data set recreates it once. State in UserDefaults `tidepoolState` / `tidepoolDeviceId` / `tidepoolLastEmail`, excluded from backups.
 Skipped on purpose: exercise, basal, notes, trends, wizard, calibrations. Unverified: that Tidepool still accepts the `xdrip` client, the `deviceManufacturers` value, the exact data set answer shapes.
 
+Nocturne upload (`docs/nocturne.md`, xDrip+'s Nocturne uploader, no JugglucoNG counterpart, Settings → Sharing and services → Nocturne, off until signed in and switched on;
+**uncompiled, never tried against a Nocturne server**): `xDrip/Managers/Nocturne/Nocturne.swift` (pure maths: address normalisation `NocturneInstance`, `NocturneTimeFormatter`, `NocturneRecordBuilder`
+(glucose, calibration, bolus/carbs/basal injection/BG check/note/device-event, phone status), `NocturneEncoding` (sorted-keys JSON + SHA-256 fingerprint), `NocturneBatcher`, `NocturneWindow`, `NocturneTreatmentPlanner`,
+OAuth answer parsers; `NocturneStore`, `NocturneClient` over `NocturneTransport`, `NocturneAuthenticator`, `NocturneDeviceFlow`, `@MainActor NocturneSyncEngine`, `NocturneManager`) and `NocturneSettingsView.swift`.
+No SDK: the requests are built by hand from the server's v4 API (`/api/v4/.../bulk`, upsert on `dataSource` "xdrip4ios" + `syncIdentifier`, at most 1000 records). Sign-in = dynamic client registration (client id kept per
+instance) + RFC 8628 device authorization (code shown on screen, approval page opened in Safari, `Origin` = instance address); session JSON in the Keychain (`NocturneKeychainSessionStore`), a definitive OAuth 4xx on refresh
+= signed out, a plain-text proxy 403 or a lost connection is not. Hooked in `RootApplicationCoordinator.processNewGlucoseData` (no background timer): at most one sync per 60 s (5 min under power saving), readings
+20 min behind the cursor (3 h once an hour), day-long chunks, cursor moved per finished chunk, backfill 1/3/7/14/30 days (default 14, never past 60). Treatments are compared with a **ledger** (`nocturneTreatmentLedger`: kind,
+fingerprint, date, BG-check server id; window max(14 d, backfill)): changed → upsert, gone → `DELETE .../by-sync-id` (BG checks by server id, 404 = done), kind changed → delete + send, a kind switched off is never deleted.
+Treatments entered by Nightscout/Nocturne (`enteredBy` "via Nightscout"/"Nightscout Loader") are never sent back; exercise, temp basal and automatic basal have no Nocturne record with a sync identifier and are skipped.
+Calibrations (own switch, off) have no sync identifier at Nocturne, so they use a cursor that moves per batch and are not re-sent by "Send again". A 400/413/422 halves the batch, a lone refused record is skipped and
+counted. State in UserDefaults `nocturneState` / `nocturneTreatmentLedger` / `nocturneRegistration`, excluded from backups. Test numbers: `tools/nocturne_reference.py` (Python port, zoneinfo/hashlib/urllib).
+Unverified: the `/bulk` routes of calibrations, BG checks, notes, carbs and device events, `device-status/uploader` with an array, the BG-check answer's `id`, `Origin` being honoured by `URLSession`, local-network `http`.
+Skipped on purpose: heart rate, steps, motion, the Android connect activity/deep link, the add/delete event queue.
+
 Libre sensor activation (`docs/libre-activation.md`): `LibreSensorActivation` (plan) and
 `LibreSensorActivator` (CoreNFC) at the end of `Libre/Utilities/LibreNFC.swift`, row on the Libre 2,
 MiaoMiao and Bubble device screens (also while adding). DiaBLE commands: Libre 1 `A0 C2AD7521`,

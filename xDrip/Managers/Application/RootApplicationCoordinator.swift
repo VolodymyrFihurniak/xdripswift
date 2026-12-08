@@ -894,6 +894,8 @@ import AppIntents
         OutboundApiManager.shared.configure(bgReadingsAccessor: bgReadingsAccessor)
         // Tidepool reads readings and treatments from the same store
         TidepoolManager.shared.configure(coreDataManager: coreDataManager, bgReadingsAccessor: bgReadingsAccessor)
+        // Nocturne reads readings, calibrations and treatments from the same store
+        NocturneManager.shared.configure(coreDataManager: coreDataManager, bgReadingsAccessor: bgReadingsAccessor)
         
         // setup dexcomShareUploadManager
         dexcomShareUploadManager = DexcomShareUploadManager(bgReadingsAccessor: bgReadingsAccessor, state: dexcomShareUploadState, messageHandler: { (title:String, message:String) in
@@ -1517,6 +1519,9 @@ import AppIntents
                 
                 // Tidepool: uploads readings and treatments, at most every 15 minutes, once the user has signed in
                 TidepoolManager.shared.processNewData()
+                
+                // Nocturne (new .NET Nightscout): uploads readings and treatments, at most once a minute, once the user has signed in
+                NocturneManager.shared.processNewData()
                 
                 bluetoothPeripheralManager?.sendLatestReading()
 
