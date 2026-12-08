@@ -106,6 +106,8 @@
 	<string>Store bloodglucose readings</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Detect when you are driving, to raise the low alarm limits and speak readings (vehicle mode). The motion type is read on the phone only.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Adds the location of this iPhone to the message that asks for help when you do not answer a glucose alarm</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

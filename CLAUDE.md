@@ -338,6 +338,21 @@ adds the readings after `OutboundApiDestinationState.influxWrittenUntil` (24 h, 
 later. User name/password are Keychain secrets (`OutboundApiSecrets`). Plain http to the local network needs `NSAllowsLocalNetworking` + `NSLocalNetworkUsageDescription`, added to
 Info.plist (remove them if the owner objects: then only https works). Test numbers: `tools/influx_line_protocol_reference.py`.
 
+Alarm escalation (`docs/alarm-escalation.md`, xDrip+ Emergency Assist `eassist` ported as unanswered-alarm escalation, Settings → Alerts and notifications → Alarm escalation; off by default;
+**uncompiled, never tried on a phone, against Telegram or a webhook**): pure policy at the end of `AlertKind.swift` (`AlarmEscalationSettings`, `AlarmEscalationState` episodes keyed by `AlertKind` raw value,
+`AlarmEscalationPolicy` noteRaised / noteConditionEnded / acknowledge / reconcile (9 mg/dL margin through `AlertKind.episodeIsResolved`) / due / record, `AlarmEscalationMessage`, `AlarmEscalationStore` in UserDefaults
+`alarmEscalationSettings` / `alarmEscalationState` / `alarmEscalationLastLocation`, all excluded from backups); delivery and location at the end of `OutboundApi.swift` (`AlarmEscalationManager` evaluate / sendTest /
+requestAssistance, `AlarmEscalationLocator` CoreLocation when-in-use `requestLocation` 8 s + last place seen with the app open ≤ 6 h + `CLGeocoder` 5 s); screen in `OutboundApiSettingsView.swift`. iOS cannot send an SMS in the
+background, so the message goes to the Outbound API destinations with `receivesEscalations` (independent of the destination's `enabled`, which is only about readings): a new Telegram `sendMessage` each time (never an
+edit) or the webhook body `xdrip.outbound.escalation.v1` (`OutboundApiRequestBuilder.escalationBody`). Hooks in `AlertManager`: an episode opens when an alarm is raised with delay 0 (`checkAlertAndFire`), ends when the
+condition ends or the alarm is off, and is answered **explicitly** (snooze action or picker, picker cancel, notification tap, app foreground, snooze all; a swipe is not an answer: snooze timestamps are not used because
+`getSnoozeValue()` wipes expired stamps and the auto snooze at raise time sets one too); answering one kind answers its direction (verylow + low, high + veryhigh). Evaluated only after a fresh reading has been checked
+for alarms (`checkAlerts`, foreground or Bluetooth wake): **no timer, nothing is sent while no readings arrive**. xDrip+ rules kept: `since > threshold`, urgent low before low before high, defaults 60 / 60 / 240 min
+(low / urgent low on, high off, ranges 5...360 / 5...360 / 5...720). Changed: the 3 h limit is per direction, and starts only when at least one destination was reached; a failed send is retried at the next reading, at most
+every 5 min. Not ported: SMS, `DEVICE_INACTIVITY` / `EXTENDED_MISSED_READINGS` (xDrip+ never raises them). `requested_assistance` is the "Ask for help now" button, `testing_feature` the test button (does not use the 3 h limit).
+Location is optional (off), "when in use" only (`NSLocationWhenInUseUsageDescription`), used on a phone in master mode only. Test numbers: `tools/alarm_escalation_reference.py` (`AlarmEscalationTests`). Unverified: CoreLocation during a
+Bluetooth wake, the delegate/actor code of the locator, the UI.
+
 Tidepool upload (`docs/tidepool.md`, xDrip+'s Tidepool uploader, no JugglucoNG counterpart, Settings → Sharing and services → Tidepool, off until signed in and switched on;
 **uncompiled, never tried against Tidepool**): `xDrip/Managers/Tidepool/Tidepool.swift` (pure maths: PKCE, authorization/token/refresh requests, time formats, `TidepoolDatumBuilder`
 cbg/smbg/bolus/food, `TidepoolBatcher`, `TidepoolWindow`, response parser; `TidepoolClient` over `TidepoolTransport`, `@MainActor TidepoolSyncEngine`, `TidepoolWebAuthentication`
