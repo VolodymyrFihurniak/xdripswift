@@ -1741,6 +1741,11 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
             SibionicsSkinTemperatureStore.clear(for: bluetoothPeripheral.blePeripheral.address)
         }
 
+        // a Dexcom transmitter that is added again starts with the preemptive session restart off
+        if bluetoothPeripheral.bluetoothPeripheralType() == .DexcomType, let transmitterID = bluetoothPeripheral.blePeripheral.transmitterId {
+            DexcomG6PreemptiveRestartStore.clear(for: transmitterID)
+        }
+
         if bluetoothPeripheral.bluetoothPeripheralType() == .iCanType {
             ICanDeviceStore.clear(address: bluetoothPeripheral.blePeripheral.address)
         }

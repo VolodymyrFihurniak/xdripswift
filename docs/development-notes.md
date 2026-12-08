@@ -160,5 +160,8 @@ hardware first, roughly in order of risk:
    a dismissed dialog), the Nordic status-octet mapping against the Bluetooth specification, the record access control point
    range for backfill, the fingerstick write on `2AAC` (type/location byte `0x11`, xDrip+ writes `0x01`), the opt-in session
    start write, and the SFLOAT / CRC decoding of real records.
+10. Dexcom G6 session restart (`docs/dexcom-g6-session-restart.md`, off by default): does the firmware take a start
+    in the past, do the stop/start answers match what `CGMG5Transmitter` expects, and is the new session bound to the
+    running sensor (no new-sensor reset, calibrations kept) once the transmitter reports it.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

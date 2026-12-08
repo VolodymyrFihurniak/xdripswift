@@ -520,6 +520,26 @@ of mmol/L, mg/dL records not read), `GlucoMenWalk` (xDrip+ `ProcessingThread` st
 `glucoMenMeters` (excluded from backups), the ketone choice in `glucoMenReadKetones`. Vectors in `GlucoMenTests` come from the unchanged Java on the JVM
 (`tools/glucomen_reference/run.py`). Unverified: how CoreNFC sets the request flags of an extended command, the tag identifier byte order on iOS, a long run of single reads without a
 lost tag (an ST forum thread mentions `restartPolling`), the meter's real record count and ordering when its memory is full.
+## Dexcom G6 session restart
+
+Optional, **off-label** "Restart session ahead of its end" on the Dexcom G6 device screen (`docs/dexcom-g6-session-restart.md`, xDrip+
+`Ob1G5StateMachine.restartSensorWithTimeTravel`, THIRD_PARTY_NOTICES.md; **uncompiled, never tried on a transmitter**). Off for every transmitter
+until the user turns it on (confirmation alert); setting per transmitter id in UserDefaults `DexcomG6PreemptiveRestartStore` (prefix
+`dexcomG6PreemptiveRestart.`, excluded from backups in `BackupService.isPortableSetting`, cleared in `deleteBluetoothPeripheral`). No Core Data change and
+no new Swift file (everything sits in `DexcomTransmitterTimeRxMessage.swift`, `CGMG5Transmitter.swift` and `BluetoothPeripheralDetailState.swift`; tests are
+`DexcomG6PreemptiveRestartTests` at the end of `CGMG5SensorSessionDetectionTests.swift`, numbers from `tools/dexcom_g6_restart_reference.py`).
+- Pure parts in `DexcomTransmitterTimeRxMessage.swift`: `DexcomG6PreemptiveRestart` (constants and the firmware gate, `isDue`: session older than 9 d and
+  younger than 30 d), `DexcomG6PreemptiveRestartRecord` (persisted stage machine stop → start → answered, `nextAction`, lost-link resend, at most 3 start
+  commands, one refused-start retry at the present time, 3 h lifetime, `rebinding`), `DexcomG6PreemptiveRestartStore`. The start command is
+  `DexcomSessionStartTxMessage(startDate:transmitterTime:)` (11 bytes, no sensor code), the stop is the existing `DexcomSessionStopTxMessage`.
+- `CGMG5Transmitter`: requested from `processTransmitterTimeRxMessage` (setting on, firmware in `capableFirmwareVersions`, session of the active
+  sensor, nothing pending, ≥ 6 h since the last request), driven by `fireflyMessageFlow` (`continuePreemptiveRestart`, one command per answer). The start
+  answer is **not** a user's sensor start (it never reaches `sensorSessionStartResultReceived`), and a `.SessionStopped` status while the restart's stop
+  is in effect does not call `sensorStopDetected` (it would stop the xDrip sensor).
+- **The restart must not look like a new sensor**: the new session counter is bound to the running xDrip sensor by writing a new
+  `DexcomSensorSessionIdentity` (`adoptPreemptiveRestartIfConfirmed`, counter within ±120 s of the clock value sent). Anything else is left to the normal
+  new-session handling. A user's start/stop of the sensor drops a pending request; switching the setting off does not (a half-done restart must finish).
+- G6 only, extended time travel (3 d 2 h) only for firmware 1.6.5.25, and `maxSensorAgeInDays()` reuses the Anubis override while the restart is on.
 
 ## Nightscout API v3 (follower)
 

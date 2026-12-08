@@ -1094,6 +1094,8 @@ final class BackupService: @unchecked Sendable {
         !accountKeys.contains(key) && !excludedSettingKeys.contains(key)
             && !key.hasPrefix(UserDefaults.Key.dexcomG7PairingCode.rawValue + "-")
             && !key.hasPrefix(UserDefaults.Key.dexcomG7BluetoothSlot.rawValue + "-")
+            // the G6 preemptive session restart is per transmitter and off-label: a restored backup never switches it on
+            && !key.hasPrefix(DexcomG6PreemptiveRestartStore.keyPrefix)
     }
 
     private func storedSettings() throws -> [String: BackupPropertyListValue] {
