@@ -2150,6 +2150,11 @@ import AppIntents
             // The driver's own port of the transmitter algorithm turns the raw current into mg/dL; a fingerstick moves its reference inside the driver, xDrip's calibrator is not used.
             calibrator = NoCalibrator()
 
+        case .smartGuide:
+            // The sensor's own factory-calibrated mg/dL value; a fingerstick is written to the sensor itself (`calibrate(calibration:)`, as xDrip+
+            // does for the Accu-Chek SmartGuide), so xDrip's calibrator stays out.
+            calibrator = NoCalibrator()
+
         }
         
         trace("in getCalibrator, calibrator = %{public}@", log: log, category: ConstantsLog.categoryRootView, type: .info, calibrator.description())
@@ -2990,7 +2995,7 @@ import AppIntents
             }
             startDate = sensorStartDate ?? startDate
             switch transmitter?.cgmTransmitterType().sensorType() {
-            case .Libre, .Sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir:
+            case .Libre, .Sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide:
                 duration = transmitter?.sensorWarmupDurationInMinutes() ?? ConstantsMaster.minimumSensorWarmUpRequiredInMinutes
             case .Dexcom:
                 if transmitter?.cgmTransmitterType() == .dexcomG7 {

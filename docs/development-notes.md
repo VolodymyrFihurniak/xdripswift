@@ -146,5 +146,9 @@ hardware first, roughly in order of risk:
 9. CareSens Air (`docs/caresens-air.md`): the system pairing dialog and PIN on the first connection, the handshake
    inside the transmitter's short advertising window, the Kotlin/Native calibration engine against the JVM
    numbers (`CareSensAirEngineBridgeTests` is the first check), and a restart replaying the record journal.
+10. Accu-Chek SmartGuide (`docs/smartguide.md`): the system pairing dialog and PIN on the first subscribe (and the retry after
+   a dismissed dialog), the Nordic status-octet mapping against the Bluetooth specification, the record access control point
+   range for backfill, the fingerstick write on `2AAC` (type/location byte `0x11`, xDrip+ writes `0x01`), the opt-in session
+   start write, and the SFLOAT / CRC decoding of real records.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

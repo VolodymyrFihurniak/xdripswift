@@ -22,4 +22,6 @@ enum CGMSensorType:String, CaseIterable {
 
     case careSensAir = "CareSensAir"
 
+    case smartGuide = "SmartGuide"
+
 }

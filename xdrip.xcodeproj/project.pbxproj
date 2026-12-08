@@ -7,6 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		5DA500020000000000000001 /* SmartGuideProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA500010000000000000001 /* SmartGuideProtocol.swift */; };
+		5DA500040000000000000001 /* SmartGuideSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA500030000000000000001 /* SmartGuideSession.swift */; };
+		5DA500060000000000000001 /* CGMSmartGuideTransmitter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA500050000000000000001 /* CGMSmartGuideTransmitter.swift */; };
+		5DA500080000000000000001 /* SmartGuide+BluetoothPeripheral.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA500070000000000000001 /* SmartGuide+BluetoothPeripheral.swift */; };
+		5DA500100000000000000001 /* SmartGuide+CoreDataClass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA500090000000000000001 /* SmartGuide+CoreDataClass.swift */; };
+		5DA500120000000000000001 /* SmartGuide+CoreDataProperties.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA500110000000000000001 /* SmartGuide+CoreDataProperties.swift */; };
+		5DA500140000000000000001 /* SmartGuideProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA500130000000000000001 /* SmartGuideProtocolTests.swift */; };
+		5DA500160000000000000001 /* SmartGuideSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA500150000000000000001 /* SmartGuideSessionTests.swift */; };
+		5DA500180000000000000001 /* SmartGuideDriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA500170000000000000001 /* SmartGuideDriverTests.swift */; };
 		CA5A10020000000000000001 /* CareSensAirProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10010000000000000001 /* CareSensAirProtocol.swift */; };
 		CA5A10040000000000000001 /* CareSensAirSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10030000000000000001 /* CareSensAirSession.swift */; };
 		CA5A10060000000000000001 /* CareSensAirKotlinEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */; };
@@ -1111,6 +1120,16 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		5DA500010000000000000001 /* SmartGuideProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SmartGuideProtocol.swift"; sourceTree = "<group>"; };
+		5DA500030000000000000001 /* SmartGuideSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SmartGuideSession.swift"; sourceTree = "<group>"; };
+		5DA500050000000000000001 /* CGMSmartGuideTransmitter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CGMSmartGuideTransmitter.swift"; sourceTree = "<group>"; };
+		5DA500070000000000000001 /* SmartGuide+BluetoothPeripheral.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SmartGuide+BluetoothPeripheral.swift"; sourceTree = "<group>"; };
+		5DA500090000000000000001 /* SmartGuide+CoreDataClass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SmartGuide+CoreDataClass.swift"; sourceTree = "<group>"; };
+		5DA500110000000000000001 /* SmartGuide+CoreDataProperties.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SmartGuide+CoreDataProperties.swift"; sourceTree = "<group>"; };
+		5DA500130000000000000001 /* SmartGuideProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SmartGuideProtocolTests.swift"; sourceTree = "<group>"; };
+		5DA500150000000000000001 /* SmartGuideSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SmartGuideSessionTests.swift"; sourceTree = "<group>"; };
+		5DA500170000000000000001 /* SmartGuideDriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SmartGuideDriverTests.swift"; sourceTree = "<group>"; };
+		5DA500190000000000000001 /* xdrip v46 SmartGuide.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v46 SmartGuide.xcdatamodel"; sourceTree = "<group>"; };
 		CA5A10010000000000000001 /* CareSensAirProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirProtocol.swift"; sourceTree = "<group>"; };
 		CA5A10030000000000000001 /* CareSensAirSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirSession.swift"; sourceTree = "<group>"; };
 		CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirKotlinEngine.swift"; sourceTree = "<group>"; };
@@ -3089,6 +3108,9 @@
 		4F2600213002000200000001 /* xDrip Tests */ = {
 			isa = PBXGroup;
 			children = (
+				5DA500170000000000000001 /* SmartGuideDriverTests.swift */,
+				5DA500150000000000000001 /* SmartGuideSessionTests.swift */,
+				5DA500130000000000000001 /* SmartGuideProtocolTests.swift */,
 				CA5A10210000000000000001 /* CareSensAirDriverTests.swift */,
 				CA5A10170000000000000001 /* CareSensAirSessionTests.swift */,
 				CA5A10190000000000000001 /* CareSensAirEngineBridgeTests.swift */,
@@ -4075,6 +4097,8 @@
 		F8EA6CA421B9A25B0082976B /* classes */ = {
 			isa = PBXGroup;
 			children = (
+				5DA500110000000000000001 /* SmartGuide+CoreDataProperties.swift */,
+				5DA500090000000000000001 /* SmartGuide+CoreDataClass.swift */,
 				CA5A10130000000000000001 /* CareSensAir+CoreDataProperties.swift */,
 				CA5A10110000000000000001 /* CareSensAir+CoreDataClass.swift */,
 				077010090000000000000001 /* Ottai+CoreDataProperties.swift */,
@@ -4266,6 +4290,7 @@
 		F8F971AE23A5914C00C3F17D /* CGM */ = {
 			isa = PBXGroup;
 			children = (
+				5DA500210000000000000001 /* SmartGuide peripheral group */,
 				CA5A10250000000000000001 /* CareSensAir peripheral group */,
 				0770100D0000000000000001 /* Ottai peripheral group */,
 				3A5D00110000000000000001 /* MQ peripheral group */,
@@ -4329,6 +4354,7 @@
 		F8F971BA23A5915900C3F17D /* CGM */ = {
 			isa = PBXGroup;
 			children = (
+				5DA500200000000000000001 /* SmartGuide */,
 				CA5A10240000000000000001 /* CareSensAir */,
 				0770100C0000000000000001 /* Ottai */,
 				3A5D00100000000000000001 /* MQ */,
@@ -4630,6 +4656,24 @@
 				3A5D00090000000000000001 /* MQ+BluetoothPeripheral.swift */,
 			);
 			path = MQ;
+			sourceTree = "<group>";
+		};
+		5DA500200000000000000001 /* SmartGuide */ = {
+			isa = PBXGroup;
+			children = (
+				5DA500050000000000000001 /* CGMSmartGuideTransmitter.swift */,
+				5DA500030000000000000001 /* SmartGuideSession.swift */,
+				5DA500010000000000000001 /* SmartGuideProtocol.swift */,
+			);
+			path = SmartGuide;
+			sourceTree = "<group>";
+		};
+		5DA500210000000000000001 /* SmartGuide peripheral group */ = {
+			isa = PBXGroup;
+			children = (
+				5DA500070000000000000001 /* SmartGuide+BluetoothPeripheral.swift */,
+			);
+			path = SmartGuide;
 			sourceTree = "<group>";
 		};
 		CA5A10240000000000000001 /* CareSensAir */ = {
@@ -5284,6 +5328,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5DA500180000000000000001 /* SmartGuideDriverTests.swift in Sources */,
+				5DA500160000000000000001 /* SmartGuideSessionTests.swift in Sources */,
+				5DA500140000000000000001 /* SmartGuideProtocolTests.swift in Sources */,
 				CA5A10220000000000000001 /* CareSensAirDriverTests.swift in Sources */,
 				CA5A10180000000000000001 /* CareSensAirSessionTests.swift in Sources */,
 				CA5A10200000000000000001 /* CareSensAirEngineBridgeTests.swift in Sources */,
@@ -5360,6 +5407,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5DA500060000000000000001 /* CGMSmartGuideTransmitter.swift in Sources */,
+				5DA500120000000000000001 /* SmartGuide+CoreDataProperties.swift in Sources */,
+				5DA500100000000000000001 /* SmartGuide+CoreDataClass.swift in Sources */,
+				5DA500080000000000000001 /* SmartGuide+BluetoothPeripheral.swift in Sources */,
+				5DA500040000000000000001 /* SmartGuideSession.swift in Sources */,
+				5DA500020000000000000001 /* SmartGuideProtocol.swift in Sources */,
 				CA5A10080000000000000001 /* CGMCareSensAirTransmitter.swift in Sources */,
 				CA5A10140000000000000001 /* CareSensAir+CoreDataProperties.swift in Sources */,
 				CA5A10120000000000000001 /* CareSensAir+CoreDataClass.swift in Sources */,
@@ -7253,6 +7306,7 @@
 		F85FF3C2252D0C32004E6FF1 /* xdrip.xcdatamodeld */ = {
 			isa = XCVersionGroup;
 			children = (
+				5DA500190000000000000001 /* xdrip v46 SmartGuide.xcdatamodel */,
 				CA5A10230000000000000001 /* xdrip v45 CareSensAir.xcdatamodel */,
 				5F0A44000000000000000001 /* xdrip v44 Upstream39.xcdatamodel */,
 				0770100B0000000000000001 /* xdrip v43 Ottai.xcdatamodel */,
@@ -7293,7 +7347,7 @@
 				F85FF3C3252D0C32004E6FF1 /* xdrip v12.xcdatamodel */,
 				F7936B31E35D82919DCDE294 /* xdrip v33.xcdatamodel */,
 			);
-			currentVersion = CA5A10230000000000000001 /* xdrip v45 CareSensAir.xcdatamodel */;
+			currentVersion = 5DA500190000000000000001 /* xdrip v46 SmartGuide.xcdatamodel */;
 			path = xdrip.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;

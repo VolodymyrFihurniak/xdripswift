@@ -309,11 +309,11 @@ final class StandardBluetoothBatteryLevelTests: XCTestCase {
     }
 }
 
-/// The add screen's list of nearby sensors (iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and Sibionics).
+/// The add screen's list of nearby sensors (iCan, AiDex, Anytime, MQ, Ottai, CareSens Air, SmartGuide and Sibionics).
 final class DiscoveryListTests: XCTestCase {
 
     func testEverySensorTypeWithItsOwnDriverOffersTheList() {
-        let offering: [BluetoothPeripheralType] = [.Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType]
+        let offering: [BluetoothPeripheralType] = [.Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType]
         for type in offering {
             XCTAssertTrue(type.offersDiscoveryList, type.rawValue)
         }
