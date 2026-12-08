@@ -6,5 +6,5 @@
 "NSCalendarsUsageDescription" = "Щоб створювати події зі значеннями глюкози, які видно на Apple Watch і в CarPlay";
 "NSCameraUsageDescription" = "xDrip4iOS використовує камеру, щоб сканувати етикетки сенсорів і штрихкоди продуктів, а також фотографувати страви, коли ви оцінюєте вуглеводи за фото.";
 "NSContactsUsageDescription" = "Щоб оновлювати фото контакту зображенням із поточними значеннями глюкози";
-"NSHealthShareUsageDescription" = "Зберігання показників глюкози крові";
+"NSHealthShareUsageDescription" = "Читання тренувань, кроків і пульсу, щоб записувати фізичну активність і показувати її поруч із глюкозою";
 "NSHealthUpdateUsageDescription" = "Зберігання показників глюкози крові";

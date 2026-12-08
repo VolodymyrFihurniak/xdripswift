@@ -151,7 +151,7 @@ struct RootHomeMainChartView: View {
                 let legendLayers = experimentalPlots.insulinLayers(from: chartState.startDate, to: chartState.endDate)
                 let onBoardNow = experimentalPlots.onBoardNow
                 if showsTreatments && allowsTherapyCharts && cursor == nil
-                    && (!legendLayers.isEmpty || !onBoardNow.isEmpty || experimentalPlots.doseHint != nil) {
+                    && (!legendLayers.isEmpty || !onBoardNow.isEmpty || experimentalPlots.doseHint != nil || experimentalPlots.showsActivity) {
                     VStack(alignment: .leading, spacing: 4) {
                         if let hint = experimentalPlots.doseHint {
                             DoseHintChip(hint: hint)
@@ -162,6 +162,10 @@ struct RootHomeMainChartView: View {
                         }
                         if !legendLayers.isEmpty {
                             InsulinActivityLegend(layers: legendLayers)
+                                .allowsHitTesting(false)
+                        }
+                        if experimentalPlots.showsActivity {
+                            HealthActivityLegend(showsSteps: !experimentalPlots.steps.isEmpty, showsHeartRate: !experimentalPlots.heartRate.isEmpty)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -347,6 +351,8 @@ struct RootHomeMainChartView: View {
     private func cursorDetails(for cursor: GlucoseChartCursor) -> ChartCursorCard.Details {
         var details = ChartCursorCard.Details()
         details.onBoard = experimentalPlots.onBoard(at: cursor.date)
+        details.heartRate = experimentalPlots.heartRate(at: cursor.date)
+        details.stepsPerMinute = experimentalPlots.stepsPerMinute(at: cursor.date)
         if details.onBoard.isEmpty {
             details.therapyIOB = Self.nearestAmount(in: hasIOB ? therapySeries.iob : [], to: cursor.date)
             details.therapyCOB = Self.nearestAmount(in: hasCOB ? therapySeries.cob : [], to: cursor.date)
@@ -556,6 +562,33 @@ struct InsulinActivityLegend: View {
     }
 }
 
+/// Compact legend for the Apple Health activity along the bottom of the chart: which colour is steps, which heart rate.
+struct HealthActivityLegend: View {
+    let showsSteps: Bool
+    let showsHeartRate: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if showsSteps {
+                HStack(spacing: 3) {
+                    Circle().fill(ConstantsGlucoseChartSwiftUI.experimentalActivityStepsColor).frame(width: 7, height: 7)
+                    Text(ExperimentalChartTexts.steps).font(.caption2).foregroundStyle(ConstantsAppColors.secondaryText).lineLimit(1)
+                }
+            }
+            if showsHeartRate {
+                HStack(spacing: 3) {
+                    Circle().fill(ConstantsGlucoseChartSwiftUI.experimentalActivityHeartRateColor).frame(width: 7, height: 7)
+                    Text(ExperimentalChartTexts.heartRate).font(.caption2).foregroundStyle(ConstantsAppColors.secondaryText).lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(ConstantsAppColors.homePanelBackground.opacity(0.75), in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// JugglucoNG's active insulin card: IOB of the rapid insulins and the basal insulin still on
 /// board now. A tap lists every insulin with its units and when its last dose stops acting.
 struct ActiveInsulinCard: View {
@@ -631,6 +664,9 @@ struct ChartCursorCard: View {
         var therapyIOB: Double?
         var therapyCOB: Double?
         var doses: [Dose] = []
+        /// Apple Health activity of the bucket under the cursor.
+        var heartRate: Double?
+        var stepsPerMinute: Double?
     }
 
     let cursor: GlucoseChartCursor
@@ -665,7 +701,18 @@ struct ChartCursorCard: View {
         return "\(mgDl.mgDlToMmolAndToString(mgDl: isMgDl)) \(isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)"
     }
 
+    static var heartRateFormat: String { ExperimentalTexts.text("healthActivity.heartRateValue", "%@ bpm") }
+    static var stepsFormat: String { ExperimentalTexts.text("healthActivity.stepsValue", "%@ steps/min") }
+
     private var iob: Double { details.onBoard.filter(\.countsTowardIOB).reduce(0) { $0 + $1.units } }
+
+    /// Heart rate and walking pace from Apple Health, when the chart shows them.
+    private var activityLine: String? {
+        let parts = [details.heartRate.map { String(format: Self.heartRateFormat, $0.formatted(.number.precision(.fractionLength(0)))) },
+                     details.stepsPerMinute.map { String(format: Self.stepsFormat, $0.formatted(.number.precision(.fractionLength(0)))) }]
+            .compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 
     private var therapyLine: String? {
         let parts = [details.therapyIOB.map { String(format: Self.iobFormat, Self.units($0)) },
@@ -704,6 +751,10 @@ struct ChartCursorCard: View {
             }
             if let therapyLine {
                 Text(therapyLine)
+            }
+            if let activityLine {
+                Text(activityLine)
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
             }
             ForEach(details.doses) { dose in
                 Text([dose.title, dose.insulin, dose.amount].compactMap { $0 }.joined(separator: " "))

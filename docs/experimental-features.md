@@ -14,7 +14,7 @@ section and a footer that explains it in full:
 - **Trend (Sibionics)**: Trend engine and its causal filter;
 - **Glucose prediction** (with Dose hints);
 - **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
-  through Nightscout, Food photo;
+  through Nightscout, Food photo, Apple Health activity;
 - **Alarms** (with Quiet window), **Restricted mode**, **Power saving**.
 
 The Settings search finds every one of these rows and opens the screen that holds it.
@@ -557,3 +557,56 @@ amount, at most 15 minutes apart, matched in order as JugglucoNG does) is shown 
 at …" and starts ticked: adding it moves that entry to the pen's exact time and names the pen's
 insulin in it, instead of logging the injection twice. iOS cannot read a pen in the background (an
 NFC session always starts from a tap), so JugglucoNG's unattended import has no counterpart here.
+
+## Apple Health activity
+
+Settings → Experimental features → Treatments and devices → **Apple Health activity** reads your **workouts, steps and heart
+rate** from Apple Health (JugglucoNG's counterpart is the Health Connect journal activity sync). It only reads: nothing is
+written to Apple Health, and the glucose export in Settings → Apple Health is a separate feature.
+
+> Written without a compiler and never tried on a phone or with an Apple Watch. The first workout is worth comparing with the
+> Fitness app: start time, length and the intensity written to the notes.
+
+**Workouts as exercise** (off by default). When the app becomes active, and when a glucose reading arrives (at most every five
+minutes), the finished workouts of the last 14 days are read, and each new one becomes an **Exercise** treatment: it starts when
+the workout started, lasts the workout's length in whole minutes (at least one), and is entered by "Apple Health". Its notes carry
+`intensity:light|moderate|intense`, the token the treatment editor and the forecast already read, so the forecast's exercise
+effect (and, with Glucose prediction, the editor's Intensity picker) work on it like on a hand-written entry.
+
+- **Intensity**: the workout's average METs when it has them (an Apple Watch workout does): under 3 light, 3 up to 6 moderate, 6
+  or more intense (Compendium of Physical Activities). Otherwise the kind of activity: yoga, Pilates, stretching, tai chi,
+  walking, golf and similar are light; running, HIIT, swimming, rowing, boxing, martial arts, jump rope, stair climbing, team
+  ball sports, cross training and mixed cardio are intense; everything else is moderate. JugglucoNG decides by length alone
+  (25 minutes moderate, 75 intense); METs and the activity type are better information, so they come first here.
+- **Not twice**: a workout is left out when an exercise entry already covers its time (it overlaps the workout by at least two
+  minutes, or half of a shorter workout): a hand-written entry, an earlier import, or the other of an iPhone and an Apple Watch
+  that recorded the same session (the earlier one is imported). Back-to-back workouts are both imported.
+- **Your edits stay**: every workout the importer has decided on is remembered (by its Apple Health id, for 15 days), so an entry
+  you edit keeps your edit and one you delete is not brought back. A deletion in Apple Health does not delete the treatment
+  (JugglucoNG: "a source deletion is not authorization to delete local journal data").
+- Imported workouts are treatments like any other: they go to Nightscout with the others, and Apple Health's own steps and heart
+  rate are not uploaded anywhere.
+- JugglucoNG also turns every step record of 250 steps or more into a journal entry. That is **not** ported: such entries make the
+  forecast over-count a day of walking (its own code comments say so), and a workout already covers the exercise that matters.
+
+**Steps on the chart** and **Heart rate on the chart** (off by default) draw along the bottom of the Home chart, in the lane the insulin
+activity uses: steps as faint green bars (steps per minute, scaled to the busiest bucket of the window, at least 60 steps a
+minute), heart rate as a red line from 40 bpm (bottom of the lane) to 180 bpm (top), broken where more than three buckets have no
+data (the watch was off). The bucket width follows the window: 5, 10, 15, 20, 30 or 60 minutes, so a window has at most about 150
+buckets. A small legend shows which colour is which, and the chart cursor card adds the heart rate and the steps per minute of the
+bucket under your finger. They are shown with the treatments (hiding treatments on the chart hides them too), only on the main chart,
+and are never stored, uploaded or used for the forecast. Apple Health is asked again every two minutes at most.
+
+**Permissions.** Switching any of the three on shows Apple Health's permission sheet once, for workouts, steps and heart rate
+together. iOS never tells an app whether reading was allowed, so a refused read looks like an empty Health: if nothing appears, open
+Settings → Health → Data Access & Devices → xDrip and allow Workouts, Steps and Heart Rate. Apple Health cannot be read while the
+phone is locked, so a pass then does nothing and the next one (unlock, app opens, new reading) catches up. **Read workouts now** on
+the screen forces a pass.
+
+**What it cannot do.** A workout reaches the forecast only when it has finished (Health saves it then), so there is no effect while it
+is still running. iOS does not wake an app for new Health data without the background-delivery entitlement, which this app does not
+have; workouts arrive the next time the app opens or a reading comes in.
+
+Code: `xDrip/Managers/HealthKit/HealthKitActivity.swift` (rules and planner, ledger, Core Data write, HealthKit access, importer,
+chart series), `GlucoseChartExperimentalPlots` (`steps`, `heartRate`) and `GlucoseChartView.activityMarks` for the drawing, and the
+screen in `ExperimentalSettingsView.swift`. Test numbers: `tools/health_activity_reference.py`.

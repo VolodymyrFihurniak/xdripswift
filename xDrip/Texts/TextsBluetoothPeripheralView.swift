@@ -931,3 +931,67 @@ extension Texts_BluetoothPeripheralView {
         }
     }
 }
+
+// MARK: - CareSens Air
+
+extension Texts_BluetoothPeripheralView {
+
+    static let caresensAirScanNoticeTitle = NSLocalizedString("caresensair.scanNoticeTitle", tableName: filename, bundle: .main, value: "CareSens Air Connection", comment: "Title of the notice shown before scanning for a CareSens Air transmitter")
+    static let caresensAirScanNoticeMessage = NSLocalizedString("caresensair.scanNoticeMessage", tableName: filename, bundle: .main, value: "This app connects directly to a CareSens Air transmitter over Bluetooth and never contacts the manufacturer's online service. Glucose is calculated in this app from the sensor's raw signal with the open calibration engine of JugglucoNG, so it can differ from the manufacturer's app.\n\nBefore scanning, close the manufacturer's app: a transmitter talks to one phone at a time. The first connection makes iOS ask for the transmitter's PIN in a system dialog: type the 6-character PIN printed on the sensor box and tap Pair. The CareSens Air transmitters found nearby are listed with their name and signal strength, pick yours.\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.", comment: "Notice shown before scanning for a CareSens Air transmitter")
+    static let caresensAirSectionTitle = NSLocalizedString("caresensair.sectionTitle", tableName: filename, bundle: .main, value: "CareSens Air", comment: "Device screen section title")
+    static let caresensAirSectionFooter = NSLocalizedString("caresensair.sectionFooter", tableName: filename, bundle: .main, value: "Readings come every 5 minutes. The calibration engine replays every record it has received, so a changed calibration needs no new data. Records the transmitter no longer holds cannot be recovered. Never tried on a real sensor.", comment: "Footer of the CareSens Air section on the device screen")
+    static let caresensAirBluetoothName = NSLocalizedString("caresensair.bluetoothName", tableName: filename, bundle: .main, value: "Bluetooth name", comment: "CareSens Air device screen row")
+    static let caresensAirSerial = NSLocalizedString("caresensair.serial", tableName: filename, bundle: .main, value: "Transmitter serial", comment: "CareSens Air device screen row")
+    static let caresensAirFirmware = NSLocalizedString("caresensair.firmware", tableName: filename, bundle: .main, value: "Firmware", comment: "CareSens Air device screen row")
+    static let caresensAirSensorId = NSLocalizedString("caresensair.sensorId", tableName: filename, bundle: .main, value: "Sensor ID", comment: "CareSens Air device screen row")
+    static let caresensAirLot = NSLocalizedString("caresensair.lot", tableName: filename, bundle: .main, value: "Sensor lot", comment: "CareSens Air device screen row")
+    static let caresensAirExpiry = NSLocalizedString("caresensair.expiry", tableName: filename, bundle: .main, value: "Sensor expiry", comment: "CareSens Air device screen row: the expiry date printed in the factory data")
+    static let caresensAirSessionStart = NSLocalizedString("caresensair.sessionStart", tableName: filename, bundle: .main, value: "Session start", comment: "CareSens Air device screen row")
+    static let caresensAirRegistration = NSLocalizedString("caresensair.registration", tableName: filename, bundle: .main, value: "Registration", comment: "CareSens Air device screen row")
+    static let caresensAirRegistrationAccepted = NSLocalizedString("caresensair.registrationAccepted", tableName: filename, bundle: .main, value: "This phone is registered", comment: "CareSens Air device screen row detail")
+    static let caresensAirRegistrationRefusedDetail = NSLocalizedString("caresensair.registrationRefusedDetail", tableName: filename, bundle: .main, value: "Refused: the transmitter belongs to another app", comment: "CareSens Air device screen row detail")
+    static let caresensAirRegistrationNotYet = NSLocalizedString("caresensair.registrationNotYet", tableName: filename, bundle: .main, value: "Not registered yet", comment: "CareSens Air device screen row detail")
+    static let caresensAirBattery = NSLocalizedString("caresensair.battery", tableName: filename, bundle: .main, value: "Battery (raw value)", comment: "CareSens Air device screen row: the transmitter's raw battery value, not a percentage")
+    static let caresensAirLastReading = NSLocalizedString("caresensair.lastReading", tableName: filename, bundle: .main, value: "Last reading", comment: "CareSens Air device screen row")
+    static let caresensAirWaitingForReading = NSLocalizedString("caresensair.waitingForReading", tableName: filename, bundle: .main, value: "Waiting for a reading", comment: "CareSens Air device screen row detail")
+    static let caresensAirMissingHistory = NSLocalizedString("caresensair.missingHistory", tableName: filename, bundle: .main, value: "Missing records", comment: "CareSens Air device screen row")
+    static let caresensAirMissingHistoryFormat = NSLocalizedString("caresensair.missingHistoryFormat", tableName: filename, bundle: .main, value: "Records %d to %d could not be recovered", comment: "CareSens Air device screen row detail. The two numbers are the first and last missing record numbers")
+    static let caresensAirNoMissingHistory = NSLocalizedString("caresensair.noMissingHistory", tableName: filename, bundle: .main, value: "None", comment: "CareSens Air device screen row detail")
+    static let caresensAirLastLinkProblem = NSLocalizedString("caresensair.lastLinkProblem", tableName: filename, bundle: .main, value: "Last link problem", comment: "CareSens Air device screen row")
+    static let caresensAirNoLinkProblem = NSLocalizedString("caresensair.noLinkProblem", tableName: filename, bundle: .main, value: "None since the last reading", comment: "CareSens Air device screen row detail")
+    static let caresensAirProblemLinkLost = NSLocalizedString("caresensair.problemLinkLost", tableName: filename, bundle: .main, value: "Link lost", comment: "CareSens Air link problem")
+    static let caresensAirProblemNotACareSensAir = NSLocalizedString("caresensair.problemNotACareSensAir", tableName: filename, bundle: .main, value: "Device is not a CareSens Air transmitter", comment: "CareSens Air link problem")
+    static let caresensAirProblemSerialUnreadable = NSLocalizedString("caresensair.problemSerialUnreadable", tableName: filename, bundle: .main, value: "The transmitter serial could not be read", comment: "CareSens Air link problem")
+    static let caresensAirProblemRegistrationRefused = NSLocalizedString("caresensair.problemRegistrationRefused", tableName: filename, bundle: .main, value: "The transmitter refused the registration: another app is registered", comment: "CareSens Air link problem")
+    static let caresensAirProblemPairingNotCompleted = NSLocalizedString("caresensair.problemPairingNotCompleted", tableName: filename, bundle: .main, value: "Pairing was not completed: the PIN is missing or wrong", comment: "CareSens Air link problem")
+    static let caresensAirProblemAuthenticationFailed = NSLocalizedString("caresensair.problemAuthenticationFailed", tableName: filename, bundle: .main, value: "Authentication was refused", comment: "CareSens Air link problem")
+    static let caresensAirProblemTransmitterEnded = NSLocalizedString("caresensair.problemTransmitterEnded", tableName: filename, bundle: .main, value: "The transmitter ended the exchange early", comment: "CareSens Air link problem")
+    static let caresensAirProblemTransmitterReset = NSLocalizedString("caresensair.problemTransmitterReset", tableName: filename, bundle: .main, value: "The transmitter reported a reset", comment: "CareSens Air link problem")
+    static let caresensAirProblemFactoryTransfer = NSLocalizedString("caresensair.problemFactoryTransfer", tableName: filename, bundle: .main, value: "The factory calibration data could not be read", comment: "CareSens Air link problem")
+    static let caresensAirProblemTimedOut = NSLocalizedString("caresensair.problemTimedOut", tableName: filename, bundle: .main, value: "The transmitter did not answer in time", comment: "CareSens Air link problem")
+    static let caresensAirProblemWriteFailed = NSLocalizedString("caresensair.problemWriteFailed", tableName: filename, bundle: .main, value: "A command could not be written", comment: "CareSens Air link problem")
+    static let caresensAirProblemCalculationFailed = NSLocalizedString("caresensair.problemCalculationFailed", tableName: filename, bundle: .main, value: "The glucose calculation failed", comment: "CareSens Air link problem")
+    static let caresensAirProblemStorageFailed = NSLocalizedString("caresensair.problemStorageFailed", tableName: filename, bundle: .main, value: "The record journal could not be saved", comment: "CareSens Air link problem")
+    static let caresensAirProblemRecordGap = NSLocalizedString("caresensair.problemRecordGap", tableName: filename, bundle: .main, value: "Some records are missing and could not be fetched", comment: "CareSens Air link problem")
+    static let caresensAirProblemSequenceMayHaveReset = NSLocalizedString("caresensair.problemSequenceMayHaveReset", tableName: filename, bundle: .main, value: "A newer reading arrived with an old record number: the transmitter's counter may have restarted", comment: "CareSens Air link problem")
+
+    static func caresensAirProblem(_ problem: CareSensAirLinkProblem) -> String {
+        switch problem {
+        case .linkLost: return caresensAirProblemLinkLost
+        case .notACareSensAir: return caresensAirProblemNotACareSensAir
+        case .serialUnreadable: return caresensAirProblemSerialUnreadable
+        case .registrationRefused: return caresensAirProblemRegistrationRefused
+        case .pairingNotCompleted: return caresensAirProblemPairingNotCompleted
+        case .authenticationFailed: return caresensAirProblemAuthenticationFailed
+        case .transmitterEnded: return caresensAirProblemTransmitterEnded
+        case .transmitterReset: return caresensAirProblemTransmitterReset
+        case .factoryTransfer: return caresensAirProblemFactoryTransfer
+        case .timedOut: return caresensAirProblemTimedOut
+        case .writeFailed: return caresensAirProblemWriteFailed
+        case .calculationFailed: return caresensAirProblemCalculationFailed
+        case .storageFailed: return caresensAirProblemStorageFailed
+        case .recordGap: return caresensAirProblemRecordGap
+        case .sequenceMayHaveReset: return caresensAirProblemSequenceMayHaveReset
+        }
+    }
+}

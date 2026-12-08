@@ -342,6 +342,8 @@ extension UserDefaults {
         case libreLinkUpSensorStartDateUploadedToNS = "libreLinkUpSensorStartDateUploadedToNS"
         /// port number to use, 0 means not set
         case nightscoutPort = "nightscoutPort"
+        /// read Nightscout through API v3 instead of v1 in follower mode (JugglucoNG NightscoutFollowerV3), default false
+        case nightscoutFollowerUseApiV3 = "nightscoutFollowerUseApiV3"
         /// token to use for authentication, 0 means not set
         case nightscoutToken = "nightscoutToken"
 
@@ -2162,6 +2164,17 @@ extension UserDefaults {
         }
         set {
             set(newValue, forKey: Key.nightscoutPort.rawValue)
+        }
+    }
+
+    /// Read Nightscout through API v3 instead of v1 in follower mode, default false. Applies only to a follower whose data source
+    /// is Nightscout (`NightscoutFollowerV3.isActive`).
+    @objc dynamic var nightscoutFollowerUseApiV3: Bool {
+        get {
+            return bool(forKey: Key.nightscoutFollowerUseApiV3.rawValue)
+        }
+        set {
+            set(newValue, forKey: Key.nightscoutFollowerUseApiV3.rawValue)
         }
     }
 

@@ -7,6 +7,17 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		CA5A10020000000000000001 /* CareSensAirProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10010000000000000001 /* CareSensAirProtocol.swift */; };
+		CA5A10040000000000000001 /* CareSensAirSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10030000000000000001 /* CareSensAirSession.swift */; };
+		CA5A10060000000000000001 /* CareSensAirKotlinEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */; };
+		CA5A10080000000000000001 /* CGMCareSensAirTransmitter.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10070000000000000001 /* CGMCareSensAirTransmitter.swift */; };
+		CA5A10100000000000000001 /* CareSensAir+BluetoothPeripheral.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10090000000000000001 /* CareSensAir+BluetoothPeripheral.swift */; };
+		CA5A10120000000000000001 /* CareSensAir+CoreDataClass.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10110000000000000001 /* CareSensAir+CoreDataClass.swift */; };
+		CA5A10140000000000000001 /* CareSensAir+CoreDataProperties.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10130000000000000001 /* CareSensAir+CoreDataProperties.swift */; };
+		CA5A10160000000000000001 /* CareSensAirProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10150000000000000001 /* CareSensAirProtocolTests.swift */; };
+		CA5A10180000000000000001 /* CareSensAirSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10170000000000000001 /* CareSensAirSessionTests.swift */; };
+		CA5A10200000000000000001 /* CareSensAirEngineBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10190000000000000001 /* CareSensAirEngineBridgeTests.swift */; };
+		CA5A10220000000000000001 /* CareSensAirDriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10210000000000000001 /* CareSensAirDriverTests.swift */; };
 		077010170000000000000001 /* OttaiDriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 077010160000000000000001 /* OttaiDriverTests.swift */; };
 		077010040000000000000001 /* CGMOttaiTransmitter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 077010030000000000000001 /* CGMOttaiTransmitter.swift */; };
 		0770100A0000000000000001 /* Ottai+CoreDataProperties.swift in Sources */ = {isa = PBXBuildFile; fileRef = 077010090000000000000001 /* Ottai+CoreDataProperties.swift */; };
@@ -416,6 +427,7 @@
 		4F3100033007000100000001 /* BatteryHistoryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F3100133007000100000001 /* BatteryHistoryManager.swift */; };
 		4F3100043007000100000001 /* BatteryHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F3100143007000100000001 /* BatteryHistoryView.swift */; };
 		4F3100053007000100000001 /* BatteryHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F3100153007000100000001 /* BatteryHistoryTests.swift */; };
+		FD0800010000000000000B02 /* HealthKitActivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD0800010000000000000F02 /* HealthKitActivityTests.swift */; };
 		4F3200013008000100000001 /* BgReadingTrendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F3200023008000100000001 /* BgReadingTrendTests.swift */; };
 		4F67A33C4EC32A86ABC85882 /* CareLinkFollowerSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DBC8BB898BFD4C30858ED5D /* CareLinkFollowerSettings.swift */; };
 		51D7CB065BD7CB6982719FE1 /* CareLinkClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40AD096DBCD9BD7C4BA770E /* CareLinkClient.swift */; };
@@ -505,6 +517,9 @@
 		0B7A1D0100000000000000B1 /* OutboundApi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A1D0100000000000000A1 /* OutboundApi.swift */; };
 		0B7A1D0100000000000000B2 /* OutboundApiSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A1D0100000000000000A2 /* OutboundApiSettingsView.swift */; };
 		0B7A1D0100000000000000B3 /* OutboundApiTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A1D0100000000000000A3 /* OutboundApiTests.swift */; };
+		7D1E40A1000000000000B001 /* Tidepool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1E40A1000000000000A001 /* Tidepool.swift */; };
+		7D1E40A1000000000000B002 /* TidepoolSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1E40A1000000000000A002 /* TidepoolSettingsView.swift */; };
+		7D1E40A1000000000000B003 /* TidepoolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1E40A1000000000000A003 /* TidepoolTests.swift */; };
 		C2385D0CA6579919114B060A /* AlertTypesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 102D337E1C2160C7B03D5184 /* AlertTypesSettingsView.swift */; };
 		C606CA18273EF9F800BA199E /* DexcomG6InitialCalibrationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C606CA17273EF9F800BA199E /* DexcomG6InitialCalibrationPolicy.swift */; };
 		C859C6C1B4CE6B335D4C86E6 /* Libre3NFCActivationCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D9952479A5C8B9A161631A /* Libre3NFCActivationCommandTests.swift */; };
@@ -600,6 +615,7 @@
 		F821CF7F22A4EDCF005C1E43 /* 20ms-of-silence.caf in Resources */ = {isa = PBXBuildFile; fileRef = F821CF7E22A4EDCF005C1E43 /* 20ms-of-silence.caf */; };
 		F821CF8122A5C814005C1E43 /* RepeatingTimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F821CF8022A5C814005C1E43 /* RepeatingTimer.swift */; };
 		F821CF9522ADB0D7005C1E43 /* HealthKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F821CF9422ADB0D7005C1E43 /* HealthKitManager.swift */; };
+		FD0800010000000000000B01 /* HealthKitActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD0800010000000000000F01 /* HealthKitActivity.swift */; };
 		F821CF9722AE589E005C1E43 /* HealthKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F821CF9622AE589E005C1E43 /* HealthKit.framework */; };
 		F821CF9D22AEF483005C1E43 /* BGReadingSpeaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F821CF9C22AEF483005C1E43 /* BGReadingSpeaker.swift */; };
 		F82436FC24BE014000BED341 /* TextsLibreStates.swift in Sources */ = {isa = PBXBuildFile; fileRef = F82436FB24BE014000BED341 /* TextsLibreStates.swift */; };
@@ -1095,6 +1111,18 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		CA5A10010000000000000001 /* CareSensAirProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirProtocol.swift"; sourceTree = "<group>"; };
+		CA5A10030000000000000001 /* CareSensAirSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirSession.swift"; sourceTree = "<group>"; };
+		CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirKotlinEngine.swift"; sourceTree = "<group>"; };
+		CA5A10070000000000000001 /* CGMCareSensAirTransmitter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CGMCareSensAirTransmitter.swift"; sourceTree = "<group>"; };
+		CA5A10090000000000000001 /* CareSensAir+BluetoothPeripheral.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAir+BluetoothPeripheral.swift"; sourceTree = "<group>"; };
+		CA5A10110000000000000001 /* CareSensAir+CoreDataClass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAir+CoreDataClass.swift"; sourceTree = "<group>"; };
+		CA5A10130000000000000001 /* CareSensAir+CoreDataProperties.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAir+CoreDataProperties.swift"; sourceTree = "<group>"; };
+		CA5A10150000000000000001 /* CareSensAirProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirProtocolTests.swift"; sourceTree = "<group>"; };
+		CA5A10170000000000000001 /* CareSensAirSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirSessionTests.swift"; sourceTree = "<group>"; };
+		CA5A10190000000000000001 /* CareSensAirEngineBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirEngineBridgeTests.swift"; sourceTree = "<group>"; };
+		CA5A10210000000000000001 /* CareSensAirDriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirDriverTests.swift"; sourceTree = "<group>"; };
+		CA5A10230000000000000001 /* xdrip v45 CareSensAir.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v45 CareSensAir.xcdatamodel"; sourceTree = "<group>"; };
 		077010160000000000000001 /* OttaiDriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OttaiDriverTests.swift; sourceTree = "<group>"; };
 		077010030000000000000001 /* CGMOttaiTransmitter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CGMOttaiTransmitter.swift; sourceTree = "<group>"; };
 		5F0A44000000000000000001 /* xdrip v44 Upstream39.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v44 Upstream39.xcdatamodel"; sourceTree = "<group>"; };
@@ -1475,6 +1503,9 @@
 		0B7A1D0100000000000000A1 /* OutboundApi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundApi.swift; sourceTree = "<group>"; };
 		0B7A1D0100000000000000A2 /* OutboundApiSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundApiSettingsView.swift; sourceTree = "<group>"; };
 		0B7A1D0100000000000000A3 /* OutboundApiTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundApiTests.swift; sourceTree = "<group>"; };
+		7D1E40A1000000000000A001 /* Tidepool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tidepool.swift; sourceTree = "<group>"; };
+		7D1E40A1000000000000A002 /* TidepoolSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TidepoolSettingsView.swift; sourceTree = "<group>"; };
+		7D1E40A1000000000000A003 /* TidepoolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TidepoolTests.swift; sourceTree = "<group>"; };
 		4D7B00013014000200000001 /* CGMG5SensorSessionDetectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CGMG5SensorSessionDetectionTests.swift; sourceTree = "<group>"; };
 		AB1101022026110100000001 /* GlucoseAdjustmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlucoseAdjustmentTests.swift; sourceTree = "<group>"; };
 		4D7C00013015000100000001 /* CalibrationReadinessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationReadinessTests.swift; sourceTree = "<group>"; };
@@ -1533,6 +1564,7 @@
 		4F3100133007000100000001 /* BatteryHistoryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatteryHistoryManager.swift; sourceTree = "<group>"; };
 		4F3100143007000100000001 /* BatteryHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatteryHistoryView.swift; sourceTree = "<group>"; };
 		4F3100153007000100000001 /* BatteryHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatteryHistoryTests.swift; sourceTree = "<group>"; };
+		FD0800010000000000000F02 /* HealthKitActivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitActivityTests.swift; sourceTree = "<group>"; };
 		4F3100313007000100000001 /* xdrip v31.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v31.xcdatamodel"; sourceTree = "<group>"; };
 		4F3200023008000100000001 /* BgReadingTrendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BgReadingTrendTests.swift; sourceTree = "<group>"; };
 		4F3200313008000100000001 /* xdrip v32.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v32.xcdatamodel"; sourceTree = "<group>"; };
@@ -1870,6 +1902,7 @@
 		F821CF7E22A4EDCF005C1E43 /* 20ms-of-silence.caf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "20ms-of-silence.caf"; sourceTree = "<group>"; };
 		F821CF8022A5C814005C1E43 /* RepeatingTimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepeatingTimer.swift; sourceTree = "<group>"; };
 		F821CF9422ADB0D7005C1E43 /* HealthKitManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = HealthKitManager.swift; sourceTree = "<group>"; };
+		FD0800010000000000000F01 /* HealthKitActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitActivity.swift; sourceTree = "<group>"; };
 		F821CF9622AE589E005C1E43 /* HealthKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = HealthKit.framework; path = System/Library/Frameworks/HealthKit.framework; sourceTree = SDKROOT; };
 		F821CF9822AE589E005C1E43 /* xdrip.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = xdrip.entitlements; sourceTree = "<group>"; };
 		F821CF9C22AEF483005C1E43 /* BGReadingSpeaker.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BGReadingSpeaker.swift; sourceTree = "<group>"; };
@@ -3056,6 +3089,10 @@
 		4F2600213002000200000001 /* xDrip Tests */ = {
 			isa = PBXGroup;
 			children = (
+				CA5A10210000000000000001 /* CareSensAirDriverTests.swift */,
+				CA5A10170000000000000001 /* CareSensAirSessionTests.swift */,
+				CA5A10190000000000000001 /* CareSensAirEngineBridgeTests.swift */,
+				CA5A10150000000000000001 /* CareSensAirProtocolTests.swift */,
 				077010160000000000000001 /* OttaiDriverTests.swift */,
 				077010140000000000000001 /* OttaiSessionTests.swift */,
 				077010100000000000000001 /* OttaiFormulaTests.swift */,
@@ -3075,6 +3112,7 @@
 				C2BBCA83D24E98D08C260FC2 /* Libre3 */,
 				BA0709260000000000000002 /* BasalInjectionTests.swift */,
 				4F3100153007000100000001 /* BatteryHistoryTests.swift */,
+				FD0800010000000000000F02 /* HealthKitActivityTests.swift */,
 				4F3200023008000100000001 /* BgReadingTrendTests.swift */,
 				AD5700000000000000000003 /* AdaptiveGlucoseStatusTests.swift */,
 				4D7D00013016000200000001 /* BluetoothPeripheralDisplayStatusTests.swift */,
@@ -3110,6 +3148,7 @@
 				4D7A00053014000100000001 /* TroubleshootingLogTests.swift */,
 				3C58142BB54891C87BB6CA2C /* ExperimentalFeaturesTests.swift */,
 				0B7A1D0100000000000000A3 /* OutboundApiTests.swift */,
+				7D1E40A1000000000000A003 /* TidepoolTests.swift */,
 				50E2401E5ED94424A2FEC5E8 /* xDrip Tests/TherapyMetricsTests.swift */,
 			);
 			path = "xDrip Tests";
@@ -3156,6 +3195,14 @@
 				0B7A1D0100000000000000A1 /* OutboundApi.swift */,
 			);
 			path = OutboundApi;
+			sourceTree = "<group>";
+		};
+		7D1E40A1000000000000C001 /* Tidepool */ = {
+			isa = PBXGroup;
+			children = (
+				7D1E40A1000000000000A001 /* Tidepool.swift */,
+			);
+			path = Tidepool;
 			sourceTree = "<group>";
 		};
 		FD070001000000000000A001 /* FoodPhoto */ = {
@@ -3450,6 +3497,7 @@
 			isa = PBXGroup;
 			children = (
 				F821CF9422ADB0D7005C1E43 /* HealthKitManager.swift */,
+				FD0800010000000000000F01 /* HealthKitActivity.swift */,
 			);
 			path = HealthKit;
 			sourceTree = "<group>";
@@ -3499,6 +3547,7 @@
 				47A05CC42EF160A9004DABE7 /* MedtrumEasyView */,
 				F821CF4F229BF43A005C1E43 /* Nightscout */,
 				0B7A1D0100000000000000C1 /* OutboundApi */,
+				7D1E40A1000000000000C001 /* Tidepool */,
 				4A9B10212F0A000100000001 /* PostProcessing */,
 				F64039AE281C3F8D0051EFFE /* QuickActions */,
 				4F2500213002000100000001 /* SensorHealth */,
@@ -3605,6 +3654,7 @@
 				05272484BD024BDAAA341C1C /* TherapyMetricsSettingsView.swift */,
 				57DC5CC6AB8F0B8B84EB06E1 /* ExperimentalSettingsView.swift */,
 				0B7A1D0100000000000000A2 /* OutboundApiSettingsView.swift */,
+				7D1E40A1000000000000A002 /* TidepoolSettingsView.swift */,
 				CD00FB5270FD0E5E2F710BE6 /* TimeScheduleView.swift */,
 				4D7A00033014000100000001 /* TroubleshootingLogView.swift */,
 				A30000000000000000000001 /* Followers */,
@@ -4025,6 +4075,8 @@
 		F8EA6CA421B9A25B0082976B /* classes */ = {
 			isa = PBXGroup;
 			children = (
+				CA5A10130000000000000001 /* CareSensAir+CoreDataProperties.swift */,
+				CA5A10110000000000000001 /* CareSensAir+CoreDataClass.swift */,
 				077010090000000000000001 /* Ottai+CoreDataProperties.swift */,
 				077010070000000000000001 /* Ottai+CoreDataClass.swift */,
 				3A5D000D0000000000000001 /* MQ+CoreDataProperties.swift */,
@@ -4214,6 +4266,7 @@
 		F8F971AE23A5914C00C3F17D /* CGM */ = {
 			isa = PBXGroup;
 			children = (
+				CA5A10250000000000000001 /* CareSensAir peripheral group */,
 				0770100D0000000000000001 /* Ottai peripheral group */,
 				3A5D00110000000000000001 /* MQ peripheral group */,
 				AE71100E0000000000000001 /* Anytime peripheral group */,
@@ -4276,6 +4329,7 @@
 		F8F971BA23A5915900C3F17D /* CGM */ = {
 			isa = PBXGroup;
 			children = (
+				CA5A10240000000000000001 /* CareSensAir */,
 				0770100C0000000000000001 /* Ottai */,
 				3A5D00100000000000000001 /* MQ */,
 				AE71100D0000000000000001 /* Anytime */,
@@ -4576,6 +4630,25 @@
 				3A5D00090000000000000001 /* MQ+BluetoothPeripheral.swift */,
 			);
 			path = MQ;
+			sourceTree = "<group>";
+		};
+		CA5A10240000000000000001 /* CareSensAir */ = {
+			isa = PBXGroup;
+			children = (
+				CA5A10070000000000000001 /* CGMCareSensAirTransmitter.swift */,
+				CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */,
+				CA5A10030000000000000001 /* CareSensAirSession.swift */,
+				CA5A10010000000000000001 /* CareSensAirProtocol.swift */,
+			);
+			path = CareSensAir;
+			sourceTree = "<group>";
+		};
+		CA5A10250000000000000001 /* CareSensAir peripheral group */ = {
+			isa = PBXGroup;
+			children = (
+				CA5A10090000000000000001 /* CareSensAir+BluetoothPeripheral.swift */,
+			);
+			path = CareSensAir;
 			sourceTree = "<group>";
 		};
 		0770100C0000000000000001 /* Ottai */ = {
@@ -5211,6 +5284,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CA5A10220000000000000001 /* CareSensAirDriverTests.swift in Sources */,
+				CA5A10180000000000000001 /* CareSensAirSessionTests.swift in Sources */,
+				CA5A10200000000000000001 /* CareSensAirEngineBridgeTests.swift in Sources */,
+				CA5A10160000000000000001 /* CareSensAirProtocolTests.swift in Sources */,
 				077010170000000000000001 /* OttaiDriverTests.swift in Sources */,
 				077010150000000000000001 /* OttaiSessionTests.swift in Sources */,
 				077010110000000000000001 /* OttaiFormulaTests.swift in Sources */,
@@ -5235,6 +5312,7 @@
 				5A0100043015000100000001 /* GlucoseRangeDistributionTests.swift in Sources */,
 				5A0921023015000100000001 /* GMIStatisticsTests.swift in Sources */,
 				4F3100053007000100000001 /* BatteryHistoryTests.swift in Sources */,
+				FD0800010000000000000B02 /* HealthKitActivityTests.swift in Sources */,
 				4D7D00023016000200000001 /* BluetoothPeripheralDisplayStatusTests.swift in Sources */,
 				B1E511022026091100000001 /* BluetoothSignalStrengthTests.swift in Sources */,
 				4D800004301F000100000001 /* Libre2FrameAssemblerTests.swift in Sources */,
@@ -5252,6 +5330,7 @@
 				4D7A00063014000100000001 /* TroubleshootingLogTests.swift in Sources */,
 				A746A9242623F6B1163BB84B /* ExperimentalFeaturesTests.swift in Sources */,
 				0B7A1D0100000000000000B3 /* OutboundApiTests.swift in Sources */,
+				7D1E40A1000000000000B003 /* TidepoolTests.swift in Sources */,
 				A50000030000000000000001 /* OnlineHelpTests.swift in Sources */,
 				FBA100040000000000000001 /* FollowerBackgroundKeepAliveManagerTests.swift in Sources */,
 				BA0000020000000000000002 /* NightscoutFollowerGapFillTests.swift in Sources */,
@@ -5281,6 +5360,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CA5A10080000000000000001 /* CGMCareSensAirTransmitter.swift in Sources */,
+				CA5A10140000000000000001 /* CareSensAir+CoreDataProperties.swift in Sources */,
+				CA5A10120000000000000001 /* CareSensAir+CoreDataClass.swift in Sources */,
+				CA5A10100000000000000001 /* CareSensAir+BluetoothPeripheral.swift in Sources */,
+				CA5A10040000000000000001 /* CareSensAirSession.swift in Sources */,
+				CA5A10060000000000000001 /* CareSensAirKotlinEngine.swift in Sources */,
+				CA5A10020000000000000001 /* CareSensAirProtocol.swift in Sources */,
 				077010040000000000000001 /* CGMOttaiTransmitter.swift in Sources */,
 				0770100A0000000000000001 /* Ottai+CoreDataProperties.swift in Sources */,
 				077010080000000000000001 /* Ottai+CoreDataClass.swift in Sources */,
@@ -5498,6 +5584,7 @@
 				4734FF552BEFE3F200C7115A /* AlertNotificationDictionary.swift in Sources */,
 				F8F1670E27273EA7001AA3D8 /* GlucoseDataRxMessage.swift in Sources */,
 				F821CF9522ADB0D7005C1E43 /* HealthKitManager.swift in Sources */,
+				FD0800010000000000000B01 /* HealthKitActivity.swift in Sources */,
 				F8CB59CE27444D6300BA199E /* DexcomSessionStopResponse.swift in Sources */,
 				F8F71D812B7EAA2E005076E8 /* DexcomG7+CoreDataProperties.swift in Sources */,
 				4D7180092FE8000100000001 /* MedtrumTouchCareNano+CoreDataProperties.swift in Sources */,
@@ -5745,6 +5832,8 @@
 				F0A870E21F7A5873CA43B0AA /* InsulinPenReader.swift in Sources */,
 				0B7A1D0100000000000000B1 /* OutboundApi.swift in Sources */,
 				0B7A1D0100000000000000B2 /* OutboundApiSettingsView.swift in Sources */,
+				7D1E40A1000000000000B001 /* Tidepool.swift in Sources */,
+				7D1E40A1000000000000B002 /* TidepoolSettingsView.swift in Sources */,
 				B3DBAE6F4DF8465BBF554DE4 /* TherapyMetricsManager.swift in Sources */,
 				4D20C0042FF1000100000001 /* RootHomeView.swift in Sources */,
 				4D21B0022FF8000100000001 /* RootHomeChartRange.swift in Sources */,
@@ -7164,6 +7253,7 @@
 		F85FF3C2252D0C32004E6FF1 /* xdrip.xcdatamodeld */ = {
 			isa = XCVersionGroup;
 			children = (
+				CA5A10230000000000000001 /* xdrip v45 CareSensAir.xcdatamodel */,
 				5F0A44000000000000000001 /* xdrip v44 Upstream39.xcdatamodel */,
 				0770100B0000000000000001 /* xdrip v43 Ottai.xcdatamodel */,
 				3A5D000F0000000000000001 /* xdrip v42 MQ.xcdatamodel */,
@@ -7203,7 +7293,7 @@
 				F85FF3C3252D0C32004E6FF1 /* xdrip v12.xcdatamodel */,
 				F7936B31E35D82919DCDE294 /* xdrip v33.xcdatamodel */,
 			);
-			currentVersion = 5F0A44000000000000000001 /* xdrip v44 Upstream39.xcdatamodel */;
+			currentVersion = CA5A10230000000000000001 /* xdrip v45 CareSensAir.xcdatamodel */;
 			path = xdrip.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;

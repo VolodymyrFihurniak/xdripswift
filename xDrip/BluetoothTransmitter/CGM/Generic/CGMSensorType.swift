@@ -20,4 +20,6 @@ enum CGMSensorType:String, CaseIterable {
 
     case ottai = "Ottai"
 
+    case careSensAir = "CareSensAir"
+
 }

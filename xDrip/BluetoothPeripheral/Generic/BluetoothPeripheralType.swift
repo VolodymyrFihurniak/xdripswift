@@ -60,13 +60,16 @@ enum BluetoothPeripheralType: String, CaseIterable {
     /// Ottai / Syai CGM. Keep this raw value stable because it is persisted with Bluetooth peripheral records.
     case ottaiType = "Ottai"
 
+    /// CareSens Air (i-SENS) CGM. Keep this raw value stable because it is persisted with Bluetooth peripheral records.
+    case careSensAirType = "CareSensAir"
+
     var isSibionics: Bool { self == .Sibionics1Type || self == .Sibionics2Type }
 
     /// Types whose add screen lists every nearby sensor of that kind and lets the user pick one, instead of
     /// connecting to the first one found (see `BluetoothTransmitter.offerDiscoveredPeripheral`).
     var offersDiscoveryList: Bool {
         switch self {
-        case .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType:
+        case .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType:
             return true
         default:
             return false
@@ -136,6 +139,9 @@ enum BluetoothPeripheralType: String, CaseIterable {
         case .ottaiType:
             return Ottai(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
 
+        case .careSensAirType:
+            return CareSensAir(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
+
         }
 
     }
@@ -148,7 +154,7 @@ enum BluetoothPeripheralType: String, CaseIterable {
         case .M5StackType, .M5StickCType:
             return .M5Stack
             
-        case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType:
+        case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType:
             return .CGM
 
         case .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType:

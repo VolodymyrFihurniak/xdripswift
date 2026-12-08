@@ -121,6 +121,9 @@ enum ConstantsLog {
     /// Ottai / Syai cgm
     static let categoryCGMOttai =                           "CGMOttai                      "
 
+    /// CareSens Air cgm
+    static let categoryCGMCareSensAir =                     "CGMCareSensAir                "
+
     /// alertmanager
     static let categoryAlertManager =                       "AlertManager                  "
     
@@ -129,6 +132,9 @@ enum ConstantsLog {
     
     /// healthkit manager
     static let categoryHealthKitManager =                   "HealthKitManager              "
+    
+    /// Apple Health activity import (workouts, steps, heart rate)
+    static let categoryHealthKitActivity =                  "HealthKitActivity             "
     
     /// SettingsViewHealthKitSettingsViewModel
     static let categorySettingsViewHealthKitSettingsViewModel = 
@@ -139,6 +145,9 @@ enum ConstantsLog {
     
     /// outbound API (Telegram bot and JSON webhook destinations)
     static let categoryOutboundApi =                        "OutboundApi                   "
+
+    /// Tidepool upload
+    static let categoryTidepool =                           "Tidepool                      "
 
     /// for use in the food photo flow (which engine named what, never the photo)
     static let categoryFoodPhoto =                          "FoodPhoto                     "

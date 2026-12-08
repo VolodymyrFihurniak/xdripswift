@@ -147,6 +147,9 @@ import AppIntents
     /// HealthKit manager instance
     private var healthKitManager:HealthKitManager?
     
+    /// Apple Health activity importer (workouts become exercise treatments), experimental
+    private var healthKitActivityManager: HealthKitActivityManager?
+    
     /// BG post processing manager instance
     private var bgPostProcessingManager: BgPostProcessingManager?
 
@@ -818,6 +821,9 @@ import AppIntents
         // setup healthkitmanager
         healthKitManager = HealthKitManager(coreDataManager: coreDataManager)
         
+        // setup the Apple Health activity importer, it does nothing unless the experimental setting is on
+        healthKitActivityManager = HealthKitActivityManager(coreDataManager: coreDataManager)
+        
         // setup bgPostProcessingManager
         bgPostProcessingManager = BgPostProcessingManager(coreDataManager: coreDataManager, nightscoutSyncManager: nightscoutSyncManager, healthKitManager: healthKitManager)
         if UserDefaults.standard.enableSmoothing || UserDefaults.standard.enableLatestReadingSmoothing {
@@ -886,6 +892,8 @@ import AppIntents
         
         // the outbound API reads the newest reading from the same accessor
         OutboundApiManager.shared.configure(bgReadingsAccessor: bgReadingsAccessor)
+        // Tidepool reads readings and treatments from the same store
+        TidepoolManager.shared.configure(coreDataManager: coreDataManager, bgReadingsAccessor: bgReadingsAccessor)
         
         // setup dexcomShareUploadManager
         dexcomShareUploadManager = DexcomShareUploadManager(bgReadingsAccessor: bgReadingsAccessor, state: dexcomShareUploadState, messageHandler: { (title:String, message:String) in
@@ -1497,12 +1505,18 @@ import AppIntents
                 
                 healthKitManager?.storeBgReadings()
                 
+                // reads new workouts from Apple Health at most every five minutes
+                healthKitActivityManager?.sync(force: false)
+                
                 bgReadingSpeaker?.speakNewReading(lastConnectionStatusChangeTimeStamp: lastConnectionStatusChangeTimeStamp())
                 
                 dexcomShareUploadManager?.uploadLatestBgReadings(lastConnectionStatusChangeTimeStamp: lastConnectionStatusChangeTimeStamp())
                 
                 // Outbound API: Telegram bot and JSON webhook destinations, if the user set any up
                 OutboundApiManager.shared.processNewReading()
+                
+                // Tidepool: uploads readings and treatments, at most every 15 minutes, once the user has signed in
+                TidepoolManager.shared.processNewData()
                 
                 bluetoothPeripheralManager?.sendLatestReading()
 
@@ -2125,7 +2139,7 @@ import AppIntents
                 calibrator = Sibionics2XDripCalibrator()
             }
 
-        case .iCan, .aiDex, .anytime, .ottai:
+        case .iCan, .aiDex, .anytime, .ottai, .careSensAir:
             // The driver delivers the sensor's own mg/dL value (iCan, AiDex: factory calibration, Anytime: transmitter value on CT5 or the
             // vendor models on CT2 and CT4, Ottai: the sensor's expression and coefficients). Nothing can be written to these sensors, so a
             // fingerstick is applied by xDrip's weighted calibration on top of that value, as for Sibionics 2. `NoCalibrator` stored
@@ -2976,7 +2990,7 @@ import AppIntents
             }
             startDate = sensorStartDate ?? startDate
             switch transmitter?.cgmTransmitterType().sensorType() {
-            case .Libre, .Sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai:
+            case .Libre, .Sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir:
                 duration = transmitter?.sensorWarmupDurationInMinutes() ?? ConstantsMaster.minimumSensorWarmUpRequiredInMinutes
             case .Dexcom:
                 if transmitter?.cgmTransmitterType() == .dexcomG7 {

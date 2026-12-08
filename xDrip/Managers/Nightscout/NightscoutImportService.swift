@@ -378,6 +378,8 @@ private struct NightscoutTreatmentDocument: Decodable, Sendable {
     let createdAt: String?
     let eventTime: String?
     let mills: NightscoutFlexibleDouble?
+    /// epoch milliseconds, the time of an API v3 document; the last resort after `mills`, `created_at` and `eventTime`
+    let date: NightscoutFlexibleDouble?
     let eventType: String?
     let carbs: NightscoutFlexibleDouble?
     let insulin: NightscoutFlexibleDouble?
@@ -394,6 +396,7 @@ private struct NightscoutTreatmentDocument: Decodable, Sendable {
         case createdAt = "created_at"
         case eventTime
         case mills
+        case date
         case eventType
         case carbs
         case insulin
@@ -413,6 +416,7 @@ private struct NightscoutTreatmentDocument: Decodable, Sendable {
         createdAt = container.decodeLossyString(forKey: .createdAt)
         eventTime = container.decodeLossyString(forKey: .eventTime)
         mills = container.decodeLossyFlexibleDouble(forKey: .mills)
+        date = container.decodeLossyFlexibleDouble(forKey: .date)
         eventType = container.decodeLossyString(forKey: .eventType)
         carbs = container.decodeLossyFlexibleDouble(forKey: .carbs)
         insulin = container.decodeLossyFlexibleDouble(forKey: .insulin)
@@ -917,6 +921,9 @@ final class NightscoutImportService: @unchecked Sendable {
         let displayName: String
         let apiSecretHash: String?
         let token: String?
+        /// follower reads through Nightscout API v3 (`NightscoutFollowerV3`): other paths and filters, the answer wrapped in
+        /// `{status, result}`, and the credentials as bearer token instead of `api-secret` header / `token` query item
+        let usesApiV3: Bool
     }
 
     private func currentConfiguration() throws -> NightscoutImportConfiguration {
@@ -955,7 +962,8 @@ final class NightscoutImportService: @unchecked Sendable {
             normalizedSiteURL: normalized,
             displayName: components.host ?? normalized,
             apiSecretHash: UserDefaults.standard.nightscoutAPIKey?.sha1(),
-            token: UserDefaults.standard.nightscoutToken?.trimmingCharacters(in: .whitespacesAndNewlines).toNilIfLength0()
+            token: UserDefaults.standard.nightscoutToken?.trimmingCharacters(in: .whitespacesAndNewlines).toNilIfLength0(),
+            usesApiV3: NightscoutFollowerV3.isActive
         )
     }
 
@@ -983,7 +991,23 @@ final class NightscoutImportService: @unchecked Sendable {
         in interval: DateInterval,
         configuration: NightscoutImportConfiguration
     ) async throws -> [NightscoutEntryDocument] {
-        try await downloadCollection(
+        if configuration.usesApiV3 {
+            return try await downloadCollection(
+                path: "/api/v3/entries",
+                interval: interval,
+                responseLimit: Self.bgResponseLimit,
+                configuration: configuration,
+                rangeQuery: { interval in
+                    [URLQueryItem(name: "type$eq", value: "sgv")] + NightscoutFollowerV3.rangeQueryItems(
+                        field: "date",
+                        gte: String(Int64(interval.start.timeIntervalSince1970 * 1_000)),
+                        lt: String(Int64(interval.end.timeIntervalSince1970 * 1_000))
+                    )
+                },
+                type: NightscoutEntryDocument.self
+            )
+        }
+        return try await downloadCollection(
             path: "/api/v1/entries/sgv.json",
             interval: interval,
             responseLimit: Self.bgResponseLimit,
@@ -1002,7 +1026,23 @@ final class NightscoutImportService: @unchecked Sendable {
         in interval: DateInterval,
         configuration: NightscoutImportConfiguration
     ) async throws -> [NightscoutTreatmentDocument] {
-        try await downloadCollection(
+        if configuration.usesApiV3 {
+            return try await downloadCollection(
+                path: "/api/v3/treatments",
+                interval: interval,
+                responseLimit: Self.treatmentResponseLimit,
+                configuration: configuration,
+                rangeQuery: { interval in
+                    NightscoutFollowerV3.rangeQueryItems(
+                        field: "created_at",
+                        gte: Self.iso8601String(from: interval.start),
+                        lt: Self.iso8601String(from: interval.end)
+                    )
+                },
+                type: NightscoutTreatmentDocument.self
+            )
+        }
+        return try await downloadCollection(
             path: "/api/v1/treatments.json",
             interval: interval,
             responseLimit: Self.treatmentResponseLimit,
@@ -1021,7 +1061,23 @@ final class NightscoutImportService: @unchecked Sendable {
         in interval: DateInterval,
         configuration: NightscoutImportConfiguration
     ) async throws -> [NightscoutDeviceStatusResponse] {
-        try await downloadCollection(
+        if configuration.usesApiV3 {
+            return try await downloadCollection(
+                path: "/api/v3/devicestatus",
+                interval: interval,
+                responseLimit: Self.deviceStatusResponseLimit,
+                configuration: configuration,
+                rangeQuery: { interval in
+                    NightscoutFollowerV3.rangeQueryItems(
+                        field: "created_at",
+                        gte: Self.iso8601String(from: interval.start),
+                        lt: Self.iso8601String(from: interval.end)
+                    )
+                },
+                type: NightscoutDeviceStatusResponse.self
+            )
+        }
+        return try await downloadCollection(
             path: "/api/v1/devicestatus.json",
             interval: interval,
             responseLimit: Self.deviceStatusResponseLimit,
@@ -1040,7 +1096,7 @@ final class NightscoutImportService: @unchecked Sendable {
         configuration: NightscoutImportConfiguration
     ) async throws -> [NightscoutProfileResponse] {
         let data = try await request(
-            path: "/api/v1/profile",
+            path: configuration.usesApiV3 ? "/api/v3/profile" : "/api/v1/profile",
             queryItems: [],
             configuration: configuration
         )
@@ -1068,8 +1124,10 @@ final class NightscoutImportService: @unchecked Sendable {
         type: Document.Type
     ) async throws -> [Document] {
         try Task.checkCancellation()
+        // API v3 names the page size `limit` and refuses more than the server's maximum, so a full page is judged against that
+        let pageLimit = configuration.usesApiV3 ? min(responseLimit, NightscoutFollowerV3.maximumLimit) : responseLimit
         var queryItems = rangeQuery(interval)
-        queryItems.append(URLQueryItem(name: "count", value: responseLimit.description))
+        queryItems.append(URLQueryItem(name: configuration.usesApiV3 ? "limit" : "count", value: pageLimit.description))
         let data = try await request(
             path: path,
             queryItems: queryItems,
@@ -1090,7 +1148,7 @@ final class NightscoutImportService: @unchecked Sendable {
             throw NightscoutImportError.invalidResponse
         }
 
-        guard documents.count >= responseLimit else { return documents }
+        guard documents.count >= pageLimit else { return documents }
         guard interval.duration > Self.minimumSubdivisionDuration else {
             throw NightscoutImportError.responseLimitExceeded
         }
@@ -1122,10 +1180,23 @@ final class NightscoutImportService: @unchecked Sendable {
         configuration: NightscoutImportConfiguration
     ) async throws -> Data {
         var lastError: Error?
+        // a bearer token the server no longer accepts is replaced once per request (API v3)
+        var mayExchangeTokenAgain = true
         for attempt in 1...Self.maximumRequestAttempts {
             try Task.checkCancellation()
             do {
-                let request = try makeRequest(path: path, queryItems: queryItems, configuration: configuration)
+                var request = try makeRequest(path: path, queryItems: queryItems, configuration: configuration)
+                var bearer: String?
+                if configuration.usesApiV3 {
+                    let authorization = await NightscoutFollowerV3.authorization(
+                        baseURL: configuration.baseURL,
+                        accessToken: configuration.token,
+                        apiSecretHash: configuration.apiSecretHash,
+                        session: session
+                    )
+                    request = authorization.apply(to: request)
+                    bearer = authorization.bearer
+                }
                 let (data, response) = try await session.data(for: request)
                 guard let httpResponse = response as? HTTPURLResponse else {
                     throw NightscoutImportError.invalidResponse
@@ -1133,8 +1204,26 @@ final class NightscoutImportService: @unchecked Sendable {
                 switch httpResponse.statusCode {
                 case 200...299:
                     markNightscoutConnectionSucceeded()
-                    return data
+                    return configuration.usesApiV3 ? NightscoutFollowerV3.unwrappedBody(data) : data
                 case 401, 403:
+                    if httpResponse.statusCode == 401, mayExchangeTokenAgain, let bearer {
+                        // a restart or redeploy of the server replaces the key it signs tokens with
+                        mayExchangeTokenAgain = false
+                        NightscoutFollowerV3.tokens.drop(rejectedHeader: bearer)
+                        lastError = NightscoutImportError.authenticationFailed
+                        continue
+                    }
+                    if configuration.usesApiV3 {
+                        // names the permission the token lacked ("Missing permission api:entries:read")
+                        trace(
+                            "in Nightscout historical import, API v3 refused %{public}@: %{public}@",
+                            log: log,
+                            category: ConstantsLog.categoryDataManagement,
+                            type: .error,
+                            path,
+                            NightscoutFollowerV3.serverMessage(from: data)
+                        )
+                    }
                     throw NightscoutImportError.authenticationFailed
                 case 404:
                     throw NightscoutImportError.endpointNotFound
@@ -1190,7 +1279,8 @@ final class NightscoutImportService: @unchecked Sendable {
         components.path = basePath + path
         var allQueryItems = (components.queryItems ?? []).filter { $0.name.lowercased() != "token" }
         allQueryItems.append(contentsOf: queryItems)
-        if let token = configuration.token {
+        // API v3 credentials are added by `request` (bearer token), after the token exchange
+        if !configuration.usesApiV3, let token = configuration.token {
             allQueryItems.append(URLQueryItem(name: "token", value: token))
         }
         components.queryItems = allQueryItems
@@ -1199,7 +1289,7 @@ final class NightscoutImportService: @unchecked Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let apiSecretHash = configuration.apiSecretHash {
+        if !configuration.usesApiV3, let apiSecretHash = configuration.apiSecretHash {
             request.setValue(apiSecretHash, forHTTPHeaderField: "api-secret")
         }
         return request
@@ -1276,7 +1366,7 @@ final class NightscoutImportService: @unchecked Sendable {
             let createdAt = Self.documentDate(
                 milliseconds: document.mills?.value,
                 iso8601: document.createdAt ?? document.eventTime
-            )
+            ) ?? Self.documentDate(milliseconds: document.date?.value, iso8601: nil)
             guard let createdAt,
                   interval.containsHalfOpen(createdAt),
                   let remoteID = document.id ?? document.identifier
