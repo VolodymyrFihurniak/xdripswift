@@ -56,6 +56,10 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     /// MAC-derived name instead of the legacy "ABBOTT" + sensor serial number.
     private var expectedBluetoothNameFromNFC: String?
 
+    /// The Bluetooth name stored for this entry: the name the sensor advertised when the entry connected to it. It is what tells a sensor that was
+    /// replaced from the one this entry is bound to (`Libre2SensorIdentity`). Central queue only. nil for a transmitter that scans for a new device.
+    private var storedBluetoothName: String?
+
     /// The current link, for the stream watchdog and the per-link summary (JugglucoNG #773).
     private var linkConnectedAt: Date?
     private var linkFrameCount = 0
@@ -94,6 +98,9 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         
         // initialize sensorSerialNumber
         self.sensorSerialNumber = sensorSerialNumber
+
+        // the name of the sensor this entry connected to, kept apart from the expected name above, which is only a guess built from the serial number
+        self.storedBluetoothName = address == nil ? nil : name
 
         // assign CGMTransmitterDelegate
         cgmTransmitterDelegate = cGMTransmitterDelegate
@@ -187,6 +194,20 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         }
     }
 
+    /// The sensor that was just scanned is not the one this entry was bound to (a replaced sensor has another Bluetooth name and another iOS identifier).
+    /// A pending connect to the stored peripheral can only ever reach the old sensor, and with the stored address the base class ignores every other
+    /// peripheral it discovers (the 11 hours of "Connecting..." in the owner's trace, 10 Dec 2026). So the stored identity is dropped and the sensor is
+    /// looked for by the name the NFC scan returned, as for a new device. The scan has no service filter, so it only delivers results while the app is in
+    /// front. `BluetoothPeripheralManager.didConnectTo` stores the new address and name in this entry. Central queue only.
+    private func lookForReplacementSensor() {
+        trace("Libre 2 stored sensor %{public}@ is not the scanned sensor %{public}@, dropping its Bluetooth identity and scanning", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info, storedBluetoothName ?? "unknown", expectedBluetoothNameFromNFC ?? "unknown")
+
+        lastConnectionAttemptAt = Date()
+        storedBluetoothName = nil
+        disconnectAndForget()
+        _ = super.startScanning()
+    }
+
     /// Asks again for a connection when the sensor is not connected and the last attempt is a minute old. Called when the app comes to the foreground
     /// and when the Libre 2 device screen opens; a connect that iOS has had pending for a long time is replaced by a fresh one.
     func refreshConnectionIfNeeded(reason: String) {
@@ -201,6 +222,9 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
 
     override func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         super.centralManager(central, didConnect: peripheral)
+
+        // the base class has just taken the name the sensor advertises: from now on this is the sensor the entry is bound to
+        storedBluetoothName = deviceName
 
         linkConnectedAt = Date()
         linkFrameCount = 0
@@ -736,10 +760,24 @@ extension CGMLibre2Transmitter: LibreNFCDelegate {
     }
     
     func startBLEScanning() {
-        // NFC has just enabled streaming. A known sensor is reached with a pending connect (kept in the background), only a new one by scanning.
-        _ = connectWithoutNFC(trigger: "after NFC scan")
+        // NFC has just enabled streaming. The decision is taken on the central queue, which owns the stored identity.
+        runOnCentralQueue { [weak self] in
+            guard let self else { return }
+
+            if let libreSensorType = self.libreSensorType,
+               Libre2SensorIdentity.storedPeripheralBelongsToAnotherSensor(
+                   storedName: self.storedBluetoothName,
+                   scannedName: self.expectedBluetoothNameFromNFC,
+                   usesMacAddressAsBluetoothName: libreSensorType.usesMacAddressAsBluetoothName
+               ) {
+                self.lookForReplacementSensor()
+            } else {
+                // A known sensor is reached with a pending connect (kept in the background), only a new one by scanning.
+                _ = self.connectWithoutNFC(trigger: "after NFC scan")
+            }
+        }
     }
-    
+
     func nfcScanExpectedDevice(serialNumber: String, macAddress: String) {
         let expectedBluetoothName = libreSensorType?.usesMacAddressAsBluetoothName == true
             ? macAddress
@@ -747,6 +785,23 @@ extension CGMLibre2Transmitter: LibreNFCDelegate {
 
         expectedBluetoothNameFromNFC = expectedBluetoothName
         updateExpectedDeviceName(name: expectedBluetoothName)
+    }
+}
+
+/// Whether the Bluetooth identity stored for a Libre 2 entry belongs to another sensor than the one just scanned by NFC. An entry keeps the name the sensor
+/// advertised when it first connected; a replacement sensor advertises another one (and iOS gives it another peripheral identifier), so the stored identity
+/// can never connect to it. Names are compared the way `CGMLibre2Transmitter.connectedDeviceMatchesScannedSensor` does: a sensor that advertises its MAC
+/// address as its name (7F, "E0315D7E3586") must match in full, any other is "ABBOTT" + serial number, whose first serial character was unreliable, so only
+/// the last nine characters count. Without a stored or scanned name nothing is known and nothing is dropped.
+enum Libre2SensorIdentity {
+    static func storedPeripheralBelongsToAnotherSensor(storedName: String?, scannedName: String?, usesMacAddressAsBluetoothName: Bool) -> Bool {
+        guard let storedName, !storedName.isEmpty, let scannedName, !scannedName.isEmpty else { return false }
+
+        if usesMacAddressAsBluetoothName {
+            return storedName.caseInsensitiveCompare(scannedName) != .orderedSame
+        }
+
+        return storedName.suffix(9).uppercased() != scannedName.suffix(9).uppercased()
     }
 }
 

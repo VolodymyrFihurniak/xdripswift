@@ -6,7 +6,8 @@ xDrip4iOS can start a new FreeStyle Libre sensor by NFC, without the Libre app.
 
 Bluetooth → **+** → CGM → **Libre 2/2+ EU**, **MiaoMiao** or **Nano/Bubble/Bubble Mini** →
 **Sensor activation → Activate a new sensor**. The row is there while the device is being added and
-afterwards, so a replacement sensor can be started from the same screen.
+afterwards, so a replacement sensor can be started from the same screen. A Libre 2 entry that is scanned with a replacement sensor rebinds itself to
+the new sensor's Bluetooth name (see `docs/libre2-connection-and-status.md`); keep the app open until it says Connected.
 
 1. Apply the sensor.
 2. Tap **Activate a new sensor**, confirm, and hold the top of the iPhone to the sensor.

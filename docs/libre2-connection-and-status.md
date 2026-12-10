@@ -28,9 +28,44 @@ What changed:
 - Traces (category `CGMLibre2`): "asked iOS to connect to the stored sensor (<trigger>)", "no stored sensor to connect to, scanning", "not connected,
   asking again".
 
-Not verified: that the sensor accepts a pending connect from the background (xDrip4iOS users report it does), and what happens if iOS gives the
-sensor a new peripheral identifier (the stored address would never match, as with the old scan). If the problem remains, `xdriptrace` logs show it:
-look for `Libre 2 asked iOS to connect`, `didConnect`, `Libre 2 link ended:` and `centralManagerDidUpdateState`.
+Not verified: that the sensor accepts a pending connect from the background (xDrip4iOS users report it does). If the problem remains, `xdriptrace`
+logs show it: look for `Libre 2 asked iOS to connect`, `didConnect`, `Libre 2 link ended:` and `centralManagerDidUpdateState`.
+
+## Replaced sensor: the log-confirmed cause of "Connecting..." (10 Dec 2026)
+
+The owner then sent three debug-level traces (7 to 10 Dec). They show that the three points above were **not** what kept the screen on
+"Connecting...", and that the background connection itself works:
+
+- 119 disconnects in three days, **every one followed by an automatic reconnect in the background** (median 54 s, longest about 20 minutes).
+- The sensor ended on 9 Dec ~20:43. The new sensor was scanned by NFC on the **same device entry** (22:49, 00:30, 09:11, 11:47, 11:50), but the
+  entry stayed bound to the old sensor's Bluetooth identity (name `E0315D31863B`, iOS peripheral `214FC33D...`). Every time the log says
+  `retrievePeripherals ... trying to connect` to that old identifier, and after the NFC success `startScanning, status connecting` or `peripheral
+  is currently connecting, will not start scanning`: the scan for the new sensor never started. Even with a scan, `didDiscover` ignores every
+  peripheral whose identifier differs from the stored address ("stored address does not match peripheral address, ignoring this device"). The
+  replacement sensor advertises another name (`E0315D7E3586`) and gets another iOS identifier, so it could never be reached from the old entry;
+  16 hours of "Connecting..." followed. The screenshot's "Disconnected at 00:30" is the old sensor's last disconnect.
+- Removing the device and adding it again worked at once: NFC at 16:41:19, the sensor discovered at 16:41:35 (it needs about 16 s to start
+  advertising), frames every minute with the app in the background, reconnects in the background afterwards.
+- The add flow scans without a service filter, so it only runs while the app is in front: on 9 Dec the scan ran for 13 s, the app was suspended and
+  nothing was found. The old success message said "just wait", which invites leaving the app.
+
+What changed (this is what fixes the report; the pending connect above only keeps a known sensor connected):
+
+- `Libre2SensorIdentity.storedPeripheralBelongsToAnotherSensor` compares the Bluetooth name stored for the entry (`storedBluetoothName`, the name the
+  sensor advertised when the entry last connected) with the name the NFC scan expects (`nfcScanExpectedDevice`): the whole MAC name for 7F sensors,
+  the last nine characters of "ABBOTT" + serial for the others (as `connectedDeviceMatchesScannedSensor`). No name known = nothing is dropped.
+- When they differ, `startBLEScanning` calls `lookForReplacementSensor`: the stored identity is dropped (`disconnectAndForget`) and the sensor is looked
+  for by its name, like a new device. The same entry (alarms, settings) is kept.
+- `BluetoothPeripheralManager.adoptReplacementLibre2Identity` stores the new address and name in the entry when it connects
+  (never an address that another entry has), so the next start of the app binds the transmitter to the new sensor. The status rows kept for the old
+  address are cleared.
+- The message after a successful scan now says to keep the screen open and the phone unlocked until "Connected" (a new sensor can take up to a minute
+  to appear).
+- Test numbers: `tools/libre2_sensor_identity_reference.py` (`Libre2SensorIdentityTests`).
+
+Not verified: that iOS never shows a **known** sensor (same name) under a new peripheral identifier; that case is not handled (it looks the same in the
+log as before: `stored address does not match peripheral address`). Until a build with this change is tried with a replaced sensor, the workaround is to
+remove the device and add it again, and to keep the app open for about a minute.
 
 ## Sensor status (LibreLink / JugglucoNG style)
 

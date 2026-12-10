@@ -50,7 +50,7 @@ class TextsLibreNFC {
     }()
     
     static let nfcScanSuccessfulMessage: String = {
-        return NSLocalizedString("nfcScanSuccessfulMessage", tableName: filename, bundle: Bundle.main, value: "Click OK and just wait to allow the Libre sensor to finish connecting via bluetooth.\n\nIn a short while the status should change to 'Connected'.", comment: "Tell the user the scan was successful and to just wait now for connection")
+        return NSLocalizedString("nfcScanSuccessfulMessage", tableName: filename, bundle: Bundle.main, value: "Click OK and keep this screen open, with the phone unlocked, until the status changes to 'Connected'.\n\nA new sensor can take up to a minute to appear. If you leave the app too early, the sensor can stay unconnected.", comment: "Tell the user the scan was successful and to just wait now for connection")
     }()
     
     static let nfcErrorMessageScanErrorRetrying: String = {

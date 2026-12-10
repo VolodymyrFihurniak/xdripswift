@@ -433,3 +433,51 @@ final class Libre2FrameOutcomeTests: XCTestCase {
         XCTAssertTrue(second.bleGlucose.isEmpty)
     }
 }
+
+/// `Libre2SensorIdentity`: names from the trace of 10 Dec 2026 (the sensor that ended advertised `E0315D31863B`, its replacement `E0315D7E3586`); the
+/// expected values come from `tools/libre2_sensor_identity_reference.py`.
+final class Libre2SensorIdentityTests: XCTestCase {
+
+    private func belongsToAnother(stored: String?, scanned: String?, mac: Bool) -> Bool {
+        Libre2SensorIdentity.storedPeripheralBelongsToAnotherSensor(storedName: stored, scannedName: scanned, usesMacAddressAsBluetoothName: mac)
+    }
+
+    func testReplacedMacNamedSensorBelongsToAnotherSensor() {
+        XCTAssertTrue(belongsToAnother(stored: "E0315D31863B", scanned: "E0315D7E3586", mac: true))
+    }
+
+    func testSameMacNamedSensorDoesNot() {
+        XCTAssertFalse(belongsToAnother(stored: "E0315D7E3586", scanned: "E0315D7E3586", mac: true))
+    }
+
+    func testMacNamesAreComparedWithoutRegardToCase() {
+        XCTAssertFalse(belongsToAnother(stored: "e0315d7e3586", scanned: "E0315D7E3586", mac: true))
+    }
+
+    func testLegacySensorWithOtherFirstSerialCharacterIsTheSameSensor() {
+        XCTAssertFalse(belongsToAnother(stored: "ABBOTT3AB1234567", scanned: "ABBOTT0AB1234567", mac: false))
+    }
+
+    func testLegacySensorWithOtherSerialNumberIsAnotherSensor() {
+        XCTAssertTrue(belongsToAnother(stored: "ABBOTT3AB1234567", scanned: "ABBOTT3AB7654321", mac: false))
+    }
+
+    func testLegacyNamesAreComparedWithoutRegardToCase() {
+        XCTAssertFalse(belongsToAnother(stored: "abbott3ab1234567", scanned: "ABBOTT3AB1234567", mac: false))
+    }
+
+    func testLegacyEntryScannedWithMacNamedSensorIsAnotherSensor() {
+        XCTAssertTrue(belongsToAnother(stored: "ABBOTT3AB1234567", scanned: "E0315D7E3586", mac: true))
+    }
+
+    func testMacNamedEntryScannedWithLegacySensorIsAnotherSensor() {
+        XCTAssertTrue(belongsToAnother(stored: "E0315D7E3586", scanned: "ABBOTT3AB1234567", mac: false))
+    }
+
+    func testNothingIsDroppedWithoutAStoredOrScannedName() {
+        XCTAssertFalse(belongsToAnother(stored: nil, scanned: "E0315D7E3586", mac: true))
+        XCTAssertFalse(belongsToAnother(stored: "", scanned: "E0315D7E3586", mac: true))
+        XCTAssertFalse(belongsToAnother(stored: "E0315D7E3586", scanned: nil, mac: true))
+        XCTAssertFalse(belongsToAnother(stored: "E0315D7E3586", scanned: "", mac: false))
+    }
+}
