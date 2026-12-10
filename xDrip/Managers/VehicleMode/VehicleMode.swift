@@ -364,8 +364,11 @@ final class VehicleModeManager {
             self?.refreshAudio()
         }
         // Switches in Settings only write UserDefaults: look at them when anything in UserDefaults changes.
-        center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.configurationMayHaveChanged()
+        // Defaults notifications are delivered on the writer's thread, and an observer queued on `.main` makes a background
+        // writer (the Libre 2 unlock count during a reconnect) wait for the main queue: receive inline, hop to main afterwards
+        // (`DexcomShareUploadTests.testBackgroundLibreUnlockCountWriteDoesNotWaitForSettingsMainQueue` guards this).
+        center.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: nil) { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.configurationMayHaveChanged() }
         }
         applyConfiguration()
     }
