@@ -159,6 +159,13 @@ private final class NocturneSleepLog {
         NocturneTreatmentSample(id: id, date: t0.addingTimeInterval(-minutesAgo * 60), kind: kind, value: value, notes: notes, nightscoutEventType: eventType)
     }
 
+    /// A ledger the engine keeps. It belongs to the instance and client of the session: a run that finds another owner
+    /// in the state forgets the ledger and starts over, so a test that seeds a ledger must seed the owner too.
+    private func seedLedger(_ entries: [String: NocturneLedgerEntry], in store: NocturneStore) {
+        store.updateState { $0.owner = expectedOwner() }
+        store.ledger = entries
+    }
+
     private let berlin = TimeZone(identifier: "Europe/Berlin")!
     private var sampleTime: Date { Date(timeIntervalSince1970: 1_700_000_000.5) }
 
@@ -1284,7 +1291,8 @@ private final class NocturneSleepLog {
         let bolus = FakeNocturneTransport.jsonArray(transport.requests[0])[0]
         XCTAssertEqual(bolus["insulin"] as? Double, 2.5)
         XCTAssertEqual(bolus["insulinType"] as? String, "NovoRapid")
-        XCTAssertEqual(bolus["timestamp"] as? String, "2027-01-15T06:00:00.000Z")
+        // t0 = 1_800_000_000 = 2027-01-15T08:00:00Z, the bolus is 60 minutes older
+        XCTAssertEqual(bolus["timestamp"] as? String, "2027-01-15T07:00:00.000Z")
         let events = FakeNocturneTransport.jsonArray(transport.requests[4])
         XCTAssertEqual(events.map { $0["eventType"] as? String }, ["SensorStart", "SiteChange"])
 
@@ -1329,10 +1337,10 @@ private final class NocturneSleepLog {
         func entry(_ kind: NocturneTreatmentKind, serverId: String? = nil) -> NocturneLedgerEntry {
             NocturneLedgerEntry(kind: kind, fingerprint: "f", date: t0.addingTimeInterval(-3600), serverId: serverId)
         }
-        store.ledger = [
+        seedLedger([
             "xd-bolus": entry(.bolus), "xd-note": entry(.note), "xd-check": entry(.bgCheck, serverId: "srv-9"),
             "xd-check-unknown": entry(.bgCheck), "xd-old": NocturneLedgerEntry(kind: .bolus, fingerprint: "f", date: t0.addingTimeInterval(-20 * 86_400), serverId: nil)
-        ]
+        ], in: store)
         let transport = FakeNocturneTransport()
         transport.handler = standardHandler()
         let source = FakeNocturneSource()
@@ -1354,7 +1362,7 @@ private final class NocturneSleepLog {
     func testARecordThatIsAlreadyGoneIsNotAnError() async {
         let store = makeStore(signedInUntil: t0.addingTimeInterval(3600))
         switches(store, treatments: true)
-        store.ledger = ["xd-bolus": NocturneLedgerEntry(kind: .bolus, fingerprint: "f", date: t0.addingTimeInterval(-3600), serverId: nil)]
+        seedLedger(["xd-bolus": NocturneLedgerEntry(kind: .bolus, fingerprint: "f", date: t0.addingTimeInterval(-3600), serverId: nil)], in: store)
         let transport = FakeNocturneTransport()
         transport.handler = { _ in (404, "{}") }
         let result = await engine(store: store, transport: transport, source: FakeNocturneSource(), clock: NocturneTestClock(t0)).run()
@@ -1367,7 +1375,7 @@ private final class NocturneSleepLog {
     func testSwitchingAKindOffNeverDeletesAnything() async {
         let store = makeStore(signedInUntil: t0.addingTimeInterval(3600))
         switches(store, treatments: true, bgChecks: false)
-        store.ledger = ["xd-check": NocturneLedgerEntry(kind: .bgCheck, fingerprint: "f", date: t0.addingTimeInterval(-3600), serverId: "srv-9")]
+        seedLedger(["xd-check": NocturneLedgerEntry(kind: .bgCheck, fingerprint: "f", date: t0.addingTimeInterval(-3600), serverId: "srv-9")], in: store)
         let transport = FakeNocturneTransport()
         transport.handler = standardHandler()
         let source = FakeNocturneSource()
@@ -1381,7 +1389,7 @@ private final class NocturneSleepLog {
     func testATreatmentThatChangedKindIsDeletedAndSentAsTheNewKind() async {
         let store = makeStore(signedInUntil: t0.addingTimeInterval(3600))
         switches(store, treatments: true)
-        store.ledger = ["xd-1": NocturneLedgerEntry(kind: .bolus, fingerprint: "f", date: t0.addingTimeInterval(-600), serverId: nil)]
+        seedLedger(["xd-1": NocturneLedgerEntry(kind: .bolus, fingerprint: "f", date: t0.addingTimeInterval(-600), serverId: nil)], in: store)
         let transport = FakeNocturneTransport()
         transport.handler = standardHandler()
         let source = FakeNocturneSource()
