@@ -88,7 +88,7 @@ values (expired sensor), and `undecryptable` (CRC failure after decryption, coun
 
 An episode starts with the first frame without a value; a pause of 10 minutes between two such frames starts a new one; a valid reading clears it.
 
-- The status of the running transmitter is shown; after a restart the last stored status (UserDefaults, `Libre2DeviceStatus`) is shown with its age.
+- The status of the running transmitter is shown; after a restart the last stored status (UserDefaults, `Libre2DeviceStatus`) is shown with the age of the newest packet. The packet time is stored with every frame, and a stored status whose newest packet is 10 minutes old or older is shown as "No signal" (`restoredSensorStatus`), as the live status would be; a finished sensor stays finished.
 - Tapping a problem status explains it.
 - **Last link problem**: a link that the watchdog had to end (no frame for 150 s) or that ended without any frame; cleared by the next valid reading.
   A link that delivered frames and was then dropped by the sensor is normal and not shown.

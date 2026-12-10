@@ -561,6 +561,7 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         let status = currentSensorStatus(at: now)
 
         if let address = deviceAddress {
+            Libre2DeviceStatus.setLastPacket(now, for: address)
             if Libre2DeviceStatus.sensorStatus(for: address)?.status != status {
                 trace("Libre 2 sensor status is now %{public}@, frame outcome %{public}@", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info, status.rawValue, String(describing: outcome))
                 Libre2DeviceStatus.setSensorStatus(status, at: now, for: address)

@@ -369,6 +369,37 @@ final class Libre2DeviceStatusTests: XCTestCase {
         Libre2DeviceStatus.setSensorStatus(nil, for: "aa", userDefaults: defaults)
         XCTAssertNil(Libre2DeviceStatus.sensorStatus(for: "aa", userDefaults: defaults))
     }
+
+    /// A status is written only when it changes, so a restarted screen must not show "OK" for a sensor whose newest packet is hours old.
+    func testRestoredStatusBecomesNoSignalWhenThePacketsStopped() {
+        let statusAt = Date(timeIntervalSince1970: 1_800_000_000)
+        Libre2DeviceStatus.setSensorStatus(.ok, at: statusAt, for: "aa", userDefaults: defaults)
+        Libre2DeviceStatus.setLastPacket(statusAt.addingTimeInterval(7_200), for: "aa", userDefaults: defaults)
+
+        // 599 s after the newest packet it is still current, 600 s after it is not
+        let fresh = Libre2DeviceStatus.restoredSensorStatus(for: "aa", at: statusAt.addingTimeInterval(7_200 + 599), userDefaults: defaults)
+        XCTAssertEqual(fresh?.status, .ok)
+        XCTAssertEqual(fresh?.date, statusAt.addingTimeInterval(7_200))
+
+        let stale = Libre2DeviceStatus.restoredSensorStatus(for: "aa", at: statusAt.addingTimeInterval(7_200 + 600), userDefaults: defaults)
+        XCTAssertEqual(stale?.status, .noSignal)
+        XCTAssertEqual(stale?.date, statusAt.addingTimeInterval(7_200))
+
+        // an error that was current at the last packet is no longer shown as current either
+        Libre2DeviceStatus.setSensorStatus(.sensorError, at: statusAt, for: "aa", userDefaults: defaults)
+        XCTAssertEqual(Libre2DeviceStatus.restoredSensorStatus(for: "aa", at: statusAt.addingTimeInterval(7_200 + 3_600), userDefaults: defaults)?.status, .noSignal)
+
+        // a finished sensor stays finished, and without a stored packet time the status time stands in for it
+        Libre2DeviceStatus.setSensorStatus(.ended, at: statusAt, for: "bb", userDefaults: defaults)
+        XCTAssertEqual(Libre2DeviceStatus.restoredSensorStatus(for: "bb", at: statusAt.addingTimeInterval(86_400), userDefaults: defaults)?.status, .ended)
+        Libre2DeviceStatus.setSensorStatus(.warmingUp, at: statusAt, for: "cc", userDefaults: defaults)
+        XCTAssertEqual(Libre2DeviceStatus.restoredSensorStatus(for: "cc", at: statusAt.addingTimeInterval(60), userDefaults: defaults)?.status, .warmingUp)
+        XCTAssertEqual(Libre2DeviceStatus.restoredSensorStatus(for: "cc", at: statusAt.addingTimeInterval(600), userDefaults: defaults)?.status, .noSignal)
+
+        // a new sensor clears the packet time with the status
+        Libre2DeviceStatus.setSensorStatus(nil, for: "aa", userDefaults: defaults)
+        XCTAssertNil(Libre2DeviceStatus.restoredSensorStatus(for: "aa", at: statusAt, userDefaults: defaults))
+    }
 }
 
 /// The frame outcome is what the sensor status is built from, so the parser has to name each way a frame can have no usable value.
