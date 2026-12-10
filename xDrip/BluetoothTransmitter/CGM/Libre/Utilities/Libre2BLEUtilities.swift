@@ -630,7 +630,13 @@ enum Libre2DeviceStatus {
         } else {
             userDefaults.removeObject(forKey: key("sensorStatus", identifier))
             userDefaults.removeObject(forKey: key("sensorStatusAt", identifier))
+            userDefaults.removeObject(forKey: key("packetAt", identifier))
         }
+    }
+
+    /// When the newest frame arrived. The stored status is written only when it changes, so this is what tells a restarted screen how fresh it is.
+    static func setLastPacket(_ date: Date, for identifier: String, userDefaults: UserDefaults = .standard) {
+        userDefaults.set(date, forKey: key("packetAt", identifier))
     }
 
     static func sensorStatus(for identifier: String, userDefaults: UserDefaults = .standard) -> (status: Libre2SensorStatus, date: Date)? {
@@ -638,5 +644,17 @@ enum Libre2DeviceStatus {
               let status = Libre2SensorStatus(rawValue: raw),
               let date = userDefaults.object(forKey: key("sensorStatusAt", identifier)) as? Date else { return nil }
         return (status, date)
+    }
+
+    /// The status of the last run for a screen that has seen no frame yet (the app was ended). A status holds only while packets keep coming:
+    /// once the newest packet is `Libre2SensorHealth.staleSeconds` old it is "no signal", as in the live status, so a sensor last seen as OK or in
+    /// error is not shown as that for hours. A finished sensor stays finished. The date is that of the newest packet.
+    static func restoredSensorStatus(for identifier: String, at now: Date = Date(), userDefaults: UserDefaults = .standard) -> (status: Libre2SensorStatus, date: Date)? {
+        guard let stored = sensorStatus(for: identifier, userDefaults: userDefaults) else { return nil }
+        let packetAt = (userDefaults.object(forKey: key("packetAt", identifier)) as? Date) ?? stored.date
+        if stored.status != .ended, stored.status != .unknown, now.timeIntervalSince(packetAt) >= Libre2SensorHealth.staleSeconds {
+            return (.noSignal, packetAt)
+        }
+        return (stored.status, packetAt)
     }
 }

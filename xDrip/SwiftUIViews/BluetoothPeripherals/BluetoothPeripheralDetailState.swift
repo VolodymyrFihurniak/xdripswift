@@ -3784,7 +3784,7 @@ private extension BluetoothPeripheralDetailState {
         let address = libre2.blePeripheral.address
         let transmitter = bluetoothPeripheralManager?.getBluetoothTransmitter(for: libre2, createANewOneIfNecesssary: false) as? CGMLibre2Transmitter
         let liveStatus = transmitter?.currentSensorStatus() ?? .unknown
-        let storedStatus = Libre2DeviceStatus.sensorStatus(for: address)
+        let storedStatus = Libre2DeviceStatus.restoredSensorStatus(for: address)
         let sensorStatus = liveStatus != .unknown ? liveStatus : (storedStatus?.status ?? .unknown)
         var sensorStatusText = Texts_BluetoothPeripheralView.libre2StatusTitle(sensorStatus)
         if liveStatus == .unknown, let storedStatus {
