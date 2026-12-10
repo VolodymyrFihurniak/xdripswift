@@ -623,6 +623,9 @@ import AppIntents
             
             // update the connection status immediately (this will give the user a visual feedback that the connection was lost in the background if they have disabled keep-alive)
             self.setFollowerConnectionAndHeartbeatStatus()
+
+            // a Libre 2 that is still waiting for its connection asks iOS for it again, so it does not depend on the device screen being open
+            (self.bluetoothPeripheralManager?.getCGMTransmitter() as? CGMLibre2Transmitter)?.refreshConnectionIfNeeded(reason: "app in foreground")
             
             // Schedule a call to updateLabelsAndChart when the app comes to the foreground, with a delay of 0.5 seconds. Because the application state is not immediately to .active, as a result, updates may not happen - especially the synctreatments may not happen because this may depend on the application state - by making a call just half a second later, when the status is surely = .active, the UI updates will be done correctly.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

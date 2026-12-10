@@ -13,6 +13,9 @@ class Libre2BLEUtilities {
         let bleGlucose: [GlucoseData]
         let sensorTimeInMinutes: UInt16
 
+        /// why `bleGlucose` is empty, or `.valid`: the input of `Libre2SensorHealth`
+        let outcome: Libre2FrameOutcome
+
         fileprivate let rawValueHistoryToStore: RawValueHistory?
     }
 
@@ -193,6 +196,7 @@ class Libre2BLEUtilities {
                 return ParsedBLEData(
                     bleGlucose: [],
                     sensorTimeInMinutes: wearTimeMinutes,
+                    outcome: .repeatedValues,
                     rawValueHistoryToStore: nil
                 )
                 
@@ -223,6 +227,7 @@ class Libre2BLEUtilities {
                 return ParsedBLEData(
                     bleGlucose: [],
                     sensorTimeInMinutes: wearTimeMinutes,
+                    outcome: .implausibleValue,
                     rawValueHistoryToStore: rawValueHistoryToStore
                 )
             }
@@ -242,6 +247,7 @@ class Libre2BLEUtilities {
                 return ParsedBLEData(
                     bleGlucose: [],
                     sensorTimeInMinutes: wearTimeMinutes,
+                    outcome: .noCurrentValue,
                     rawValueHistoryToStore: rawValueHistoryToStore
                 )
             }
@@ -254,6 +260,7 @@ class Libre2BLEUtilities {
         return ParsedBLEData(
             bleGlucose: bleGlucose,
             sensorTimeInMinutes: wearTimeMinutes,
+            outcome: bleGlucose.isEmpty ? .noCurrentValue : .valid,
             rawValueHistoryToStore: rawValueHistoryToStore
         )
         
@@ -428,3 +435,208 @@ class Libre2BLEUtilities {
         }
         
     }}
+
+
+// MARK: - sensor status of a Libre 2 that is read over Bluetooth
+
+/// What one complete Libre 2 frame turned out to be, as far as a glucose value is concerned.
+/// `Libre2BLEUtilities.parseBLEData` names the four ways a decrypted frame carries none.
+enum Libre2FrameOutcome: Equatable {
+    /// at least one usable reading
+    case valid
+    /// the newest minute has no value (warm-up, or the sensor has no current value)
+    case noCurrentValue
+    /// a raw value above what a sensor can measure (issue 502)
+    case implausibleValue
+    /// five equal values against the stored history: an expired sensor repeating itself
+    case repeatedValues
+    /// the frame failed its CRC after decryption: the sensor state this app holds is no longer the sensor's
+    case undecryptable
+}
+
+/// The sensor status shown on the Libre 2 device screen (LibreLink / JugglucoNG "Sensor error", "Replace sensor?", "Scan sensor").
+enum Libre2SensorStatus: String, CaseIterable {
+    case unknown
+    case ok
+    case warmingUp
+    case sensorError
+    case replaceSensor
+    case scanSensor
+    case noSignal
+    case ended
+
+    enum Severity {
+        case okay, warmup, warning, error, waiting
+    }
+
+    var severity: Severity {
+        switch self {
+        case .ok: return .okay
+        case .warmingUp: return .warmup
+        case .sensorError, .scanSensor: return .warning
+        case .replaceSensor, .ended: return .error
+        case .noSignal, .unknown: return .waiting
+        }
+    }
+
+    /// The statuses that go to the app's sensor health banner (after the banner's own 3 hours). "Replace sensor?" is a
+    /// guess from frames, and a valid reading clears it again, so it is a temporary issue and never a terminal failure.
+    var isSensorProblem: Bool {
+        self == .sensorError || self == .replaceSensor
+    }
+}
+
+/// JugglucoNG's rules for the legacy sensor error, kept per sensor and fed one frame at a time (`SensorGlucoseData.setSensorError`,
+/// `hasSensorError`, `isScanNeeded`, and the warm-up rule of `libre2.cpp`). Python port for the test numbers:
+/// `tools/libre2_sensor_health_reference.py`.
+struct Libre2SensorHealth {
+    /// Libre 2 gives no glucose in its first hour; a frame without a value inside it is not an error
+    static let warmUpMinutes = 60
+    /// frames in one episode before an error is shown
+    static let errorFramesNeeded = 3
+    /// a pause this long between two such frames starts a new episode, and a packet this old is no longer "now"
+    static let staleSeconds: TimeInterval = 600
+    /// an episode this long makes it "Replace sensor?"
+    static let replaceAfterSeconds: TimeInterval = 600
+    /// fork choice: one garbled frame must not ask for a scan, so three in a row
+    static let undecryptableFramesNeeded = 3
+
+    private var errorFrames = 0
+    private var errorStart: Date?
+    private var lastErrorFrameAt: Date?
+    private var replaceSuggested = false
+    private var undecryptableFrames = 0
+    private var lastPacketAt: Date?
+    private var lastValidAt: Date?
+    private var sensorTimeInMinutes: Int?
+
+    /// Takes one complete frame. `sensorTimeInMinutes` is the sensor's age from the frame, nil when it could not be decrypted.
+    mutating func record(_ outcome: Libre2FrameOutcome, sensorTimeInMinutes: Int?, at now: Date) {
+        lastPacketAt = now
+        if let sensorTimeInMinutes { self.sensorTimeInMinutes = sensorTimeInMinutes }
+
+        switch outcome {
+        case .valid:
+            errorFrames = 0
+            errorStart = nil
+            lastErrorFrameAt = nil
+            replaceSuggested = false
+            undecryptableFrames = 0
+            lastValidAt = now
+
+        case .undecryptable:
+            undecryptableFrames += 1
+
+        case .noCurrentValue, .implausibleValue, .repeatedValues:
+            undecryptableFrames = 0
+            if let sensorTimeInMinutes, sensorTimeInMinutes < Self.warmUpMinutes { return }
+            if let lastErrorFrameAt, now.timeIntervalSince(lastErrorFrameAt) >= Self.staleSeconds {
+                errorStart = nil
+            }
+            if errorStart == nil {
+                errorStart = now
+                errorFrames = 0
+                replaceSuggested = false
+            }
+            errorFrames += 1
+            lastErrorFrameAt = now
+            // decided when a frame arrives, like JugglucoNG's `replacesensor`, never while time merely passes
+            if let errorStart, now.timeIntervalSince(errorStart) >= Self.replaceAfterSeconds {
+                replaceSuggested = true
+            }
+        }
+    }
+
+    /// `maximumSensorTimeInMinutes` is the sensor's wear time, nil when it is not known (then a sensor never ends).
+    func status(at now: Date, maximumSensorTimeInMinutes: Int?) -> Libre2SensorStatus {
+        guard let lastPacketAt else { return .unknown }
+
+        if let maximumSensorTimeInMinutes, let sensorTimeInMinutes, sensorTimeInMinutes >= maximumSensorTimeInMinutes {
+            return .ended
+        }
+        // an old error is not shown as if it were current: no connection is the truthful state
+        if now.timeIntervalSince(lastPacketAt) >= Self.staleSeconds { return .noSignal }
+        if undecryptableFrames >= Self.undecryptableFramesNeeded { return .scanSensor }
+        if errorFrames >= Self.errorFramesNeeded { return replaceSuggested ? .replaceSensor : .sensorError }
+        if let sensorTimeInMinutes, sensorTimeInMinutes < Self.warmUpMinutes { return .warmingUp }
+        return lastValidAt != nil ? .ok : .unknown
+    }
+}
+
+/// When a Libre 2 that is not connected is asked to connect again (app comes to the foreground, device screen opens).
+enum Libre2ConnectionRefresh {
+    static let minimumInterval: TimeInterval = 60
+
+    static func isDue(isConnected: Bool, lastAttempt: Date?, now: Date) -> Bool {
+        guard !isConnected else { return false }
+        guard let lastAttempt else { return true }
+        return now.timeIntervalSince(lastAttempt) >= minimumInterval
+    }
+}
+
+/// Per-sensor values for the device screen, kept in UserDefaults by Bluetooth address (the same pattern as `Sibionics2DeviceStatus`)
+/// so they are there again after the app was ended.
+enum Libre2DeviceStatus {
+    /// Why the link stopped (JugglucoNG "Last BLE status"), kept until a valid reading arrives.
+    enum LinkProblem: Equatable {
+        /// connected, but no complete frame for `Libre2LinkSummary.streamTimeout`
+        case noFrames
+        /// the system ended the link, with its own description of why
+        case lost(String)
+
+        fileprivate var stored: String {
+            switch self {
+            case .noFrames: return "noFrames"
+            case let .lost(error): return "lost:" + error
+            }
+        }
+
+        fileprivate init?(stored: String) {
+            if stored == "noFrames" {
+                self = .noFrames
+            } else if stored.hasPrefix("lost:") {
+                self = .lost(String(stored.dropFirst("lost:".count)))
+            } else {
+                return nil
+            }
+        }
+    }
+
+    private static let prefix = "libre2.deviceStatus."
+
+    private static func key(_ name: String, _ identifier: String) -> String { prefix + name + "." + identifier.uppercased() }
+
+    static func setLastLinkProblem(_ problem: LinkProblem?, at date: Date = Date(), for identifier: String, userDefaults: UserDefaults = .standard) {
+        if let problem {
+            userDefaults.set(problem.stored, forKey: key("linkProblem", identifier))
+            userDefaults.set(date, forKey: key("linkProblemAt", identifier))
+        } else {
+            userDefaults.removeObject(forKey: key("linkProblem", identifier))
+            userDefaults.removeObject(forKey: key("linkProblemAt", identifier))
+        }
+    }
+
+    static func lastLinkProblem(for identifier: String, userDefaults: UserDefaults = .standard) -> (problem: LinkProblem, date: Date)? {
+        guard let stored = userDefaults.string(forKey: key("linkProblem", identifier)),
+              let problem = LinkProblem(stored: stored),
+              let date = userDefaults.object(forKey: key("linkProblemAt", identifier)) as? Date else { return nil }
+        return (problem, date)
+    }
+
+    static func setSensorStatus(_ status: Libre2SensorStatus?, at date: Date = Date(), for identifier: String, userDefaults: UserDefaults = .standard) {
+        if let status {
+            userDefaults.set(status.rawValue, forKey: key("sensorStatus", identifier))
+            userDefaults.set(date, forKey: key("sensorStatusAt", identifier))
+        } else {
+            userDefaults.removeObject(forKey: key("sensorStatus", identifier))
+            userDefaults.removeObject(forKey: key("sensorStatusAt", identifier))
+        }
+    }
+
+    static func sensorStatus(for identifier: String, userDefaults: UserDefaults = .standard) -> (status: Libre2SensorStatus, date: Date)? {
+        guard let raw = userDefaults.string(forKey: key("sensorStatus", identifier)),
+              let status = Libre2SensorStatus(rawValue: raw),
+              let date = userDefaults.object(forKey: key("sensorStatusAt", identifier)) as? Date else { return nil }
+        return (status, date)
+    }
+}

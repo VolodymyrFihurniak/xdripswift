@@ -184,3 +184,252 @@ final class Libre2LinkSummaryTests: XCTestCase {
                        "closed by the app")
     }
 }
+
+/// Numbers come from `tools/libre2_sensor_health_reference.py` (Python port of `Libre2SensorHealth`).
+final class Libre2SensorHealthTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private let libre2MaximumMinutes = 20880 // 14.5 days
+
+    /// Records each step and returns the status after it, like the reference's `run`.
+    private func statuses(
+        _ steps: [(seconds: Double, outcome: Libre2FrameOutcome, minutes: Int?)],
+        maximum: Int? = 20880
+    ) -> [Libre2SensorStatus] {
+        var health = Libre2SensorHealth()
+        return steps.map { step in
+            let now = t0.addingTimeInterval(step.seconds)
+            health.record(step.outcome, sensorTimeInMinutes: step.minutes, at: now)
+            return health.status(at: now, maximumSensorTimeInMinutes: maximum)
+        }
+    }
+
+    func testNothingReceivedIsUnknown() {
+        XCTAssertEqual(Libre2SensorHealth().status(at: t0, maximumSensorTimeInMinutes: libre2MaximumMinutes), .unknown)
+    }
+
+    func testWarmUpGapsAreNotErrors() {
+        let steps = (0..<5).map { (seconds: Double(60 * $0), outcome: Libre2FrameOutcome.noCurrentValue, minutes: Optional(5 + $0)) }
+        XCTAssertEqual(statuses(steps), [.warmingUp, .warmingUp, .warmingUp, .warmingUp, .warmingUp])
+    }
+
+    func testThirdFrameWithoutValueIsAnErrorAndAValidReadingClearsIt() {
+        XCTAssertEqual(
+            statuses([(0, .valid, 3000), (60, .noCurrentValue, 3001), (120, .noCurrentValue, 3002), (180, .noCurrentValue, 3003), (240, .valid, 3004)]),
+            [.ok, .ok, .ok, .sensorError, .ok]
+        )
+    }
+
+    func testReplaceSensorIsSuggestedOnceTheEpisodeLastedTenMinutes() {
+        let steps = (0..<12).map { (seconds: Double(60 * $0), outcome: Libre2FrameOutcome.noCurrentValue, minutes: Optional(3000 + $0)) }
+        XCTAssertEqual(
+            statuses(steps),
+            [.unknown, .unknown, .sensorError, .sensorError, .sensorError, .sensorError, .sensorError, .sensorError, .sensorError, .sensorError,
+             .replaceSensor, .replaceSensor]
+        )
+    }
+
+    func testPauseOfTenMinutesBetweenErrorFramesStartsANewEpisode() {
+        XCTAssertEqual(
+            statuses([(0, .valid, 3000), (60, .implausibleValue, 3001), (120, .implausibleValue, 3002), (180, .implausibleValue, 3003), (880, .implausibleValue, 3014)]),
+            [.ok, .ok, .ok, .sensorError, .ok]
+        )
+    }
+
+    func testRepeatedValuesCountAsErrorFrames() {
+        XCTAssertEqual(
+            statuses([(0, .valid, 3000), (60, .repeatedValues, 3001), (120, .repeatedValues, 3002), (180, .repeatedValues, 3003)]),
+            [.ok, .ok, .ok, .sensorError]
+        )
+    }
+
+    func testThreeUndecryptableFramesAskForAScanAndADecryptableFrameClearsIt() {
+        XCTAssertEqual(
+            statuses([(0, .valid, 3000), (60, .undecryptable, nil), (120, .undecryptable, nil), (180, .undecryptable, nil), (240, .valid, 3004)]),
+            [.ok, .ok, .ok, .scanSensor, .ok]
+        )
+    }
+
+    func testFrameThatDecryptsResetsTheUndecryptableCount() {
+        XCTAssertEqual(
+            statuses([(0, .valid, 3000), (60, .undecryptable, nil), (120, .undecryptable, nil), (180, .noCurrentValue, 3003), (240, .undecryptable, nil), (300, .undecryptable, nil)]),
+            [.ok, .ok, .ok, .ok, .ok, .ok]
+        )
+    }
+
+    func testAnErrorIsHiddenOnceTheLastPacketIsTenMinutesOld() {
+        var health = Libre2SensorHealth()
+        for step in [(0.0, Libre2FrameOutcome.valid, 3000), (60, .noCurrentValue, 3001), (120, .noCurrentValue, 3002), (180, .noCurrentValue, 3003)] {
+            health.record(step.1, sensorTimeInMinutes: step.2, at: t0.addingTimeInterval(step.0))
+        }
+        XCTAssertEqual(health.status(at: t0.addingTimeInterval(779), maximumSensorTimeInMinutes: libre2MaximumMinutes), .sensorError)
+        XCTAssertEqual(health.status(at: t0.addingTimeInterval(780), maximumSensorTimeInMinutes: libre2MaximumMinutes), .noSignal)
+        XCTAssertEqual(health.status(at: t0.addingTimeInterval(5000), maximumSensorTimeInMinutes: libre2MaximumMinutes), .noSignal)
+    }
+
+    func testSensorEndsAtItsMaximumAge() {
+        XCTAssertEqual(
+            statuses([(0, .valid, 20879), (60, .valid, 20880), (120, .noCurrentValue, 20881)]),
+            [.ok, .ended, .ended]
+        )
+    }
+
+    func testUnknownMaximumAgeNeverEndsTheSensor() {
+        XCTAssertEqual(statuses([(0, .valid, 99999)], maximum: nil), [.ok])
+    }
+
+    func testValidFramesInsideTheWarmUpWindowSayWarmingUp() {
+        XCTAssertEqual(statuses([(0, .valid, 59), (60, .valid, 60)]), [.warmingUp, .ok])
+    }
+
+    func testErrorFramesWithoutAnyValidReadingStayUnknownUntilThreeOfThem() {
+        XCTAssertEqual(statuses([(0, .noCurrentValue, 3000), (60, .noCurrentValue, 3001)]), [.unknown, .unknown])
+    }
+
+    func testSeverityOfEachStatus() {
+        XCTAssertEqual(Libre2SensorStatus.ok.severity, .okay)
+        XCTAssertEqual(Libre2SensorStatus.warmingUp.severity, .warmup)
+        XCTAssertEqual(Libre2SensorStatus.scanSensor.severity, .warning)
+        XCTAssertEqual(Libre2SensorStatus.sensorError.severity, .warning)
+        XCTAssertEqual(Libre2SensorStatus.replaceSensor.severity, .error)
+        XCTAssertEqual(Libre2SensorStatus.ended.severity, .error)
+        XCTAssertEqual(Libre2SensorStatus.noSignal.severity, .waiting)
+        XCTAssertEqual(Libre2SensorStatus.unknown.severity, .waiting)
+        // only these two are reported to the app's sensor health banner, and never as a terminal failure
+        XCTAssertEqual(Libre2SensorStatus.allCases.filter { $0.isSensorProblem }, [.sensorError, .replaceSensor])
+    }
+}
+
+final class Libre2ConnectionRefreshTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func testNothingIsDoneWhileConnected() {
+        XCTAssertFalse(Libre2ConnectionRefresh.isDue(isConnected: true, lastAttempt: nil, now: now))
+    }
+
+    func testFirstAttemptIsDueAtOnce() {
+        XCTAssertTrue(Libre2ConnectionRefresh.isDue(isConnected: false, lastAttempt: nil, now: now))
+    }
+
+    func testAnAttemptIsNotRepeatedWithinAMinute() {
+        XCTAssertEqual(Libre2ConnectionRefresh.minimumInterval, 60)
+        XCTAssertFalse(Libre2ConnectionRefresh.isDue(isConnected: false, lastAttempt: now.addingTimeInterval(-59), now: now))
+        XCTAssertTrue(Libre2ConnectionRefresh.isDue(isConnected: false, lastAttempt: now.addingTimeInterval(-60), now: now))
+    }
+}
+
+final class Libre2DeviceStatusTests: XCTestCase {
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        defaults = UserDefaults(suiteName: "Libre2DeviceStatusTests")
+        defaults.removePersistentDomain(forName: "Libre2DeviceStatusTests")
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: "Libre2DeviceStatusTests")
+        super.tearDown()
+    }
+
+    func testLastLinkProblemIsKeptPerAddressUntilCleared() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertNil(Libre2DeviceStatus.lastLinkProblem(for: "aa", userDefaults: defaults))
+
+        Libre2DeviceStatus.setLastLinkProblem(.noFrames, at: at, for: "aa", userDefaults: defaults)
+        XCTAssertEqual(Libre2DeviceStatus.lastLinkProblem(for: "AA", userDefaults: defaults)?.problem, .noFrames)
+        XCTAssertEqual(Libre2DeviceStatus.lastLinkProblem(for: "aa", userDefaults: defaults)?.date, at)
+        XCTAssertNil(Libre2DeviceStatus.lastLinkProblem(for: "bb", userDefaults: defaults))
+
+        Libre2DeviceStatus.setLastLinkProblem(.lost("timed out"), at: at, for: "aa", userDefaults: defaults)
+        XCTAssertEqual(Libre2DeviceStatus.lastLinkProblem(for: "aa", userDefaults: defaults)?.problem, .lost("timed out"))
+
+        Libre2DeviceStatus.setLastLinkProblem(nil, for: "aa", userDefaults: defaults)
+        XCTAssertNil(Libre2DeviceStatus.lastLinkProblem(for: "aa", userDefaults: defaults))
+    }
+
+    func testOnlyALinkWithoutFramesOrEndedByTheWatchdogIsAProblem() {
+        let watchdog = Libre2LinkSummary(endedByWatchdog: true, error: nil, connectedSeconds: 612, frames: 8, lastFrameSecondsAgo: 151)
+        XCTAssertEqual(watchdog.problem, .noFrames)
+
+        let lostWithoutFrames = Libre2LinkSummary(endedByWatchdog: false, error: "The connection has timed out unexpectedly.", connectedSeconds: 2, frames: 0, lastFrameSecondsAgo: nil)
+        XCTAssertEqual(lostWithoutFrames.problem, .lost("The connection has timed out unexpectedly."))
+
+        // the sensor drops a link that has delivered frames now and then: not a problem
+        let lostAfterFrames = Libre2LinkSummary(endedByWatchdog: false, error: "The connection has timed out unexpectedly.", connectedSeconds: 900, frames: 14, lastFrameSecondsAgo: 20)
+        XCTAssertNil(lostAfterFrames.problem)
+        XCTAssertNil(Libre2LinkSummary(endedByWatchdog: false, error: nil, connectedSeconds: 30, frames: 0, lastFrameSecondsAgo: nil).problem)
+    }
+
+    func testSensorStatusSurvivesARelaunch() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertNil(Libre2DeviceStatus.sensorStatus(for: "aa", userDefaults: defaults))
+        Libre2DeviceStatus.setSensorStatus(.replaceSensor, at: at, for: "aa", userDefaults: defaults)
+        XCTAssertEqual(Libre2DeviceStatus.sensorStatus(for: "aa", userDefaults: defaults)?.status, .replaceSensor)
+        XCTAssertEqual(Libre2DeviceStatus.sensorStatus(for: "aa", userDefaults: defaults)?.date, at)
+        Libre2DeviceStatus.setSensorStatus(nil, for: "aa", userDefaults: defaults)
+        XCTAssertNil(Libre2DeviceStatus.sensorStatus(for: "aa", userDefaults: defaults))
+    }
+}
+
+/// The frame outcome is what the sensor status is built from, so the parser has to name each way a frame can have no usable value.
+final class Libre2FrameOutcomeTests: XCTestCase {
+    private let keys = ["previousRawGlucoseValues", "previousRawTemperatureValues", "previousTemperatureAdjustmentValues"]
+    private var saved = [String: Any]()
+
+    override func setUp() {
+        super.setUp()
+        for key in keys {
+            saved[key] = UserDefaults.standard.object(forKey: key)
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    override func tearDown() {
+        for key in keys {
+            if let value = saved[key] {
+                UserDefaults.standard.set(value, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        super.tearDown()
+    }
+
+    /// 46 decrypted bytes: bits 0...13 of the first four hold the newest raw value (`LibreCalibrationInfo.readBits`), bytes 40 and 41 the sensor age.
+    private func frame(newestRaw: UInt16, ageMinutes: UInt16) -> Data {
+        var bytes = [UInt8](repeating: 0, count: 46)
+        bytes[0] = UInt8(newestRaw & 0xFF)
+        bytes[1] = UInt8((newestRaw >> 8) & 0x3F)
+        bytes[40] = UInt8(ageMinutes & 0xFF)
+        bytes[41] = UInt8(ageMinutes >> 8)
+        return Data(bytes)
+    }
+
+    func testFrameWithoutACurrentValueIsNamedAsSuch() {
+        let parsed = Libre2BLEUtilities.parseBLEData(frame(newestRaw: 0, ageMinutes: 5000), libre1DerivedAlgorithmParameters: nil, newestReadingDate: Date())
+        XCTAssertEqual(parsed.outcome, .noCurrentValue)
+        XCTAssertTrue(parsed.bleGlucose.isEmpty)
+        XCTAssertEqual(parsed.sensorTimeInMinutes, 5000)
+    }
+
+    func testFrameWithAValueIsValid() {
+        let parsed = Libre2BLEUtilities.parseBLEData(frame(newestRaw: 100, ageMinutes: 5000), libre1DerivedAlgorithmParameters: nil, newestReadingDate: Date())
+        XCTAssertEqual(parsed.outcome, .valid)
+        XCTAssertFalse(parsed.bleGlucose.isEmpty)
+    }
+
+    func testImplausibleRawValueIsNamedAsSuch() {
+        // 16383 is the largest 14-bit value, far above the 3000 mg/dL limit once converted
+        let parsed = Libre2BLEUtilities.parseBLEData(frame(newestRaw: 16383, ageMinutes: 5000), libre1DerivedAlgorithmParameters: nil, newestReadingDate: Date())
+        XCTAssertEqual(parsed.outcome, .implausibleValue)
+        XCTAssertTrue(parsed.bleGlucose.isEmpty)
+    }
+
+    func testFiveEqualValuesAgainstTheStoredHistoryAreRepeatedValues() {
+        let first = Libre2BLEUtilities.parseBLEData(frame(newestRaw: 100, ageMinutes: 5000), libre1DerivedAlgorithmParameters: nil, newestReadingDate: Date())
+        Libre2BLEUtilities.commitRawValueHistory(from: first)
+        let second = Libre2BLEUtilities.parseBLEData(frame(newestRaw: 100, ageMinutes: 5001), libre1DerivedAlgorithmParameters: nil, newestReadingDate: Date())
+        XCTAssertEqual(second.outcome, .repeatedValues)
+        XCTAssertTrue(second.bleGlucose.isEmpty)
+    }
+}
