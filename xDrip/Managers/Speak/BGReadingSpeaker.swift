@@ -71,7 +71,8 @@ class BGReadingSpeaker:NSObject {
         
         // Shortcuts control only the master switch. The optional schedule is a separate gate
         // for new announcements and does not interrupt speech already in progress.
-        if !UserDefaults.standard.shouldSpeakReadings() {
+        // Vehicle mode (after xDrip+) speaks while driving even when Speak readings is off or outside its schedule.
+        if !UserDefaults.standard.shouldSpeakReadings() && !VehicleMode.speaksReadings {
             return
         }
         

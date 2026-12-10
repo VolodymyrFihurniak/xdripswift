@@ -198,6 +198,8 @@ struct RootHomeDataSourceState {
     var title = ""
     var showsWatchCollectorIcon = false
     var watchCollectorHealth: DirectWatchReadingStatus = .off
+    /// Vehicle mode is on: a car symbol before the title.
+    var showsVehicleModeIcon = false
     var dexcomConnectionMode: DexcomConnectionMode?
     var detail = ""
     var detailColor = ConstantsAppColors.secondaryText
@@ -986,6 +988,8 @@ final class RootHomeStateModel: ObservableObject {
             keepAliveSystemImage: UserDefaults.standard.followerBackgroundKeepAliveType.keepAliveImageString,
             keepAliveColor: followerKeepAliveColor
         )
+
+        dataSource.showsVehicleModeIcon = VehicleMode.isActive
 
         if UserDefaults.standard.enableAdjustment,
            let manager = bgPostProcessingManager,

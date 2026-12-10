@@ -87,6 +87,8 @@ Each of these passed every local check and failed on macOS. `check_swift.py` det
 | picking an MLX Hub conversion by its name alone (`Qwen3.5-9B-4bit` has `vision_config` but no vision tower, and mlx-swift-lm's VLM loader then crashes instead of throwing) | open the repository's `model.safetensors.index.json` and look for `vision_tower.*` tensors before adding a model to `FoodPhotoMLXCatalog`; the `-MLX-4bit` conversions made with mlx-vlm have them |
 | `listRowBackground(Color.clear)` on a button or note in the middle of an ordinary `Form` section: the grouped card is cut in pieces (detached backgrounds, square corners, as on the owner's build 34) | clear rows only in sections that hold nothing else (`foodPhotoPlainRow`); inside a card use `foodPhotoInnerRow` (default background) |
 | a depth visual that fills every pixel with colour: it looks like it floats over the camera picture | draw edges (the nearer of two neighbours whose distances differ by > 4 %) as an outline (`FoodDepthVisual.edges`) |
+| a `NotificationCenter` observer of `UserDefaults.didChangeNotification` with `queue: .main` (`VehicleModeManager`): defaults notifications are delivered on the writer's thread and a `.main` observer makes a background writer (Libre 2's unlock count during a reconnect) wait for the main queue; `DexcomShareUploadTests.testBackgroundLibreUnlockCountWriteDoesNotWaitForSettingsMainQueue` failed with a timeout, reproducibly | register with `queue: nil` and `DispatchQueue.main.async` inside the closure, as `TherapyMetricsManager` and `DexcomShareUploadSettingsRefresh` do |
+| a test that seeds `NocturneStore.ledger` (or any state keyed by an owner) without the owner: `NocturneSyncEngine.run` calls `resetData(owner:)` first and wipes it, so the test runs against an empty ledger (and a "nothing happens" assertion passes by accident); also a hand-written time expectation an hour off (`t0` = 1_800_000_000 is 2027-01-15T08:00:00Z) | seed the owner with the data (`seedLedger`) and compute every time expectation (Python `datetime`) instead of reading it by eye |
 | Hugging Face and other model hosts are not reachable from the cloud sessions through `curl`/`gh` (the proxy allows only the repository's host) | read the listing with the `WebFetch` tool (`https://huggingface.co/api/models/<id>?blobs=true`) and take sizes from `siblings[].size` |
 
 Also watch for: a new `case` in an enum that some `switch` elsewhere lists exhaustively (grep the
@@ -140,11 +142,37 @@ hardware first, roughly in order of risk:
 7. Outbound API (`docs/outbound-api.md`): Telegram test message and a real reading, the edit-in-place
    message, the gap note after a pause, a webhook with headers, and a send during a Bluetooth
    background wake with the phone locked (Keychain item readable after first unlock).
+   InfluxDB destination: a write to a real server (204, then a wrong password and an unknown database, to see
+   the cursors stay), the backfill after switching the phone to airplane mode for a few minutes, a database that
+   xDrip+ already wrote (no field type conflict), plain http to a LAN address (the local network prompt) and the
+   calibration points after a fingerstick on a direct sensor.
 8. Tidepool upload (`docs/tidepool.md`): the sign-in sheet with the xDrip+ client (is it still
    accepted?), the data set being created and found again, a first backfill, a later sync after
    an edited treatment (replaced, not duplicated), and a sync during a Bluetooth background wake.
 9. CareSens Air (`docs/caresens-air.md`): the system pairing dialog and PIN on the first connection, the handshake
    inside the transmitter's short advertising window, the Kotlin/Native calibration engine against the JVM
    numbers (`CareSensAirEngineBridgeTests` is the first check), and a restart replaying the record journal.
+10. Nightscout "Send History Again" (`docs/nightscout-backfill.md`): a run from a date three days back against a real server (are entries replaced, not
+   duplicated, are treatments put back under their ids, does a killed app continue), and a run against a freshly wiped Nightscout.
+11. GlucoMen NFC (`docs/glucomen.md`): the first scan of a real Aero 2K (is the meter recognised by its identifier, does the
+    extended read or the raw `sendRequest` fallback answer, how long a scan of a full meter takes against the 50-second budget),
+    a second scan stopping at the first known result, and the BG checks and ketone notes appearing on Home and in Nightscout.
+12. Accu-Chek SmartGuide (`docs/smartguide.md`): the system pairing dialog and PIN on the first subscribe (and the retry after
+   a dismissed dialog), the Nordic status-octet mapping against the Bluetooth specification, the record access control point
+   range for backfill, the fingerstick write on `2AAC` (type/location byte `0x11`, xDrip+ writes `0x01`), the opt-in session
+   start write, and the SFLOAT / CRC decoding of real records.
+13. Dexcom G6 session restart (`docs/dexcom-g6-session-restart.md`, off by default): does the firmware take a start
+    in the past, do the stop/start answers match what `CGMG5Transmitter` expects, and is the new session bound to the
+    running sensor (no new-sensor reset, calibrations kept) once the transmitter reports it.
+14. Nocturne upload (`docs/nocturne.md`): the device-code sign-in against a real instance (the `Origin` header,
+   the approval page opening), a first backfill, an edited and a deleted treatment (replaced and deleted at the
+   server, not duplicated), a BG check deleted by its server id, and a sync during a Bluetooth background wake.
+15. Alarm escalation (`docs/alarm-escalation.md`): an unanswered Low sends one Telegram or webhook message after the set time, an answered one
+   (snooze, tap, opening the app) sends nothing, the location line, and the limit of one message per direction every 3 h.
+16. Vehicle mode (`docs/vehicle-mode.md`): the motion permission prompt, the car symbol on Home, raised low limits while driving, speech through the car's
+   Bluetooth audio, and the mode ending 5 minutes after stopping.
+17. Bluetooth pens (`docs/ble-pens.md`): an InPen and a Pendiq 2.0 against the real pens (the InPen advertisement bytes are a guess), doses imported once.
+18. Meter readings as calibrations (`docs/meter-calibration.md`), custom reminders and treatment dictation (`docs/custom-reminders.md`,
+   `docs/treatment-dictation.md`): a real meter read offering a prefilled calibration, a reminder notification with Done / Snooze, a dictated sentence.
 
 Not portable to iOS: NovoPen unattended background reading (NFC needs a user tap).

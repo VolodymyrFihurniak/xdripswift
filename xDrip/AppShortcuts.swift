@@ -40,6 +40,12 @@ struct AppsShortcuts: AppShortcutsProvider {
             systemImageName: "syringe"
         )
         AppShortcut(
+            intent: LogTreatmentFromTextIntent(),
+            phrases: ["Log a treatment in \(.applicationName)", "Add a treatment in \(.applicationName)"],
+            shortTitle: "Log treatment",
+            systemImageName: "text.bubble"
+        )
+        AppShortcut(
             intent: EnableSpeakReadingsIntent(),
             phrases: ["Enable Speak Readings in \(.applicationName)"],
             shortTitle: "Enable Speak Readings",
@@ -96,13 +102,24 @@ enum QuickTreatmentLog {
     static let insulinRange = 0.1...50.0
 
     @MainActor
-    static func log(type: TreatmentType, value: Double, date: Date = Date()) async -> Bool {
-        let coreDataManager: CoreDataManager
+    private static func resolvedCoreDataManager() async -> CoreDataManager {
         if let configured = TherapyMetricsManager.shared.configuredCoreDataManager {
-            coreDataManager = configured
-        } else {
-            coreDataManager = await CoreDataManager.create(for: ConstantsCoreData.modelName)
+            return configured
         }
+        return await CoreDataManager.create(for: ConstantsCoreData.modelName)
+    }
+
+    /// Saves the entries of a dictated sentence (`TreatmentDictationParser`) the same way, all or none.
+    @MainActor
+    static func log(dictated treatments: [DictatedTreatment], isMgDl: Bool) async -> Bool {
+        let coreDataManager = await resolvedCoreDataManager()
+        return TreatmentDictationSaver.save(treatments, isMgDl: isMgDl, enteredBy: nil,
+                                            coreDataManager: coreDataManager, synchronously: true)
+    }
+
+    @MainActor
+    static func log(type: TreatmentType, value: Double, date: Date = Date()) async -> Bool {
+        let coreDataManager = await resolvedCoreDataManager()
         _ = TreatmentEntry(date: date, value: value, treatmentType: type, nightscoutEventType: nil, enteredBy: nil,
                            nsManagedObjectContext: coreDataManager.mainManagedObjectContext)
         // An intent's process can end right after its dialog, so the entry must be on disk before
@@ -166,5 +183,45 @@ struct LogInsulinIntent: AppIntent {
         }
         let amount = ExperimentalPredictionModel.compact(units)
         return .result(dialog: "Logged \(amount) U of insulin")
+    }
+}
+
+/// Logs treatments said or typed as one sentence, for example "30 grams carbs and 4 units insulin at 14:30", from Siri,
+/// Shortcuts or the Action button. The parser never guesses: if any number is not understood or any amount is outside the
+/// limits of the treatment editor, nothing is saved and the problem is spoken. Needs an unlocked phone.
+struct LogTreatmentFromTextIntent: AppIntent {
+    static var title: LocalizedStringResource = "Log treatment"
+    static var description = IntentDescription("Adds the entries described in a sentence, such as \"30 grams carbs and 4 units insulin\", as the treatment editor does. Add a time such as \"at 14:30\" or \"20 minutes ago\"; without one the entries are for now. It records what already happened; it does not deliver insulin.", categoryName: "Treatments")
+    static var openAppWhenRun = false
+    static var authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
+
+    @Parameter(title: "Text", requestValueDialog: "What did you eat, inject or do?")
+    var text: String
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Log \(\.$text)")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let now = Date()
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+        let result = TreatmentDictationParser.parse(text, now: now)
+        guard !result.treatments.isEmpty else {
+            throw IntentError.message(String(localized: "No amount was understood. Say what and how much, for example 30 g carbs."))
+        }
+        guard result.unrecognised.isEmpty else {
+            throw IntentError.message(String(localized: "Some numbers were not understood, so nothing was saved. Say what each number is, for example 30 g carbs."))
+        }
+        for treatment in result.treatments {
+            if let problem = TreatmentDictationValidator.problem(for: treatment, isMgDl: isMgDl, now: now) {
+                throw IntentError.message(problem.message)
+            }
+        }
+        guard await QuickTreatmentLog.log(dictated: result.treatments, isMgDl: isMgDl) else {
+            throw IntentError.message(String(localized: "The entry could not be saved."))
+        }
+        let summary = result.treatments.map { TreatmentDictationFormat.summary($0, isMgDl: isMgDl) }.joined(separator: ", ")
+        return .result(dialog: "Logged \(summary)")
     }
 }

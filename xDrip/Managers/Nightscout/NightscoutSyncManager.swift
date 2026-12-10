@@ -249,8 +249,11 @@ public class NightscoutSyncManager: NSObject, ObservableObject {
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.followerUploadDataToNightscout.rawValue, options: .new, context: nil)
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.nightscoutFollowType.rawValue, options: .new, context: nil)
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.therapyDataSourceType.rawValue, options: .new, context: nil)
+
+        // "Send history again" (Settings > Nightscout) runs through this manager's upload calls
+        registerNightscoutBackfill()
     }
-    
+
     deinit {
         // remove KVO observers added in init to avoid crashes
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.nightscoutAPIKey.rawValue)
@@ -920,6 +923,10 @@ public class NightscoutSyncManager: NSObject, ObservableObject {
             if self.pendingForegroundSync {
                 self.pendingForegroundSync = false
                 self.scheduleNightscoutSyncRelaunch()
+            }
+            // a "Send history again" run that was cut short by the app being closed continues
+            Task { @MainActor in
+                NightscoutBackfillCenter.shared.resumeInterruptedRun()
             }
         }
     }
@@ -2532,5 +2539,520 @@ extension NightscoutSyncError: CustomStringConvertible {
         case .missingPayLoad:
             return "Either the user id or the authentication payload was missing or invalid"
         }
+    }
+}
+
+// MARK: - Send history again (xDrip+ NightscoutBackfillActivity)
+
+/// Constants and pure helpers of "Send history again" (Settings > Nightscout > Upload options).
+///
+/// Port of xDrip+ `NightscoutBackfillActivity`: the person picks a date and everything stored on this phone since then is sent to
+/// Nightscout again, for a Nightscout database that was cleared or moved, or to fill a gap. xDrip+ queues every reading and treatment of the
+/// range as an "update" and does not touch calibrations; here calibrations go too, because the regular upload sends them. What differs on iOS:
+/// - Nightscout upserts a posted entry by `sysTime` + `type` and a posted or put treatment by `_id` (or `created_at` + `eventType`), so sending a
+///   record twice replaces it and never duplicates it. Entries are sent without `_id` (as the historical replacement does): a stored entry
+///   keeps its own `_id`, and an older server would refuse a different one.
+/// - The run does not queue anything: it walks the range in pieces (a window per request, a cursor in the persisted progress), so a long range
+///   never sits in memory or in UserDefaults and an interrupted run continues where it stopped.
+/// - The regular upload's cursor `timeStampLatestNightscoutUploadedBgReading` is not touched.
+enum NightscoutBackfill {
+    /// UserDefaults key of the persisted `NightscoutBackfillProgress` (excluded from backups).
+    static let progressKey = "nightscoutBackfillProgress"
+
+    /// Waiting time between two requests, so a long run does not hammer a small Nightscout site.
+    static let pauseBetweenRequests: TimeInterval = 0.2
+
+    /// Calibrations per request; each one is two records (`cal` and `mbg`).
+    static let calibrationsPerRequest = 100
+
+    /// Treatments that never reached Nightscout, sent as new records in one request (the regular sync's limit).
+    static let newTreatmentsPerRequest = ConstantsNightscout.maxTreatmentsToUpload
+
+    /// xDrip+ starts the picker one day back.
+    static func defaultStart(now: Date) -> Date {
+        now.addingTimeInterval(-24 * 3600)
+    }
+
+    /// The oldest start the picker offers: housekeeping keeps readings, calibrations and treatments for at most this long.
+    static func earliestStart(now: Date) -> Date {
+        now.addingTimeInterval(-TimeInterval(ConstantsHousekeeping.maximumRetentionPeriodInDays) * 24 * 3600)
+    }
+
+    /// A start date inside the range the picker offers: not in the future, not older than the longest retention.
+    static func clampedStart(_ date: Date, now: Date) -> Date {
+        min(max(date, earliestStart(now: now)), now)
+    }
+
+    /// The readings fetch takes `timeStamp > cursor`; one millisecond back makes the chosen start itself part of the range.
+    static func initialCursor(from: Date) -> Date {
+        from.addingTimeInterval(-0.001)
+    }
+
+    /// The readings to send out of one fetched window: the same spacing as the regular upload (`minimumInterval` is 45 s with
+    /// "Upload Every Reading", else 285 s), measured from the last reading sent, which may belong to the previous window.
+    /// Readings without a payload (imported from this Nightscout site, uploaded by the Watch) are skipped and never set the spacing.
+    static func thin(_ readings: [NightscoutBackfillReading], after lastSent: Date?, minimumInterval: TimeInterval) -> [NightscoutBackfillReading] {
+        var kept = [NightscoutBackfillReading]()
+        var anchor = lastSent
+        for reading in readings where reading.payload != nil {
+            if let anchor, reading.timeStamp.timeIntervalSince(anchor) < minimumInterval { continue }
+            kept.append(reading)
+            anchor = reading.timeStamp
+        }
+        return kept
+    }
+
+    /// The array cut into pieces of at most `size` elements, in order.
+    static func chunks<T>(_ elements: [T], size: Int) -> [[T]] {
+        guard size > 0, !elements.isEmpty else { return elements.isEmpty ? [] : [elements] }
+        return stride(from: 0, to: elements.count, by: size).map { start in
+            Array(elements[start ..< min(start + size, elements.count)])
+        }
+    }
+
+    /// How far the readings stage is, 0...1; nil in the other stages (they have no cursor).
+    static func readingsFraction(_ progress: NightscoutBackfillProgress) -> Double? {
+        guard progress.stage == .readings else { return nil }
+        let span = progress.through.timeIntervalSince(progress.from)
+        guard span > 0 else { return 0 }
+        return min(max(progress.readingsCursor.timeIntervalSince(progress.from) / span, 0), 1)
+    }
+
+    /// The Nightscout id a treatment is sent under: what the regular sync puts in `_id` (the part before the "-carbs", "-insulin"...
+    /// suffix that tells the entries of one Nightscout record apart).
+    static func remoteIdentifier(of entry: TreatmentEntry) -> String {
+        entry.id.split(separator: "-").first.map(String.init) ?? entry.id
+    }
+
+    /// Whether this phone owns the treatment's content. A treatment downloaded from Nightscout (a Loop or AAPS "Meal Bolus", a "Temp Basal")
+    /// carries fields the app does not model, and putting it back would replace the record with a poorer one; notes and basal injections are
+    /// stored with the event type "Note" whether typed here or downloaded, and their upload keeps every field they have.
+    static func isSentAgain(_ entry: TreatmentEntry) -> Bool {
+        guard !entry.treatmentdeleted, !entry.isDeleted else { return false }
+        return entry.nightscoutEventType == nil || entry.treatmentType == .Note || entry.treatmentType == .BasalInjection
+    }
+
+    /// Which treatments go as new records (never uploaded, no id) and which are put again under their Nightscout id; one entry per
+    /// Nightscout record (a meal with carbs and insulin is two entries sharing one id and is put once, the update merges its parts).
+    /// Oldest first, so a run that stops leaves an older part sent.
+    static func treatmentPlan(_ entries: [TreatmentEntry]) -> (create: [TreatmentEntry], update: [TreatmentEntry]) {
+        var create = [TreatmentEntry]()
+        var update = [TreatmentEntry]()
+        var seen = Set<String>()
+        for entry in entries.sorted(by: { $0.date < $1.date }) where isSentAgain(entry) {
+            if entry.id == TreatmentEntry.EmptyId {
+                if !entry.uploaded { create.append(entry) }
+            } else if seen.insert(remoteIdentifier(of: entry)).inserted {
+                update.append(entry)
+            }
+        }
+        return (create, update)
+    }
+}
+
+/// Whether "Send history again" can start now.
+enum NightscoutBackfillAvailability: Equatable {
+    /// `includesGlucose` is false when this phone does not upload glucose to Nightscout in its current mode (a follower of Nightscout itself,
+    /// or master with the upload off): only treatments are sent then.
+    case ready(includesGlucose: Bool)
+    /// Nightscout is off, has no address, or has neither API secret nor token.
+    case notConfigured
+}
+
+/// What a run covers and how far it got. Persisted after every request, so a run that was cut short (app closed, no network) continues.
+struct NightscoutBackfillProgress: Codable, Equatable {
+    enum Stage: String, Codable {
+        case readings, calibrations, treatments, finished
+    }
+
+    enum Outcome: String, Codable {
+        /// in progress, or interrupted by the app being closed (the next launch continues it)
+        case running
+        case finished
+        /// the person stopped it, or the Nightscout address changed
+        case stopped
+        /// Nightscout did not accept a request (twice in a row)
+        case failed
+    }
+
+    /// `bgUploadDestination` (address and port) the run belongs to: a run never continues against another site.
+    var destination: String
+    var from: Date
+    /// The newest moment in range, fixed at the start: what arrives later is the regular upload's.
+    var through: Date
+    var includesGlucose: Bool
+    var stage: Stage
+    var outcome: Outcome
+    /// Newest reading looked at (sent or skipped); the next fetch starts after it.
+    var readingsCursor: Date
+    /// Newest reading sent: the spacing anchor of the next window.
+    var lastReadingSent: Date?
+    var readingsSent: Int
+    /// The calibrations and treatments stages have no cursor and start over on a continued run, so their counts start over too.
+    var calibrationsSent: Int
+    var treatmentsSent: Int
+    var startedAt: Date
+    var finishedAt: Date?
+
+    static func started(destination: String, from: Date, through: Date, includesGlucose: Bool, now: Date) -> NightscoutBackfillProgress {
+        NightscoutBackfillProgress(destination: destination, from: from, through: through, includesGlucose: includesGlucose,
+                                   stage: includesGlucose ? .readings : .treatments, outcome: .running,
+                                   readingsCursor: NightscoutBackfill.initialCursor(from: from), lastReadingSent: nil,
+                                   readingsSent: 0, calibrationsSent: 0, treatmentsSent: 0, startedAt: now, finishedAt: nil)
+    }
+}
+
+/// One stored reading of a fetched window. A nil payload means the reading is not this phone's to send; it still moves the cursor.
+struct NightscoutBackfillReading {
+    let timeStamp: Date
+    let payload: [String: Any]?
+}
+
+/// The two records Nightscout keeps for a calibration.
+struct NightscoutBackfillCalibration {
+    let calibration: [String: Any]
+    let bloodGlucose: [String: Any]
+}
+
+struct NightscoutBackfillTreatmentResult: Equatable {
+    /// Nightscout records sent (new ones and puts).
+    var sent: Int
+    var succeeded: Bool
+}
+
+/// Everything the engine needs from the outside, so the run can be tested without Core Data or a server.
+struct NightscoutBackfillDependencies {
+    /// Readings after `after` up to and including `through`, oldest first, at most `limit`; fewer than `limit` means the window is exhausted.
+    var readings: (_ after: Date, _ through: Date, _ limit: Int) -> [NightscoutBackfillReading]
+    var calibrations: (_ from: Date, _ through: Date) -> [NightscoutBackfillCalibration]
+    /// Sends the treatments of the range; stops early (succeeded false) when `isStopped` says so.
+    var treatments: (_ from: Date, _ through: Date) async -> NightscoutBackfillTreatmentResult
+    /// POSTs entries to Nightscout; true when Nightscout accepted them.
+    var sendEntries: (_ payload: [[String: Any]]) async -> Bool
+    var minimumReadingInterval: TimeInterval
+    var isStopped: () -> Bool
+    var pause: () async -> Void
+    var save: (NightscoutBackfillProgress) -> Void
+    var now: () -> Date
+}
+
+/// Walks the range: glucose readings in windows, then calibrations, then treatments. Every finished request is saved as progress.
+/// A request that fails is tried once more after a pause; a second failure ends the run as `.failed` and a later run continues from the cursor.
+@MainActor
+struct NightscoutBackfillEngine {
+    let dependencies: NightscoutBackfillDependencies
+
+    func run(_ start: NightscoutBackfillProgress) async -> NightscoutBackfillProgress {
+        var progress = start
+        progress.outcome = .running
+        progress.finishedAt = nil
+        dependencies.save(progress)
+
+        if progress.stage == .readings {
+            let limit = ConstantsNightscout.maxReadingsToUpload
+            while true {
+                if dependencies.isStopped() { return ended(progress, outcome: .stopped) }
+                let window = dependencies.readings(progress.readingsCursor, progress.through, limit)
+                guard let newest = window.last else { break }
+                let planned = NightscoutBackfill.thin(window, after: progress.lastReadingSent, minimumInterval: dependencies.minimumReadingInterval)
+                if !planned.isEmpty {
+                    guard await deliver(planned.compactMap { $0.payload }) else { return ended(progress, outcome: failureOutcome()) }
+                    progress.readingsSent += planned.count
+                    progress.lastReadingSent = planned.last?.timeStamp
+                }
+                progress.readingsCursor = newest.timeStamp
+                dependencies.save(progress)
+                if window.count < limit { break }
+                await dependencies.pause()
+            }
+            progress.stage = .calibrations
+            dependencies.save(progress)
+        }
+
+        if progress.stage == .calibrations {
+            progress.calibrationsSent = 0
+            let calibrations = dependencies.calibrations(progress.from, progress.through)
+            for piece in NightscoutBackfill.chunks(calibrations, size: NightscoutBackfill.calibrationsPerRequest) {
+                if dependencies.isStopped() { return ended(progress, outcome: .stopped) }
+                guard await deliver(piece.flatMap { [$0.calibration, $0.bloodGlucose] }) else { return ended(progress, outcome: failureOutcome()) }
+                progress.calibrationsSent += piece.count
+                dependencies.save(progress)
+                await dependencies.pause()
+            }
+            progress.stage = .treatments
+            dependencies.save(progress)
+        }
+
+        if progress.stage == .treatments {
+            if dependencies.isStopped() { return ended(progress, outcome: .stopped) }
+            progress.treatmentsSent = 0
+            let result = await dependencies.treatments(progress.from, progress.through)
+            progress.treatmentsSent = result.sent
+            guard result.succeeded else { return ended(progress, outcome: failureOutcome()) }
+            progress.stage = .finished
+        }
+
+        progress.outcome = .finished
+        progress.finishedAt = dependencies.now()
+        dependencies.save(progress)
+        return progress
+    }
+
+    /// One request, once more after a pause when it failed (unless the run was stopped meanwhile).
+    private func deliver(_ payload: [[String: Any]]) async -> Bool {
+        if await dependencies.sendEntries(payload) { return true }
+        if dependencies.isStopped() { return false }
+        await dependencies.pause()
+        return await dependencies.sendEntries(payload)
+    }
+
+    /// A stop requested while a request was in flight shows as stopped, any other refusal as failed.
+    private func failureOutcome() -> NightscoutBackfillProgress.Outcome {
+        dependencies.isStopped() ? .stopped : .failed
+    }
+
+    private func ended(_ progress: NightscoutBackfillProgress, outcome: NightscoutBackfillProgress.Outcome) -> NightscoutBackfillProgress {
+        var result = progress
+        result.outcome = outcome
+        dependencies.save(result)
+        return result
+    }
+}
+
+/// The persisted progress of the last run.
+enum NightscoutBackfillStore {
+    static func load(defaults: UserDefaults = .standard) -> NightscoutBackfillProgress? {
+        guard let data = defaults.data(forKey: NightscoutBackfill.progressKey) else { return nil }
+        return try? JSONDecoder().decode(NightscoutBackfillProgress.self, from: data)
+    }
+
+    static func save(_ progress: NightscoutBackfillProgress?, defaults: UserDefaults = .standard) {
+        guard let progress, let data = try? JSONEncoder().encode(progress) else {
+            defaults.removeObject(forKey: NightscoutBackfill.progressKey)
+            return
+        }
+        defaults.set(data, forKey: NightscoutBackfill.progressKey)
+    }
+}
+
+/// What the Settings screen talks to: starts, stops and continues a run, and publishes its progress. `NightscoutSyncManager` attaches
+/// itself at start-up and supplies the pieces that need Core Data and the Nightscout connection.
+@MainActor final class NightscoutBackfillCenter: ObservableObject {
+    static let shared = NightscoutBackfillCenter()
+
+    /// What the manager supplies.
+    struct Source {
+        var availability: () -> NightscoutBackfillAvailability
+        /// `bgUploadDestination` now
+        var destination: () -> String
+        /// nil when the manager is gone
+        var dependencies: (_ progress: NightscoutBackfillProgress) -> NightscoutBackfillDependencies?
+    }
+
+    /// The last run: running, finished, stopped or failed. nil before the first one.
+    @Published private(set) var progress: NightscoutBackfillProgress?
+
+    private var source: Source?
+    private var task: Task<Void, Never>?
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        progress = NightscoutBackfillStore.load(defaults: defaults)
+    }
+
+    var isRunning: Bool { task != nil }
+
+    var availability: NightscoutBackfillAvailability { source?.availability() ?? .notConfigured }
+
+    /// A stopped or failed run of the site that is configured now can be continued.
+    var canContinue: Bool {
+        guard !isRunning, let progress, progress.outcome == .stopped || progress.outcome == .failed,
+              let source, progress.destination == source.destination(), case .ready = source.availability() else { return false }
+        return true
+    }
+
+    func attach(_ source: Source) {
+        self.source = source
+    }
+
+    /// Starts a run from `from` (inside the range the picker offers) to now. Does nothing while a run is going or Nightscout is not set up.
+    func start(from: Date, now: Date = Date()) {
+        guard !isRunning, let source, case let .ready(includesGlucose) = source.availability() else { return }
+        let fresh = NightscoutBackfillProgress.started(destination: source.destination(),
+                                                       from: NightscoutBackfill.clampedStart(from, now: now), through: now,
+                                                       includesGlucose: includesGlucose, now: now)
+        begin(fresh, source: source)
+    }
+
+    /// Continues a stopped or failed run where it left off. A run that no longer fits the settings (glucose upload since turned off) skips
+    /// the stages that need it.
+    func resume() {
+        guard canContinue, let source, var saved = progress, case let .ready(includesGlucose) = source.availability() else { return }
+        if !includesGlucose, saved.stage == .readings || saved.stage == .calibrations { saved.stage = .treatments }
+        saved.includesGlucose = includesGlucose
+        begin(saved, source: source)
+    }
+
+    /// Called when the app becomes active: a run that was still "running" when the app was closed continues; one that cannot (another
+    /// Nightscout site, Nightscout switched off) is marked stopped.
+    func resumeInterruptedRun() {
+        guard !isRunning, var saved = progress, saved.outcome == .running else { return }
+        if let source, saved.destination == source.destination(), case .ready = source.availability() {
+            // the "running" state is only a leftover: treat it like a stopped run
+            saved.outcome = .stopped
+            update(saved)
+            resume()
+        } else {
+            saved.outcome = .stopped
+            update(saved)
+        }
+    }
+
+    /// Asks the running run to stop after the request in flight.
+    func cancel() {
+        task?.cancel()
+    }
+
+    private func begin(_ initial: NightscoutBackfillProgress, source: Source) {
+        guard var dependencies = source.dependencies(initial) else { return }
+        dependencies.save = { [weak self] saved in self?.update(saved) }
+        let engine = NightscoutBackfillEngine(dependencies: dependencies)
+        update(initial)
+        task = Task { @MainActor [weak self] in
+            let ended = await engine.run(initial)
+            self?.update(ended)
+            self?.task = nil
+        }
+    }
+
+    private func update(_ progress: NightscoutBackfillProgress) {
+        self.progress = progress
+        NightscoutBackfillStore.save(progress, defaults: defaults)
+    }
+
+    /// Returns when the run in progress has ended (for tests; the screen watches `progress`).
+    func waitUntilFinished() async {
+        await task?.value
+    }
+}
+
+extension NightscoutSyncManager {
+    /// Hands "Send history again" what it needs from this manager (called once, at start-up).
+    func registerNightscoutBackfill() {
+        // the initialiser is not main-actor isolated, the center is
+        Task { @MainActor [weak self] in
+            NightscoutBackfillCenter.shared.attach(NightscoutBackfillCenter.Source(
+                availability: { [weak self] in self?.backfillAvailability() ?? .notConfigured },
+                destination: { [weak self] in self?.bgUploadDestination ?? "" },
+                dependencies: { [weak self] progress in self?.backfillDependencies(for: progress) }
+            ))
+        }
+    }
+
+    /// Needs Nightscout switched on with an address and a secret or token. Glucose readings and calibrations go only where the regular
+    /// upload would send them; the treatments sync works in every mode.
+    func backfillAvailability() -> NightscoutBackfillAvailability {
+        let defaults = UserDefaults.standard
+        guard defaults.nightscoutEnabled, defaults.nightscoutUrl != nil,
+              defaults.nightscoutAPIKey != nil || defaults.nightscoutToken != nil else { return .notConfigured }
+        return .ready(includesGlucose: shouldAllowNightscoutBgWrites())
+    }
+
+    func backfillDependencies(for progress: NightscoutBackfillProgress) -> NightscoutBackfillDependencies {
+        let destination = progress.destination
+        // "Upload Every Reading" decides the spacing; power saving, which slows the live upload, does not apply to a run the person asked for
+        let minimumMinutes = UserDefaults.standard.storeFrequentReadingsInNightscout ? ConstantsNightscout.minimiumTimeBetweenTwoReadingsInMinutesFrequentUploads : ConstantsNightscout.minimiumTimeBetweenTwoReadingsInMinutes
+        return NightscoutBackfillDependencies(
+            readings: { [weak self] after, through, limit in
+                self?.backfillReadings(after: after, through: through, limit: limit) ?? []
+            },
+            calibrations: { [weak self] from, through in
+                self?.backfillCalibrations(from: from, through: through) ?? []
+            },
+            treatments: { [weak self] from, through in
+                guard let self else { return NightscoutBackfillTreatmentResult(sent: 0, succeeded: false) }
+                return await self.backfillTreatments(from: from, through: through, destination: destination)
+            },
+            sendEntries: { [weak self] payload in
+                guard let self, self.bgUploadDestination == destination else { return false }
+                return await self.uploadDataAsync(dataToUpload: payload, httpMethod: "POST", path: self.nightscoutEntriesPath)
+            },
+            minimumReadingInterval: minimumMinutes * 60,
+            isStopped: { [weak self] in
+                Task.isCancelled || self == nil || self?.bgUploadDestination != destination
+            },
+            pause: {
+                try? await Task.sleep(nanoseconds: UInt64(NightscoutBackfill.pauseBetweenRequests * 1_000_000_000))
+            },
+            save: { _ in },
+            now: { Date() }
+        )
+    }
+
+    /// A window of readings as the regular upload sends them (same dictionary, the trend of the stored series), minus the `_id`.
+    private func backfillReadings(after: Date, through: Date, limit: Int) -> [NightscoutBackfillReading] {
+        let dateFormatter = Date.ISODateFormatter()
+        return bgReadingsAccessor.getBgReadingsOldestFirst(after: after, through: through, limit: limit).map { (reading: BgReading) -> NightscoutBackfillReading in
+            // A reading imported from this Nightscout site is a copy of what is already there, and a reading the Watch uploads itself is the Watch's to send.
+            guard !NightscoutImportService.isImportedBgReadingID(reading.id),
+                  DirectWatchUploadRouting.shouldUploadFromPhone(service: .nightscout, watchNightscoutOwned: reading.watchNightscoutOwned, watchDexcomShareOwned: reading.watchDexcomShareOwned) else {
+                return NightscoutBackfillReading(timeStamp: reading.timeStamp, payload: nil)
+            }
+            let trend = bgReadingsAccessor.historicalUploadTrend(for: reading)
+            var dictionary = reading.dictionaryRepresentationForNightscoutUpload(reuseDateFormatter: dateFormatter, direction: BgReading.slopeName(slope: trend.slope, hidden: trend.hidden))
+            dictionary.removeValue(forKey: "_id")
+            return NightscoutBackfillReading(timeStamp: reading.timeStamp, payload: dictionary)
+        }
+    }
+
+    /// The `cal` and `mbg` records of the calibrations in range, minus the `_id`s (the `mbg` one is new on every call, so an older server
+    /// would see a second id for the same record). A placeholder row of a direct sensor carries no curve and is not sent.
+    private func backfillCalibrations(from: Date, through: Date) -> [NightscoutBackfillCalibration] {
+        let days = max(Int((Date().timeIntervalSince(from) / (24 * 3600)).rounded(.up)) + 1, 1)
+        return calibrationsAccessor.getLatestCalibrations(howManyDays: days, forSensor: nil)
+            .filter { $0.timeStamp >= from && $0.timeStamp <= through && !$0.isNoCalibratorPlaceholder }
+            .sorted { $0.timeStamp < $1.timeStamp }
+            .map { (calibration: Calibration) -> NightscoutBackfillCalibration in
+                var calRecord = calibration.dictionaryRepresentationForCalRecordNightscoutUpload
+                var mbgRecord = calibration.dictionaryRepresentationForMbgRecordNightscoutUpload
+                calRecord.removeValue(forKey: "_id")
+                mbgRecord.removeValue(forKey: "_id")
+                return NightscoutBackfillCalibration(calibration: calRecord, bloodGlucose: mbgRecord)
+            }
+    }
+
+    /// Sends the treatments of the range through the regular sync's own upload and update calls, one after the other: new ones as records
+    /// (Nightscout answers with the ids), the others put again under their id (Nightscout creates the record when it is missing). Runs on
+    /// the main actor because it holds Core Data objects across the awaits.
+    @MainActor private func backfillTreatments(from: Date, through: Date, destination: String) async -> NightscoutBackfillTreatmentResult {
+        let entries = treatmentEntryAccessor.getTreatments(fromDate: from, toDate: through, on: coreDataManager.mainManagedObjectContext)
+        let plan = NightscoutBackfill.treatmentPlan(entries)
+        var sent = 0
+
+        func stopped() -> Bool {
+            Task.isCancelled || bgUploadDestination != destination
+        }
+
+        for piece in NightscoutBackfill.chunks(plan.create, size: NightscoutBackfill.newTreatmentsPerRequest) {
+            if stopped() { return NightscoutBackfillTreatmentResult(sent: sent, succeeded: false) }
+            let result: NightscoutResult = await withCheckedContinuation { continuation in
+                uploadTreatmentsToNightscout(treatmentsToUpload: piece) { continuation.resume(returning: $0) }
+            }
+            guard result.successFull() else { return NightscoutBackfillTreatmentResult(sent: sent, succeeded: false) }
+            sent += piece.count
+            try? await Task.sleep(nanoseconds: UInt64(NightscoutBackfill.pauseBetweenRequests * 1_000_000_000))
+        }
+
+        for entry in plan.update {
+            if stopped() { return NightscoutBackfillTreatmentResult(sent: sent, succeeded: false) }
+            let result: NightscoutResult = await withCheckedContinuation { continuation in
+                updateTreatmentToNightscout(treatmentToUpdate: entry) { continuation.resume(returning: $0) }
+            }
+            guard result.successFull() else { return NightscoutBackfillTreatmentResult(sent: sent, succeeded: false) }
+            sent += 1
+        }
+
+        return NightscoutBackfillTreatmentResult(sent: sent, succeeded: true)
     }
 }

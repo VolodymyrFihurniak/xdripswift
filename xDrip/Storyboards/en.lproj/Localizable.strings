@@ -162,3 +162,12 @@
 "directWatchBlockPhoneSyncAdvice" = "Disable Watch Sync will stop syncing Watch readings back to the iPhone so you can test uploading from the Watch if this feature is enabled.";
 "directWatchCloudUpload" = "Allow cloud upload";
 "directWatchCloudUploadAdvice" = "When enabled, the Watch will attempt to upload readings to each configured cloud service when an internet connection is available.";
+
+"Log treatment" = "Log treatment";
+"Text" = "Text";
+"What did you eat, inject or do?" = "What did you eat, inject or do?";
+"Adds the entries described in a sentence, such as \"30 grams carbs and 4 units insulin\", as the treatment editor does. Add a time such as \"at 14:30\" or \"20 minutes ago\"; without one the entries are for now. It records what already happened; it does not deliver insulin." = "Adds the entries described in a sentence, such as \"30 grams carbs and 4 units insulin\", as the treatment editor does. Add a time such as \"at 14:30\" or \"20 minutes ago\"; without one the entries are for now. It records what already happened; it does not deliver insulin.";
+"Log ${text}" = "Log ${text}";
+"Logged %@" = "Logged %@";
+"No amount was understood. Say what and how much, for example 30 g carbs." = "No amount was understood. Say what and how much, for example 30 g carbs.";
+"Some numbers were not understood, so nothing was saved. Say what each number is, for example 30 g carbs." = "Some numbers were not understood, so nothing was saved. Say what each number is, for example 30 g carbs.";

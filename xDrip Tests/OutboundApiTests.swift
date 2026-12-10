@@ -2,9 +2,10 @@
 //  OutboundApiTests.swift
 //  xdripTests
 //
-//  Outbound API (Telegram bot and JSON webhook): template, trigger, interval, message editing,
+//  Outbound API (Telegram bot, JSON webhook and InfluxDB): template, trigger, interval, message editing,
 //  validation, requests, responses and the dispatcher. Expected values of the pure helpers come
-//  from a Python port of the same logic (scratchpad outbound_port.py), not from reading the code.
+//  from a Python port of the same logic (scratchpad outbound_port.py; the InfluxDB ones from
+//  tools/influx_line_protocol_reference.py), not from reading the code.
 //
 
 import XCTest
@@ -790,5 +791,879 @@ private final class FakeOutboundTransport: OutboundApiTransport {
         let result = await deliver(dispatcher, destination, OutboundApiSecrets(url: ""), reading(), now: t0)
         XCTAssertFalse(result.ok)
         XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    // MARK: InfluxDB
+    // Expected values come from tools/influx_line_protocol_reference.py (a Python port of the same rules).
+
+    private func influxReading(mgdl: Double, at seconds: Double, trend: String, slope: Double?, rawScaled: Double?) -> OutboundApiReading {
+        var item = reading(mgdl: mgdl, slope: slope, trend: trend, at: seconds)
+        item.rawScaled = rawScaled
+        return item
+    }
+
+    private func influxDestination(mode: OutboundApiTriggerMode = .always, interval: Int = 0) -> OutboundApiDestination {
+        OutboundApiDestination(name: "Influx", preset: .influxDB, minIntervalMinutes: interval, triggerMode: mode, influxDatabase: "xdrip")
+    }
+
+    private let influxSecrets = OutboundApiSecrets(url: "http://192.168.1.20:8086", username: "user", password: "p:ss")
+
+    func testInfluxFloatValuesAreNeverIntegers() {
+        XCTAssertEqual(OutboundApiInflux.float(123.4, decimals: 2), "123.4")
+        XCTAssertEqual(OutboundApiInflux.float(5.0, decimals: 3), "5.0")
+        XCTAssertEqual(OutboundApiInflux.float(-0.0004, decimals: 3), "0.0")
+        XCTAssertEqual(OutboundApiInflux.float(0.0, decimals: 1), "0.0")
+        XCTAssertEqual(OutboundApiInflux.float(6.85287, decimals: 3), "6.853")
+        XCTAssertEqual(OutboundApiInflux.float(100000.0, decimals: 1), "100000.0")
+        XCTAssertNil(OutboundApiInflux.float(Double.nan, decimals: 2))
+        XCTAssertNil(OutboundApiInflux.float(Double.infinity, decimals: 2))
+    }
+
+    func testInfluxGlucoseLineHasTheXDripPlusFieldsAndTypes() {
+        XCTAssertEqual(OutboundApiInflux.glucoseLine(influxReading(mgdl: 123.4, at: 1_800_000_000, trend: "FortyFiveDown", slope: -1.2345, rawScaled: 123000)),
+                       #"glucose value_mmol=6.849,value_mgdl=123.4,direction="FortyFiveDown",filtered=123000.0,unfiltered=123000.0,rssi=100i,noise=1i,delta=-6.172 1800000000000"#)
+        // an unknown trend is NONE, no raw value leaves filtered and unfiltered out, no slope leaves delta out
+        XCTAssertEqual(OutboundApiInflux.glucoseLine(influxReading(mgdl: 100, at: 1_800_000_060, trend: "", slope: nil, rawScaled: nil)),
+                       #"glucose value_mmol=5.55,value_mgdl=100.0,direction="NONE",rssi=100i,noise=1i 1800000060000"#)
+        XCTAssertEqual(OutboundApiInflux.glucoseLine(influxReading(mgdl: 180.55, at: 1_800_000_120.4, trend: "SingleUp", slope: 0, rawScaled: 181000)),
+                       #"glucose value_mmol=10.021,value_mgdl=180.55,direction="SingleUp",filtered=181000.0,unfiltered=181000.0,rssi=100i,noise=1i,delta=0.0 1800000120400"#)
+        XCTAssertNil(OutboundApiInflux.glucoseLine(influxReading(mgdl: 0, at: 1_800_000_000, trend: "Flat", slope: 0.1, rawScaled: nil)))
+    }
+
+    func testInfluxMeterAndCalibrationLines() {
+        let item = OutboundApiInfluxCalibration(timestamp: Date(timeIntervalSince1970: 1_800_000_030), bg: 105, slope: 0.5, intercept: 12,
+                                                deviceName: "xDrip4iOS")
+        XCTAssertEqual(OutboundApiInflux.meterLine(item), "meter,device=xDrip-xDrip4iOS,type=mbg mbg=105.0 1800000030000")
+        XCTAssertEqual(OutboundApiInflux.calibrationLine(item),
+                       "calibration,device=xDrip-xDrip4iOS,type=cal slope=2000.0,intercept=-24000.0,scale=1i 1800000030000")
+        var other = item
+        other.bg = 98.46
+        other.deviceName = "My phone,1=x"
+        XCTAssertEqual(OutboundApiInflux.meterLine(other), #"meter,device=xDrip-My\ phone\,1\=x,type=mbg mbg=98.46 1800000030000"#)
+        other.deviceName = ""
+        other.slope = 0.8
+        other.intercept = -35.5
+        XCTAssertEqual(OutboundApiInflux.calibrationLine(other),
+                       "calibration,device=xDrip-iOS,type=cal slope=1250.0,intercept=44375.0,scale=1i 1800000030000")
+    }
+
+    func testInfluxCalibrationWithoutACurveOrAMeterValueGetsNoPoint() {
+        var item = OutboundApiInfluxCalibration(timestamp: t0, bg: 0, slope: 0, intercept: 0, deviceName: "x")
+        XCTAssertNil(OutboundApiInflux.meterLine(item))
+        XCTAssertNil(OutboundApiInflux.calibrationLine(item))
+        item.bg = 110
+        XCTAssertNotNil(OutboundApiInflux.meterLine(item))
+        XCTAssertNil(OutboundApiInflux.calibrationLine(item))
+    }
+
+    func testInfluxBodyListsReadingsThenMeterThenCalibration() {
+        let readings = [influxReading(mgdl: 123.4, at: 1_800_000_000, trend: "FortyFiveDown", slope: -1.2345, rawScaled: 123000),
+                        influxReading(mgdl: 100, at: 1_800_000_060, trend: "", slope: nil, rawScaled: nil)]
+        let item = OutboundApiInfluxCalibration(timestamp: Date(timeIntervalSince1970: 1_800_000_030), bg: 105, slope: 0.5, intercept: 12,
+                                                deviceName: "xDrip4iOS")
+        let lines = OutboundApiInflux.lines(readings: readings, calibrations: [item])
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertTrue(lines[0].hasSuffix(" 1800000000000"))
+        XCTAssertTrue(lines[1].hasSuffix(" 1800000060000"))
+        XCTAssertTrue(lines[2].hasPrefix("meter,"))
+        XCTAssertTrue(lines[3].hasPrefix("calibration,"))
+        XCTAssertEqual(String(decoding: OutboundApiInflux.body(readings: readings, calibrations: [item]), as: UTF8.self), lines.joined(separator: "\n"))
+        XCTAssertTrue(OutboundApiInflux.body(readings: [], calibrations: []).isEmpty)
+    }
+
+    func testInfluxWriteURL() {
+        XCTAssertEqual(OutboundApiInflux.writeURL(base: "http://192.168.1.20:8086", database: "xdrip", retentionPolicy: "")?.absoluteString,
+                       "http://192.168.1.20:8086/write?db=xdrip&precision=ms")
+        XCTAssertEqual(OutboundApiInflux.writeURL(base: "https://example.com/influx/", database: " my db ", retentionPolicy: "autogen")?.absoluteString,
+                       "https://example.com/influx/write?db=my%20db&rp=autogen&precision=ms")
+        XCTAssertEqual(OutboundApiInflux.writeURL(base: "https://example.com/influx/write", database: "x", retentionPolicy: "a b")?.absoluteString,
+                       "https://example.com/influx/write?db=x&rp=a%20b&precision=ms")
+        XCTAssertNil(OutboundApiInflux.writeURL(base: "example.com", database: "x", retentionPolicy: ""))
+        XCTAssertNil(OutboundApiInflux.writeURL(base: "http://example.com", database: "  ", retentionPolicy: ""))
+    }
+
+    func testInfluxBasicAuthorization() {
+        XCTAssertEqual(OutboundApiInflux.basicAuthorization(username: "user", password: "p:ss"), "Basic dXNlcjpwOnNz")
+        XCTAssertNil(OutboundApiInflux.basicAuthorization(username: "  ", password: "x"))
+    }
+
+    func testInfluxRequestSendsLineProtocolWithBasicAuthAndLetsAHeaderOverrideIt() throws {
+        let url = try XCTUnwrap(URL(string: "http://192.168.1.20:8086/write?db=xdrip&precision=ms"))
+        let request = OutboundApiRequestBuilder.influxRequest(url: url, username: "user", password: "p:ss",
+                                                              headers: "X-Test: 1\nContent-Type: application/json", body: Data("a".utf8))
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "text/plain; charset=UTF-8")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Basic dXNlcjpwOnNz")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Test"), "1")
+        XCTAssertEqual(request.httpBody, Data("a".utf8))
+        let token = OutboundApiRequestBuilder.influxRequest(url: url, username: "user", password: "p", headers: "Authorization: Token abc123", body: Data())
+        XCTAssertEqual(token.value(forHTTPHeaderField: "Authorization"), "Token abc123")
+        let anonymous = OutboundApiRequestBuilder.influxRequest(url: url, username: "", password: "", headers: "", body: Data())
+        XCTAssertNil(anonymous.value(forHTTPHeaderField: "Authorization"))
+    }
+
+    func testInfluxResponses() {
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 204, body: Data()),
+                       OutboundApiResponse(code: 204, ok: true, retryable: false, error: nil, messageId: nil))
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 401, body: Data(#"{"error":"authorization failed"}"#.utf8)),
+                       OutboundApiResponse(code: 401, ok: false, retryable: false, error: "authorization failed", messageId: nil))
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 404, body: Data(#"{"error":"database not found: \"x\""}"#.utf8)),
+                       OutboundApiResponse(code: 404, ok: false, retryable: false, error: #"database not found: "x""#, messageId: nil))
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 502, body: Data("Bad Gateway".utf8)),
+                       OutboundApiResponse(code: 502, ok: false, retryable: true, error: "Bad Gateway", messageId: nil))
+        XCTAssertEqual(OutboundApiResponseParser.influx(statusCode: 500, body: Data()),
+                       OutboundApiResponse(code: 500, ok: false, retryable: true, error: "HTTP 500", messageId: nil))
+    }
+
+    func testInfluxWritesAreFinishedWhenAcceptedOrRefusedForGood() {
+        XCTAssertTrue(OutboundApiInflux.writeIsFinished(code: 204, ok: true))
+        XCTAssertTrue(OutboundApiInflux.writeIsFinished(code: 400, ok: false))
+        for code in [-1, 401, 403, 404, 429, 500, 503] {
+            XCTAssertFalse(OutboundApiInflux.writeIsFinished(code: code, ok: false), "code \(code)")
+        }
+    }
+
+    func testInfluxConfigurationIssues() {
+        let destination = influxDestination()
+        XCTAssertNil(OutboundApiValidation.issue(for: destination, secrets: influxSecrets))
+        XCTAssertEqual(OutboundApiValidation.issue(for: destination, secrets: OutboundApiSecrets()), .missingURL)
+        XCTAssertEqual(OutboundApiValidation.issue(for: destination, secrets: OutboundApiSecrets(url: "192.168.1.20:8086")), .invalidURL)
+        var noDatabase = destination
+        noDatabase.influxDatabase = "  "
+        XCTAssertEqual(OutboundApiValidation.issue(for: noDatabase, secrets: influxSecrets), .missingDatabase)
+    }
+
+    func testANewInfluxDestinationWritesEveryReadingAndHasNoTemplate() {
+        let destination = OutboundApiDestination.make(preset: .influxDB)
+        XCTAssertEqual(destination.minIntervalMinutes, 0)
+        XCTAssertEqual(destination.resolvedTemplate, "")
+        XCTAssertEqual(destination.resolvedName, OutboundApiPreset.influxDB.defaultName)
+        XCTAssertEqual(OutboundApiDestination.make(preset: .customJSON).minIntervalMinutes, OutboundApiDefaults.minIntervalMinutes)
+    }
+
+    func testInfluxSecretsAndStateSurviveOlderStoredValues() throws {
+        let secrets = try JSONDecoder().decode(OutboundApiSecrets.self, from: Data(#"{"token":"t","url":"u"}"#.utf8))
+        XCTAssertEqual(secrets, OutboundApiSecrets(token: "t", url: "u"))
+        XCTAssertTrue(OutboundApiSecrets().isEmpty)
+        XCTAssertFalse(OutboundApiSecrets(password: "x").isEmpty)
+        let destination = try JSONDecoder().decode(OutboundApiDestination.self, from: Data(#"{"id":"a","preset":"custom_json","name":"Hook"}"#.utf8))
+        XCTAssertEqual(destination.influxDatabase, "")
+        XCTAssertEqual(destination.influxRetentionPolicy, "")
+        let state = try JSONDecoder().decode(OutboundApiDestinationState.self, from: Data("{}".utf8))
+        XCTAssertNil(state.influxWrittenUntil)
+        XCTAssertNil(state.influxCalibrationsUntil)
+    }
+
+    func testRedactionHidesTheInfluxUserNameAndPassword() {
+        let hidden = OutboundApiRedactor.hiddenValues(for: influxSecrets)
+        XCTAssertEqual(OutboundApiRedactor.redact("bad user for http://192.168.1.20:8086 and p:ss", secrets: hidden), "bad *** for *** and ***")
+    }
+
+    func testInfluxDestinationIsReadyOnlyWhenComplete() {
+        let (store, _) = makeStore()
+        let complete = influxDestination()
+        store.upsert(complete, secrets: influxSecrets)
+        var incomplete = influxDestination()
+        incomplete.influxDatabase = ""
+        store.upsert(incomplete, secrets: influxSecrets)
+        XCTAssertEqual(store.readyDestinations().map { $0.destination.id }, [complete.id])
+    }
+
+    // MARK: InfluxDB batch
+
+    private func earlierReadings() -> [OutboundApiReading] {
+        (0...10).map { reading(mgdl: 100 + Double($0), slope: nil, at: 1_800_000_000 + 60 * Double($0)) }
+    }
+
+    private func selected(_ destination: OutboundApiDestination, earlier: [OutboundApiReading], newestAt: Double = 1_800_000_600,
+                          cursor: Double?, now: Double = 1_800_000_610, throttle: Bool = false) -> [Int] {
+        let newest = reading(mgdl: 120, slope: nil, at: newestAt)
+        return OutboundApiInfluxBatchPlanner.select(newest: newest, earlier: earlier, destination: destination,
+                                                    cursor: cursor.map { Date(timeIntervalSince1970: $0) },
+                                                    now: Date(timeIntervalSince1970: now), powerSavingThrottle: throttle)
+            .map { Int($0.timestamp.timeIntervalSince1970) }
+    }
+
+    func testInfluxBatchWithoutACursorIsTheNewestReadingOnly() {
+        XCTAssertEqual(selected(influxDestination(), earlier: earlierReadings(), cursor: nil), [1_800_000_600])
+    }
+
+    func testInfluxBatchCarriesEveryReadingAfterTheCursor() {
+        XCTAssertEqual(selected(influxDestination(), earlier: earlierReadings(), cursor: 1_800_000_120),
+                       [1_800_000_180, 1_800_000_240, 1_800_000_300, 1_800_000_360, 1_800_000_420, 1_800_000_480, 1_800_000_540, 1_800_000_600])
+    }
+
+    func testInfluxBatchThinsEarlierReadingsByTheInterval() {
+        XCTAssertEqual(selected(influxDestination(interval: 5), earlier: earlierReadings(), cursor: 1_800_000_120), [1_800_000_420, 1_800_000_600])
+        XCTAssertEqual(selected(influxDestination(), earlier: earlierReadings(), cursor: 1_800_000_120, throttle: true), [1_800_000_420, 1_800_000_600])
+    }
+
+    func testInfluxBatchAppliesTheTriggerToEarlierReadingsButAlwaysKeepsTheNewestOne() {
+        let high = (0...9).map { reading(mgdl: 170 + Double($0) * 2, slope: nil, at: 1_800_000_000 + 60 * Double($0)) }
+        XCTAssertEqual(selected(influxDestination(mode: .atOrAbove), earlier: high, cursor: 1_800_000_060),
+                       [1_800_000_300, 1_800_000_360, 1_800_000_420, 1_800_000_480, 1_800_000_540, 1_800_000_600])
+    }
+
+    func testInfluxBatchDoesNotGoBackFurtherThanTheBackfillWindow() {
+        let earlier = [reading(mgdl: 110, slope: nil, at: 1_800_003_600), reading(mgdl: 111, slope: nil, at: 1_800_004_000),
+                       reading(mgdl: 112, slope: nil, at: 1_800_080_000)]
+        XCTAssertEqual(selected(influxDestination(), earlier: earlier, newestAt: 1_800_090_000, cursor: 1_800_000_000, now: 1_800_090_010),
+                       [1_800_004_000, 1_800_080_000, 1_800_090_000])
+    }
+
+    func testInfluxBatchIsCappedAtTheNewestReadings() {
+        let many = (0..<1600).map { reading(mgdl: 100, slope: nil, at: 1_800_000_000 + 10 * Double($0 + 1)) }
+        let result = selected(influxDestination(), earlier: many, newestAt: 1_800_020_000, cursor: 1_800_000_000, now: 1_800_020_010)
+        XCTAssertEqual(result.count, OutboundApiDefaults.influxMaxReadings)
+        XCTAssertEqual(result.last, 1_800_020_000)
+    }
+
+    // MARK: Dispatcher, InfluxDB
+
+    private func influxBatch() -> OutboundApiInfluxBatch {
+        OutboundApiInfluxBatch(
+            readings: [influxReading(mgdl: 123.4, at: 1_800_000_000, trend: "FortyFiveDown", slope: -1.2345, rawScaled: 123000),
+                       influxReading(mgdl: 100, at: 1_800_000_060, trend: "", slope: nil, rawScaled: nil)],
+            calibrations: [OutboundApiInfluxCalibration(timestamp: Date(timeIntervalSince1970: 1_800_000_030), bg: 105, slope: 0.5,
+                                                        intercept: 12, deviceName: "xDrip4iOS")])
+    }
+
+    func testInfluxWritesTheBatchAndMovesBothCursors() async throws {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        let batch = influxBatch()
+        transport.responses = [(204, "")]
+        var secrets = influxSecrets
+        secrets.headers = "X-Test: 1"
+        let result = await dispatcher.deliver(destination: destination, secrets: secrets, reading: batch.readings[1], influx: batch,
+                                              previousSeenAt: nil, now: t0, formatTime: { _ in "T" })
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(transport.requests.count, 1)
+        let request = transport.requests[0]
+        XCTAssertEqual(request.url?.absoluteString, "http://192.168.1.20:8086/write?db=xdrip&precision=ms")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Basic dXNlcjpwOnNz")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Test"), "1")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "text/plain; charset=UTF-8")
+        let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+        XCTAssertEqual(body, [
+            #"glucose value_mmol=6.849,value_mgdl=123.4,direction="FortyFiveDown",filtered=123000.0,unfiltered=123000.0,rssi=100i,noise=1i,delta=-6.172 1800000000000"#,
+            #"glucose value_mmol=5.55,value_mgdl=100.0,direction="NONE",rssi=100i,noise=1i 1800000060000"#,
+            "meter,device=xDrip-xDrip4iOS,type=mbg mbg=105.0 1800000030000",
+            "calibration,device=xDrip-xDrip4iOS,type=cal slope=2000.0,intercept=-24000.0,scale=1i 1800000030000"
+        ].joined(separator: "\n"))
+        let state = store.state(id: destination.id)
+        XCTAssertEqual(state.influxWrittenUntil, Date(timeIntervalSince1970: 1_800_000_060))
+        XCTAssertEqual(state.influxCalibrationsUntil, Date(timeIntervalSince1970: 1_800_000_030))
+        XCTAssertEqual(state.lastSuccessAt, t0)
+        XCTAssertEqual(state.lastResponseCode, 204)
+        XCTAssertNil(state.lastError)
+    }
+
+    func testInfluxWithoutABatchWritesTheSingleReading() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, _) = makeDispatcher(transport)
+        transport.responses = [(204, "")]
+        let single = influxReading(mgdl: 150, at: 1_800_003_600, trend: "Flat", slope: 0.5, rawScaled: nil)
+        let result = await deliver(dispatcher, influxDestination(), influxSecrets, single, now: t0)
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(String(decoding: transport.requests[0].httpBody ?? Data(), as: UTF8.self),
+                       #"glucose value_mmol=8.325,value_mgdl=150.0,direction="Flat",rssi=100i,noise=1i,delta=2.5 1800003600000"#)
+    }
+
+    func testInfluxKeepsTheCursorsWhenTheServerCannotTakeTheWrite() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        let batch = influxBatch()
+        for response in [(401, #"{"error":"authorization failed"}"#), (404, #"{"error":"database not found"}"#), (429, ""), (503, "down")] {
+            transport.responses = [response]
+            let result = await dispatcher.deliver(destination: destination, secrets: influxSecrets, reading: batch.readings[1], influx: batch,
+                                                  previousSeenAt: nil, now: t0, formatTime: { _ in "T" })
+            XCTAssertFalse(result.ok)
+            XCTAssertNil(store.state(id: destination.id).influxWrittenUntil, "code \(response.0)")
+        }
+        transport.failure = URLError(.notConnectedToInternet)
+        let offline = await dispatcher.deliver(destination: destination, secrets: influxSecrets, reading: batch.readings[1], influx: batch,
+                                               previousSeenAt: nil, now: t0, formatTime: { _ in "T" })
+        XCTAssertFalse(offline.ok)
+        XCTAssertEqual(offline.code, -1)
+        XCTAssertNil(store.state(id: destination.id).influxWrittenUntil)
+        XCTAssertNil(store.state(id: destination.id).influxCalibrationsUntil)
+        XCTAssertNotNil(store.state(id: destination.id).lastError)
+    }
+
+    func testInfluxGivesUpOnPointsTheServerRefusesWith400() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        let batch = influxBatch()
+        transport.responses = [(400, #"{"error":"partial write: field type conflict: input field \"rssi\" on measurement \"glucose\" is type integer, already exists as type float dropped=1"}"#)]
+        let result = await dispatcher.deliver(destination: destination, secrets: influxSecrets, reading: batch.readings[1], influx: batch,
+                                              previousSeenAt: nil, now: t0, formatTime: { _ in "T" })
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(result.code, 400)
+        let state = store.state(id: destination.id)
+        XCTAssertEqual(state.influxWrittenUntil, Date(timeIntervalSince1970: 1_800_000_060))
+        XCTAssertTrue(state.lastError?.hasPrefix("partial write: field type conflict") == true)
+    }
+
+    func testInfluxTestWriteDoesNotMoveTheCursor() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        transport.responses = [(204, "")]
+        let test = reading(mgdl: 120, slope: nil, test: true, at: 1_800_000_000)
+        let result = await deliver(dispatcher, destination, influxSecrets, test, now: t0)
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertNil(store.state(id: destination.id).influxWrittenUntil)
+        XCTAssertEqual(store.state(id: destination.id).lastSuccessAt, t0)
+    }
+
+    func testInfluxErrorIsRecordedWithoutTheCredentials() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, store) = makeDispatcher(transport)
+        let destination = influxDestination()
+        transport.responses = [(401, #"{"error":"unable to parse for user p:ss at http://192.168.1.20:8086"}"#)]
+        let result = await deliver(dispatcher, destination, influxSecrets, reading(), now: t0)
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(store.state(id: destination.id).lastError, "unable to parse for *** *** at ***")
+    }
+
+    func testInfluxWithoutADatabaseOrAnAddressSendsNothing() async {
+        let transport = FakeOutboundTransport()
+        let (dispatcher, _) = makeDispatcher(transport)
+        var destination = influxDestination()
+        destination.influxDatabase = ""
+        let noDatabase = await deliver(dispatcher, destination, influxSecrets, reading(), now: t0)
+        XCTAssertFalse(noDatabase.ok)
+        let noAddress = await deliver(dispatcher, influxDestination(), OutboundApiSecrets(), reading(), now: t0)
+        XCTAssertFalse(noAddress.ok)
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+}
+
+// MARK: - Alarm escalation (xDrip+ Emergency Assist)
+
+@MainActor private final class FakeEscalationLocator: AlarmEscalationLocating {
+    var place: AlarmEscalationLocation?
+    private(set) var calls = 0
+
+    func locate(now: Date) async -> AlarmEscalationLocation? {
+        calls += 1
+        return place
+    }
+}
+
+/// The expected values come from `tools/alarm_escalation_reference.py`, a Python port of the policy and
+/// the message written from the xDrip+ original (`eassist/`), not from reading the Swift.
+@MainActor final class AlarmEscalationTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private let token = "123456:ABC-def_1"
+    private var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        defaults = UserDefaults(suiteName: "AlarmEscalationTests")!
+        defaults.removePersistentDomain(forName: "AlarmEscalationTests")
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: "AlarmEscalationTests")
+    }
+
+    // MARK: Helpers
+
+    private func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
+
+    private func allOn() -> AlarmEscalationSettings {
+        var settings = AlarmEscalationSettings()
+        settings.enabled = true
+        settings.lowestEnabled = true
+        settings.lowEnabled = true
+        settings.highEnabled = true
+        return settings
+    }
+
+    /// Every given alarm started at `t0`.
+    private func makeState(_ kinds: [AlertKind], sent: [AlarmEscalationGroup: Date] = [:], attempt: [AlarmEscalationGroup: Date] = [:]) -> AlarmEscalationState {
+        var state = AlarmEscalationState()
+        for kind in kinds { AlarmEscalationPolicy.noteRaised(&state, kind: kind, at: t0) }
+        for (group, date) in sent { state.lastSentAt[group.rawValue] = date }
+        for (group, date) in attempt { state.lastAttemptAt[group.rawValue] = date }
+        return state
+    }
+
+    private func reading(mgdl: Double = 54.4, trend: String = "SingleDown", isMmol: Bool = false, at seconds: Double = 1_800_000_000) -> OutboundApiReading {
+        let timestamp = Date(timeIntervalSince1970: seconds)
+        var reading = OutboundApiReading(eventId: "", sensorId: "S1", timestamp: timestamp, mgdl: mgdl, slopeMgdlPerMinute: -1,
+                                         trendName: trend, isMmol: isMmol, test: false)
+        reading.eventId = OutboundApiReading.makeEventId(sensorId: "S1", timeMillis: reading.timeMillis, mgdl: reading.roundedMgdl)
+        return reading
+    }
+
+    private func place(address: String? = "5 Main Street, Springfield", accuracy: Double? = 19.6, age: TimeInterval = 60) -> AlarmEscalationLocation {
+        AlarmEscalationLocation(latitude: 50.4501, longitude: 30.5234, accuracy: accuracy, date: t0.addingTimeInterval(-age), address: address)
+    }
+
+    // MARK: Settings
+
+    func testSettingsStartOffWithTheXDripPlusTimes() {
+        let settings = AlarmEscalationSettings()
+        XCTAssertFalse(settings.enabled)
+        XCTAssertFalse(settings.includeLocation)
+        XCTAssertEqual(settings.minutes(for: .lowestNotAcknowledged), 60)
+        XCTAssertEqual(settings.minutes(for: .lowNotAcknowledged), 60)
+        XCTAssertEqual(settings.minutes(for: .highNotAcknowledged), 240)
+        XCTAssertNil(settings.minutes(for: .testing))
+        XCTAssertFalse(settings.isEnabled(.requestedAssistance))
+    }
+
+    func testSettingsAreClampedWhenRead() throws {
+        let json = #"{"enabled":true,"lowMinutes":1,"lowestMinutes":9999,"highMinutes":9999}"#
+        let settings = try JSONDecoder().decode(AlarmEscalationSettings.self, from: Data(json.utf8))
+        XCTAssertTrue(settings.enabled)
+        XCTAssertEqual(settings.lowMinutes, 5)
+        XCTAssertEqual(settings.lowestMinutes, 360)
+        XCTAssertEqual(settings.highMinutes, 720)
+        // a field a later version adds, or a missing one, falls back to its default
+        XCTAssertTrue(settings.lowEnabled)
+        XCTAssertFalse(settings.highEnabled)
+    }
+
+    func testTheNameFallsBackToXDripPlusNameNotSet() {
+        var settings = AlarmEscalationSettings()
+        settings.userName = "  Anna "
+        XCTAssertEqual(settings.resolvedName, "Anna")
+        settings.userName = "   "
+        XCTAssertEqual(settings.resolvedName, AlarmEscalationTexts.text("nameNotSet", "Name not set"))
+    }
+
+    // MARK: Episodes
+
+    func testARaiseKeepsTheFirstStartAndTheLatestRaise() {
+        var state = AlarmEscalationState()
+        AlarmEscalationPolicy.noteRaised(&state, kind: .low, at: at(0))
+        AlarmEscalationPolicy.noteRaised(&state, kind: .low, at: at(300))
+        XCTAssertEqual(state.episodes["1"]?.startedAt, at(0))
+        XCTAssertEqual(state.episodes["1"]?.lastRaisedAt, at(300))
+        // only glucose alarms can escalate
+        AlarmEscalationPolicy.noteRaised(&state, kind: .fastdrop, at: at(0))
+        AlarmEscalationPolicy.noteRaised(&state, kind: .missedreading, at: at(0))
+        XCTAssertEqual(state.episodes.count, 1)
+    }
+
+    func testAnAnswerClosesTheEpisodesItNames() {
+        var state = makeState([.verylow, .low, .high])
+        AlarmEscalationPolicy.acknowledge(&state, kinds: AlarmEscalationGroup.low.alertKinds, at: at(10))
+        XCTAssertEqual(Set(state.episodes.keys), ["2"])
+        XCTAssertEqual(state.lastAcknowledgedAt, at(10))
+        AlarmEscalationPolicy.acknowledge(&state, kinds: nil, at: at(20))
+        XCTAssertTrue(state.episodes.isEmpty)
+        XCTAssertEqual(state.lastAcknowledgedAt, at(20))
+    }
+
+    func testAConditionThatEndedClosesItsEpisode() {
+        var state = makeState([.low, .high])
+        AlarmEscalationPolicy.noteConditionEnded(&state, kind: .low)
+        XCTAssertEqual(Set(state.episodes.keys), ["2"])
+    }
+
+    func testGlucoseLeavingTheZoneClosesTheEpisodeWithTheMargin() {
+        func kept(_ kind: AlertKind, _ value: Double, thresholds: [Int: Double] = [0: 55, 1: 70, 2: 180, 3: 250]) -> Bool {
+            var state = makeState([kind])
+            AlarmEscalationPolicy.reconcile(&state, valueMgDl: value, thresholds: thresholds)
+            return state.episodes[String(kind.rawValue)] != nil
+        }
+        XCTAssertTrue(kept(.low, 78.9))
+        XCTAssertFalse(kept(.low, 79.0))
+        XCTAssertTrue(kept(.high, 171.1))
+        XCTAssertFalse(kept(.high, 171.0))
+        XCTAssertTrue(kept(.verylow, 63.9))
+        XCTAssertFalse(kept(.verylow, 64.0))
+        // an alarm that is off has no threshold: nothing waits for an answer
+        XCTAssertFalse(kept(.low, 60, thresholds: [2: 180]))
+    }
+
+    // MARK: When a message is due
+
+    func testALowAlarmIsDueAfterTheMinutesSet() {
+        XCTAssertNil(AlarmEscalationPolicy.due(state: makeState([.low]), settings: allOn(), now: at(3599)))
+        XCTAssertEqual(AlarmEscalationPolicy.due(state: makeState([.low]), settings: allOn(), now: at(3600)),
+                       AlarmEscalationDue(reason: .lowNotAcknowledged, startedAt: t0))
+    }
+
+    func testTheLowestAlarmIsLookedAtBeforeTheLowOne() {
+        var settings = allOn()
+        settings.lowMinutes = 30
+        XCTAssertEqual(AlarmEscalationPolicy.due(state: makeState([.verylow]), settings: settings, now: at(1800))?.reason, .lowNotAcknowledged)
+        XCTAssertEqual(AlarmEscalationPolicy.due(state: makeState([.verylow]), settings: settings, now: at(3600))?.reason, .lowestNotAcknowledged)
+        settings.lowestEnabled = false
+        XCTAssertEqual(AlarmEscalationPolicy.due(state: makeState([.verylow]), settings: settings, now: at(3600))?.reason, .lowNotAcknowledged)
+    }
+
+    func testAHighAlarmWaitsFourHoursByDefault() {
+        XCTAssertNil(AlarmEscalationPolicy.due(state: makeState([.high]), settings: allOn(), now: at(14399)))
+        XCTAssertEqual(AlarmEscalationPolicy.due(state: makeState([.veryhigh]), settings: allOn(), now: at(14400)),
+                       AlarmEscalationDue(reason: .highNotAcknowledged, startedAt: t0))
+    }
+
+    func testNothingIsDueWhileTheFeatureOrTheReasonIsOff() {
+        var off = allOn()
+        off.enabled = false
+        XCTAssertNil(AlarmEscalationPolicy.due(state: makeState([.low]), settings: off, now: at(7200)))
+        var noLow = allOn()
+        noLow.lowEnabled = false
+        noLow.lowestEnabled = false
+        XCTAssertNil(AlarmEscalationPolicy.due(state: makeState([.low]), settings: noLow, now: at(7200)))
+    }
+
+    func testAMessageComesAtMostOnceInThreeHoursPerDirection() {
+        let now = at(20_000)
+        XCTAssertNil(AlarmEscalationPolicy.due(state: makeState([.low], sent: [.low: now.addingTimeInterval(-10_799)]), settings: allOn(), now: now))
+        XCTAssertEqual(AlarmEscalationPolicy.due(state: makeState([.low], sent: [.low: now.addingTimeInterval(-10_800)]), settings: allOn(), now: now)?.reason,
+                       .lowNotAcknowledged)
+        // a low message does not hold back a high one
+        XCTAssertEqual(AlarmEscalationPolicy.due(state: makeState([.high], sent: [.low: now.addingTimeInterval(-100)]), settings: allOn(), now: now)?.reason,
+                       .highNotAcknowledged)
+    }
+
+    func testAFailedSendIsTriedAgainAfterFiveMinutes() {
+        let now = at(20_000)
+        XCTAssertNil(AlarmEscalationPolicy.due(state: makeState([.low], attempt: [.low: now.addingTimeInterval(-299)]), settings: allOn(), now: now))
+        XCTAssertNotNil(AlarmEscalationPolicy.due(state: makeState([.low], attempt: [.low: now.addingTimeInterval(-300)]), settings: allOn(), now: now))
+    }
+
+    func testOnlyADeliveredMessageStartsTheThreeHourLimit() {
+        var state = AlarmEscalationState()
+        AlarmEscalationPolicy.record(&state, reason: .lowNotAcknowledged, delivered: 0, total: 2, error: "x", at: t0)
+        XCTAssertTrue(state.lastSentAt.isEmpty)
+        XCTAssertEqual(state.lastOutcome, AlarmEscalationOutcome(reason: .lowNotAcknowledged, at: t0, delivered: 0, total: 2, error: "x"))
+        AlarmEscalationPolicy.record(&state, reason: .highNotAcknowledged, delivered: 1, total: 2, error: nil, at: at(5))
+        XCTAssertEqual(state.lastSentAt, ["high": at(5)])
+        // a test message belongs to no direction
+        AlarmEscalationPolicy.record(&state, reason: .testing, delivered: 1, total: 1, error: nil, at: at(9))
+        XCTAssertEqual(state.lastSentAt, ["high": at(5)])
+    }
+
+    // MARK: Store
+
+    func testTheStoreIgnoresAlarmsWhileTheFeatureIsOff() {
+        let store = AlarmEscalationStore(defaults: defaults)
+        store.noteRaised(kind: .low, at: t0)
+        XCTAssertTrue(store.state.episodes.isEmpty)
+        store.updateSettings { $0.enabled = true }
+        store.noteRaised(kind: .low, at: t0)
+        store.noteRaised(kind: .high, at: t0)
+        XCTAssertEqual(Set(store.state.episodes.keys), ["1", "2"])
+        // an answer to a low alarm answers the very low one too, not the high one
+        store.noteRaised(kind: .verylow, at: t0)
+        store.acknowledge(alertKind: .low, at: at(1))
+        XCTAssertEqual(Set(store.state.episodes.keys), ["2"])
+        // switching it off forgets what waited, so that switching on later cannot send an old alarm
+        store.updateSettings { $0.enabled = false }
+        XCTAssertTrue(store.state.episodes.isEmpty)
+    }
+
+    func testTheStoreKeepsSettingsAndStateAcrossInstances() {
+        let first = AlarmEscalationStore(defaults: defaults)
+        first.updateSettings {
+            $0.enabled = true
+            $0.userName = "Anna"
+            $0.highMinutes = 90
+        }
+        first.noteRaised(kind: .low, at: t0)
+        let second = AlarmEscalationStore(defaults: defaults)
+        XCTAssertEqual(second.settings.userName, "Anna")
+        XCTAssertEqual(second.settings.highMinutes, 90)
+        XCTAssertEqual(second.state.episodes["1"]?.startedAt, t0)
+        second.lastLocation = place()
+        XCTAssertEqual(first.lastLocation, place())
+    }
+
+    // MARK: Message
+
+    func testTheLocationTexts() {
+        XCTAssertEqual(place().mapURL, "https://maps.google.com/?q=50.450100,30.523400")
+        XCTAssertEqual(place().gpsText, "GPS: 50.450100,30.523400 (+/- 20m)")
+        XCTAssertEqual(place(accuracy: nil).gpsText, "GPS: 50.450100,30.523400")
+        XCTAssertEqual(place().placeText, "5 Main Street, Springfield")
+        XCTAssertEqual(place(address: " ", accuracy: nil).placeText, "GPS: 50.450100,30.523400")
+        XCTAssertEqual(AlarmEscalationLocation.addressLine(subThoroughfare: "5", thoroughfare: "Main Street", locality: "Springfield"),
+                       "5 Main Street, Springfield")
+        XCTAssertEqual(AlarmEscalationLocation.addressLine(subThoroughfare: nil, thoroughfare: "Main Street", locality: nil), "Main Street")
+        XCTAssertNil(AlarmEscalationLocation.addressLine(subThoroughfare: "", thoroughfare: " ", locality: ""))
+    }
+
+    func testTheGlucoseSummary() {
+        let clock: (Date) -> String = { _ in "14:05" }
+        XCTAssertEqual(AlarmEscalationMessage.glucoseSummary(reading: reading(), now: at(120), clock: clock), "(glucose 54 mg/dL \u{2193})")
+        XCTAssertEqual(AlarmEscalationMessage.glucoseSummary(reading: reading(), now: at(601), clock: clock), "(glucose 54 mg/dL \u{2193} at 14:05)")
+        XCTAssertEqual(AlarmEscalationMessage.glucoseSummary(reading: reading(trend: "", isMmol: true), now: at(0), clock: clock), "(glucose 3.0 mmol/L)")
+        XCTAssertEqual(AlarmEscalationMessage.glucoseSummary(reading: nil, now: at(0), clock: clock), "")
+        XCTAssertEqual(AlarmEscalationMessage.glucoseSummary(reading: reading(mgdl: 0), now: at(0), clock: clock), "")
+    }
+
+    func testTheMessage() {
+        let clock: (Date) -> String = { _ in "14:05" }
+        let summary = AlarmEscalationMessage.glucoseSummary(reading: reading(), now: t0, clock: clock)
+        XCTAssertEqual(AlarmEscalationMessage.compose(reason: .lowNotAcknowledged, userName: "Anna", durationText: "1 hour", location: place(),
+                                                      glucoseSummary: summary, appName: "xDrip4iOS", now: t0, clock: clock),
+                       "Anna did not acknowledge a low glucose alert for 1 hour near 5 Main Street, Springfield "
+                       + "https://maps.google.com/?q=50.450100,30.523400 (glucose 54 mg/dL \u{2193}) automatic message from xDrip4iOS")
+        // no address, and a place seen more than ten minutes ago is dated
+        XCTAssertEqual(AlarmEscalationMessage.compose(reason: .lowNotAcknowledged, userName: "Anna", durationText: "1 hour",
+                                                      location: place(address: nil, age: 601), glucoseSummary: "", appName: "xDrip4iOS", now: t0, clock: clock),
+                       "Anna did not acknowledge a low glucose alert for 1 hour near GPS: 50.450100,30.523400 (+/- 20m) (location of 14:05) "
+                       + "https://maps.google.com/?q=50.450100,30.523400 automatic message from xDrip4iOS")
+        // nothing known but the reason
+        XCTAssertEqual(AlarmEscalationMessage.compose(reason: .lowNotAcknowledged, userName: "Anna", durationText: "1 hour", location: nil,
+                                                      glucoseSummary: "", appName: "xDrip4iOS", now: t0, clock: clock),
+                       "Anna did not acknowledge a low glucose alert for 1 hour automatic message from xDrip4iOS")
+    }
+
+    func testTheReasonTextsNameThePerson() {
+        for reason in AlarmEscalationReason.allCases {
+            XCTAssertTrue(AlarmEscalationMessage.reasonText(reason, userName: "Anna", durationText: "5 minutes").contains("Anna"), reason.rawValue)
+        }
+        XCTAssertTrue(AlarmEscalationMessage.reasonText(.highNotAcknowledged, userName: "Anna", durationText: "5 minutes").contains("5 minutes"))
+        XCTAssertFalse(AlarmEscalationMessage.durationText(seconds: 3600).isEmpty)
+    }
+
+    // MARK: Webhook body and destinations
+
+    private func escalation(test: Bool = false) -> OutboundApiEscalation {
+        OutboundApiEscalation(reason: .lowNotAcknowledged, userName: "Anna", startedAt: at(-3600), unacknowledgedSeconds: 3600, message: "the text",
+                              reading: reading(), location: place(), test: test, eventId: "escalation:x:1", createdAt: t0)
+    }
+
+    func testTheWebhookBody() throws {
+        let destination = OutboundApiDestination(name: "Hook", preset: .customJSON)
+        let data = OutboundApiRequestBuilder.escalationBody(destination: destination, escalation: escalation())
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(body["schema"] as? String, "xdrip.outbound.escalation.v1")
+        XCTAssertEqual(body["type"] as? String, "escalation")
+        XCTAssertEqual(body["reason"] as? String, "did_not_acknowledge_low_alert")
+        XCTAssertEqual(body["user_name"] as? String, "Anna")
+        XCTAssertEqual(body["unacknowledged_seconds"] as? Int, 3600)
+        XCTAssertEqual(body["started_at"] as? Int64, 1_799_996_400_000)
+        XCTAssertEqual(body["timestamp"] as? Int64, 1_800_000_000_000)
+        XCTAssertEqual(body["message"] as? String, "the text")
+        XCTAssertEqual(body["test"] as? Bool, false)
+        XCTAssertEqual(body["glucose_mgdl"] as? Int, 54)
+        XCTAssertEqual(body["trend_arrow"] as? String, "\u{2193}")
+        XCTAssertEqual(body["latitude"] as? Double, 50.4501)
+        XCTAssertEqual(body["longitude"] as? Double, 30.5234)
+        XCTAssertEqual(body["accuracy_m"] as? Double, 19.6)
+        XCTAssertEqual(body["map_url"] as? String, "https://maps.google.com/?q=50.450100,30.523400")
+        XCTAssertEqual(body["address"] as? String, "5 Main Street, Springfield")
+        // without a reading or a place those fields are left out
+        var bare = escalation()
+        bare.reading = nil
+        bare.location = nil
+        bare.startedAt = nil
+        let bareBody = try XCTUnwrap(try JSONSerialization.jsonObject(with: OutboundApiRequestBuilder.escalationBody(destination: destination, escalation: bare)) as? [String: Any])
+        XCTAssertNil(bareBody["glucose_mgdl"])
+        XCTAssertNil(bareBody["latitude"])
+        XCTAssertNil(bareBody["started_at"])
+    }
+
+    func testOnlyCompleteDestinationsSetToGetEscalationsAreReturned() {
+        let secrets = OutboundApiMemorySecretStore()
+        let store = OutboundApiStore(defaults: defaults, secretStore: secrets)
+        var forEscalation = OutboundApiDestination(name: "Family", preset: .telegramBot, chatId: "42")
+        forEscalation.enabled = false          // off for readings, still gets escalations
+        forEscalation.receivesEscalations = true
+        let notChosen = OutboundApiDestination(name: "Readings", preset: .telegramBot, chatId: "43")
+        var incomplete = OutboundApiDestination(name: "No token", preset: .telegramBot, chatId: "44")
+        incomplete.receivesEscalations = true
+        store.upsert(forEscalation, secrets: OutboundApiSecrets(token: token))
+        store.upsert(notChosen, secrets: OutboundApiSecrets(token: token))
+        store.upsert(incomplete, secrets: OutboundApiSecrets())
+        XCTAssertEqual(store.escalationDestinations().map { $0.destination.id }, [forEscalation.id])
+        XCTAssertEqual(store.readyDestinations().map { $0.destination.id }, [notChosen.id])
+        // an older saved destination has no such field and gets no escalations
+        let old = try? JSONDecoder().decode(OutboundApiDestination.self, from: Data(#"{"id":"a","name":"Old","preset":"telegram_bot"}"#.utf8))
+        XCTAssertEqual(old?.receivesEscalations, false)
+    }
+
+    /// The InfluxDB destination (xDrip+ port) and the alarm escalation (xDrip+ port) were written on separate branches: a database
+    /// holds readings, not messages, so it is never offered an escalation even when the switch was stored as on.
+    func testAnInfluxDatabaseIsNeverOfferedAnEscalation() async {
+        let transport = FakeOutboundTransport()
+        let store = OutboundApiStore(defaults: defaults, secretStore: OutboundApiMemorySecretStore())
+        var database = OutboundApiDestination(name: "Grafana", preset: .influxDB, influxDatabase: "xdrip")
+        database.receivesEscalations = true
+        let secrets = OutboundApiSecrets(url: "http://192.168.1.20:8086")
+        store.upsert(database, secrets: secrets)
+        XCTAssertNil(OutboundApiValidation.issue(for: database, secrets: secrets))
+        XCTAssertTrue(store.escalationDestinations().isEmpty)
+        let dispatcher = OutboundApiDispatcher(store: store, transport: transport)
+        let result = await dispatcher.deliverEscalation(destination: database, secrets: secrets, escalation: escalation(), now: t0)
+        XCTAssertFalse(result.ok)
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testTelegramGetsOneNewMessagePerChatAndTheStateIsKeptApart() async {
+        let transport = FakeOutboundTransport()
+        let store = OutboundApiStore(defaults: defaults, secretStore: OutboundApiMemorySecretStore())
+        let dispatcher = OutboundApiDispatcher(store: store, transport: transport)
+        var destination = OutboundApiDestination(name: "Family", preset: .telegramBot, chatId: "1, 2")
+        destination.receivesEscalations = true
+        transport.responses = [(200, #"{"ok":true,"result":{"message_id":5}}"#), (200, #"{"ok":true,"result":{"message_id":6}}"#)]
+        let result = await dispatcher.deliverEscalation(destination: destination, secrets: OutboundApiSecrets(token: token), escalation: escalation(), now: t0)
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(transport.requests.count, 2)
+        XCTAssertEqual(transport.requests[0].url?.absoluteString, "https://api.telegram.org/bot" + token + "/sendMessage")
+        XCTAssertEqual(transport.json(at: 0)["chat_id"] as? String, "1")
+        XCTAssertEqual(transport.json(at: 0)["text"] as? String, "the text")
+        XCTAssertEqual(transport.json(at: 1)["chat_id"] as? String, "2")
+        let state = store.state(id: destination.id)
+        XCTAssertEqual(state.lastEscalationAt, t0)
+        XCTAssertEqual(state.lastEscalationSuccessAt, t0)
+        XCTAssertNil(state.lastEscalationError)
+        // the readings' state is not touched: no bubble to edit, no "last sent"
+        XCTAssertTrue(state.bubbles.isEmpty)
+        XCTAssertNil(state.lastSuccessAt)
+        XCTAssertNil(state.lastAttemptAt)
+    }
+
+    func testAWebhookEscalationFailureIsRecordedWithoutTheSecrets() async {
+        let transport = FakeOutboundTransport()
+        let store = OutboundApiStore(defaults: defaults, secretStore: OutboundApiMemorySecretStore())
+        let dispatcher = OutboundApiDispatcher(store: store, transport: transport)
+        let destination = OutboundApiDestination(name: "Hook", preset: .customJSON)
+        transport.responses = [(500, "bad https://example.com/hook?key=SECRET99")]
+        let result = await dispatcher.deliverEscalation(destination: destination, secrets: OutboundApiSecrets(url: "https://example.com/hook?key=SECRET99", headers: "X-Test: 1"),
+                                                        escalation: escalation(), now: t0)
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(transport.requests[0].value(forHTTPHeaderField: "X-Test"), "1")
+        XCTAssertEqual(transport.json(at: 0)["schema"] as? String, "xdrip.outbound.escalation.v1")
+        let state = store.state(id: destination.id)
+        XCTAssertEqual(state.lastEscalationError, "bad ***")
+        XCTAssertEqual(state.lastEscalationAt, t0)
+        XCTAssertNil(state.lastEscalationSuccessAt)
+    }
+
+    // MARK: Manager
+
+    private struct Rig {
+        let manager: AlarmEscalationManager
+        let escalationStore: AlarmEscalationStore
+        let outboundStore: OutboundApiStore
+        let transport: FakeOutboundTransport
+        let telegram: OutboundApiDestination
+        let webhook: OutboundApiDestination
+    }
+
+    private func makeRig(withDestinations: Bool = true) -> Rig {
+        let transport = FakeOutboundTransport()
+        let outboundStore = OutboundApiStore(defaults: defaults, secretStore: OutboundApiMemorySecretStore())
+        let escalationStore = AlarmEscalationStore(defaults: defaults)
+        escalationStore.updateSettings {
+            $0 = AlarmEscalationSettings()
+            $0.enabled = true
+            $0.userName = "Anna"
+        }
+        var telegram = OutboundApiDestination(name: "Family", preset: .telegramBot, chatId: "42")
+        telegram.enabled = false
+        telegram.receivesEscalations = true
+        var webhook = OutboundApiDestination(name: "Hook", preset: .customJSON)
+        webhook.receivesEscalations = true
+        if withDestinations {
+            outboundStore.upsert(telegram, secrets: OutboundApiSecrets(token: token))
+            outboundStore.upsert(webhook, secrets: OutboundApiSecrets(url: "https://example.com/hook"))
+        }
+        let current = reading()
+        let manager = AlarmEscalationManager(escalationStore: escalationStore, outboundStore: outboundStore,
+                                             dispatcher: OutboundApiDispatcher(store: outboundStore, transport: transport),
+                                             locator: FakeEscalationLocator(), readingProvider: { _ in current })
+        return Rig(manager: manager, escalationStore: escalationStore, outboundStore: outboundStore, transport: transport,
+                   telegram: telegram, webhook: webhook)
+    }
+
+    func testAnEscalationGoesToEveryDestinationThatGetsIt() async {
+        let rig = makeRig()
+        let outcome = await rig.manager.send(reason: .lowNotAcknowledged, startedAt: at(-3600), test: false, now: t0)
+        XCTAssertEqual(outcome, .sent(delivered: 2, total: 2))
+        XCTAssertEqual(rig.transport.requests.count, 2)
+        let text = rig.transport.json(at: 0)["text"] as? String ?? ""
+        XCTAssertTrue(text.contains("Anna"), text)
+        XCTAssertTrue(text.contains("54 mg/dL"), text)
+        let body = rig.transport.json(at: 1)
+        XCTAssertEqual(body["reason"] as? String, "did_not_acknowledge_low_alert")
+        XCTAssertEqual(body["unacknowledged_seconds"] as? Int, 3600)
+        XCTAssertEqual(body["event_id"] as? String, "escalation:did_not_acknowledge_low_alert:1799996400000")
+        XCTAssertEqual(body["test"] as? Bool, false)
+        XCTAssertEqual(body["glucose_mgdl"] as? Int, 54)
+        XCTAssertNil(body["latitude"])
+    }
+
+    func testATestMessageSaysItIsATestAndStartsNoLimit() async {
+        let rig = makeRig()
+        let outcome = await rig.manager.sendTest(now: t0)
+        XCTAssertEqual(outcome, .sent(delivered: 2, total: 2))
+        let body = rig.transport.json(at: 1)
+        XCTAssertEqual(body["test"] as? Bool, true)
+        XCTAssertEqual(body["reason"] as? String, "testing_feature")
+        XCTAssertTrue((body["event_id"] as? String ?? "").hasPrefix("test-"))
+        let state = rig.escalationStore.state
+        XCTAssertEqual(state.lastOutcome?.reason, .testing)
+        XCTAssertEqual(state.lastOutcome?.delivered, 2)
+        XCTAssertTrue(state.lastSentAt.isEmpty)
+    }
+
+    func testAskingForHelpIsNotATest() async {
+        let rig = makeRig()
+        _ = await rig.manager.requestAssistance(now: t0)
+        let body = rig.transport.json(at: 1)
+        XCTAssertEqual(body["test"] as? Bool, false)
+        XCTAssertEqual(body["reason"] as? String, "requested_assistance")
+        XCTAssertTrue((body["event_id"] as? String ?? "").hasPrefix("help-"))
+    }
+
+    func testWithoutADestinationNothingIsSentOrMarked() async {
+        let rig = makeRig(withDestinations: false)
+        let outcome = await rig.manager.sendTest(now: t0)
+        XCTAssertEqual(outcome, .noDestination)
+        XCTAssertTrue(rig.transport.requests.isEmpty)
+        XCTAssertNil(rig.escalationStore.state.lastOutcome)
+        // an alarm that is due, with nowhere to send it, does not even count as an attempt
+        rig.escalationStore.updateSettings { $0.lowEnabled = true }
+        rig.escalationStore.noteRaised(kind: .low, at: at(-3601))
+        rig.manager.evaluate(now: t0)
+        XCTAssertTrue(rig.escalationStore.state.lastAttemptAt.isEmpty)
+    }
+
+    func testAFailedSendIsRecordedWithItsError() async {
+        let rig = makeRig()
+        rig.transport.failure = URLError(.notConnectedToInternet)
+        let outcome = await rig.manager.sendTest(now: t0)
+        guard case .failed(let message) = outcome else { return XCTFail("expected a failure, got \(outcome)") }
+        XCTAssertFalse(message.isEmpty)
+        let state = rig.escalationStore.state
+        XCTAssertEqual(state.lastOutcome?.delivered, 0)
+        XCTAssertEqual(state.lastOutcome?.total, 2)
+        XCTAssertFalse((state.lastOutcome?.error ?? "").isEmpty)
+    }
+
+    func testEvaluateSendsOnceForAnAlarmThatIsDue() async {
+        let rig = makeRig()
+        rig.escalationStore.updateSettings { $0.lowEnabled = true }
+        rig.escalationStore.noteRaised(kind: .low, at: at(-3600))
+        rig.manager.evaluate(now: t0)
+        // the attempt is marked at once, the send finishes a moment later
+        XCTAssertEqual(rig.escalationStore.state.lastAttemptAt["low"], t0)
+        for _ in 0..<100 where rig.escalationStore.state.lastSentAt["low"] == nil {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNotNil(rig.escalationStore.state.lastSentAt["low"])
+        XCTAssertEqual(rig.transport.requests.count, 2)
+        XCTAssertEqual(rig.escalationStore.state.lastOutcome?.reason, .lowNotAcknowledged)
+        // the same alarm does not send again within three hours
+        rig.manager.evaluate(now: at(60))
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(rig.transport.requests.count, 2)
     }
 }

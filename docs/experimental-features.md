@@ -15,7 +15,7 @@ section and a footer that explains it in full:
 - **Glucose prediction** (with Dose hints);
 - **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
   through Nightscout, Food photo, Apple Health activity;
-- **Alarms** (with Quiet window), **Restricted mode**, **Power saving**.
+- **Alarms** (with Quiet window and Smart alarms), **Restricted mode**, **Power saving**.
 
 The Settings search finds every one of these rows and opens the screen that holds it.
 
@@ -353,6 +353,31 @@ episodes to xDrip's snooze-based alarms):
   the same fall. Once one of them has fired and been snoozed, the other stays quiet for the chosen
   time. Low and Very Low are never held back.
 
+## Smart alarms
+
+Settings → Experimental features → Alarms → **Smart alarms** (`experimentalSmartAlerting`, off by default; xDrip+
+"smart alerting", `BgReading.trendingToAlertEnd`). A **Low** or **High** alarm is not raised while glucose is already
+moving back out of its zone: it would only announce something that is resolving.
+
+- Low is skipped when glucose has risen by **more than 4 mg/dL in the last 5 minutes or more than 10 in the last 10**;
+  High when it has fallen by **more than 1 mg/dL in 5 minutes or more than 2 in 10** (xDrip+'s numbers, strict `>`).
+  The High limits are small on purpose, as in xDrip+: a High is skipped as soon as glucose falls at all.
+- **Urgent Low and Urgent High always alarm**, like the other alarms that are not Low or High. So does a Low or High
+  when there are not enough recent readings: both comparison readings must exist (xDrip+ needs three readings).
+- **Scaled for 1-minute sensors.** xDrip+ takes the previous two readings, which are 5 minutes apart. Here the
+  references are the newest reading at least 4 minutes older (at most 10) and the newest at least 9 minutes older
+  (at most 20), and each change is scaled to exactly 5 and 10 minutes, so Libre 2 / Sibionics and a 5-minute sensor
+  mean the same, jittered timestamps do no harm, and a lost packet (a reference 10 minutes old instead of 5) does not
+  double the change. Invalid (zero) readings are ignored.
+- **Nothing is snoozed.** A skipped alarm leaves no trace: the next reading decides again, so the alarm comes as
+  usual when glucose stops recovering. A snooze the user set is respected as before. One switch covers both xDrip+'s
+  "smart alerting" (a new alarm) and "smart snoozing" (an alarm that would repeat after its snooze), because here
+  both go through the same check; the log says `kept quiet by smart alerting`.
+- Works with every source (master and follower): it reads the stored readings. It does not change what other
+  alarms do (Persistent High, Predicted High, Fast Drop/Rise and the other experimental alarm settings still apply on
+  their own terms). *No High alarm while falling* (JugglucoNG, 0.5 mg/dL a minute, High only) is a separate switch.
+- Test numbers: `tools/smart_alerting_reference.py`. Uncompiled and never tried with a real sensor.
+
 ## Persistent high alert
 
 Settings → Alerts → **Persistent High** (`AlertKind.persistentHigh`, raw value 18, off by default;
@@ -452,7 +477,7 @@ sensor the camera draws a live distance-coloured outline of the objects and tell
 Settings → Experimental features → Treatments and devices → Glucose meters (after JugglucoNG's meter support). One meter is
 paired: search, tap it, and iOS asks for its PIN when the meter needs one. Its finger-stick readings
 are logged as **BG checks** (entered by the meter's name), so they show on the chart and go to
-Nightscout like any BG check; they are not used to calibrate. Supported: meters with the standard
+Nightscout like any BG check; by default they are not used to calibrate (see "Calibrate from meter readings" below). Supported: meters with the standard
 Bluetooth Glucose Profile (service 0x1808: Contour Next One, Accu-Chek Guide/Instant, CareSens and
 others) through the Record Access Control Point, OneTouch Verio (vendor protocol ported from
 JugglucoNG `VerioSession`: at most 15 records per connection, newest first). Only records newer than
@@ -463,6 +488,14 @@ a measurement). ELTA Satellite (Сателлит+, Nordic UART, JugglucoNG `Sate
 the code printed on the meter (or its three-digit PIN) when paired; it sets the meter's clock and
 reads up to ten records, newest first, converting capillary to plasma (×1.12) as JugglucoNG does.
 Never tried on a real meter.
+
+### Calibrate from meter readings
+
+Settings → Experimental features → Treatments and devices → Glucose meters → **Calibrate from meter readings**: Off (default),
+Ask me, Automatic. Port of xDrip+'s `bluetooth_meter_for_calibrations` (Ask me) and `bluetooth_meter_for_calibrations_auto`
+(Automatic, `BloodTest.opportunisticCalibration`). Details and the places where this differs from xDrip+: `docs/meter-calibration.md`.
+Only the newest new reading of a meter read is considered, and only for Sibionics 1/2, iCan, AiDex, Anytime, Ottai and CareSens Air in
+master mode. **Never compiled, never tried with a real meter or sensor.**
 
 ## IOB and COB through Nightscout
 
@@ -530,7 +563,10 @@ against a JugglucoNG phone.
 
 ## Insulin pens (NFC)
 
-Settings → Experimental features → Treatments and devices → **Insulin pens (NFC)** reads the dose log of a **NovoPen 6** or
+The **Insulin pens** screen also pairs an **InPen** and a **Pendiq 2.0** over Bluetooth, see `docs/ble-pens.md`.
+Below is the NFC reader.
+
+Settings → Experimental features → Treatments and devices → **Insulin pens** reads the dose log of a **NovoPen 6** or
 **NovoPen Echo Plus** and adds the doses you confirm to the treatments.
 
 > This reader is a port of JugglucoNG's (itself from xDrip+'s OpenNov) and has **not yet been

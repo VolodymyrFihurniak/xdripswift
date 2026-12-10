@@ -20,12 +20,22 @@ final class BackupService: @unchecked Sendable {
         UserDefaults.Key.dexcomSensorSessionIdentityData.rawValue,
         // Outbound API destinations: their tokens live in the Keychain and cannot move, and the delivery state is local.
         "outboundApiDestinations", "outboundApiState",
+        // Alarm escalation: it works only with the destinations above, and what it waited for belongs to this phone.
+        "alarmEscalationSettings", "alarmEscalationState", "alarmEscalationLastLocation",
         // Tidepool: what was uploaded and the device name belong to this phone; the sign-in is in the Keychain.
         "tidepoolState", "tidepoolDeviceId", "tidepoolLastEmail",
+        // Nocturne: the cursors, the treatment ledger and the issued client id belong to this phone; the sign-in is in the Keychain.
+        "nocturneState", "nocturneTreatmentLedger", "nocturneRegistration",
         // Sign in with ChatGPT (food photo): the host id and the issued client belong to this phone; the tokens are in the Keychain.
         "foodPhotoChatGPTHostID", "foodPhotoChatGPTAccounts", "foodPhotoChatGPTWelcomeShown",
+        // GlucoMen NFC meters: which meters this phone read, when, and how many results it took from each.
+        "glucoMenMeters",
         // Apple Health activity: which workouts this phone already imported and when it last read them.
         "healthActivityImportedWorkouts", "healthActivityLastSync", "healthActivityImportedCount", "healthActivityLastProblem",
+        // Vehicle mode: whether this phone is in a car now, and the name of its car's Bluetooth device.
+        "vehicleModeState", "vehicleModeCarAudioName",
+        // Meter readings as calibrations: the waiting reading and what became of the last one belong to this phone's meter.
+        MeterCalibrationStore.pendingKey, MeterCalibrationStore.handledKey, MeterCalibrationStore.outcomeKey,
         UserDefaults.Key.nightscoutFollowerGapFillLastAuditEndDate.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillSite.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillCoverage.rawValue,
@@ -62,6 +72,8 @@ final class BackupService: @unchecked Sendable {
         UserDefaults.Key.loopShareLiveReadings.rawValue,
         LatestReadingSmoothing.stateKey,
         NightscoutSyncManager.historicalBgQueueKey,
+        // "Send history again": how far the last run got belongs to this phone and the Nightscout site it was started for.
+        NightscoutBackfill.progressKey,
         UserDefaults.Key.bgAdjustmentEditingPreferences.rawValue,
         UserDefaults.Key.bgSmoothingPeriodInMinutes.rawValue,
         UserDefaults.Key.bgSmoothingStrength.rawValue,
@@ -1086,6 +1098,8 @@ final class BackupService: @unchecked Sendable {
         !accountKeys.contains(key) && !excludedSettingKeys.contains(key)
             && !key.hasPrefix(UserDefaults.Key.dexcomG7PairingCode.rawValue + "-")
             && !key.hasPrefix(UserDefaults.Key.dexcomG7BluetoothSlot.rawValue + "-")
+            // the G6 preemptive session restart is per transmitter and off-label: a restored backup never switches it on
+            && !key.hasPrefix(DexcomG6PreemptiveRestartStore.keyPrefix)
     }
 
     private func storedSettings() throws -> [String: BackupPropertyListValue] {

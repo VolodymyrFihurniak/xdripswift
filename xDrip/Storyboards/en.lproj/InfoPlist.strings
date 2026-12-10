@@ -1,5 +1,5 @@
 /* Permission prompts of Info.plist (the Info.plist values are the English text). */
-"NFCReaderUsageDescription" = "xDrip4iOS uses NFC to scan Libre sensors and insulin pens.";
+"NFCReaderUsageDescription" = "xDrip4iOS uses NFC to scan Libre sensors, insulin pens and GlucoMen meters.";
 "NSBluetoothAlwaysUsageDescription" = "Connect to CGM Transmitter and M5Stack";
 "NSBluetoothPeripheralUsageDescription" = "Connect to CGM Transmitter and M5Stack";
 "NSCalendarsFullAccessUsageDescription" = "To create events with BG reading values, so that they can be viewed on Apple Watch and CarPlay";
@@ -8,3 +8,6 @@
 "NSContactsUsageDescription" = "To update the contact photo with an image showing the current BG values";
 "NSHealthShareUsageDescription" = "Read your workouts, steps and heart rate to log exercise and show activity next to glucose";
 "NSHealthUpdateUsageDescription" = "Store bloodglucose readings";
+"NSLocalNetworkUsageDescription" = "Reach an InfluxDB server on your local network to write glucose readings to it";
+"NSMotionUsageDescription" = "Detect when you are driving, to raise the low alarm limits and speak readings (vehicle mode). The motion type is read on the phone only.";
+"NSLocationWhenInUseUsageDescription" = "Adds the location of this iPhone to the message that asks for help when you do not answer a glucose alarm";

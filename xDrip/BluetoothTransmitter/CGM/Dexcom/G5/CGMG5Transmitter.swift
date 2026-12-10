@@ -2,6 +2,7 @@ import Foundation
 import CoreBluetooth
 import CoreData
 import os
+import UserNotifications
 
 class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
 
@@ -204,6 +205,9 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
     private var dexcomSessionStopTxMessageToSendToTransmitter: DexcomSessionStopTxMessage?
     
     private var timeStampLastConnection = Date(timeIntervalSince1970: 0)
+
+    /// true once a transmitter time message was received on the present connection (reset at every connect), used by the preemptive session restart
+    private var transmitterTimeReceivedSinceConnect = false
 
     // Last genuine battery packet for this exact saved Dexcom peripheral.
     // This keeps request cadence device-local instead of consulting the active-CGM cache.
@@ -415,6 +419,8 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
         }
 
         sendGlucoseDataToDelegate()
+
+        noteLinkLostForPreemptiveRestart()
 
         // setting characteristics to nil, they will be reinitialized at next connect
         writeControlCharacteristic = nil
@@ -944,6 +950,7 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
         super.centralManager(central, didConnect: peripheral)
         
         timeStampLastConnection = Date()
+        transmitterTimeReceivedSinceConnect = false
 
         // to be sure waitingPairingConfirmation is reset to false
         waitingPairingConfirmation = false
@@ -1080,7 +1087,8 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
     // if using an Anubis transmitter and the user has chosen to override the max days, we can return this value
     // if not, return the standard maxSensorAgeInDays
     func maxSensorAgeInDays() -> Double? {
-        if isAnubis, let activeSensorMaxSensorAgeInDaysOverridenAnubis = UserDefaults.standard.activeSensorMaxSensorAgeInDaysOverridenAnubis, activeSensorMaxSensorAgeInDaysOverridenAnubis > 0 {
+        // a session that is restarted ahead of its end outlives the 10 days as well, so the user's own number applies there too
+        if isAnubis || DexcomG6PreemptiveRestartStore.isEnabled(for: transmitterId), let activeSensorMaxSensorAgeInDaysOverridenAnubis = UserDefaults.standard.activeSensorMaxSensorAgeInDaysOverridenAnubis, activeSensorMaxSensorAgeInDaysOverridenAnubis > 0 {
             return activeSensorMaxSensorAgeInDaysOverridenAnubis
         } else {
             return ConstantsDexcomG5.maxSensorAgeInDays
@@ -1105,6 +1113,9 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
     func startSensor(sensorCode: String?, startDate: Date) {
         // assign sensorStartToSendToTransmitter to nil, because a new sensor start command must be sent
         sensorStartToSendToTransmitter = nil
+        
+        // a new sensor ends a pending preemptive restart of the old one
+        DexcomG6PreemptiveRestartStore.clearRecord()
         
         guard startDate != sensorStartDate else {
             trace("in startSensor, but startDate is equal to already known sensorStartDate, so it looks as if a startSensor is done for a sensor that is already started. No further processing", log: log, category: ConstantsLog.categoryCGMG5, type: .info)
@@ -1135,6 +1146,9 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
         }
 
         trace("in stopsensor, storing sensor stop  info, will be sent to transmitter at next connect", log: log, category: ConstantsLog.categoryCGMG5, type: .info)
+        
+        // the user stops the sensor: a pending preemptive restart must not start it again
+        DexcomG6PreemptiveRestartStore.clearRecord()
         
         dexcomSessionStopTxMessageToSendToTransmitter = DexcomSessionStopTxMessage(stopDate: stopDate, transmitterStartDate: transmitterStartDate)
         
@@ -1473,6 +1487,9 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
         
         }
         
+        // whatever the stop answered, a preemptive restart goes on with its start
+        noteStopAnswerForPreemptiveRestart()
+        
     }
     
     /// process sessionStartRxMessage
@@ -1486,6 +1503,9 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
                   dexcomSessionStartRxMessage.sessionStartDate.toString(timeStyle: .long, dateStyle: .long),
                   dexcomSessionStartRxMessage.status.description,
                   dexcomSessionStartRxMessage.transmitterStartDate.toString(timeStyle: .long, dateStyle: .long))
+            
+            // the answer to the start of a preemptive restart is not a sensor start of the user: it must not reach the sensor bookkeeping
+            if noteStartAnswerForPreemptiveRestart(dexcomSessionStartRxMessage) { return }
             
             // send sensor status to delegate
             DispatchQueue.main.async { [weak self] in
@@ -1580,7 +1600,10 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
             glucoseTxSent = true
         case .SensorWarmup, .SessionStopped:
             lastGlucoseInSensorDataRxReading = nil
-            if algorithmStatus == .SessionStopped {
+            if algorithmStatus == .SessionStopped && isPreemptiveRestartStopStartInProgress() {
+                // the stop of a preemptive restart: the start follows, the xDrip4iOS sensor is not stopped
+                trace("in processGlucoseG6DataRxMessageOrGlucoseDataRxMessage, session stopped by the preemptive restart, not reporting a stopped sensor", log: log, category: ConstantsLog.categoryCGMG5, type: .info)
+            } else if algorithmStatus == .SessionStopped {
                 reportedConfirmedSensorStartDate = nil
                 DispatchQueue.main.async { [weak self] in
                     self?.cgmTransmitterDelegate?.sensorStopDetected()
@@ -1829,6 +1852,11 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
     /// process transmitterTimeRxMessage
     private func processTransmitterTimeRxMessage(value:Data) {
         if let transmitterTimeRxMessage = DexcomTransmitterTimeRxMessage(data: value) {
+            transmitterTimeReceivedSinceConnect = true
+            
+            // after a preemptive restart the session start counter is a new one: bind it to the running xDrip4iOS sensor before the identity is read below
+            adoptPreemptiveRestartIfConfirmed(clock: transmitterTimeRxMessage)
+            
             let identity = UserDefaults.standard.dexcomSensorSessionIdentityData.flatMap {
                 try? JSONDecoder().decode(DexcomSensorSessionIdentity.self, from: $0)
             }
@@ -1896,9 +1924,214 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
             } else {
                 trace("in processTransmitterTimeRxMessage, transmitterStartDate is nil", log: log, category: ConstantsLog.categoryCGMG5, type: .info)
             }
+            
+            // a session that has run long enough is restarted ahead of its end, when the user asked for it
+            requestPreemptiveRestartIfDue(clock: transmitterTimeRxMessage, resolvedSessionStartDate: establishedStartDate ?? transmitterTimeRxMessage.sensorStartDate)
         } else {
             trace("in processTransmitterTimeRxMessage, transmitterTimeRxMessage is nil", log: log, category: ConstantsLog.categoryCGMG5, type: .info)
         }
+    }
+
+    // MARK: - preemptive session restart ("time travel")
+    
+    // xDrip+ `Ob1G5StateMachine.restartSensorWithTimeTravel`. Off-label, switched on per transmitter by the user, see DexcomG6PreemptiveRestart.
+    // One request lives in UserDefaults (DexcomG6PreemptiveRestartStore) because the stop and the start are two commands and the link can be lost between them.
+    
+    /// - xDrip+ `Ob1G5StateMachine`, case `TransmitterTimeRxMessage`: a session older than 9 days is restarted with a start time in the past
+    /// - only a G6 (not ONE), in primary mode, with firmware that xDrip+ knows to take it, and only a session that is the running xDrip4iOS sensor
+    private func requestPreemptiveRestartIfDue(clock: DexcomTransmitterTimeRxMessage, resolvedSessionStartDate: Date?) {
+        guard !useOtherApp,
+              transmitterId.isFireFly(),
+              useFireFlyFlow(),
+              DexcomG6PreemptiveRestartStore.isEnabled(for: transmitterId),
+              DexcomG6PreemptiveRestart.isCapable(firmware: firmware),
+              DexcomG6PreemptiveRestart.isDue(sessionDuration: clock.sessionDuration) else { return }
+        
+        let now = Date()
+        
+        // one request at a time, one that never finished is dropped here
+        if let pendingRecord = DexcomG6PreemptiveRestartStore.record() {
+            guard pendingRecord.isExpired(now: now) else { return }
+            trace("in requestPreemptiveRestartIfDue, dropping an old restart request that was never completed", log: log, category: ConstantsLog.categoryCGMG5, type: .info)
+            DexcomG6PreemptiveRestartStore.clearRecord()
+        }
+        
+        guard DexcomG6PreemptiveRestart.mayRequest(lastRequest: DexcomG6PreemptiveRestartStore.lastRequest(for: transmitterId), now: now) else {
+            trace("in requestPreemptiveRestartIfDue, the session is due for a restart but the latest request is less than %{public}@ hours old", log: log, category: ConstantsLog.categoryCGMG5, type: .info, (DexcomG6PreemptiveRestart.minimumTimeBetweenRequests / 3600).description)
+            return
+        }
+        
+        // the restart must continue the xDrip4iOS sensor: the session that the transmitter reports has to be the one of the active sensor
+        guard let activeSensorStartDate = UserDefaults.standard.activeSensorStartDate ?? activeSensorStartDateAtInitialization,
+              let resolvedSessionStartDate,
+              abs(activeSensorStartDate.timeIntervalSince(resolvedSessionStartDate)) <= Self.sensorStartDateTolerance else {
+            trace("in requestPreemptiveRestartIfDue, the session is due for a restart but it is not the session of the active sensor, no restart", log: log, category: ConstantsLog.categoryCGMG5, type: .info)
+            return
+        }
+        
+        let extended = DexcomG6PreemptiveRestartStore.usesExtendedTimeTravel(for: transmitterId) && DexcomG6PreemptiveRestart.supportsExtendedTimeTravel(firmware: firmware)
+        
+        let record = DexcomG6PreemptiveRestartRecord(
+            transmitterID: transmitterId,
+            activeSensorStartDate: activeSensorStartDate,
+            requestedStartDate: DexcomG6PreemptiveRestart.requestedStartDate(now: now, extended: extended),
+            now: now
+        )
+        
+        DexcomG6PreemptiveRestartStore.save(record)
+        DexcomG6PreemptiveRestartStore.setLastRequest(now, for: transmitterId)
+        
+        trace("in requestPreemptiveRestartIfDue, requesting a preemptive session restart, session age = %{public}@ days, requested start = %{public}@, extended = %{public}@, firmware = %{public}@", log: log, category: ConstantsLog.categoryCGMG5, type: .info, ((clock.sessionDuration ?? 0) / 86400).description, record.requestedStartDate.toStringForTrace(timeStyle: .long, dateStyle: .long), extended.description, firmware ?? "unknown")
+        
+        postPreemptiveRestartNotification(failed: false)
+    }
+    
+    /// - sends the next command of a pending preemptive restart: the stop first, the start when the transmitter has answered the stop
+    /// - returns true when the flow has to wait (a command was sent or its answer is awaited), false when the normal flow can go on
+    private func continuePreemptiveRestart() -> Bool {
+        guard var record = DexcomG6PreemptiveRestartStore.record(), record.transmitterID == transmitterId else { return false }
+        
+        let now = Date()
+        
+        guard !record.isExpired(now: now) else {
+            trace("in continuePreemptiveRestart, the restart request is too old, dropping it", log: log, category: ConstantsLog.categoryCGMG5, type: .info)
+            DexcomG6PreemptiveRestartStore.clearRecord()
+            return false
+        }
+        
+        guard let transmitterStartDate = transmitterStartDate else { return false }
+        
+        switch record.nextAction() {
+        case .sendStop:
+            trace("in continuePreemptiveRestart, sending the stop of the restart", log: log, category: ConstantsLog.categoryCGMG5, type: .info)
+            sendSessionStopTxMessage(dexcomSessionStopTxMessage: DexcomSessionStopTxMessage(stopDate: record.requestedStartDate, transmitterStartDate: transmitterStartDate))
+            record.stopWasSent()
+            
+        case .sendStart:
+            // after a lost link the start may have gone through: the transmitter time of this connection can confirm it before the start is sent again
+            if record.startAttempts > 0 && !transmitterTimeReceivedSinceConnect {
+                sendTransmitterTimeTxMessage()
+                return true
+            }
+            
+            let transmitterTime = record.startTransmitterTime(transmitterStartDate: transmitterStartDate)
+            trace("in continuePreemptiveRestart, sending the start of the restart, attempt %{public}@, transmitter time = %{public}@", log: log, category: ConstantsLog.categoryCGMG5, type: .info, (record.startAttempts + 1).description, transmitterTime.description)
+            sendPreemptiveRestartStartTxMessage(startDate: record.requestedStartDate, transmitterTime: transmitterTime)
+            record.startWasSent(startTransmitterTime: transmitterTime)
+            
+        case .wait:
+            return true
+            
+        case .proceed:
+            return false
+            
+        case .giveUp:
+            trace("in continuePreemptiveRestart, the transmitter did not take the start, giving up", log: log, category: ConstantsLog.categoryCGMG5, type: .error)
+            DexcomG6PreemptiveRestartStore.clearRecord()
+            postPreemptiveRestartNotification(failed: true)
+            return false
+        }
+        
+        DexcomG6PreemptiveRestartStore.save(record)
+        
+        return true
+    }
+    
+    /// sends the start of a preemptive restart, with super.writeDataToPeripheral like the start of a sensor
+    private func sendPreemptiveRestartStartTxMessage(startDate: Date, transmitterTime: Int) {
+        guard let writeControlCharacteristic = writeControlCharacteristic else {
+            trace("in sendPreemptiveRestartStartTxMessage, writeControlCharacteristic is nil", log: log, category: ConstantsLog.categoryCGMG5, type: .error)
+            return
+        }
+        
+        let sessionStartTxMessage = DexcomSessionStartTxMessage(startDate: startDate, transmitterTime: transmitterTime)
+        
+        _ = super.writeDataToPeripheral(data: sessionStartTxMessage.data, characteristicToWriteTo: writeControlCharacteristic, type: .withResponse)
+    }
+    
+    /// the transmitter answered the stop (xDrip+ sends the start behind the stop whatever the answer was)
+    private func noteStopAnswerForPreemptiveRestart() {
+        guard var record = DexcomG6PreemptiveRestartStore.record(), record.transmitterID == transmitterId, record.stage == .stopSent else { return }
+        
+        record.stopWasAnswered()
+        DexcomG6PreemptiveRestartStore.save(record)
+    }
+    
+    /// - returns true when the answer belongs to the start that this app sent for a preemptive restart
+    /// - an accepted start is confirmed by the next transmitter time message, which is asked for at once
+    private func noteStartAnswerForPreemptiveRestart(_ message: DexcomSessionStartRxMessage) -> Bool {
+        guard var record = DexcomG6PreemptiveRestartStore.record(), record.transmitterID == transmitterId, record.stage == .startSent else { return false }
+        
+        // only a new session counts: "session in progress" answers mean that the stop did not take
+        let accepted = message.status == 0 && message.sessionStartResponse == .manualCalibrationSessionStarted
+        
+        trace("in noteStartAnswerForPreemptiveRestart, the transmitter answered the start of the restart, accepted = %{public}@, answer = %{public}@", log: log, category: ConstantsLog.categoryCGMG5, type: .info, accepted.description, message.sessionStartResponse.description)
+        
+        record.startWasAnswered(accepted: accepted, now: Date())
+        DexcomG6PreemptiveRestartStore.save(record)
+        
+        if accepted {
+            timeStampLastSensorStartTimeRead = Date(timeIntervalSince1970: 0)
+        }
+        
+        return true
+    }
+    
+    /// - a transmitter time message that reports the session start that the restart asked for binds the new counter to the xDrip4iOS sensor that was running before,
+    ///   so that the restart is not taken for a new sensor (calibrations and sensor age stay)
+    /// - without a match nothing is changed: the session is then handled like any session that the transmitter reports
+    private func adoptPreemptiveRestartIfConfirmed(clock: DexcomTransmitterTimeRxMessage) {
+        guard let record = DexcomG6PreemptiveRestartStore.record(), record.transmitterID == transmitterId else { return }
+        
+        let now = Date()
+        
+        guard !record.isExpired(now: now) else {
+            DexcomG6PreemptiveRestartStore.clearRecord()
+            return
+        }
+        
+        guard let identity = record.rebinding(
+            clock: clock,
+            transmitterID: transmitterId,
+            activeSensorStartDate: UserDefaults.standard.activeSensorStartDate ?? activeSensorStartDateAtInitialization,
+            now: now,
+            tolerance: Self.sensorStartDateTolerance
+        ) else { return }
+        
+        UserDefaults.standard.dexcomSensorSessionIdentityData = try? JSONEncoder().encode(identity)
+        DexcomG6PreemptiveRestartStore.clearRecord()
+        
+        trace("in adoptPreemptiveRestartIfConfirmed, the transmitter reports the restarted session, session start counter = %{public}@, kept as the running sensor", log: log, category: ConstantsLog.categoryCGMG5, type: .info, identity.startCounter.description)
+    }
+    
+    /// is the stop of a restart sent and the start not yet answered: the session is stopped on purpose
+    private func isPreemptiveRestartStopStartInProgress() -> Bool {
+        guard let record = DexcomG6PreemptiveRestartStore.record(), record.transmitterID == transmitterId, !record.isExpired(now: Date()) else { return false }
+        
+        switch record.stage {
+        case .stopToSend, .stopSent, .startToSend, .startSent:
+            return true
+        case .startAnswered:
+            return false
+        }
+    }
+    
+    /// a command that was sent without an answer is sent again at the next connection
+    private func noteLinkLostForPreemptiveRestart() {
+        guard var record = DexcomG6PreemptiveRestartStore.record(), record.transmitterID == transmitterId else { return }
+        
+        record.linkWasLost()
+        DexcomG6PreemptiveRestartStore.save(record)
+    }
+    
+    /// xDrip+ `Notifications.ob1SessionRestartRequested`: the user is told, readings after a restart can be off
+    private func postPreemptiveRestartNotification(failed: Bool) {
+        let content = UNMutableNotificationContent()
+        content.title = Texts_BluetoothPeripheralView.dexcomG6RestartNotificationTitle
+        content.body = failed ? Texts_BluetoothPeripheralView.dexcomG6RestartNotificationFailed : Texts_BluetoothPeripheralView.dexcomG6RestartNotificationRequested
+        content.sound = .default
+        
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "dexcomG6PreemptiveRestart", content: content, trigger: nil), withCompletionHandler: nil)
     }
 
     private func processTransmitterVersionRxMessage(value:Data) {
@@ -2029,6 +2262,9 @@ class CGMG5Transmitter:BluetoothTransmitter, CGMTransmitter {
         if let calibrationToSendToTransmitter = calibrationToSendToTransmitter, !calibrationIsValid(calibration: calibrationToSendToTransmitter) {
             self.calibrationToSendToTransmitter =  nil
         }
+        
+        // a preemptive session restart in progress: its stop and start commands go first, one at a time
+        if continuePreemptiveRestart() { return }
         
         // if there's a sessionStopTxMessage to send, then send it
         if let dexcomSessionStopTxMessage = dexcomSessionStopTxMessageToSendToTransmitter {

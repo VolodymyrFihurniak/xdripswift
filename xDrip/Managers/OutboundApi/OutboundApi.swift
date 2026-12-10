@@ -2,19 +2,23 @@
 //  OutboundApi.swift
 //  xdrip
 //
-//  Outbound API: sends each new reading to a Telegram bot or to a custom JSON webhook. Port of
-//  the Telegram and custom JSON presets of JugglucoNG OutboundApi / OutboundApiSettings
-//  (docs/outbound-api.md). The VK and Delta Chat presets are not ported.
+//  Outbound API: sends each new reading to a Telegram bot, to a custom JSON webhook or to an
+//  InfluxDB database. Port of the Telegram and custom JSON presets of JugglucoNG OutboundApi /
+//  OutboundApiSettings (docs/outbound-api.md). The VK and Delta Chat presets are not ported. The
+//  InfluxDB destination is a port of the xDrip+ InfluxDBUploader (measurements, fields and field
+//  types), see the "InfluxDB" section below.
 //
 //  iOS differences from JugglucoNG:
 //  - A send happens when the app stores a reading (foreground, or a Bluetooth background wake).
 //    There is no background timer, so the Telegram "stale / missed reading" message cannot be
 //    posted while readings are missing: it is posted before the next reading that arrives.
-//  - Bot tokens, webhook URLs and headers are kept in the Keychain; the rest of a destination is a
-//    JSON value in UserDefaults and the delivery state (last message id, last result) another one.
-//    Neither key is part of backups.
+//  - Bot tokens, webhook URLs, headers and database credentials are kept in the Keychain; the rest
+//    of a destination is a JSON value in UserDefaults and the delivery state (last message id, last
+//    result) another one. Neither key is part of backups.
 //
 
+import CoreData
+import CoreLocation
 import Foundation
 import os
 import Security
@@ -34,18 +38,22 @@ enum OutboundApiTexts {
 enum OutboundApiPreset: String, Codable, CaseIterable {
     case telegramBot = "telegram_bot"
     case customJSON = "custom_json"
+    case influxDB = "influxdb"
 
     var defaultName: String {
         switch self {
         case .telegramBot: return OutboundApiTexts.text("presetTelegram", "Telegram bot")
         case .customJSON: return OutboundApiTexts.text("presetWebhook", "Custom JSON webhook")
+        case .influxDB: return OutboundApiTexts.text("presetInflux", "InfluxDB")
         }
     }
 
+    /// An InfluxDB write is line protocol, not a message: it has no template.
     var defaultTemplate: String {
         switch self {
         case .telegramBot: return OutboundApiDefaults.chatTemplate
         case .customJSON: return OutboundApiDefaults.webhookTemplate
+        case .influxDB: return ""
         }
     }
 }
@@ -91,6 +99,12 @@ enum OutboundApiDefaults {
     static let maxReadingAge: TimeInterval = 15 * 60
     /// Telegram refuses a text longer than this.
     static let telegramTextLimit = 4096
+    /// A new InfluxDB destination writes every reading (xDrip+ uploads each one).
+    static let influxMinIntervalMinutes = 0
+    /// An InfluxDB write also carries the readings since the last successful write, but none older than this.
+    static let influxBackfillWindow: TimeInterval = 24 * 60 * 60
+    /// The most readings one InfluxDB write carries.
+    static let influxMaxReadings = 1500
 }
 
 /// One place readings go to. The bot token, webhook URL and headers are not part of it: they are
@@ -118,6 +132,13 @@ struct OutboundApiDestination: Codable, Equatable, Identifiable {
     var staleEnabled: Bool
     var staleThresholdMinutes: Int
     var missedThresholdMinutes: Int
+    /// InfluxDB: the database to write to (the server address is a secret, see `OutboundApiSecrets.url`).
+    var influxDatabase: String
+    /// InfluxDB: empty writes to the database's default retention policy.
+    var influxRetentionPolicy: String
+    /// Also gets the message of an alarm that was not acknowledged (`AlarmEscalationManager`),
+    /// whether or not the destination is on for readings.
+    var receivesEscalations: Bool
 
     init(id: String = UUID().uuidString,
          enabled: Bool = true,
@@ -135,7 +156,10 @@ struct OutboundApiDestination: Codable, Equatable, Identifiable {
          suppressDeltaBelowMgdl: Int = OutboundApiDefaults.suppressDeltaBelowMgdl,
          staleEnabled: Bool = true,
          staleThresholdMinutes: Int = OutboundApiDefaults.staleThresholdMinutes,
-         missedThresholdMinutes: Int = OutboundApiDefaults.missedThresholdMinutes) {
+         missedThresholdMinutes: Int = OutboundApiDefaults.missedThresholdMinutes,
+         influxDatabase: String = "",
+         influxRetentionPolicy: String = "",
+         receivesEscalations: Bool = false) {
         self.id = id
         self.enabled = enabled
         self.name = name
@@ -153,11 +177,16 @@ struct OutboundApiDestination: Codable, Equatable, Identifiable {
         self.staleEnabled = staleEnabled
         self.staleThresholdMinutes = staleThresholdMinutes
         self.missedThresholdMinutes = missedThresholdMinutes
+        self.influxDatabase = influxDatabase
+        self.influxRetentionPolicy = influxRetentionPolicy
+        self.receivesEscalations = receivesEscalations
     }
 
     /// A new destination with the defaults of its preset.
     static func make(preset: OutboundApiPreset) -> OutboundApiDestination {
-        OutboundApiDestination(name: preset.defaultName, preset: preset, messageTemplate: preset.defaultTemplate)
+        OutboundApiDestination(name: preset.defaultName, preset: preset, messageTemplate: preset.defaultTemplate,
+                               minIntervalMinutes: preset == .influxDB ? OutboundApiDefaults.influxMinIntervalMinutes
+                                                                       : OutboundApiDefaults.minIntervalMinutes)
     }
 
     // Every field is optional when reading, so a later version can add fields without losing the
@@ -182,7 +211,10 @@ struct OutboundApiDestination: Codable, Equatable, Identifiable {
             suppressDeltaBelowMgdl: (try? container.decode(Int.self, forKey: .suppressDeltaBelowMgdl)) ?? OutboundApiDefaults.suppressDeltaBelowMgdl,
             staleEnabled: (try? container.decode(Bool.self, forKey: .staleEnabled)) ?? true,
             staleThresholdMinutes: (try? container.decode(Int.self, forKey: .staleThresholdMinutes)) ?? OutboundApiDefaults.staleThresholdMinutes,
-            missedThresholdMinutes: (try? container.decode(Int.self, forKey: .missedThresholdMinutes)) ?? OutboundApiDefaults.missedThresholdMinutes
+            missedThresholdMinutes: (try? container.decode(Int.self, forKey: .missedThresholdMinutes)) ?? OutboundApiDefaults.missedThresholdMinutes,
+            influxDatabase: (try? container.decode(String.self, forKey: .influxDatabase)) ?? "",
+            influxRetentionPolicy: (try? container.decode(String.self, forKey: .influxRetentionPolicy)) ?? "",
+            receivesEscalations: (try? container.decode(Bool.self, forKey: .receivesEscalations)) ?? false
         )
     }
 
@@ -204,17 +236,21 @@ struct OutboundApiDestination: Codable, Equatable, Identifiable {
     }
 }
 
-/// What must not sit in UserDefaults: the bot token, the webhook URL (often holds a key) and the
-/// headers (often an Authorization value).
+/// What must not sit in UserDefaults: the bot token, the webhook or database URL (often holds a key),
+/// the headers (often an Authorization value) and the InfluxDB user name and password.
 struct OutboundApiSecrets: Codable, Equatable {
     var token = ""
     var url = ""
     var headers = ""
+    var username = ""
+    var password = ""
 
-    init(token: String = "", url: String = "", headers: String = "") {
+    init(token: String = "", url: String = "", headers: String = "", username: String = "", password: String = "") {
         self.token = token
         self.url = url
         self.headers = headers
+        self.username = username
+        self.password = password
     }
 
     init(from decoder: Decoder) throws {
@@ -222,9 +258,11 @@ struct OutboundApiSecrets: Codable, Equatable {
         token = (try? container.decode(String.self, forKey: .token)) ?? ""
         url = (try? container.decode(String.self, forKey: .url)) ?? ""
         headers = (try? container.decode(String.self, forKey: .headers)) ?? ""
+        username = (try? container.decode(String.self, forKey: .username)) ?? ""
+        password = (try? container.decode(String.self, forKey: .password)) ?? ""
     }
 
-    var isEmpty: Bool { token.isEmpty && url.isEmpty && headers.isEmpty }
+    var isEmpty: Bool { token.isEmpty && url.isEmpty && headers.isEmpty && username.isEmpty && password.isEmpty }
 }
 
 /// The last message of a Telegram chat, so the next reading can edit it.
@@ -247,6 +285,15 @@ struct OutboundApiDestinationState: Codable, Equatable {
     var lastError: String?
     /// Telegram: the last message per chat id.
     var bubbles: [String: OutboundApiBubble] = [:]
+    /// InfluxDB: the time of the newest reading the server has accepted, so the next write also
+    /// carries the readings a failed write or an offline phone left out.
+    var influxWrittenUntil: Date?
+    /// InfluxDB: the time of the newest calibration the server has accepted.
+    var influxCalibrationsUntil: Date?
+    /// The last alarm escalation message sent to this destination, and how it went.
+    var lastEscalationAt: Date?
+    var lastEscalationSuccessAt: Date?
+    var lastEscalationError: String?
 
     init() {}
 
@@ -260,6 +307,11 @@ struct OutboundApiDestinationState: Codable, Equatable {
         lastResponseCode = (try? container.decode(Int.self, forKey: .lastResponseCode)) ?? 0
         lastError = try? container.decode(String.self, forKey: .lastError)
         bubbles = (try? container.decode([String: OutboundApiBubble].self, forKey: .bubbles)) ?? [:]
+        influxWrittenUntil = try? container.decode(Date.self, forKey: .influxWrittenUntil)
+        influxCalibrationsUntil = try? container.decode(Date.self, forKey: .influxCalibrationsUntil)
+        lastEscalationAt = try? container.decode(Date.self, forKey: .lastEscalationAt)
+        lastEscalationSuccessAt = try? container.decode(Date.self, forKey: .lastEscalationSuccessAt)
+        lastEscalationError = try? container.decode(String.self, forKey: .lastEscalationError)
     }
 }
 
@@ -277,6 +329,8 @@ struct OutboundApiReading: Equatable {
     /// The user's unit, for `{value}`.
     var isMmol: Bool
     var test: Bool
+    /// The raw value times 1000, as xDrip+ and Nightscout carry it (InfluxDB `filtered` and `unfiltered`).
+    var rawScaled: Double? = nil
 
     var roundedMgdl: Int { mgdl.isFinite ? Int(mgdl.rounded()) : 0 }
     var mmol: Double { mgdl * ConstantsBloodGlucose.mgDlToMmoll }
@@ -286,6 +340,22 @@ struct OutboundApiReading: Equatable {
     static func makeEventId(sensorId: String, timeMillis: Int64, mgdl: Int) -> String {
         sensorId + ":" + String(timeMillis) + ":" + String(mgdl)
     }
+}
+
+/// One alarm escalation message, as the destinations see it.
+struct OutboundApiEscalation: Equatable {
+    var reason: AlarmEscalationReason
+    var userName: String
+    /// When the alarm first went unanswered; nil for a test and for a request for help.
+    var startedAt: Date?
+    var unacknowledgedSeconds: Int
+    /// The text a person reads: the Telegram message, and `message` of the webhook body.
+    var message: String
+    var reading: OutboundApiReading?
+    var location: AlarmEscalationLocation?
+    var test: Bool
+    var eventId: String
+    var createdAt: Date
 }
 
 enum OutboundApiTrend {
@@ -555,6 +625,7 @@ enum OutboundApiConfigIssue: Equatable {
     case invalidChatId
     case missingURL
     case invalidURL
+    case missingDatabase
 }
 
 enum OutboundApiValidation {
@@ -606,6 +677,10 @@ enum OutboundApiValidation {
         case .customJSON:
             if secrets.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .missingURL }
             return webhookURL(secrets.url) == nil ? .invalidURL : nil
+        case .influxDB:
+            if secrets.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .missingURL }
+            if webhookURL(secrets.url) == nil { return .invalidURL }
+            return destination.influxDatabase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .missingDatabase : nil
         }
     }
 
@@ -643,6 +718,25 @@ enum OutboundApiRequestBuilder {
 
     static func webhookRequest(url: URL, headers: String, body: Data) -> URLRequest {
         jsonRequest(url: url, headers: headers, body: body)
+    }
+
+    /// An InfluxDB write: line protocol as the body, HTTP Basic authentication when a user name is set,
+    /// then the configured headers (an `Authorization: Token ...` header wins over the Basic one).
+    static func influxRequest(url: URL, username: String, password: String, headers: String, body: Data) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.httpBody = body
+        request.setValue("text/plain; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let authorization = OutboundApiInflux.basicAuthorization(username: username, password: password) {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        for header in parseHeaders(headers) {
+            request.setValue(header.value, forHTTPHeaderField: header.name)
+        }
+        return request
     }
 
     private static func jsonRequest(url: URL, headers: String, body: Data) -> URLRequest {
@@ -709,6 +803,47 @@ enum OutboundApiRequestBuilder {
     }
 }
 
+extension OutboundApiRequestBuilder {
+    /// The body a webhook gets for an alarm escalation, schema `xdrip.outbound.escalation.v1`. A body
+    /// template is for readings and does not apply here.
+    static func escalationBody(destination: OutboundApiDestination, escalation: OutboundApiEscalation) -> Data {
+        func millis(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
+        var body: [String: Any] = [:]
+        body["schema"] = "xdrip.outbound.escalation.v1"
+        body["type"] = "escalation"
+        body["destination_id"] = destination.id
+        body["destination_preset"] = destination.preset.rawValue
+        body["event_id"] = escalation.eventId
+        body["test"] = escalation.test
+        body["app"] = ConstantsHomeView.applicationName
+        body["reason"] = escalation.reason.rawValue
+        body["user_name"] = escalation.userName
+        body["timestamp"] = millis(escalation.createdAt)
+        body["unacknowledged_seconds"] = escalation.unacknowledgedSeconds
+        if let started = escalation.startedAt { body["started_at"] = millis(started) }
+        body["message"] = escalation.message
+        if let reading = escalation.reading {
+            body["sensor_id"] = reading.sensorId
+            body["reading_timestamp"] = reading.timeMillis
+            body["glucose_mgdl"] = reading.roundedMgdl
+            body["glucose_mmol"] = Double(OutboundApiTemplate.number(reading.mmol, decimals: 2)) ?? 0
+            body["display_value"] = reading.isMmol ? OutboundApiTemplate.number(reading.mmol, decimals: 1) : String(reading.roundedMgdl)
+            body["display_unit"] = reading.isMmol ? "mmol/L" : "mg/dL"
+            body["trend"] = reading.trendName
+            body["trend_arrow"] = reading.trendArrow
+        }
+        if let location = escalation.location {
+            body["latitude"] = location.latitude
+            body["longitude"] = location.longitude
+            if let accuracy = location.accuracy, accuracy >= 0, accuracy.isFinite { body["accuracy_m"] = accuracy }
+            body["location_timestamp"] = millis(location.date)
+            body["map_url"] = location.mapURL
+            if let address = location.address, !address.isEmpty { body["address"] = address }
+        }
+        return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+}
+
 struct OutboundApiResponse: Equatable {
     var code: Int
     var ok: Bool
@@ -746,6 +881,23 @@ enum OutboundApiResponseParser {
                                    error: ok ? nil : errorText(body: body, statusCode: statusCode), messageId: nil)
     }
 
+    /// InfluxDB answers 204 to a write and `{"error": "..."}` to a refused one (a partial write,
+    /// an unknown database, a failed login).
+    static func influx(statusCode: Int, body: Data) -> OutboundApiResponse {
+        let ok = (200...299).contains(statusCode)
+        var error: String?
+        if !ok {
+            if let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+               let text = (root["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                error = String(text.prefix(500))
+            } else {
+                error = errorText(body: body, statusCode: statusCode)
+            }
+        }
+        return OutboundApiResponse(code: statusCode, ok: ok, retryable: statusCode == 429 || statusCode >= 500,
+                                   error: error, messageId: nil)
+    }
+
     private static func errorText(body: Data, statusCode: Int) -> String {
         let text = String(decoding: body, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? "HTTP " + String(statusCode) : String(text.prefix(500))
@@ -766,7 +918,8 @@ enum OutboundApiRedactor {
     /// and the value of every configured header (an error body can echo any of them). A header value
     /// such as `Bearer abc` is hidden whole and also by its last word, which is the token itself.
     static func hiddenValues(for secrets: OutboundApiSecrets) -> [String] {
-        var hidden = [secrets.token, OutboundApiValidation.normalizedTelegramToken(secrets.token), secrets.url]
+        var hidden = [secrets.token, OutboundApiValidation.normalizedTelegramToken(secrets.token), secrets.url,
+                      secrets.username, secrets.password]
         for header in OutboundApiRequestBuilder.parseHeaders(secrets.headers) {
             hidden.append(header.value)
             if let lastWord = header.value.split(whereSeparator: { $0 == " " || $0 == "\t" }).last {
@@ -774,6 +927,207 @@ enum OutboundApiRedactor {
             }
         }
         return hidden
+    }
+}
+
+// MARK: - InfluxDB
+
+/// A fingerstick with the calibration made from it, for the InfluxDB `meter` and `calibration`
+/// measurements (xDrip+ `createMeterPoint` / `createCalibrationPoint`).
+struct OutboundApiInfluxCalibration: Equatable {
+    var timestamp: Date
+    /// The fingerstick value in mg/dL.
+    var bg: Double
+    /// xDrip's own slope and intercept; both are zero for a row that carries no curve.
+    var slope: Double
+    var intercept: Double
+    var deviceName: String
+
+    var timeMillis: Int64 { Int64((timestamp.timeIntervalSince1970 * 1000).rounded()) }
+}
+
+/// What one InfluxDB write carries: readings and calibrations, both oldest first.
+struct OutboundApiInfluxBatch: Equatable {
+    var readings: [OutboundApiReading]
+    var calibrations: [OutboundApiInfluxCalibration]
+}
+
+/// Line protocol and request helpers of the InfluxDB destination. A port of the xDrip+
+/// `InfluxDBUploader`: the same measurements (`glucose`, `meter`, `calibration`), field names, tags and
+/// field types, so an existing xDrip+ database and its dashboards keep working (a field written as
+/// an integer must stay an integer, InfluxDB refuses a point that changes a field's type).
+enum OutboundApiInflux {
+    /// Control characters become spaces, a backslash a slash, and a comma, an equals sign or a space
+    /// is escaped (tag keys and values, field keys).
+    static func escaped(_ text: String) -> String {
+        var output = ""
+        for scalar in text.unicodeScalars {
+            if scalar.value < 0x20 {
+                output += "\\ "
+            } else if scalar == "\\" {
+                output += "/"
+            } else if scalar == "," || scalar == "=" || scalar == " " {
+                output += "\\"
+                output.unicodeScalars.append(scalar)
+            } else {
+                output.unicodeScalars.append(scalar)
+            }
+        }
+        return output
+    }
+
+    /// A string field value: in double quotes, with a quote and a backslash escaped.
+    static func quoted(_ text: String) -> String {
+        let body = text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"" + body + "\""
+    }
+
+    /// A float field value: fixed decimals, trailing zeros dropped but one digit kept, so that the
+    /// value is never written as an integer; nil for a value that is not finite.
+    static func float(_ value: Double, decimals: Int) -> String? {
+        guard value.isFinite else { return nil }
+        var text = String(format: "%.\(decimals)f", value)
+        if text.contains(".") {
+            while text.hasSuffix("0") { text.removeLast() }
+            if text.hasSuffix(".") { text.append("0") }
+        }
+        return text == "-0.0" ? "0.0" : text
+    }
+
+    /// The Nightscout trend name, `NONE` when the trend is unknown (as Nightscout and xDrip+ write it).
+    static func direction(of reading: OutboundApiReading) -> String {
+        let name = OutboundApiTrend.knownName(reading.trendName)
+        return name.isEmpty ? "NONE" : name
+    }
+
+    /// xDrip+ tags a meter or calibration point with `xDrip-<collection method>`.
+    static func deviceTag(_ deviceName: String) -> String {
+        let trimmed = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "xDrip-" + (trimmed.isEmpty ? "iOS" : trimmed)
+    }
+
+    /// `glucose` point (xDrip+ `createGlucosePoint`): floats `value_mmol`, `value_mgdl`, `filtered`,
+    /// `unfiltered`, `delta` (change per 5 minutes), integers `rssi` (100) and `noise` (1), string
+    /// `direction`. `filtered` and `unfiltered` are the raw value times 1000 and are left out when
+    /// the reading has none, `delta` when it has no slope. Time in milliseconds.
+    static func glucoseLine(_ reading: OutboundApiReading) -> String? {
+        guard reading.mgdl.isFinite, reading.mgdl > 0,
+              let mmol = float(reading.mmol, decimals: 3), let mgdl = float(reading.mgdl, decimals: 2) else { return nil }
+        var fields: [String] = ["value_mmol=\(mmol)", "value_mgdl=\(mgdl)", "direction=\(quoted(direction(of: reading)))"]
+        if let raw = reading.rawScaled, let text = float(raw, decimals: 1) {
+            fields.append("filtered=\(text)")
+            fields.append("unfiltered=\(text)")
+        }
+        fields.append("rssi=100i")
+        fields.append("noise=1i")
+        if let slope = reading.slopeMgdlPerMinute, let delta = float(slope * 5, decimals: 3) {
+            fields.append("delta=\(delta)")
+        }
+        return "glucose \(fields.joined(separator: ",")) \(reading.timeMillis)"
+    }
+
+    /// `meter` point (xDrip+ `createMeterPoint`): the fingerstick value `mbg` in mg/dL.
+    static func meterLine(_ item: OutboundApiInfluxCalibration) -> String? {
+        guard item.bg > 0, let value = float(item.bg, decimals: 2) else { return nil }
+        let device = escaped(deviceTag(item.deviceName))
+        return "meter,device=\(device),type=mbg mbg=\(value) \(item.timeMillis)"
+    }
+
+    /// `calibration` point (xDrip+ `createCalibrationPoint`, the same slope and intercept that the
+    /// Nightscout `cal` record carries); a row with no curve (slope 0) gets none, as in xDrip+.
+    static func calibrationLine(_ item: OutboundApiInfluxCalibration) -> String? {
+        guard item.slope != 0, item.slope.isFinite, item.intercept.isFinite,
+              let slope = float(1000 / item.slope, decimals: 6),
+              let intercept = float(-(item.intercept * 1000) / item.slope, decimals: 6) else { return nil }
+        let device = escaped(deviceTag(item.deviceName))
+        return "calibration,device=\(device),type=cal slope=\(slope),intercept=\(intercept),scale=1i \(item.timeMillis)"
+    }
+
+    /// Readings first, then the meter values, then the calibrations (xDrip+ order).
+    static func lines(readings: [OutboundApiReading], calibrations: [OutboundApiInfluxCalibration]) -> [String] {
+        var output: [String] = readings.compactMap { glucoseLine($0) }
+        output.append(contentsOf: calibrations.compactMap { meterLine($0) })
+        output.append(contentsOf: calibrations.compactMap { calibrationLine($0) })
+        return output
+    }
+
+    static func body(readings: [OutboundApiReading], calibrations: [OutboundApiInfluxCalibration]) -> Data {
+        Data(lines(readings: readings, calibrations: calibrations).joined(separator: "\n").utf8)
+    }
+
+    private static let queryAllowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func queryEncoded(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: queryAllowed) ?? ""
+    }
+
+    /// `<server address>/write?db=<database>[&rp=<policy>]&precision=ms`. A path in the server address
+    /// is kept (a server behind a reverse proxy, as xDrip+ does), a trailing `/write` is not doubled.
+    static func writeURL(base raw: String, database: String, retentionPolicy: String) -> URL? {
+        guard let base = OutboundApiValidation.webhookURL(raw),
+              var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        let name = database.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        var path = components.path
+        while path.hasSuffix("/") { path.removeLast() }
+        if path.hasSuffix("/write") { path.removeLast("/write".count) }
+        components.path = path + "/write"
+        var query = "db=" + queryEncoded(name)
+        let policy = retentionPolicy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !policy.isEmpty { query += "&rp=" + queryEncoded(policy) }
+        query += "&precision=ms"
+        components.percentEncodedQuery = query
+        components.fragment = nil
+        return components.url
+    }
+
+    /// HTTP Basic credentials, nil without a user name.
+    static func basicAuthorization(username: String, password: String) -> String? {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty else { return nil }
+        return "Basic " + Data((user + ":" + password).utf8).base64EncodedString()
+    }
+
+    /// Whether the readings of a write are done with: accepted, or refused with 400 (a point that
+    /// cannot be written, such as a field type conflict, would fail again). Every other answer
+    /// (login, missing database, rate limit, server error, no connection) keeps them for the next write.
+    static func writeIsFinished(code: Int, ok: Bool) -> Bool {
+        ok || code == 400
+    }
+}
+
+enum OutboundApiInfluxBatchPlanner {
+    /// The readings one write carries, oldest first. The newest reading was already approved by the
+    /// planner and is always included. Earlier readings (newest first or not) are the ones after
+    /// `cursor`, the newest reading that was written, within the backfill window, that pass the
+    /// destination's trigger and, thinned by its interval, are at least that far apart. Without a
+    /// cursor nothing earlier is sent: the first write is the newest reading only. At most
+    /// `influxMaxReadings` are kept, the newest ones.
+    static func select(newest: OutboundApiReading, earlier: [OutboundApiReading], destination: OutboundApiDestination,
+                       cursor: Date?, now: Date, powerSavingThrottle: Bool) -> [OutboundApiReading] {
+        var selected: [OutboundApiReading] = []
+        if let cursor = cursor {
+            let start = max(cursor, now.addingTimeInterval(-OutboundApiDefaults.influxBackfillWindow))
+            let minutes = OutboundApiIntervalGate.effectiveMinIntervalMinutes(configured: destination.minIntervalMinutes,
+                                                                               powerSavingThrottle: powerSavingThrottle)
+            let spacing = TimeInterval(minutes) * 60 - OutboundApiIntervalGate.slackSeconds
+            var lastKept = cursor
+            var seen: Set<Int64> = [newest.timeMillis]
+            for reading in earlier.sorted(by: { $0.timestamp < $1.timestamp }) {
+                guard reading.timestamp > start, reading.timestamp < newest.timestamp, reading.roundedMgdl > 0,
+                      seen.insert(reading.timeMillis).inserted else { continue }
+                guard OutboundApiTrigger.shouldSend(mode: destination.triggerMode, lowMgdl: destination.triggerLowMgdl,
+                                                    highMgdl: destination.triggerHighMgdl, mgdl: reading.roundedMgdl) else { continue }
+                if minutes > 0, reading.timestamp.timeIntervalSince(lastKept) < spacing { continue }
+                selected.append(reading)
+                lastKept = reading.timestamp
+            }
+        }
+        selected.append(newest)
+        if selected.count > OutboundApiDefaults.influxMaxReadings {
+            selected = Array(selected.suffix(OutboundApiDefaults.influxMaxReadings))
+        }
+        return selected
     }
 }
 
@@ -960,6 +1314,20 @@ final class OutboundApiStore {
         return ready
     }
 
+    /// The destinations that get an alarm escalation and are complete. They need not be on for readings.
+    func escalationDestinations() -> [(destination: OutboundApiDestination, secrets: OutboundApiSecrets)] {
+        lock.lock()
+        defer { lock.unlock() }
+        var ready: [(destination: OutboundApiDestination, secrets: OutboundApiSecrets)] = []
+        for destination in loadDestinations() where destination.receivesEscalations && destination.preset != .influxDB {
+            let secrets = loadSecrets(id: destination.id)
+            if OutboundApiValidation.issue(for: destination, secrets: secrets) == nil {
+                ready.append((destination: destination, secrets: secrets))
+            }
+        }
+        return ready
+    }
+
     // The helpers below expect the lock to be held.
 
     private func loadDestinations() -> [OutboundApiDestination] {
@@ -1050,7 +1418,9 @@ final class OutboundApiDispatcher {
         self.transport = transport
     }
 
+    /// `influx` is the batch an InfluxDB write carries; without it only `reading` is written.
     func deliver(destination: OutboundApiDestination, secrets: OutboundApiSecrets, reading: OutboundApiReading,
+                 influx: OutboundApiInfluxBatch? = nil,
                  previousSeenAt: Date?, now: Date, formatTime: @escaping (Date) -> String) async -> OutboundApiDeliveryResult {
         let result: OutboundApiDeliveryResult
         switch destination.preset {
@@ -1065,6 +1435,8 @@ final class OutboundApiDispatcher {
                                                            error: OutboundApiTexts.text("issueMissingChatId", "Enter a chat ID."))
         case .customJSON:
             result = await deliverWebhook(destination: destination, secrets: secrets, reading: reading, now: now, formatTime: formatTime)
+        case .influxDB:
+            result = await deliverInflux(destination: destination, secrets: secrets, reading: reading, batch: influx)
         }
         record(result, destination: destination, secrets: secrets, now: now)
         return result
@@ -1145,7 +1517,7 @@ final class OutboundApiDispatcher {
             return OutboundApiResponse(code: -1, ok: false, retryable: false,
                                        error: OutboundApiTexts.text("issueInvalidToken", "The bot token is not valid."), messageId: nil)
         }
-        return await perform(request, isTelegram: true)
+        return await perform(request, kind: .telegramBot)
     }
 
     static func gapText(_ kind: OutboundApiGapKind, from: Date, to: Date) -> String {
@@ -1161,7 +1533,7 @@ final class OutboundApiDispatcher {
     private func deliverWebhook(destination: OutboundApiDestination, secrets: OutboundApiSecrets, reading: OutboundApiReading,
                                 now: Date, formatTime: @escaping (Date) -> String) async -> OutboundApiDeliveryResult {
         guard let url = OutboundApiValidation.webhookURL(secrets.url) else {
-            return OutboundApiDeliveryResult(ok: false, code: -1, error: OutboundApiTexts.text("issueInvalidURL", "The webhook URL is not valid."))
+            return OutboundApiDeliveryResult(ok: false, code: -1, error: OutboundApiTexts.text("issueInvalidURL", "The web address is not valid."))
         }
         var values = OutboundApiTemplate.values(reading: reading, recipient: "", lowMgdl: destination.triggerLowMgdl,
                                                 highMgdl: destination.triggerHighMgdl, formatTime: formatTime)
@@ -1177,19 +1549,99 @@ final class OutboundApiDispatcher {
             body = Data(OutboundApiTemplate.render(bodyTemplate, values: values, escapeJSON: true).utf8)
         }
         let request = OutboundApiRequestBuilder.webhookRequest(url: url, headers: secrets.headers, body: body)
-        return Self.result(from: await perform(request, isTelegram: false))
+        return Self.result(from: await perform(request, kind: .customJSON))
+    }
+
+    // MARK: InfluxDB
+
+    /// One write with the batch (or the single reading). The cursors move only when the server has
+    /// the points (or refused them for good), never for a test, so a failed write is made up by the next one.
+    private func deliverInflux(destination: OutboundApiDestination, secrets: OutboundApiSecrets, reading: OutboundApiReading,
+                               batch: OutboundApiInfluxBatch?) async -> OutboundApiDeliveryResult {
+        guard let url = OutboundApiInflux.writeURL(base: secrets.url, database: destination.influxDatabase,
+                                                   retentionPolicy: destination.influxRetentionPolicy) else {
+            let missingDatabase = destination.influxDatabase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return OutboundApiDeliveryResult(ok: false, code: -1, error: missingDatabase
+                ? OutboundApiTexts.text("issueMissingDatabase", "Enter the database name.")
+                : OutboundApiTexts.text("issueInvalidURL", "The web address is not valid."))
+        }
+        let readings = batch?.readings ?? [reading]
+        let calibrations = batch?.calibrations ?? []
+        let body = OutboundApiInflux.body(readings: readings, calibrations: calibrations)
+        guard !body.isEmpty else {
+            return OutboundApiDeliveryResult(ok: false, code: -1, error: OutboundApiTexts.text("influxNothingToWrite", "There is no usable reading to write."))
+        }
+        let request = OutboundApiRequestBuilder.influxRequest(url: url, username: secrets.username, password: secrets.password,
+                                                              headers: secrets.headers, body: body)
+        let response = await perform(request, kind: .influxDB)
+        if !reading.test, OutboundApiInflux.writeIsFinished(code: response.code, ok: response.ok) {
+            let newestReading = readings.map { $0.timestamp }.max()
+            let newestCalibration = calibrations.map { $0.timestamp }.max()
+            store.updateState(id: destination.id) { state in
+                if let date = newestReading, date > (state.influxWrittenUntil ?? .distantPast) { state.influxWrittenUntil = date }
+                if let date = newestCalibration, date > (state.influxCalibrationsUntil ?? .distantPast) { state.influxCalibrationsUntil = date }
+            }
+        }
+        return Self.result(from: response)
+    }
+
+    // MARK: Alarm escalation
+
+    /// Sends one alarm escalation message to one destination (every chat of a Telegram destination)
+    /// and keeps how it went apart from the readings' state. Never edits a message: each is new.
+    func deliverEscalation(destination: OutboundApiDestination, secrets: OutboundApiSecrets, escalation: OutboundApiEscalation,
+                           now: Date) async -> OutboundApiDeliveryResult {
+        let result: OutboundApiDeliveryResult
+        switch destination.preset {
+        case .telegramBot:
+            var combined: OutboundApiDeliveryResult?
+            for recipient in destination.recipients {
+                let response = await postTelegram(method: "sendMessage", token: secrets.token,
+                                                  payload: ["chat_id": recipient, "text": escalation.message])
+                let one = Self.result(from: response)
+                if combined == nil || (combined?.ok == true && !one.ok) { combined = one }
+            }
+            result = combined ?? OutboundApiDeliveryResult(ok: false, code: -1,
+                                                           error: OutboundApiTexts.text("issueMissingChatId", "Enter a chat ID."))
+        case .customJSON:
+            if let url = OutboundApiValidation.webhookURL(secrets.url) {
+                let body = OutboundApiRequestBuilder.escalationBody(destination: destination, escalation: escalation)
+                let request = OutboundApiRequestBuilder.webhookRequest(url: url, headers: secrets.headers, body: body)
+                result = Self.result(from: await perform(request, kind: .customJSON))
+            } else {
+                result = OutboundApiDeliveryResult(ok: false, code: -1, error: OutboundApiTexts.text("issueInvalidURL", "The webhook URL is not valid."))
+            }
+        case .influxDB:
+            // A database holds readings, not messages: `escalationDestinations()` never offers one.
+            result = OutboundApiDeliveryResult(ok: false, code: -1,
+                                               error: AlarmEscalationTexts.text("influxNoMessages", "An InfluxDB database cannot carry an alarm message."))
+        }
+        let hidden = OutboundApiRedactor.hiddenValues(for: secrets)
+        store.updateState(id: destination.id) { state in
+            state.lastEscalationAt = now
+            if result.ok {
+                state.lastEscalationSuccessAt = now
+                state.lastEscalationError = nil
+            } else {
+                state.lastEscalationError = OutboundApiRedactor.redact(result.error ?? "", secrets: hidden)
+            }
+        }
+        return result
     }
 
     // MARK: Shared
 
-    private func perform(_ request: URLRequest, isTelegram: Bool) async -> OutboundApiResponse {
+    private func perform(_ request: URLRequest, kind: OutboundApiPreset) async -> OutboundApiResponse {
         do {
             let (code, body) = try await transport.send(request)
-            return isTelegram ? OutboundApiResponseParser.telegram(statusCode: code, body: body)
-                              : OutboundApiResponseParser.webhook(statusCode: code, body: body)
+            switch kind {
+            case .telegramBot: return OutboundApiResponseParser.telegram(statusCode: code, body: body)
+            case .customJSON: return OutboundApiResponseParser.webhook(statusCode: code, body: body)
+            case .influxDB: return OutboundApiResponseParser.influx(statusCode: code, body: body)
+            }
         } catch {
             let raw = error.localizedDescription
-            let text = isTelegram
+            let text = kind == .telegramBot
                 ? String(format: OutboundApiTexts.text("telegramConnectionFailed", "Telegram Bot API connection failed: %@"), raw)
                 : raw
             return OutboundApiResponse(code: -1, ok: false, retryable: true, error: text, messageId: nil)
@@ -1236,6 +1688,8 @@ enum OutboundApiTestOutcome: Equatable {
     private let store: OutboundApiStore
     private let dispatcher: OutboundApiDispatcher
     private var bgReadingsAccessor: BgReadingsAccessor?
+    private var calibrationsAccessor: CalibrationsAccessor?
+    private var managedObjectContext: NSManagedObjectContext?
     private var sending: Set<String> = []
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryOutboundApi)
 
@@ -1246,6 +1700,12 @@ enum OutboundApiTestOutcome: Equatable {
 
     func configure(bgReadingsAccessor: BgReadingsAccessor) {
         self.bgReadingsAccessor = bgReadingsAccessor
+    }
+
+    /// The calibrations an InfluxDB destination writes next to the readings (`meter` and `calibration`).
+    func configure(calibrationsAccessor: CalibrationsAccessor, managedObjectContext: NSManagedObjectContext) {
+        self.calibrationsAccessor = calibrationsAccessor
+        self.managedObjectContext = managedObjectContext
     }
 
     /// Offers the newest reading to every destination that is on.
@@ -1264,7 +1724,10 @@ enum OutboundApiTestOutcome: Equatable {
                 $0.lastQueuedEventId = reading.eventId
                 $0.lastQueuedReadingAt = reading.timestamp
             }
-            send(destination: destination, secrets: item.secrets, reading: reading, previousSeenAt: state.lastSeenAt, now: now)
+            let batch = destination.preset == .influxDB
+                ? influxBatch(destination: destination, state: state, newest: reading, now: now, powerSavingThrottle: throttle)
+                : nil
+            send(destination: destination, secrets: item.secrets, reading: reading, influx: batch, previousSeenAt: state.lastSeenAt, now: now)
         }
     }
 
@@ -1280,7 +1743,7 @@ enum OutboundApiTestOutcome: Equatable {
     }
 
     private func send(destination: OutboundApiDestination, secrets: OutboundApiSecrets, reading: OutboundApiReading,
-                      previousSeenAt: Date?, now: Date) {
+                      influx: OutboundApiInfluxBatch?, previousSeenAt: Date?, now: Date) {
         sending.insert(destination.id)
         let background = OutboundApiBackgroundTask()
         background.begin()
@@ -1291,7 +1754,7 @@ enum OutboundApiTestOutcome: Equatable {
                 background.end()
                 return
             }
-            let result = await self.dispatcher.deliver(destination: destination, secrets: secrets, reading: reading,
+            let result = await self.dispatcher.deliver(destination: destination, secrets: secrets, reading: reading, influx: influx,
                                                        previousSeenAt: previousSeenAt, now: now,
                                                        formatTime: { OutboundApiFormatting.dateTime($0) })
             self.sending.remove(destinationId)
@@ -1302,13 +1765,25 @@ enum OutboundApiTestOutcome: Equatable {
         }
     }
 
+    /// The newest reading as a message sees it, for the alarm escalation. nil when it is older than `maxAge`.
+    func currentReading(maxAge: TimeInterval?, now: Date = Date()) -> OutboundApiReading? {
+        latestReading(maxAge: maxAge, test: false, now: now)
+    }
+
     private func latestReading(maxAge: TimeInterval?, test: Bool, now: Date) -> OutboundApiReading? {
         guard let accessor = bgReadingsAccessor else { return nil }
         let fromDate: Date? = maxAge.map { now.addingTimeInterval(-$0) }
         guard let newest = accessor.getLatestBgReadings(limit: 1, fromDate: fromDate, forSensor: nil, ignoreRawData: true,
                                                         ignoreCalculatedValue: false).first else { return nil }
+        return makeReading(newest, test: test, now: now)
+    }
+
+    private func makeReading(_ newest: BgReading, test: Bool, now: Date) -> OutboundApiReading {
         let sensorId = newest.sensor?.id ?? ""
         let mgdl = newest.finalValue
+        // the raw value times 1000 as the Nightscout upload carries it: the sensor's own raw value when
+        // it has one, else the rounded glucose value
+        let rawScaled: Double = newest.ageAdjustedRawValue > 0.0 ? (newest.ageAdjustedRawValue * 1000).rounded() : mgdl.rounded() * 1000
         var reading = OutboundApiReading(
             eventId: "",
             sensorId: sensorId,
@@ -1317,12 +1792,39 @@ enum OutboundApiTestOutcome: Equatable {
             slopeMgdlPerMinute: newest.hideSlope ? nil : newest.calculatedValueSlope * 60000,
             trendName: OutboundApiTrend.knownName(newest.slopeName),
             isMmol: !UserDefaults.standard.bloodGlucoseUnitIsMgDl,
-            test: test
+            test: test,
+            rawScaled: rawScaled
         )
         reading.eventId = test
             ? "test-" + String(Int64((now.timeIntervalSince1970 * 1000).rounded()))
             : OutboundApiReading.makeEventId(sensorId: sensorId, timeMillis: reading.timeMillis, mgdl: reading.roundedMgdl)
         return reading
+    }
+
+    /// The readings and calibrations one InfluxDB write carries: the newest reading, the earlier ones
+    /// the server has not accepted yet (`OutboundApiInfluxBatchPlanner`) and the calibrations since the last write.
+    private func influxBatch(destination: OutboundApiDestination, state: OutboundApiDestinationState, newest: OutboundApiReading,
+                             now: Date, powerSavingThrottle: Bool) -> OutboundApiInfluxBatch {
+        var earlier: [OutboundApiReading] = []
+        if let cursor = state.influxWrittenUntil, let accessor = bgReadingsAccessor {
+            let start = max(cursor, now.addingTimeInterval(-OutboundApiDefaults.influxBackfillWindow))
+            earlier = accessor.getLatestBgReadings(limit: OutboundApiDefaults.influxMaxReadings, fromDate: start, forSensor: nil,
+                                                   ignoreRawData: true, ignoreCalculatedValue: false)
+                .map { makeReading($0, test: false, now: now) }
+        }
+        let readings = OutboundApiInfluxBatchPlanner.select(newest: newest, earlier: earlier, destination: destination,
+                                                            cursor: state.influxWrittenUntil, now: now,
+                                                            powerSavingThrottle: powerSavingThrottle)
+        let calibrationStart = state.influxCalibrationsUntil ?? now.addingTimeInterval(-OutboundApiDefaults.influxBackfillWindow)
+        return OutboundApiInfluxBatch(readings: readings, calibrations: influxCalibrations(since: calibrationStart))
+    }
+
+    private func influxCalibrations(since: Date) -> [OutboundApiInfluxCalibration] {
+        guard let accessor = calibrationsAccessor, let context = managedObjectContext else { return [] }
+        return accessor.getCalibrations(from: since, to: nil, on: context).map {
+            OutboundApiInfluxCalibration(timestamp: $0.timeStamp, bg: $0.bg, slope: $0.slope, intercept: $0.intercept,
+                                         deviceName: $0.deviceName ?? "")
+        }
     }
 }
 
@@ -1341,5 +1843,294 @@ enum OutboundApiTestOutcome: Equatable {
         let finished = identifier
         identifier = .invalid
         UIApplication.shared.endBackgroundTask(finished)
+    }
+}
+
+// MARK: - Alarm escalation
+
+/// What a send of an alarm escalation did.
+enum AlarmEscalationSendOutcome: Equatable {
+    case sent(delivered: Int, total: Int)
+    case noDestination
+    case failed(String)
+}
+
+/// Where the phone is, for the message (xDrip+ `GetLocation`).
+@MainActor protocol AlarmEscalationLocating: AnyObject {
+    func locate(now: Date) async -> AlarmEscalationLocation?
+}
+
+/// Resumes a continuation once, whichever of two callbacks comes first.
+private final class AlarmEscalationOneShot<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: Value) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
+    }
+}
+
+/// Asks CoreLocation for the phone's place when an escalation goes out. The permission is "while
+/// using the app": a send during a Bluetooth background wake may get no fresh fix, so the last place
+/// seen while the app was open (at most six hours old) is the fallback, dated in the message.
+@MainActor final class AlarmEscalationLocator: NSObject, CLLocationManagerDelegate, AlarmEscalationLocating {
+    static let shared = AlarmEscalationLocator()
+    /// A remembered place is used for at most this long.
+    static let maximumCachedAge: TimeInterval = 6 * 60 * 60
+
+    private let manager = CLLocationManager()
+    private let store: AlarmEscalationStore
+    private var pending: CheckedContinuation<CLLocation?, Never>?
+    private var pendingToken = 0
+
+    init(store: AlarmEscalationStore = .shared) {
+        self.store = store
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    }
+
+    var isAuthorized: Bool {
+        let status = manager.authorizationStatus
+        return status == .authorizedWhenInUse || status == .authorizedAlways
+    }
+
+    var isDenied: Bool {
+        let status = manager.authorizationStatus
+        return status == .denied || status == .restricted
+    }
+
+    func requestPermission() {
+        manager.requestWhenInUseAuthorization()
+    }
+
+    /// Looks for the place while the app is open, so that a send in the background has one to fall back on.
+    func refresh() {
+        guard isAuthorized, pending == nil else { return }
+        manager.requestLocation()
+    }
+
+    func locate(now: Date) async -> AlarmEscalationLocation? {
+        guard isAuthorized else { return nil }
+        var place: AlarmEscalationLocation?
+        if let fresh = await requestOnce(timeout: 8) {
+            place = Self.place(from: fresh)
+        } else if let cached = store.lastLocation, now.timeIntervalSince(cached.date) <= Self.maximumCachedAge {
+            place = cached
+        } else if let known = manager.location, now.timeIntervalSince(known.timestamp) <= Self.maximumCachedAge {
+            place = Self.place(from: known)
+        }
+        guard var found = place else { return nil }
+        if found.address == nil {
+            found.address = await address(for: found, timeout: 5)
+        }
+        store.lastLocation = found
+        return found
+    }
+
+    private static func place(from location: CLLocation) -> AlarmEscalationLocation {
+        AlarmEscalationLocation(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude,
+                                accuracy: location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : nil,
+                                date: location.timestamp, address: nil)
+    }
+
+    private func requestOnce(timeout: TimeInterval) async -> CLLocation? {
+        finishPending(nil)
+        pendingToken += 1
+        let token = pendingToken
+        return await withCheckedContinuation { (continuation: CheckedContinuation<CLLocation?, Never>) in
+            pending = continuation
+            manager.requestLocation()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard let self = self, self.pendingToken == token else { return }
+                self.finishPending(nil)
+            }
+        }
+    }
+
+    private func finishPending(_ location: CLLocation?) {
+        guard let continuation = pending else { return }
+        pending = nil
+        continuation.resume(returning: location)
+    }
+
+    private func received(_ location: CLLocation?) {
+        if let location = location, location.horizontalAccuracy >= 0 {
+            store.lastLocation = Self.place(from: location)
+        }
+        finishPending(location)
+    }
+
+    /// xDrip+ `getStreetLocation`; nil when the geocoder does not answer in time (it needs the network).
+    private func address(for place: AlarmEscalationLocation, timeout: TimeInterval) async -> String? {
+        let geocoder = CLGeocoder()
+        let location = CLLocation(latitude: place.latitude, longitude: place.longitude)
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            let once = AlarmEscalationOneShot<String?>(continuation)
+            geocoder.reverseGeocodeLocation(location) { placemarks, _ in
+                let mark = placemarks?.first
+                once.resume(AlarmEscalationLocation.addressLine(subThoroughfare: mark?.subThoroughfare,
+                                                                thoroughfare: mark?.thoroughfare, locality: mark?.locality))
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                geocoder.cancelGeocode()
+                once.resume(nil)
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let last = locations.last
+        Task { @MainActor [weak self] in
+            self?.received(last)
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor [weak self] in
+            self?.finishPending(nil)
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            NotificationCenter.default.post(name: .alarmEscalationLocationAuthorizationChanged, object: nil)
+        }
+    }
+}
+
+/// xDrip+ Emergency Assist as a message to the Outbound API destinations that are set to get it
+/// (iOS cannot send an SMS in the background). The alert pass calls `evaluate` after each reading
+/// has been checked for alarms: an alarm that has gone unanswered for the time set sends one message,
+/// at most once in three hours per kind of alarm. There is no timer, so nothing is sent while
+/// no readings arrive.
+@MainActor final class AlarmEscalationManager {
+    static let shared = AlarmEscalationManager()
+
+    private let escalationStore: AlarmEscalationStore
+    private let outboundStore: OutboundApiStore
+    private let dispatcher: OutboundApiDispatcher
+    private let locator: AlarmEscalationLocating
+    private let readingProvider: @MainActor (Date) -> OutboundApiReading?
+    private var sending = false
+    private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryOutboundApi)
+
+    init(escalationStore: AlarmEscalationStore = .shared, outboundStore: OutboundApiStore = .shared,
+         dispatcher: OutboundApiDispatcher? = nil, locator: AlarmEscalationLocating? = nil,
+         readingProvider: (@MainActor (Date) -> OutboundApiReading?)? = nil) {
+        self.escalationStore = escalationStore
+        self.outboundStore = outboundStore
+        self.dispatcher = dispatcher ?? OutboundApiDispatcher(store: outboundStore)
+        self.locator = locator ?? AlarmEscalationLocator.shared
+        if let readingProvider = readingProvider {
+            self.readingProvider = readingProvider
+        } else {
+            self.readingProvider = { now in OutboundApiManager.shared.currentReading(maxAge: 60 * 60, now: now) }
+        }
+    }
+
+    /// Looks at the alarms that wait for an answer and sends the message that is due, if any.
+    func evaluate(now: Date = Date()) {
+        guard !sending else { return }
+        let settings = escalationStore.settings
+        guard settings.enabled,
+              let due = AlarmEscalationPolicy.due(state: escalationStore.state, settings: settings, now: now),
+              let group = due.reason.group else { return }
+        guard !outboundStore.escalationDestinations().isEmpty else {
+            trace("in AlarmEscalationManager, an alarm is due for a message but no destination gets escalations", log: log,
+                  category: ConstantsLog.categoryOutboundApi, type: .info)
+            return
+        }
+        escalationStore.updateState { AlarmEscalationPolicy.markAttempt(&$0, group: group, at: now) }
+        sending = true
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let outcome = await self.send(reason: due.reason, startedAt: due.startedAt, test: false, now: now)
+            self.sending = false
+            self.record(reason: due.reason, outcome: outcome, at: now)
+            trace("in AlarmEscalationManager, reason %{public}@ sent = %{public}@", log: self.log, category: ConstantsLog.categoryOutboundApi,
+                  type: .info, due.reason.rawValue, String(describing: outcome))
+        }
+    }
+
+    /// A message that says it is a test, to every destination that gets escalations, whatever the settings say.
+    func sendTest(now: Date = Date()) async -> AlarmEscalationSendOutcome {
+        let outcome = await send(reason: .testing, startedAt: nil, test: true, now: now)
+        record(reason: .testing, outcome: outcome, at: now)
+        return outcome
+    }
+
+    /// xDrip+ `REQUESTED_ASSISTANCE`: the person asks for help now.
+    func requestAssistance(now: Date = Date()) async -> AlarmEscalationSendOutcome {
+        let outcome = await send(reason: .requestedAssistance, startedAt: nil, test: false, now: now)
+        record(reason: .requestedAssistance, outcome: outcome, at: now)
+        return outcome
+    }
+
+    /// Builds the message and sends it to every destination that gets escalations.
+    func send(reason: AlarmEscalationReason, startedAt: Date?, test: Bool, now: Date) async -> AlarmEscalationSendOutcome {
+        let destinations = outboundStore.escalationDestinations()
+        guard !destinations.isEmpty else { return .noDestination }
+        let settings = escalationStore.settings
+        let background = OutboundApiBackgroundTask()
+        background.begin()
+        defer { background.end() }
+
+        let reading = readingProvider(now)
+        // A follower phone is not with the person, so its place would mislead.
+        var location: AlarmEscalationLocation?
+        if settings.includeLocation, UserDefaults.standard.isMaster {
+            location = await locator.locate(now: now)
+        }
+        let seconds = startedAt.map { max(0, now.timeIntervalSince($0)) } ?? 0
+        let message = AlarmEscalationMessage.compose(
+            reason: reason, userName: settings.resolvedName, durationText: AlarmEscalationMessage.durationText(seconds: seconds),
+            location: location,
+            glucoseSummary: AlarmEscalationMessage.glucoseSummary(reading: reading, now: now, clock: { OutboundApiFormatting.clock($0) }),
+            appName: ConstantsHomeView.applicationName, now: now, clock: { OutboundApiFormatting.clock($0) })
+        let millis = Int64(((startedAt ?? now).timeIntervalSince1970 * 1000).rounded())
+        let eventPrefix: String
+        if startedAt != nil {
+            eventPrefix = "escalation:" + reason.rawValue + ":"
+        } else {
+            eventPrefix = test ? "test-" : "help-"
+        }
+        let eventId = eventPrefix + String(millis)
+        let escalation = OutboundApiEscalation(reason: reason, userName: settings.resolvedName, startedAt: startedAt,
+                                               unacknowledgedSeconds: Int(seconds), message: message, reading: reading,
+                                               location: location, test: test, eventId: eventId, createdAt: now)
+        var delivered = 0
+        var firstError: String?
+        for item in destinations {
+            let result = await dispatcher.deliverEscalation(destination: item.destination, secrets: item.secrets,
+                                                            escalation: escalation, now: now)
+            if result.ok {
+                delivered += 1
+            } else if firstError == nil {
+                firstError = OutboundApiRedactor.redact(result.error ?? "", secrets: OutboundApiRedactor.hiddenValues(for: item.secrets))
+            }
+        }
+        return delivered > 0 ? .sent(delivered: delivered, total: destinations.count) : .failed(firstError ?? "")
+    }
+
+    private func record(reason: AlarmEscalationReason, outcome: AlarmEscalationSendOutcome, at date: Date) {
+        switch outcome {
+        case .sent(let delivered, let total):
+            escalationStore.updateState { AlarmEscalationPolicy.record(&$0, reason: reason, delivered: delivered, total: total, error: nil, at: date) }
+        case .failed(let message):
+            let total = outboundStore.escalationDestinations().count
+            escalationStore.updateState { AlarmEscalationPolicy.record(&$0, reason: reason, delivered: 0, total: total, error: message, at: date) }
+        case .noDestination:
+            break
+        }
     }
 }

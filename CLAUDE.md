@@ -35,9 +35,9 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   upstream added its own v38, so it was renamed: upstream's file names stay untouched and the fork's get
   a suffix, otherwise both sides add the same path and upstream's `xdrip v38.mom` test reads the wrong
   model). The current model is the latest upstream model **plus** the fork entities (`Sibionics2`
-  with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, `CareSensAir`, each with a
+  with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, `CareSensAir`, `SmartGuide`, each with a
   `blePeripheral` relationship) and the optional cascade relationships on `BLEPeripheral`. It is
-  currently `xdrip v45 CareSensAir` = `xdrip v44 Upstream39` (upstream v39 + those additions) + the `CareSensAir` entity (if a parallel branch also added a version, renumber one and merge the
+  currently `xdrip v46 SmartGuide` = `xdrip v45 CareSensAir` (= `xdrip v44 Upstream39`, upstream v39 + those additions, + the `CareSensAir` entity) + the `SmartGuide` entity (if a parallel branch also added a version, renumber one and merge the
   `XCVersionGroup`). When upstream adds a version,
   create a new fork version = upstream latest + those additions (apply upstream's last diff to the
   fork's current contents), set it current in `.xccurrentversion` and in the pbxproj `XCVersionGroup`
@@ -141,8 +141,8 @@ button is active for them. `getCalibrator` gives them `Sibionics2XDripCalibrator
 curve used by Sibionics 2 in xDrip+ mode; the slope limits hold the slope at 1, so a fingerstick is an offset `bg - sensor value`, nothing
 is written to the sensor). Before this they used `NoCalibrator`, whose calibration rows have slope 0, intercept 0 and zero confidences
 (`Calibration.isNoCalibratorPlaceholder`): the entered value moved no reading, and `firstCalibrationForActiveSensor` (confidence != 0) never
-found it, so the second and later fingersticks were dropped without a message. MQ keeps `NoCalibrator` because its driver applies the
-fingerstick itself (`calibrate(calibration:)`). Rules that came out of that:
+found it, so the second and later fingersticks were dropped without a message. MQ and SmartGuide keep `NoCalibrator` because their drivers apply the
+fingerstick themselves (`calibrate(calibration:)`). Rules that came out of that:
 - `RootApplicationCoordinator.calibrationsForCurveFitting` hides placeholder rows from a curve-fitting calibrator (old sensors still
   have them); `submitCalibrationValue` falls back to the oldest stored calibration when no calibration has confidence (MQ, Dexcom G7) and
   answers `sensorManagementCalibrationNeedsReadings` instead of "saved" when the calibrator creates nothing.
@@ -209,7 +209,10 @@ Power saving (`ExperimentalPowerSaving`, mode Off/On/Automatic, never while char
 Home chart minute redraw and the adaptive refit — never readings or alarms. Alarms (`AlertKind.swift`/`AlertManager`):
 `GDHDeltaRun` (JugglucoNG GDH delta alarm, replayed statelessly over 45 min of readings, change scaled
 to 5 min), `SameDirectionAlertRule` (Fast Drop ↔ predicted low after a snooze) and
-`ExperimentalQuietWindow` (sound/vibration held back, lows always break through) — all off by default. Basal injections
+`ExperimentalQuietWindow` (sound/vibration held back, lows always break through) — all off by default. `SmartAlerting` (xDrip+ `BgReading.trendingToAlertEnd`, end of `AlertKind.swift`, key `experimentalSmartAlerting`, Settings → Experimental → Alarms → "Smart alarms",
+`docs/experimental-features.md` "Smart alarms"): a Low or High alarm is skipped, with nothing snoozed, while glucose rises > 4 mg/dL in 5 min or > 10 in 10 (Low) / falls > 1 in 5 or > 2 in 10
+(High); references picked by age and scaled to 5 and 10 minutes so 1-minute sensors match, both references needed, Urgent Low/High never skipped. Hooked in `AlertManager.checkAlertAndFire`
+after the same-direction check. One switch for xDrip+'s smart alerting and smart snoozing. Vectors from `tools/smart_alerting_reference.py`; uncompiled. Basal injections
 (Nightscout event type Note) always count in `ExperimentalTreatment.fetch`.
 
 IOB and COB through Nightscout (`docs/experimental-features.md`, Settings → Experimental features → "IOB and COB
@@ -307,6 +310,27 @@ usual amount in `TreatmentEditorViewModel` from xDrip-typed entries (`enteredBy`
 Glucose meters (`GlucoseMeterGATT`, `VerioMeterSession`, `GlucoseMeterLink` in ExperimentalTherapy.swift,
 `GlucoseMeterSettingsView`): own CBCentralManager, readings saved as BgCheck treatments
 (`GlucoseMeterImport`), paired meter in UserDefaults `experimentalGlucoseMeter`; Satellite = `SatelliteMeterProtocol`/`SatelliteMeterSession`.
+Meter readings as calibrations (`docs/meter-calibration.md`, xDrip+ `bluetooth_meter_for_calibrations(_auto)`, setting Off/Ask me/Automatic in
+`MeterCalibrationStore`, default off; **uncompiled, never tried with a meter**): `GlucoseMeterLink.finish` offers the newest new record
+(`MeterCalibrationStore.offer`, UserDefaults JSON, handled-until ledger) and posts `.meterCalibrationCandidateAvailable`;
+`RootApplicationCoordinator.evaluateMeterCalibration` (also after every new sensor reading while one waits) asks the pure
+`MeterCalibration.decide` (numbers verified by `tools/meter_calibration_reference.py`) and either opens the calibration prompt prefilled
+(`requestCalibration(meterReading:)`), calibrates through `submitCalibrationValue(valueInMgDl:)`, waits or drops it. Only for the direct sensors
+(`MeterCalibration.supports`, not MQ). Because xDrip4iOS calibrates against the latest reading at the current time, a reading is used only in
+a 20-minute window (Ask) or the 5 to 15 minute window after the measurement (Automatic), where xDrip+ can pair it with an older reading
+(12 h). Automatic needs an earlier calibration and none in the last hour, and a steady trend/noise by `CalibrationReadinessEvaluator`.
+
+GlucoMen Aero 2K NFC meter (`docs/glucomen.md`, xDrip+ `glucosemeter/glucomen`; Settings → Experimental features → Treatments and devices → Glucose → GlucoMen (NFC);
+**uncompiled, never tried on a real meter or an iPhone**): `xDrip/Managers/Therapy/GlucoMenMeter.swift` holds everything. Pure parts: `GlucoMenDevice` (identified by the ISO 15693 tag identifier,
+`E0 02 26` in its last bytes, either byte order; memory map in blocks: serial 6, index 8, ketone records 9 (max 100), glucose records 209, two blocks a record), `GlucoMenCommand`
+(request `02 33 <block> <count-1>`, xDrip+ `T5StRead`), `GlucoMenSerial` / `GlucoMenIndex` / `GlucoMenRecord` (8 data bytes, check digit `d0+d1+d2+d3+10*d4+d5+d6`, value in tenths
+of mmol/L, mg/dL records not read), `GlucoMenWalk` (xDrip+ `ProcessingThread` stop rules: first known result unless the memory is full, first result older than 30 days) and
+`GlucoMenReader` (serial → index → glucose newest first → ketones, three tries a read, 50 s budget because the NFC session ends at 60 s, over a `GlucoMenBlockSource`). The CoreNFC
+`GlucoMenScanner` tries `extendedReadMultipleBlocks` first and, if nothing has been read yet, the raw `sendRequest` bytes xDrip+ sends. Results become BG checks through
+`GlucoseMeterImport` (`enteredBy` "GlucoMen <serial>") and ketones Note treatments ("Ketone 2.4 mmol/L"); `defaults.nightscoutSyncRequired` is set. Meters read are in UserDefaults
+`glucoMenMeters` (excluded from backups), the ketone choice in `glucoMenReadKetones`. Vectors in `GlucoMenTests` come from the unchanged Java on the JVM
+(`tools/glucomen_reference/run.py`). Unverified: how CoreNFC sets the request flags of an extended command, the tag identifier byte order on iOS, a long run of single reads without a
+lost tag (an ST forum thread mentions `restartPolling`), the meter's real record count and ordering when its memory is full.
 
 Insulin pens (`xDrip/Managers/Therapy/InsulinPenReader.swift`): Swift port of JugglucoNG
 `NovoPen/opennov` (NFC Type 4 `PenT4` → `PenPHD` record → IEEE 11073 `PenMessage`/`PenMachine`,
@@ -317,6 +341,18 @@ pen's time instead of adding it twice; imported doses carry `enteredBy` "Insulin
 `D2760000850101` in Info.plist `...iso7816.select-identifiers`. Tested only against the
 `SimulatedPen` in the tests (verified with a Python port) — never against a real pen.
 
+Bluetooth insulin pens, InPen and Pendiq 2.0 (`docs/ble-pens.md`, xDrip+ `insulin/inpen` and `insulin/pendiq` by JamOrHam, GPL-3.0; part of Settings → Experimental features → Insulin pens;
+**uncompiled, never tried on a real pen**): second half of `xDrip/Managers/Therapy/InsulinPenReader.swift` (`// MARK: - Bluetooth pens`; no new file). Pure value types `InPenProtocol`/`InPenRecord`/`InPenPlan`/`InPenSession`/`InPenPrimeDetection`
+and `PendiqProtocol`/`PendiqPacketStream`/`PendiqPacket`/`PendiqSession` take what the pen said and answer with commands (reads, writes, subscribes, fragments to send), so scripted pens drive them in `BluetoothPenTests`; `BluetoothPenLink`
+(own CBCentralManager, like `GlucoseMeterLink`) is the only radio code, with an optional pending connection per paired pen ("Keep connecting in the background"; no state restoration, so not after the app is ended).
+`InsulinPen` gained `kind`, `peripheral`, `name`, `advertisementFlags`, `readCursor`, `pending`, `battery`, `remainingUnits` (all optional, old JSON still loads; `PenDose` is Codable): `cursor` is how far the person reviewed,
+`readCursor` how far the pen was read, `pending` the doses in between (identity = the pen's own counter: the InPen's record index, the Pendiq's dose time). `BluetoothPenInbox` stores a read and, with
+"Add doses automatically" (default on, xDrip+'s behaviour), imports it through `InsulinPenImport.review` + `write` exactly like the review's default ticks (also on app activation, for a held dose). InPen: bonding packet = AES-128 of the priming
+dose byte keyed from the pen's advertisement bytes 11...13, which CoreBluetooth does not give (**`InPenAdvertisement.reconstructedRecord` is a guess**, traced under category `InsulinPens`; an already authenticated pen needs none);
+air-shot detection (`InPenPrimeSettings`, xDrip+'s `inpen*` keys); a counter that went back restarts the read (fork addition). Pendiq: custom service `0783B03E-8535-B5A0-7140-A304D2495CB7` (Java pads the 7-digit group),
+CRC-16/CCITT framing, status → PIN check → optional dose to dial → clock (zone's raw offset, no DST) → log newest first until a known dose or two days; a reply that fails its CRC is dropped (xDrip+ ignores the CRC). Vectors from `tools/ble_pen_reference.py`.
+Not ported: Pendiq live-report restart, dose preparation from the treatment editor, an InPen rewind note entry.
+
 Outbound API (`docs/outbound-api.md`, JugglucoNG `OutboundApi`, Settings → Sharing and services; no VK / Delta Chat): Telegram bot
 (`sendMessage`, then `editMessageText` on the last message inside a window, unchanged values skipped) and custom JSON webhook (standard body
 `xdrip.outbound.glucose.v1` or a body template), one trigger (every reading / low / high / outside range) and minimum interval per destination.
@@ -326,6 +362,29 @@ with a background task); `ExperimentalPowerSaving` raises the interval to 5 min 
 (`OutboundApiKeychainSecretStore`, one item per destination), config/state in UserDefaults `outboundApiDestinations` / `outboundApiState`, all excluded
 from backups. iOS has no timer, so JugglucoNG's stale/missed message is a note posted before the next reading (`gapNotice`), never on time. Not ported:
 IOB/COB/raw/battery tokens, retries, Activity Log entries. Never compiled or tried against Telegram.
+Third destination **InfluxDB** (`docs/outbound-api.md` "InfluxDB", port of xDrip+ `InfluxDBUploader`, `OutboundApiPreset.influxDB`, **uncompiled, never tried against a
+server**): `OutboundApiInflux` builds line protocol with xDrip+'s measurements/tags/field names AND field types (`glucose`: floats + `rssi=100i`, `noise=1i`, string
+`direction`; `meter`; `calibration` with `scale=1i`; an integer field must stay an integer or InfluxDB refuses the point) and `POST <address>/write?db=&rp=&precision=ms`
+(path of the address kept, Basic auth from the user name/password, headers override). Unlike the other destinations a write is a **batch**: `OutboundApiInfluxBatchPlanner`
+adds the readings after `OutboundApiDestinationState.influxWrittenUntil` (24 h, 1500 max, trigger and interval applied, none on the first write) and
+`OutboundApiManager.influxBatch` adds the calibrations since `influxCalibrationsUntil`; both cursors move only on 2xx or 400, never for a test, so a failed write is made up
+later. User name/password are Keychain secrets (`OutboundApiSecrets`). Plain http to the local network needs `NSAllowsLocalNetworking` + `NSLocalNetworkUsageDescription`, added to
+Info.plist (remove them if the owner objects: then only https works). Test numbers: `tools/influx_line_protocol_reference.py`.
+
+Alarm escalation (`docs/alarm-escalation.md`, xDrip+ Emergency Assist `eassist` ported as unanswered-alarm escalation, Settings → Alerts and notifications → Alarm escalation; off by default;
+**uncompiled, never tried on a phone, against Telegram or a webhook**): pure policy at the end of `AlertKind.swift` (`AlarmEscalationSettings`, `AlarmEscalationState` episodes keyed by `AlertKind` raw value,
+`AlarmEscalationPolicy` noteRaised / noteConditionEnded / acknowledge / reconcile (9 mg/dL margin through `AlertKind.episodeIsResolved`) / due / record, `AlarmEscalationMessage`, `AlarmEscalationStore` in UserDefaults
+`alarmEscalationSettings` / `alarmEscalationState` / `alarmEscalationLastLocation`, all excluded from backups); delivery and location at the end of `OutboundApi.swift` (`AlarmEscalationManager` evaluate / sendTest /
+requestAssistance, `AlarmEscalationLocator` CoreLocation when-in-use `requestLocation` 8 s + last place seen with the app open ≤ 6 h + `CLGeocoder` 5 s); screen in `OutboundApiSettingsView.swift`. iOS cannot send an SMS in the
+background, so the message goes to the Outbound API destinations with `receivesEscalations` (independent of the destination's `enabled`, which is only about readings): a new Telegram `sendMessage` each time (never an
+edit) or the webhook body `xdrip.outbound.escalation.v1` (`OutboundApiRequestBuilder.escalationBody`). Hooks in `AlertManager`: an episode opens when an alarm is raised with delay 0 (`checkAlertAndFire`), ends when the
+condition ends or the alarm is off, and is answered **explicitly** (snooze action or picker, picker cancel, notification tap, app foreground, snooze all; a swipe is not an answer: snooze timestamps are not used because
+`getSnoozeValue()` wipes expired stamps and the auto snooze at raise time sets one too); answering one kind answers its direction (verylow + low, high + veryhigh). Evaluated only after a fresh reading has been checked
+for alarms (`checkAlerts`, foreground or Bluetooth wake): **no timer, nothing is sent while no readings arrive**. xDrip+ rules kept: `since > threshold`, urgent low before low before high, defaults 60 / 60 / 240 min
+(low / urgent low on, high off, ranges 5...360 / 5...360 / 5...720). Changed: the 3 h limit is per direction, and starts only when at least one destination was reached; a failed send is retried at the next reading, at most
+every 5 min. Not ported: SMS, `DEVICE_INACTIVITY` / `EXTENDED_MISSED_READINGS` (xDrip+ never raises them). `requested_assistance` is the "Ask for help now" button, `testing_feature` the test button (does not use the 3 h limit).
+Location is optional (off), "when in use" only (`NSLocationWhenInUseUsageDescription`), used on a phone in master mode only. Test numbers: `tools/alarm_escalation_reference.py` (`AlarmEscalationTests`). Unverified: CoreLocation during a
+Bluetooth wake, the delegate/actor code of the locator, the UI.
 
 Tidepool upload (`docs/tidepool.md`, xDrip+'s Tidepool uploader, no JugglucoNG counterpart, Settings → Sharing and services → Tidepool, off until signed in and switched on;
 **uncompiled, never tried against Tidepool**): `xDrip/Managers/Tidepool/Tidepool.swift` (pure maths: PKCE, authorization/token/refresh requests, time formats, `TidepoolDatumBuilder`
@@ -337,6 +396,21 @@ Core Data object URI so an edit replaces in place). Hooked in `RootApplicationCo
 day-long chunks, cursor moved per finished chunk, readings overlap 3 h, treatments look back 24 h, backfill 1/7/14/30/60 days (default 14, never past 60). A 400/413/422 halves the batch, a lone
 refused datum is skipped and counted; 401 refreshes once; 403/404 on the data set recreates it once. State in UserDefaults `tidepoolState` / `tidepoolDeviceId` / `tidepoolLastEmail`, excluded from backups.
 Skipped on purpose: exercise, basal, notes, trends, wizard, calibrations. Unverified: that Tidepool still accepts the `xdrip` client, the `deviceManufacturers` value, the exact data set answer shapes.
+
+Nocturne upload (`docs/nocturne.md`, xDrip+'s Nocturne uploader, no JugglucoNG counterpart, Settings → Sharing and services → Nocturne, off until signed in and switched on;
+**uncompiled, never tried against a Nocturne server**): `xDrip/Managers/Nocturne/Nocturne.swift` (pure maths: address normalisation `NocturneInstance`, `NocturneTimeFormatter`, `NocturneRecordBuilder`
+(glucose, calibration, bolus/carbs/basal injection/BG check/note/device-event, phone status), `NocturneEncoding` (sorted-keys JSON + SHA-256 fingerprint), `NocturneBatcher`, `NocturneWindow`, `NocturneTreatmentPlanner`,
+OAuth answer parsers; `NocturneStore`, `NocturneClient` over `NocturneTransport`, `NocturneAuthenticator`, `NocturneDeviceFlow`, `@MainActor NocturneSyncEngine`, `NocturneManager`) and `NocturneSettingsView.swift`.
+No SDK: the requests are built by hand from the server's v4 API (`/api/v4/.../bulk`, upsert on `dataSource` "xdrip4ios" + `syncIdentifier`, at most 1000 records). Sign-in = dynamic client registration (client id kept per
+instance) + RFC 8628 device authorization (code shown on screen, approval page opened in Safari, `Origin` = instance address); session JSON in the Keychain (`NocturneKeychainSessionStore`), a definitive OAuth 4xx on refresh
+= signed out, a plain-text proxy 403 or a lost connection is not. Hooked in `RootApplicationCoordinator.processNewGlucoseData` (no background timer): at most one sync per 60 s (5 min under power saving), readings
+20 min behind the cursor (3 h once an hour), day-long chunks, cursor moved per finished chunk, backfill 1/3/7/14/30 days (default 14, never past 60). Treatments are compared with a **ledger** (`nocturneTreatmentLedger`: kind,
+fingerprint, date, BG-check server id; window max(14 d, backfill)): changed → upsert, gone → `DELETE .../by-sync-id` (BG checks by server id, 404 = done), kind changed → delete + send, a kind switched off is never deleted.
+Treatments entered by Nightscout/Nocturne (`enteredBy` "via Nightscout"/"Nightscout Loader") are never sent back; exercise, temp basal and automatic basal have no Nocturne record with a sync identifier and are skipped.
+Calibrations (own switch, off) have no sync identifier at Nocturne, so they use a cursor that moves per batch and are not re-sent by "Send again". A 400/413/422 halves the batch, a lone refused record is skipped and
+counted. State in UserDefaults `nocturneState` / `nocturneTreatmentLedger` / `nocturneRegistration`, excluded from backups. Test numbers: `tools/nocturne_reference.py` (Python port, zoneinfo/hashlib/urllib).
+Unverified: the `/bulk` routes of calibrations, BG checks, notes, carbs and device events, `device-status/uploader` with an array, the BG-check answer's `id`, `Origin` being honoured by `URLSession`, local-network `http`.
+Skipped on purpose: heart rate, steps, motion, the Android connect activity/deep link, the add/delete event queue.
 
 Libre sensor activation (`docs/libre-activation.md`): `LibreSensorActivation` (plan) and
 `LibreSensorActivator` (CoreNFC) at the end of `Libre/Utilities/LibreNFC.swift`, row on the Libre 2,
@@ -450,6 +524,65 @@ transmitter owns its copy of the state: the screen calls `sensorMaterialsDidChan
 activation of a new sensor (command status 0-2 only hangs up and retries after 5 minutes), NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
 provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery.
 
+Sensor accuracy against fingersticks (`docs/sensor-accuracy.md`, xDrip+ `Accuracy.java` / `BloodTest.evaluateAccuracy`, no setting; **uncompiled, never tried on a phone**):
+Statistics → CGM data card from `StatisticsManager.makeSensorAccuracy` (`BgCheck` treatments vs the displayed reading 10 min later, nearest within 5 min, derived on every load,
+nothing stored per check). Maths at the end of `ReportModels.swift` (`SensorAccuracyEngine`: MARD, mean difference, bias, 15/15 and 20/20 with 100 mg/dL as the absolute/relative switch,
+xDrip+'s 90 % bias ratio as tendency); `GlucoseReportAnalytics.sensorAccuracy`. A check that is also a calibration (within 10 min, ≤ 2 mg/dL apart) is left out: the sensor was adjusted to it.
+A reading does not say which model made it, so `RootApplicationCoordinator.recordSensorAccuracyLabel` keeps the source, `Sibionics2GlucoseModel` and calibration mode per `Sensor.id`
+(`SensorAccuracyLabelStore`, UserDefaults); a model change replays the history, so a sensor is shown under its current model only. Tests: end of `GMIStatisticsTests.swift`, numbers from
+`tools/sensor_accuracy_reference.py`. Not in the PDF report or a status line; xDrip+'s side-by-side algorithm evaluation is not ported.
+## Nightscout "Send history again" (xDrip+ NightscoutBackfillActivity)
+
+Settings → Nightscout → Upload options → Send History Again (`docs/nightscout-backfill.md`; **uncompiled, never tried against a real server**).
+The person picks a start date (default one day back, at most the 365-day retention) and the stored readings, calibrations (`cal` + `mbg`) and
+this phone's own treatments are sent again. Everything is at the end of `NightscoutSyncManager.swift`: `NightscoutBackfill` (pure helpers:
+spacing `thin`, `chunks`, `treatmentPlan`), `NightscoutBackfillEngine` (`@MainActor`, closure-based `NightscoutBackfillDependencies`, so tests
+run it without Core Data or a server), `NightscoutBackfillCenter` (singleton the screen talks to; the manager attaches itself in
+`registerNightscoutBackfill()`) and an extension of the manager that supplies the real fetches and uploads; the screen `NightscoutBackfillView`
+is at the end of `SettingsViewNightscoutSettingsViewModel.swift`, strings `nightscoutBackfill.*` in `SettingsViews.strings`. Nightscout upserts an
+entry by `sysTime` + `type` and a treatment by `_id`, so a second send replaces and never duplicates; entries go without `_id`. Readings are
+walked in windows of 300 after a persisted cursor (`BgReadingsAccessor.getBgReadingsOldestFirst`), spacing follows "Upload Every Reading", the
+regular upload's cursor is untouched; the progress (UserDefaults `nightscoutBackfillProgress`, excluded from backups) lets a failed, stopped or
+killed run continue (`resumeInterruptedRun` on app active, same Nightscout site only). Treatments downloaded from Nightscout (event type set,
+except notes and basal injections) are never put back, a PUT would replace them with a poorer record. Test numbers: `tools/nightscout_backfill_reference.py`.
+## Dexcom G6 session restart
+
+Optional, **off-label** "Restart session ahead of its end" on the Dexcom G6 device screen (`docs/dexcom-g6-session-restart.md`, xDrip+
+`Ob1G5StateMachine.restartSensorWithTimeTravel`, THIRD_PARTY_NOTICES.md; **uncompiled, never tried on a transmitter**). Off for every transmitter
+until the user turns it on (confirmation alert); setting per transmitter id in UserDefaults `DexcomG6PreemptiveRestartStore` (prefix
+`dexcomG6PreemptiveRestart.`, excluded from backups in `BackupService.isPortableSetting`, cleared in `deleteBluetoothPeripheral`). No Core Data change and
+no new Swift file (everything sits in `DexcomTransmitterTimeRxMessage.swift`, `CGMG5Transmitter.swift` and `BluetoothPeripheralDetailState.swift`; tests are
+`DexcomG6PreemptiveRestartTests` at the end of `CGMG5SensorSessionDetectionTests.swift`, numbers from `tools/dexcom_g6_restart_reference.py`).
+- Pure parts in `DexcomTransmitterTimeRxMessage.swift`: `DexcomG6PreemptiveRestart` (constants and the firmware gate, `isDue`: session older than 9 d and
+  younger than 30 d), `DexcomG6PreemptiveRestartRecord` (persisted stage machine stop → start → answered, `nextAction`, lost-link resend, at most 3 start
+  commands, one refused-start retry at the present time, 3 h lifetime, `rebinding`), `DexcomG6PreemptiveRestartStore`. The start command is
+  `DexcomSessionStartTxMessage(startDate:transmitterTime:)` (11 bytes, no sensor code), the stop is the existing `DexcomSessionStopTxMessage`.
+- `CGMG5Transmitter`: requested from `processTransmitterTimeRxMessage` (setting on, firmware in `capableFirmwareVersions`, session of the active
+  sensor, nothing pending, ≥ 6 h since the last request), driven by `fireflyMessageFlow` (`continuePreemptiveRestart`, one command per answer). The start
+  answer is **not** a user's sensor start (it never reaches `sensorSessionStartResultReceived`), and a `.SessionStopped` status while the restart's stop
+  is in effect does not call `sensorStopDetected` (it would stop the xDrip sensor).
+- **The restart must not look like a new sensor**: the new session counter is bound to the running xDrip sensor by writing a new
+  `DexcomSensorSessionIdentity` (`adoptPreemptiveRestartIfConfirmed`, counter within ±120 s of the clock value sent). Anything else is left to the normal
+  new-session handling. A user's start/stop of the sensor drops a pending request; switching the setting off does not (a half-done restart must finish).
+- G6 only, extended time travel (3 d 2 h) only for firmware 1.6.5.25, and `maxSensorAgeInDays()` reuses the Anubis override while the restart is on.
+## Reminders, treatment dictation and sensor site log
+
+Custom reminders (`docs/custom-reminders.md`, xDrip+ `models/Reminder.java` + `Reminders.java`, Settings → Alerts and notifications → Reminders; **uncompiled, never tried on a phone**):
+`xDrip/Managers/Reminders/CustomReminders.swift` (`CustomReminder` + the xDrip+ schedule rules, `CustomReminderPlanner` turns the list into the notifications that will be delivered,
+`CustomReminderStore` JSON in UserDefaults `customReminders`/`customReminderSettings`, `CustomReminderScheduler` replaces every pending `customReminder.`-prefixed notification with the plan)
+and `xDrip/SwiftUIViews/Settings/CustomRemindersView.swift`. iOS has no timer for a suspended app, so xDrip+'s "alert again every 10 min x alerts" becomes follow-ups scheduled in advance (10, 30, 60,
+100, 150 min) for a reminder that needs an answer; Done / Snooze are notification actions handled in `RootApplicationCoordinator.didReceive`; `refresh` runs on foreground and after every change; at most 40 pending
+(iOS keeps 64 per app). Weekdays/weekends (stored but unused in xDrip+) are implemented as day skipping. "Mark on chart" queues a `.Note` treatment "Reminder: title" written the next time the app runs. Python port for the test numbers:
+`tools/custom_reminders_reference.py` (UTC, now = 1796731200).
+
+Treatment dictation (`docs/treatment-dictation.md`, Treatments tab microphone button + `LogTreatmentFromTextIntent` in AppShortcuts.swift; **uncompiled, never tried with dictation or Siri**):
+`xDrip/SwiftUIViews/Treatments/TreatmentDictation.swift`. One sentence ("30 g carbs and 4 units insulin at 14:30", English and Ukrainian) → carbs / insulin / exercise / glucose check / note entries. Uses the keyboard's own dictation (no speech permission).
+The parser never guesses: a number without a unit or keyword goes to `unrecognised` and blocks saving (sheet and intent); every entry is checked against the editor's limits (`TreatmentDictationValidator`, carbs/insulin reuse `QuickTreatmentLog` ranges).
+`TreatmentDictationSaver` writes plain `TreatmentEntry` rows like the editor (glucose stored as mg/dL, rounded as the editor rounds). Python port for the test numbers: `tools/treatment_dictation_reference.py`.
+
+Sensor site log (`docs/sensor-site-log.md`, Sensor management → Sensor site; xDrip+ `NewSensorLocation`): `xDrip/SwiftUIViews/Sensor/SensorSiteLog.swift`, one entry per sensor start date in UserDefaults `sensorSiteLog` (newest 30),
+local only, records and never advises where the next sensor should go.
+
 ## Nightscout API v3 (follower)
 
 Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,
@@ -476,9 +609,26 @@ run by Juggluco's native code. Vectors: Swift tests compare the native bridge wi
 `tools/caresens_factory_reference.py` (independent Python port of the native builder), the engine fixtures are JugglucoNG's. Open risks: Kotlin/Native floating point against the JVM (tests allow 1e-9), the
 pairing dialog, the handshake timing inside the advertising window, the hand-written pbxproj entries (ids `CA5A1001...`).
 
+Accu-Chek SmartGuide CGM (`docs/smartguide.md`, xDrip+ "GluPro": `libglupro` `GluProBle` + `cgm/glupro`; **uncompiled, never tried on a real sensor or a phone**):
+the sensor is a plain Bluetooth CGM Profile device (service `181F`, measurement `2AA7`, status `2AA9`, session start `2AAA`, run time `2AAB`, control point `2AAC`, RACP `2A52`,
+Device Information `180A`) that reports its own finished mg/dL value every period (5 min) over a link it keeps open. `xDrip/BluetoothTransmitter/CGM/SmartGuide/SmartGuideProtocol.swift`
+(pure: CRC-16/MCRF4XX check `123456789` -> `0x6F91`, SFLOAT, measurement records with trend/quality/annunciation flags, status and session start frames, RACP and control point builders and parsers),
+`SmartGuideSession.swift` (pure: session clock and start hysteresis, reading policy, offset ledger + backfill planner + gate, fingerstick policy, connection policy, `SmartGuideDeviceState` JSON per address
+in UserDefaults `smartguide.deviceState.<address>`, cleared with the peripheral) and `CGMSmartGuideTransmitter.swift` (connection: a stage machine with a generation guard and a step list, each step with a
+deadline; the first subscribe (`2AA7`) is the first protected characteristic so iOS shows its pairing dialog and the person types the PIN, up to 3 attempts 3 s apart, 60 s pairing deadline; records held
+until the session start is known; 1 s debounced delivery; silence watchdog max(20 min, 2 x (period + 5) min); failure backoff 5..80 s). Own Core Data entity `SmartGuide` (model `xdrip v46 SmartGuide` = v45 + entity,
+only a link to `BLEPeripheral`), `BluetoothPeripheralType.smartGuideType`, `CGMTransmitterType.smartGuide` (**`NoCalibrator`**, like MQ and G7: values are the sensor's, `overruleIsWebOOPEnabled()` true so xDrip's
+calibration button reaches the transmitter's `calibrate(calibration:)`, which queues the fingerstick and writes it to the sensor itself over `2AAC`; 5-minute readings, `sensorWarmupDurationInMinutes()` 0, max
+age from the sensor's run time). Rules ported from xDrip+: LOW (-inf) stored as 38 mg/dL, NaN / +inf / non-positive / above 600 skipped, a time is the session start + offset and never later than now, the start is
+`now - status time offset` (kept within 120 s of the stored one, a jump over 1 h = new sensor), backfill of the newest hole of the last 8 h with 5 min of margin (at most the same range per hour), fingerstick 40...400
+mg/dL, at most 1 h old, written within 8 h, next calibration +12 h. **Fork decisions**: a record flagged sensor malfunction or general device fault is withheld (xDrip+ stores it) and counted; the session start is
+written to the sensor only with the device-screen switch (`writesSessionStart`, off); holes are found from a ledger of received record offsets (9 h), not from stored readings; the calibration frame uses
+type/location `0x11` (xDrip+ `0x01`). Unverified: the pairing dialog, the Nordic status-octet mapping against the specification, the control point and RACP behaviour of the real sensor, the hand-written
+pbxproj ids (`5DA5...`). Vectors from `tools/smartguide_reference.py` (Python port).
+
 ## Sensor discovery list
 
-Sibionics 1/2, iCan, AiDex, Anytime, MQ, Ottai and CareSens Air list every nearby sensor of their kind on the add screen and connect only to the one the
+Sibionics 1/2, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and SmartGuide list every nearby sensor of their kind on the add screen and connect only to the one the
 user picks (`BluetoothPeripheralType.offersDiscoveryList`). The mechanism is in the base class: a transmitter's `didDiscover` (no stored
 address) runs its own name checks, then calls `offerDiscoveredPeripheral(_:name:rssi:)` instead of connecting; the add screen
 (`BluetoothPeripheralDetailState`, `makeDiscoverySection`, searchable) calls `selectDiscoveredPeripheral(identifier:)`, which connects and
@@ -492,8 +642,22 @@ Maximum sensor days of the new drivers (`docs/sensor-life.md`, JugglucoNG `Manag
 expected end, else the official end, else 14 days): `maxSensorAgeInDays()` of iCan is the 28-day advisory horizon of every family
 (`ICanConstants.advisoryLifetimeDays`; the rated life is only the device screen's "Rated end"), of AiDex the sensor's own wear time, else the model's
 rating (`AiDexWearProfile`: GX-01S 15, GX-02S 10, GX-03S 8, GXXXS 7/14/16), else 15, of Anytime the rated whole days (CT2/CT4) or 16 d 45 min (CT5,
-`AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of Ottai the lifetime the sensor reported, else the material's, else 15. One number feeds Home,
+`AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of SmartGuide the session run time the sensor reported (hours / 24, default 336 h = 14 d), of Ottai the lifetime the sensor reported, else the material's, else 15. One number feeds Home,
 Sensor Management, Loop, watch and the two expiry reminders, so the reminders of an iCan sensor now aim at day 28, not at its rated end.
+
+## Vehicle mode
+
+Settings → Alerts and notifications → Vehicle mode (`docs/vehicle-mode.md`, xDrip+ `VehicleMode` / `ActivityRecognizedService`; no JugglucoNG counterpart;
+**uncompiled, never tried in a car or on a phone**): `xDrip/Managers/VehicleMode/VehicleMode.swift` = pure rules (`VehicleModeRules`: motion state machine, snapshot
+updates, repeat notice, car audio route match, raised limit; numbers from `tools/vehicle_mode_reference.py`), the static facade `VehicleMode`, `VehicleModeManager`
+(Core Motion automotive activity with the "Motion & Fitness" permission, `AVAudioSession` route, notices) and the native Settings screen (`VehicleModeSettingsProvider`).
+Keys are `VehicleModeKey` strings in UserDefaults (no `UserDefaults.Key` case); `vehicleModeState` and `vehicleModeCarAudioName` are excluded from backups.
+While driving with "Raise low alarm limits": Very low, Low and Predicted low use the alarm value + 18 mg/dL (`VehicleMode.lowAlarmValueMgDl`, called by
+`AlertKind.alertNeeded`, the Predicted low evidence check and the snooze-ends-when-resolved rule in `AlertManager`); with "Speak readings" `BGReadingSpeaker` speaks even
+when Speak readings is off or outside its schedule. Hooks: `RootApplicationCoordinator` (`VehicleModeManager.shared.start()`, `processNewReading()` before the alerts in
+the master and the follower path, `.vehicleModeDidChange` republishes Home), `RootHomeDataSourceState.showsVehicleModeIcon` (car symbol). A stop of 5 minutes ends the
+mode (fork addition), walking/running/cycling at once, 12 hours without a word from the motion source ends it. New file `VehicleMode.swift` + `VehicleModeTests.swift`
+use pbxproj ids `7B1C0DE5...`.
 
 ## Localisation
 

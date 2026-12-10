@@ -76,13 +76,18 @@
 	<key>MainAppBundleIdentifier</key>
 	<string>$(MAIN_APP_BUNDLE_IDENTIFIER)</string>
 	<key>NFCReaderUsageDescription</key>
-	<string>xDrip4iO5 uses NFC to scan Libre sensors and insulin pens.</string>
+	<string>xDrip4iO5 uses NFC to scan Libre sensors, insulin pens and GlucoMen meters.</string>
 	<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
 	<array>
 		<string>D2760000850101</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
-	<dict/>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Reach an InfluxDB server on your local network to write glucose readings to it</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to CGM Transmitter and M5Stack</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
@@ -99,6 +104,10 @@
 	<string>Read your workouts, steps and heart rate to log exercise and show activity next to glucose</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Store bloodglucose readings</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Detect when you are driving, to raise the low alarm limits and speak readings (vehicle mode). The motion type is read on the phone only.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Adds the location of this iPhone to the message that asks for help when you do not answer a glucose alarm</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

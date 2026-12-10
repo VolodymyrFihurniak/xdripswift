@@ -1,5 +1,5 @@
 /* Permission prompts of Info.plist */
-"NFCReaderUsageDescription" = "xDrip4iOS використовує NFC для сканування сенсорів Libre та інсулінових ручок.";
+"NFCReaderUsageDescription" = "xDrip4iOS використовує NFC для сканування сенсорів Libre, інсулінових ручок та глюкометрів GlucoMen.";
 "NSBluetoothAlwaysUsageDescription" = "Підключення до трансмітера CGM і M5Stack";
 "NSBluetoothPeripheralUsageDescription" = "Підключення до трансмітера CGM і M5Stack";
 "NSCalendarsFullAccessUsageDescription" = "Щоб створювати події зі значеннями глюкози, які видно на Apple Watch і в CarPlay";
@@ -8,3 +8,6 @@
 "NSContactsUsageDescription" = "Щоб оновлювати фото контакту зображенням із поточними значеннями глюкози";
 "NSHealthShareUsageDescription" = "Читання тренувань, кроків і пульсу, щоб записувати фізичну активність і показувати її поруч із глюкозою";
 "NSHealthUpdateUsageDescription" = "Зберігання показників глюкози крові";
+"NSLocalNetworkUsageDescription" = "З'єднання із сервером InfluxDB у вашій локальній мережі для запису показників глюкози";
+"NSMotionUsageDescription" = "Визначає, що ви за кермом, щоб підняти межі сигналів низької глюкози й озвучувати показники (режим водіння). Тип руху читається лише на телефоні.";
+"NSLocationWhenInUseUsageDescription" = "Додає розташування цього iPhone до повідомлення з проханням про допомогу, коли ви не відповідаєте на сигнал глюкози";

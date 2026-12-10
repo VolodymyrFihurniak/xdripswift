@@ -1,24 +1,29 @@
-# Outbound API: Telegram bot and JSON webhook
+# Outbound API: Telegram bot, JSON webhook and InfluxDB
 
-xDrip4iOS can send every new glucose reading to a Telegram bot or to a web address of your own, as
-a message you design. It is a port of the "Outbound API" of JugglucoNG (`OutboundApi.kt`,
-`OutboundApiSettings.kt`), without the VK and Delta Chat presets. Nothing is sent until you add a
-destination and switch it on.
+xDrip4iOS can send every new glucose reading to a Telegram bot, to a web address of your own, as
+a message you design, or to an InfluxDB database. The Telegram bot and the webhook are a port of the
+"Outbound API" of JugglucoNG (`OutboundApi.kt`, `OutboundApiSettings.kt`), without the VK and Delta
+Chat presets; the InfluxDB destination is a port of the xDrip+ InfluxDB uploader (see "InfluxDB"
+below). Nothing is sent until you add a destination and switch it on.
 
-**Status:** written without a Swift compiler and never tried against the real Telegram API or a
-real webhook. The pure parts (template, trigger, interval, message editing, validation, requests,
-response parsing, the dispatcher over a fake transport) have unit tests whose expected values
-come from a Python port of the same logic.
+**Status:** written without a Swift compiler and never tried against the real Telegram API, a
+real webhook or a real InfluxDB server. The pure parts (template, trigger, interval, message editing,
+validation, requests, response parsing, line protocol, the InfluxDB batch, the dispatcher over a fake
+transport) have unit tests whose expected values come from a Python port of the same logic
+(`tools/influx_line_protocol_reference.py` for InfluxDB).
 
 ## Where
 
-Settings → Sharing and services → **Outbound API**. Add a destination with **Add a Telegram bot**
-or **Add a JSON webhook**. Each destination has its own switch, trigger and interval, so one reading
-can go to several places.
+Settings → Sharing and services → **Outbound API**. Add a destination with **Add a Telegram bot**,
+**Add a JSON webhook** or **Add an InfluxDB database**. Each destination has its own switch, trigger
+and interval, so one reading can go to several places.
 
 Every destination has a **Send a test message** button. It sends the newest reading of the last 12
 hours at once, whatever the trigger, the interval and the unchanged-value rule say, and shows
 whether the server accepted it.
+
+A destination can also receive the message of an unanswered alarm (switch **Send alarm escalations**),
+with or without the readings: see `docs/alarm-escalation.md`.
 
 ## When a reading is sent
 
@@ -39,8 +44,9 @@ For each destination that is on and complete, in this order (JugglucoNG order):
 4. **Power saving** (Settings → Experimental features): while it applies and the value is not
    urgent (out of range), the interval is at least 5 minutes. Readings and alarms are not affected.
 
-A send that fails is not repeated; the next reading is sent as usual. The state of each destination
-(last sent, last attempt, last answer, last error) is shown on its screen.
+A send that fails is not repeated; the next reading is sent as usual (an InfluxDB write also carries
+the readings it missed, see below). The state of each destination (last sent, last attempt, last
+answer, last error) is shown on its screen.
 
 ## Telegram bot
 
@@ -95,9 +101,68 @@ webhook URL often contains a key, a header often an `Authorization` value). Head
 for the inside of a JSON string, so put quotes around text values and none around numbers:
 `{"bg": {mgdl}, "text": "{message}"}`. An invalid JSON template is the user's responsibility.
 
+## InfluxDB
+
+A port of the xDrip+ InfluxDB uploader (`influxdb/InfluxDBUploader.java`, NightscoutFoundation/xDrip).
+It writes with the InfluxDB 1.x HTTP API, `POST {address}/write?db={database}[&rp={policy}]&precision=ms`,
+and keeps the **measurements, tags, field names and field types of xDrip+**, so a database and the
+Grafana dashboards that already exist for xDrip+ keep working. InfluxDB refuses a point that changes
+the type of a field, so the types matter.
+
+| Measurement | Tags | Fields |
+|---|---|---|
+| `glucose` | none | floats `value_mmol` (3 decimals), `value_mgdl` (2), `filtered`, `unfiltered` (raw value × 1000, as the Nightscout upload carries it), `delta` (change per 5 minutes, 3 decimals); integers `rssi` (always `100i`) and `noise` (always `1i`); string `direction` (Nightscout trend name, `NONE` when unknown) |
+| `meter` | `device=xDrip-<device>`, `type=mbg` | float `mbg`, the fingerstick value in mg/dL |
+| `calibration` | `device=xDrip-<device>`, `type=cal` | floats `slope` and `intercept` (`1000 / slope` and `-1000 × intercept / slope`, the same numbers as the Nightscout `cal` record), integer `scale` (`1i`) |
+
+`filtered` and `unfiltered` are left out when a reading has no raw value, `delta` when it has no
+slope. A calibration row that carries no curve (slope 0, written by sensors whose own value is used)
+gets a `meter` point but no `calibration` point, as in xDrip+. The timestamp is the time of the
+reading in milliseconds.
+
+Settings of a destination: **Server address** (for example `http://192.168.1.20:8086`; a path in the
+address is kept, so a server behind a reverse proxy works, and a trailing `/write` is not doubled),
+**Database** (it must exist; the app never creates one), **Retention policy** (optional; empty writes
+to the database's default policy, xDrip+ always names `autogen`), **User name** and **Password**
+(optional, HTTP Basic), **Headers** (optional, one per line; an `Authorization: Token ...` header
+replaces the Basic one, which is how a v1-compatible endpoint of an InfluxDB 2 server takes its token).
+The address, user name, password and headers are secrets (Keychain). The write is not compressed
+(xDrip+ turns on gzip), the batches are small.
+
+**What one write carries.** A new InfluxDB destination has no interval (every reading) and trigger
+"every reading". When a reading is due, the write carries:
+
+- the new reading, and every earlier reading after `influxWrittenUntil`, the newest reading the server
+  has accepted, up to the last 24 hours and at most 1500 readings (the newest ones). The trigger and the
+  interval also apply to those earlier readings. The very first write of a destination is the newest
+  reading only: nothing is written backwards.
+- the calibrations (meter and calibration points) entered since the last accepted write (the first
+  write looks 24 hours back).
+
+So a write that failed, or a phone that was offline while the sensor went on, is made up by the next
+successful write (xDrip+ queues uploads the same way). Writing the same point again only replaces
+it. The cursor moves when the server accepted the write (204) or answered **400** (a point that
+cannot be written, such as a field type conflict, would fail again forever; the error is shown on
+the destination's screen). A wrong login (401/403), an unknown database (404), a rate limit, a server
+error or no connection keep the cursor, so after the setting is fixed the missed readings follow.
+**Send a test message** (here "Write the newest reading") writes the newest reading of the last 12
+hours (the same point a normal write would make, so it is harmless) and never moves the cursor.
+
+**Plain http.** Most home servers have no certificate. The app's Info.plist now has
+`NSAllowsLocalNetworking`, so plain `http` works to an IP address or a `.local` / single-label host name
+on your local network, and iOS shows its "local network" permission prompt the first time. Any other
+server needs `https`.
+
+**Differences from xDrip+:** no gzip; no `consistency=all`; the retention policy is optional;
+`direction` is `NONE` (not `NOT COMPUTABLE`) for an unknown trend; `filtered` / `unfiltered` hold the
+single raw value the app has (xDrip+ has two); `noise` is always 1; the readings are written when a
+reading arrives (see "When a reading is sent"), there is no background timer. No Influx 2 native
+`/api/v2/write` (use the v1 compatibility endpoint with a token header and a database mapped to a bucket).
+
 ## Message template and placeholders
 
-Both presets have a message template (Telegram: the text; webhook: `{message}`). A `{name}` is
+Telegram and the webhook have a message template (Telegram: the text; webhook: `{message}`); an
+InfluxDB destination has none. A `{name}` is
 replaced when it is known; an unknown `{name}` stays as written; inserted values are never scanned
 again. A name holds no brace or whitespace.
 
@@ -116,24 +181,25 @@ Default Telegram text: `{status_emoji} {value} {unit} {trend_arrow} {time}`.
 
 ## Storage and privacy
 
-- The bot token, the webhook URL and the headers are stored in the Keychain, one item per
-  destination (generic password, *after first unlock, this device only*, not synchronised), so a
-  Bluetooth wake with the phone locked can still send.
-- Everything else (name, chat id, templates, trigger, interval) is JSON in UserDefaults
-  (`outboundApiDestinations`); the delivery state is in `outboundApiState`. Both keys are excluded
-  from backups, and so are the secrets.
-- A stored error text is redacted: the token and the URL are replaced with `***`, because a server may
-  echo the URL it was called with.
+- The bot token, the webhook or database URL, the headers and the InfluxDB user name and password
+  are stored in the Keychain, one item per destination (generic password, *after first unlock, this
+  device only*, not synchronised), so a Bluetooth wake with the phone locked can still send.
+- Everything else (name, chat id, templates, trigger, interval, InfluxDB database and retention
+  policy) is JSON in UserDefaults (`outboundApiDestinations`); the delivery state (including the
+  InfluxDB cursors) is in `outboundApiState`. Both keys are excluded from backups, and so are the secrets.
+- A stored error text is redacted: the token, the URL, the headers' values, the user name and the password
+  are replaced with `***`, because a server may echo what it was called with.
 - Readings leave the phone only for destinations that are on. Telegram sees the messages you send
-  to it; your webhook sees the body.
+  to it; your webhook sees the body; your InfluxDB server sees the points.
 
 ## Code
 
 | File | What |
 |---|---|
-| `xDrip/Managers/OutboundApi/OutboundApi.swift` | model, template, trigger, interval, planner, requests, parsers, Keychain store, dispatcher, `OutboundApiManager` |
+| `xDrip/Managers/OutboundApi/OutboundApi.swift` | model, template, trigger, interval, planner, requests, parsers, InfluxDB line protocol and batch planner (`OutboundApiInflux`, `OutboundApiInfluxBatchPlanner`), Keychain store, dispatcher, `OutboundApiManager` |
 | `xDrip/SwiftUIViews/Settings/OutboundApiSettingsView.swift` | the settings screens |
 | `xDrip Tests/OutboundApiTests.swift` | unit tests |
+| `tools/influx_line_protocol_reference.py` | Python port of the InfluxDB rules that produced the test numbers |
 | `xDrip/Storyboards/{en,uk}.lproj/SettingsViews.strings` | strings, keys `outbound.*` |
 
 The core types are plain values and thread-safe classes (`OutboundApiStore` takes a lock);
@@ -143,6 +209,8 @@ protocol, so the tests use a fake one.
 ## Not ported
 
 - The VK and Delta Chat presets.
+- Native InfluxDB 2 (`/api/v2/write`, org and bucket), gzip and `consistency=all`, and a "send history again from a
+  date" action for InfluxDB (only the 24 hour backfill after a failed write).
 - JugglucoNG placeholders for insulin, carbs, raw values, battery, temperature, alarms and the
   journal (`{iob}`, `{cob}`, `{raw*}`, `{battery}`, `{temp}`, `{alarm}` and per-insulin tokens).
 - The timer-based stale and missed message (replaced by the note before the next reading, see above).

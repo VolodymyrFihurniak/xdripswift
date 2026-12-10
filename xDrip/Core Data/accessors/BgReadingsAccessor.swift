@@ -153,6 +153,43 @@ class BgReadingsAccessor: ObservableObject {
         return returnValue
     }
 
+    /// One window of readings, oldest first and capped, so a long range can be walked in pieces (Nightscout "send history again").
+    ///
+    /// The same selection as `getLatestBgReadings(limit:fromDate:forSensor:ignoreRawData:ignoreCalculatedValue:)` with
+    /// `ignoreRawData: true` and `ignoreCalculatedValue: false` (no reading hidden by the five-minute cadence, a non-zero calculated value),
+    /// but ascending, with an upper bound and with the limit applied by the fetch itself: a result shorter than `limit` means the window is exhausted.
+    ///
+    /// - parameters:
+    ///     - after : reading must have timeStamp > after
+    ///     - through : reading must have timeStamp <= through
+    ///     - limit : maximum amount of readings to return
+    /// - returns: readings ordered by timestamp, ascending (index 0 is the oldest)
+    func getBgReadingsOldestFirst(after: Date, through: Date, limit: Int) -> [BgReading] {
+
+        var returnValue: [BgReading] = []
+
+        coreDataManager.mainManagedObjectContext.performAndWait {
+            let fetchRequest: NSFetchRequest<BgReading> = BgReading.fetchRequest()
+            fetchRequest.sortDescriptors = [NSSortDescriptor(key: #keyPath(BgReading.timeStamp), ascending: true)]
+            fetchRequest.returnsObjectsAsFaults = false
+            fetchRequest.includesPropertyValues = true
+            fetchRequest.relationshipKeyPathsForPrefetching = ["sensor"]
+            fetchRequest.fetchLimit = max(limit, 1)
+            // the Date objects themselves, never a round trip through timeIntervalSince1970 (a boundary reading could be missed)
+            fetchRequest.predicate = NSPredicate(format: "timeStamp > %@ AND timeStamp <= %@ AND isSuppressedByFiveMinuteCadence == NO AND calculatedValue != 0.0", after as NSDate, through as NSDate)
+
+            do {
+                returnValue = try fetchRequest.execute()
+            } catch {
+                let fetchError = error as NSError
+
+                trace("in getBgReadingsOldestFirst, Unable to Execute BgReading Fetch Request: %{public}@", log: self.log, category: ConstantsLog.categoryApplicationDataBgReadings, type: .error, fetchError.localizedDescription)
+            }
+        }
+
+        return returnValue
+    }
+
     /// Snapshot variant that returns value types (thread-safe, no Core Data objects escape)
     ///
     /// Gives readings for which calculatedValue != 0, rawdata != 0, matching sensorid if sensorid not nil, with timestamp higher than fromDate

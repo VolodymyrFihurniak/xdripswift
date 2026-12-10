@@ -995,3 +995,151 @@ extension Texts_BluetoothPeripheralView {
         }
     }
 }
+
+// MARK: - Accu-Chek SmartGuide
+
+extension Texts_BluetoothPeripheralView {
+
+    static let smartGuideScanNoticeTitle = NSLocalizedString("smartguide.scanNoticeTitle", tableName: filename, bundle: .main, value: "Accu-Chek SmartGuide Connection", comment: "Title of the notice shown before scanning for an Accu-Chek SmartGuide sensor")
+    static let smartGuideScanNoticeMessage = NSLocalizedString("smartguide.scanNoticeMessage", tableName: filename, bundle: .main, value: "This app connects directly to an Accu-Chek SmartGuide sensor over Bluetooth, as xDrip+ does, and never contacts the manufacturer's online service. Glucose is the value the sensor itself reports.\n\nBefore scanning, close the manufacturer's app: a sensor talks to one phone at a time. The first connection makes iOS ask for the sensor's PIN in a system dialog: type the 6-digit PIN and tap Pair. Every device that advertises the standard Bluetooth glucose service is listed with its name and signal strength, pick your sensor.\n\nThe sensor sends a reading every 5 minutes while the connection is up; readings missed while the app was not connected are asked for afterwards (up to 8 hours back).\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.", comment: "Notice shown before scanning for an Accu-Chek SmartGuide sensor")
+    static let smartGuideSectionTitle = NSLocalizedString("smartguide.sectionTitle", tableName: filename, bundle: .main, value: "Accu-Chek SmartGuide", comment: "Device screen section title")
+    static let smartGuideSectionFooter = NSLocalizedString("smartguide.sectionFooter", tableName: filename, bundle: .main, value: "The sensor reports a value every 5 minutes (its own reporting period) and keeps the connection open. A fingerstick you enter is written to the sensor itself. Records the sensor no longer holds cannot be recovered. Never tried on a real sensor.", comment: "Footer of the SmartGuide section on the device screen")
+    static let smartGuideBluetoothName = NSLocalizedString("smartguide.bluetoothName", tableName: filename, bundle: .main, value: "Bluetooth name", comment: "SmartGuide device screen row")
+    static let smartGuideSerial = NSLocalizedString("smartguide.serial", tableName: filename, bundle: .main, value: "Sensor serial", comment: "SmartGuide device screen row")
+    static let smartGuideModel = NSLocalizedString("smartguide.model", tableName: filename, bundle: .main, value: "Model", comment: "SmartGuide device screen row")
+    static let smartGuideManufacturer = NSLocalizedString("smartguide.manufacturer", tableName: filename, bundle: .main, value: "Manufacturer", comment: "SmartGuide device screen row")
+    static let smartGuideFirmware = NSLocalizedString("smartguide.firmware", tableName: filename, bundle: .main, value: "Firmware", comment: "SmartGuide device screen row")
+    static let smartGuideHardware = NSLocalizedString("smartguide.hardware", tableName: filename, bundle: .main, value: "Hardware revision", comment: "SmartGuide device screen row")
+    static let smartGuideSessionStart = NSLocalizedString("smartguide.sessionStart", tableName: filename, bundle: .main, value: "Session start", comment: "SmartGuide device screen row")
+    static let smartGuideSessionLabel = NSLocalizedString("smartguide.sessionLabel", tableName: filename, bundle: .main, value: "Session start held by the sensor", comment: "SmartGuide device screen row")
+    static let smartGuideSessionLength = NSLocalizedString("smartguide.sessionLength", tableName: filename, bundle: .main, value: "Session length", comment: "SmartGuide device screen row")
+    static let smartGuideReportingPeriod = NSLocalizedString("smartguide.reportingPeriod", tableName: filename, bundle: .main, value: "Reporting period", comment: "SmartGuide device screen row")
+    static let smartGuideLastReading = NSLocalizedString("smartguide.lastReading", tableName: filename, bundle: .main, value: "Last reading", comment: "SmartGuide device screen row")
+    static let smartGuideTrend = NSLocalizedString("smartguide.trend", tableName: filename, bundle: .main, value: "Trend reported by the sensor", comment: "SmartGuide device screen row")
+    static let smartGuideQuality = NSLocalizedString("smartguide.quality", tableName: filename, bundle: .main, value: "Signal quality", comment: "SmartGuide device screen row")
+    static let smartGuideSensorStatus = NSLocalizedString("smartguide.sensorStatus", tableName: filename, bundle: .main, value: "Sensor status", comment: "SmartGuide device screen row")
+    static let smartGuideCalibration = NSLocalizedString("smartguide.calibration", tableName: filename, bundle: .main, value: "Last fingerstick sent", comment: "SmartGuide device screen row")
+    static let smartGuideLastBackfill = NSLocalizedString("smartguide.lastBackfill", tableName: filename, bundle: .main, value: "Last history request", comment: "SmartGuide device screen row")
+    static let smartGuideFaultRecords = NSLocalizedString("smartguide.faultRecords", tableName: filename, bundle: .main, value: "Records withheld as sensor fault", comment: "SmartGuide device screen row")
+    static let smartGuideLastLinkProblem = NSLocalizedString("smartguide.lastLinkProblem", tableName: filename, bundle: .main, value: "Last link problem", comment: "SmartGuide device screen row")
+    static let smartGuideWaitingForReading = NSLocalizedString("smartguide.waitingForReading", tableName: filename, bundle: .main, value: "Waiting for a reading", comment: "SmartGuide device screen row detail")
+    static let smartGuideNoLinkProblem = NSLocalizedString("smartguide.noLinkProblem", tableName: filename, bundle: .main, value: "None since the last reading", comment: "SmartGuide device screen row detail")
+    static let smartGuideNoStatus = NSLocalizedString("smartguide.noStatus", tableName: filename, bundle: .main, value: "No warnings", comment: "SmartGuide device screen row detail: the sensor reports no status flag")
+    static let smartGuideNoBackfill = NSLocalizedString("smartguide.noBackfill", tableName: filename, bundle: .main, value: "None yet", comment: "SmartGuide device screen row detail")
+    static let smartGuideSessionHoursFormat = NSLocalizedString("smartguide.sessionHoursFormat", tableName: filename, bundle: .main, value: "%d hours", comment: "SmartGuide session length. The number is hours")
+    static let smartGuidePeriodFormat = NSLocalizedString("smartguide.periodFormat", tableName: filename, bundle: .main, value: "%d minutes", comment: "SmartGuide reporting period. The number is minutes")
+    static let smartGuideTrendFormat = NSLocalizedString("smartguide.trendFormat", tableName: filename, bundle: .main, value: "%.1f mg/dL per minute", comment: "SmartGuide trend. The number is mg/dL per minute")
+    static let smartGuideQualityFormat = NSLocalizedString("smartguide.qualityFormat", tableName: filename, bundle: .main, value: "%.0f %%", comment: "SmartGuide signal quality. The number is a percentage")
+    static let smartGuideBackfillFormat = NSLocalizedString("smartguide.backfillFormat", tableName: filename, bundle: .main, value: "Minutes %d to %d of the session, %@", comment: "SmartGuide last history request. Two session minutes, then how long ago")
+    static let smartGuideFaultRecordsFormat = NSLocalizedString("smartguide.faultRecordsFormat", tableName: filename, bundle: .main, value: "%d", comment: "SmartGuide count of withheld records")
+    static let smartGuideWriteSessionStart = NSLocalizedString("smartguide.writeSessionStart", tableName: filename, bundle: .main, value: "Write the session start time to the sensor", comment: "SmartGuide device screen switch. xDrip+ does this when the sensor's session start differs from its clock by more than two minutes; here it is off until switched on")
+    static let smartGuideFlagSessionStopped = NSLocalizedString("smartguide.flagSessionStopped", tableName: filename, bundle: .main, value: "Session stopped", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagBatteryLow = NSLocalizedString("smartguide.flagBatteryLow", tableName: filename, bundle: .main, value: "Battery low", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagWrongSensor = NSLocalizedString("smartguide.flagWrongSensor", tableName: filename, bundle: .main, value: "Wrong sensor type", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagMalfunction = NSLocalizedString("smartguide.flagMalfunction", tableName: filename, bundle: .main, value: "Sensor malfunction", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagAlert = NSLocalizedString("smartguide.flagAlert", tableName: filename, bundle: .main, value: "Sensor alert", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagDeviceFault = NSLocalizedString("smartguide.flagDeviceFault", tableName: filename, bundle: .main, value: "Device fault", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagTimeSync = NSLocalizedString("smartguide.flagTimeSync", tableName: filename, bundle: .main, value: "Time synchronisation needed", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagCalibrationNotAllowed = NSLocalizedString("smartguide.flagCalibrationNotAllowed", tableName: filename, bundle: .main, value: "Calibration not allowed now", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagCalibrationRecommended = NSLocalizedString("smartguide.flagCalibrationRecommended", tableName: filename, bundle: .main, value: "Calibration recommended", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagCalibrationRequired = NSLocalizedString("smartguide.flagCalibrationRequired", tableName: filename, bundle: .main, value: "Calibration required", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagTemperatureHigh = NSLocalizedString("smartguide.flagTemperatureHigh", tableName: filename, bundle: .main, value: "Temperature too high", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagTemperatureLow = NSLocalizedString("smartguide.flagTemperatureLow", tableName: filename, bundle: .main, value: "Temperature too low", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagBelowPatientLow = NSLocalizedString("smartguide.flagBelowPatientLow", tableName: filename, bundle: .main, value: "Below the patient low level", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagAbovePatientHigh = NSLocalizedString("smartguide.flagAbovePatientHigh", tableName: filename, bundle: .main, value: "Above the patient high level", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagBelowHypo = NSLocalizedString("smartguide.flagBelowHypo", tableName: filename, bundle: .main, value: "Below the hypo level", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagAboveHyper = NSLocalizedString("smartguide.flagAboveHyper", tableName: filename, bundle: .main, value: "Above the hyper level", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagFalling = NSLocalizedString("smartguide.flagFalling", tableName: filename, bundle: .main, value: "Falling too fast", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagRising = NSLocalizedString("smartguide.flagRising", tableName: filename, bundle: .main, value: "Rising too fast", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagBelowRange = NSLocalizedString("smartguide.flagBelowRange", tableName: filename, bundle: .main, value: "Below the measuring range", comment: "SmartGuide sensor status flag")
+    static let smartGuideFlagAboveRange = NSLocalizedString("smartguide.flagAboveRange", tableName: filename, bundle: .main, value: "Above the measuring range", comment: "SmartGuide sensor status flag")
+    static let smartGuideProblemLinkLost = NSLocalizedString("smartguide.problemLinkLost", tableName: filename, bundle: .main, value: "Link lost", comment: "SmartGuide link problem")
+    static let smartGuideProblemNotASmartGuide = NSLocalizedString("smartguide.problemNotASmartGuide", tableName: filename, bundle: .main, value: "The device does not offer the glucose profile", comment: "SmartGuide link problem")
+    static let smartGuideProblemPairingNotCompleted = NSLocalizedString("smartguide.problemPairingNotCompleted", tableName: filename, bundle: .main, value: "Pairing was not completed: the PIN is missing or wrong", comment: "SmartGuide link problem")
+    static let smartGuideProblemTimedOut = NSLocalizedString("smartguide.problemTimedOut", tableName: filename, bundle: .main, value: "The sensor did not answer in time", comment: "SmartGuide link problem")
+    static let smartGuideProblemWriteFailed = NSLocalizedString("smartguide.problemWriteFailed", tableName: filename, bundle: .main, value: "A command could not be written", comment: "SmartGuide link problem")
+    static let smartGuideProblemSilent = NSLocalizedString("smartguide.problemSilent", tableName: filename, bundle: .main, value: "The sensor sent nothing for too long, reconnecting", comment: "SmartGuide link problem")
+    static let smartGuideProblemInvalidPacket = NSLocalizedString("smartguide.problemInvalidPacket", tableName: filename, bundle: .main, value: "A packet from the sensor could not be read", comment: "SmartGuide link problem")
+    static let smartGuideProblemCrcMismatch = NSLocalizedString("smartguide.problemCrcMismatch", tableName: filename, bundle: .main, value: "A record failed its checksum and was dropped", comment: "SmartGuide link problem")
+    static let smartGuideProblemSensorFault = NSLocalizedString("smartguide.problemSensorFault", tableName: filename, bundle: .main, value: "The sensor flagged a malfunction: its values are not used", comment: "SmartGuide link problem")
+    static let smartGuideProblemStartUnknown = NSLocalizedString("smartguide.problemStartUnknown", tableName: filename, bundle: .main, value: "The session start is not known yet", comment: "SmartGuide link problem")
+    static let smartGuideOutcomeQueued = NSLocalizedString("smartguide.outcomeQueued", tableName: filename, bundle: .main, value: "Waiting to be sent", comment: "SmartGuide fingerstick outcome")
+    static let smartGuideOutcomeSent = NSLocalizedString("smartguide.outcomeSent", tableName: filename, bundle: .main, value: "Sent, no answer yet", comment: "SmartGuide fingerstick outcome")
+    static let smartGuideOutcomeAccepted = NSLocalizedString("smartguide.outcomeAccepted", tableName: filename, bundle: .main, value: "Accepted by the sensor", comment: "SmartGuide fingerstick outcome")
+    static let smartGuideOutcomeRefused = NSLocalizedString("smartguide.outcomeRefused", tableName: filename, bundle: .main, value: "Refused by the sensor", comment: "SmartGuide fingerstick outcome")
+    static let smartGuideOutcomeNotAllowed = NSLocalizedString("smartguide.outcomeNotAllowed", tableName: filename, bundle: .main, value: "The sensor does not allow a calibration now", comment: "SmartGuide fingerstick outcome")
+    static let smartGuideOutcomeExpired = NSLocalizedString("smartguide.outcomeExpired", tableName: filename, bundle: .main, value: "Dropped: too old or before the session start", comment: "SmartGuide fingerstick outcome")
+
+    static func smartGuideProblem(_ problem: SmartGuideLinkProblem) -> String {
+        switch problem {
+        case .linkLost: return smartGuideProblemLinkLost
+        case .notASmartGuide: return smartGuideProblemNotASmartGuide
+        case .pairingNotCompleted: return smartGuideProblemPairingNotCompleted
+        case .timedOut: return smartGuideProblemTimedOut
+        case .writeFailed: return smartGuideProblemWriteFailed
+        case .silent: return smartGuideProblemSilent
+        case .invalidPacket: return smartGuideProblemInvalidPacket
+        case .crcMismatch: return smartGuideProblemCrcMismatch
+        case .sensorFault: return smartGuideProblemSensorFault
+        case .startUnknown: return smartGuideProblemStartUnknown
+        }
+    }
+
+    static func smartGuideOutcome(_ outcome: SmartGuideCalibrationOutcome) -> String {
+        switch outcome {
+        case .queued: return smartGuideOutcomeQueued
+        case .sent: return smartGuideOutcomeSent
+        case .accepted: return smartGuideOutcomeAccepted
+        case .refused: return smartGuideOutcomeRefused
+        case .notAllowed: return smartGuideOutcomeNotAllowed
+        case .expired: return smartGuideOutcomeExpired
+        }
+    }
+
+    /// The sensor's status flags as one line, in the order of the three annunciation octets.
+    static func smartGuideStatus(_ status: SmartGuideAnnunciation) -> String {
+        var names = [String]()
+        if status.sessionStopped { names.append(smartGuideFlagSessionStopped) }
+        if status.deviceBatteryLow { names.append(smartGuideFlagBatteryLow) }
+        if status.sensorTypeIncorrect { names.append(smartGuideFlagWrongSensor) }
+        if status.sensorMalfunction { names.append(smartGuideFlagMalfunction) }
+        if status.deviceSpecificAlert { names.append(smartGuideFlagAlert) }
+        if status.generalDeviceFault { names.append(smartGuideFlagDeviceFault) }
+        if status.timeSynchronizationRequired { names.append(smartGuideFlagTimeSync) }
+        if status.calibrationNotAllowed { names.append(smartGuideFlagCalibrationNotAllowed) }
+        if status.calibrationRecommended { names.append(smartGuideFlagCalibrationRecommended) }
+        if status.calibrationRequired { names.append(smartGuideFlagCalibrationRequired) }
+        if status.temperatureTooHigh { names.append(smartGuideFlagTemperatureHigh) }
+        if status.temperatureTooLow { names.append(smartGuideFlagTemperatureLow) }
+        if status.resultLowerThanPatientLow { names.append(smartGuideFlagBelowPatientLow) }
+        if status.resultHigherThanPatientHigh { names.append(smartGuideFlagAbovePatientHigh) }
+        if status.resultLowerThanHypo { names.append(smartGuideFlagBelowHypo) }
+        if status.resultHigherThanHyper { names.append(smartGuideFlagAboveHyper) }
+        if status.rateOfDecreaseExceeded { names.append(smartGuideFlagFalling) }
+        if status.rateOfIncreaseExceeded { names.append(smartGuideFlagRising) }
+        if status.resultLowerThanDeviceCanProcess { names.append(smartGuideFlagBelowRange) }
+        if status.resultHigherThanDeviceCanProcess { names.append(smartGuideFlagAboveRange) }
+        return names.isEmpty ? smartGuideNoStatus : names.joined(separator: ", ")
+    }
+}
+
+// MARK: - Dexcom G6 preemptive session restart
+
+extension Texts_BluetoothPeripheralView {
+
+    static let dexcomG6RestartSectionTitle = NSLocalizedString("dexcomG6Restart.sectionTitle", tableName: filename, bundle: .main, value: "Session restart", comment: "Dexcom G6 device screen: heading of the preemptive session restart settings")
+    static let dexcomG6RestartTitle = NSLocalizedString("dexcomG6Restart.title", tableName: filename, bundle: .main, value: "Restart session ahead of its end", comment: "Dexcom G6 device screen: switch for the preemptive session restart (xDrip+ time travel)")
+    static let dexcomG6RestartExtendedTitle = NSLocalizedString("dexcomG6Restart.extendedTitle", tableName: filename, bundle: .main, value: "Extended time travel", comment: "Dexcom G6 device screen: put the restarted session start 3 days back instead of 2 hours, only offered for firmware that xDrip+ tested")
+    static let dexcomG6RestartLastTitle = NSLocalizedString("dexcomG6Restart.lastTitle", tableName: filename, bundle: .main, value: "Last restart", comment: "Dexcom G6 device screen: when the latest preemptive session restart was requested")
+    static let dexcomG6RestartFooter = NSLocalizedString("dexcomG6Restart.footer", tableName: filename, bundle: .main, value: "After 9 days the session is restarted with a start time in the past (\"time travel\"), so the sensor goes on without the 2 hour warm-up gap and without waiting for the end of the 10 days. Dexcom does not support this: it depends on the transmitter firmware, the transmitter can refuse it and leave the sensor stopped, and readings after a restart can be off and may need calibration. A restart does not make the sensor itself last longer than it is made for. Use it at your own risk.", comment: "Dexcom G6 device screen: explanation and warning under the preemptive session restart switch")
+    static let dexcomG6RestartFooterCoexistence = NSLocalizedString("dexcomG6Restart.footerCoexistence", tableName: filename, bundle: .main, value: "Not available in co-existence mode: the restart commands must be sent by this app.", comment: "Dexcom G6 device screen: preemptive restart cannot be used in co-existence mode")
+    static let dexcomG6RestartFooterFirmwareUnknown = NSLocalizedString("dexcomG6Restart.footerFirmwareUnknown", tableName: filename, bundle: .main, value: "The transmitter firmware has not been read yet. It is read at the next connection. A restart is only sent to firmware that xDrip+ knows to accept it.", comment: "Dexcom G6 device screen: the firmware is not known yet, so the preemptive restart cannot be switched on")
+    static let dexcomG6RestartFooterFirmwareNotKnown = NSLocalizedString("dexcomG6Restart.footerFirmwareNotKnown", tableName: filename, bundle: .main, value: "Firmware %@ of this transmitter is not known to accept a restart, so no restart is ever sent.", comment: "Dexcom G6 device screen: the firmware version is not one that accepts a preemptive restart, the argument is the firmware version")
+    static let dexcomG6RestartAlertTitle = NSLocalizedString("dexcomG6Restart.alertTitle", tableName: filename, bundle: .main, value: "Restart sessions ahead of their end?", comment: "Dexcom G6 device screen: confirmation title when switching on the preemptive session restart")
+    static let dexcomG6RestartAlertMessage = NSLocalizedString("dexcomG6Restart.alertMessage", tableName: filename, bundle: .main, value: "Dexcom does not support a session start in the past. On some firmware the transmitter refuses it and the sensor stops until you start it again. Readings after a restart can be off and may need calibration. The session is restarted once it is older than 9 days. Turn this on only if you accept that.", comment: "Dexcom G6 device screen: confirmation text when switching on the preemptive session restart")
+    static let dexcomG6RestartAlertTurnOn = NSLocalizedString("dexcomG6Restart.alertTurnOn", tableName: filename, bundle: .main, value: "Turn on", comment: "Dexcom G6 device screen: confirm button when switching on the preemptive session restart")
+    static let dexcomG6RestartNotificationTitle = NSLocalizedString("dexcomG6Restart.notificationTitle", tableName: filename, bundle: .main, value: "Sensor session restart", comment: "Notification title when the Dexcom G6 session is restarted ahead of its end")
+    static let dexcomG6RestartNotificationRequested = NSLocalizedString("dexcomG6Restart.notificationRequested", tableName: filename, bundle: .main, value: "The sensor session is being restarted ahead of its end. Check that the next readings are right and calibrate if needed.", comment: "Notification text when the Dexcom G6 session is restarted ahead of its end")
+    static let dexcomG6RestartNotificationFailed = NSLocalizedString("dexcomG6Restart.notificationFailed", tableName: filename, bundle: .main, value: "The sensor session could not be restarted. The sensor may have stopped: start it again in xDrip4iOS if readings do not come back.", comment: "Notification text when the preemptive restart of the Dexcom G6 session failed")
+
+}

@@ -840,6 +840,36 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                             }
                         )
                     }
+                ),
+                SettingsGroupedRow(
+                    id: "alertsAndNotifications.vehicleMode",
+                    title: VehicleModeText.text("title", "Vehicle mode"),
+                    detail: {
+                        VehicleModeSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        VehicleModeSettingsProvider.screen
+                    }
+                ),
+                SettingsGroupedRow(
+                    id: "alertsAndNotifications.escalation",
+                    title: AlarmEscalationTexts.text("title", "Alarm escalation"),
+                    detail: {
+                        AlarmEscalationSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        AlarmEscalationSettingsProvider.screen
+                    }
+                ),
+                SettingsGroupedRow(
+                    id: "alertsAndNotifications.customReminders",
+                    title: CustomReminderTexts.text("title", "Reminders"),
+                    detail: {
+                        CustomRemindersSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        CustomRemindersSettingsProvider.screen
+                    }
                 )
             ]
         )
@@ -1014,6 +1044,16 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                     },
                     settingsScreen: {
                         TidepoolSettingsProvider.screen
+                    }
+                ),
+                SettingsGroupedRow(
+                    id: "sharingServices.nocturne",
+                    title: NocturneTexts.text("title", "Nocturne"),
+                    detail: {
+                        NocturneSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        NocturneSettingsProvider.screen
                     }
                 ),
                 SettingsGroupedRow(

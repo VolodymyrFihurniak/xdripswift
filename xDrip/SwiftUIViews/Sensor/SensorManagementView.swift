@@ -145,6 +145,20 @@ struct SensorManagementView: View {
                             }
                         }
 
+                        if let sensorStartDate = state.sensorStartDate {
+                            Section {
+                                NavigationLink {
+                                    SensorSiteView(sensorStartDate: sensorStartDate, onChanged: { refreshView.toggle() })
+                                } label: {
+                                    row(
+                                        title: SensorSiteTexts.text("title", "Sensor site"),
+                                        data: SensorSiteLogStore.shared.entry(forSensorStart: sensorStartDate)?.summary ?? nilString
+                                    )
+                                    .id(refreshView)
+                                }
+                            }
+                        }
+
                         if state.showsNoise {
                             Section(header: Text(Texts_HomeView.sensorManagementNoiseTitle)) {
                                 if let sensorID = state.sensorID, let sensorStartDate = state.sensorStartDate {
@@ -633,7 +647,7 @@ struct SensorManagementView: View {
             }
         case .Medtrum:
             warmupMinutes = nil
-        case .some(.Sibionics2), .some(.iCan), .some(.aiDex), .some(.anytime), .some(.mq), .some(.ottai), .some(.careSensAir):
+        case .some(.Sibionics2), .some(.iCan), .some(.aiDex), .some(.anytime), .some(.mq), .some(.ottai), .some(.careSensAir), .some(.smartGuide):
             warmupMinutes = transmitter?.sensorWarmupDurationInMinutes() ?? ConstantsMaster.minimumSensorWarmUpRequiredInMinutes
         case .none:
             warmupMinutes = nil

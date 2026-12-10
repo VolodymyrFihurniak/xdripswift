@@ -124,6 +124,9 @@ enum ConstantsLog {
     /// CareSens Air cgm
     static let categoryCGMCareSensAir =                     "CGMCareSensAir                "
 
+    /// Accu-Chek SmartGuide cgm
+    static let categoryCGMSmartGuide =                      "CGMSmartGuide                 "
+
     /// alertmanager
     static let categoryAlertManager =                       "AlertManager                  "
     
@@ -148,6 +151,12 @@ enum ConstantsLog {
 
     /// Tidepool upload
     static let categoryTidepool =                           "Tidepool                      "
+
+    /// vehicle mode (driving detection, raised low limits, spoken readings)
+    static let categoryVehicleMode =                        "VehicleMode                   "
+
+    /// Nocturne upload (new .NET Nightscout)
+    static let categoryNocturne =                           "Nocturne                      "
 
     /// for use in the food photo flow (which engine named what, never the photo)
     static let categoryFoodPhoto =                          "FoodPhoto                     "
@@ -212,6 +221,9 @@ enum ConstantsLog {
     
     /// libre NFC
     static let categoryLibreNFC =                           "categoryLibreNFC              "
+
+    /// GlucoMen NFC meter
+    static let categoryGlucoMen =                           "categoryGlucoMen              "
     
     /// for use in cgm transmitter bubble
     static let categoryLibreSensorType =                    "categoryLibreSensorType       "

@@ -50,6 +50,7 @@ enum TroubleshootingLogSource: String, Codable {
     case mq
     case ottai
     case careSensAir
+    case smartGuide
     case nightscout
     case libreLinkUp
     case libreLinkUpRussia
@@ -119,6 +120,8 @@ enum TroubleshootingLogSource: String, Codable {
             self = .ottai
         case .careSensAir:
             self = .careSensAir
+        case .smartGuide:
+            self = .smartGuide
         }
     }
 
@@ -171,6 +174,8 @@ enum TroubleshootingLogSource: String, Codable {
             self = .ottai
         case .careSensAirType:
             self = .careSensAir
+        case .smartGuideType:
+            self = .smartGuide
         case .M5StackType, .M5StickCType, .Libre3HeartBeatType,
              .DexcomG7HeartBeatType, .OmniPodHeartBeatType:
             return nil
@@ -202,6 +207,7 @@ enum TroubleshootingLogSource: String, Codable {
         case .mq: return "MQ"
         case .ottai: return "Ottai"
         case .careSensAir: return "CareSens Air"
+        case .smartGuide: return "Accu-Chek SmartGuide"
         case .nightscout: return "Nightscout"
         case .libreLinkUp: return "LibreLinkUp"
         case .libreLinkUpRussia: return "LibreLinkUp Russia"
@@ -221,7 +227,7 @@ enum TroubleshootingLogSource: String, Codable {
             return true
         case .dexcom, .dexcomG5, .dexcomG6, .dexcomOne, .dexcomG7, .dexcomOnePlus,
              .dexcomStelo, .miaoMiao, .bubble, .libre3, .libre2, .libre2EU, .libre2PlusEU,
-             .medtrumNano, .sibionics1, .sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir:
+             .medtrumNano, .sibionics1, .sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide:
             return false
         }
     }

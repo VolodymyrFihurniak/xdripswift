@@ -7,6 +7,7 @@
 //
 
 import XCTest
+import CoreBluetooth
 import SwiftUI
 import UserNotifications
 @testable import xdrip
@@ -1078,7 +1079,7 @@ final class ExperimentalFeaturesTests: XCTestCase {
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.trendScreen),
                        ["experimental.trendEngine", "experimental.trendEngineCausalFilter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.treatmentsScreen),
-                       ["experimental.insulins", "experimental.pens", "experimental.meters", "experimental.nightscoutIob", "experimental.foodPhoto",
+                       ["experimental.insulins", "experimental.pens", "experimental.meters", "experimental.glucoMen", "experimental.nightscoutIob", "experimental.foodPhoto",
                         "experimental.healthActivity"])
     }
 }
@@ -1980,6 +1981,183 @@ final class AlertDeltaRunAndQuietWindowTests: XCTestCase {
     }
 }
 
+// MARK: - Smart alarms
+
+/// xDrip+ smart alerting (`BgReading.trendingToAlertEnd`) as `SmartAlerting`. Every expected value was
+/// produced by `tools/smart_alerting_reference.py`, a line-by-line Python port of the Swift rule.
+final class SmartAlertingTests: XCTestCase {
+
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// Readings `seconds` apart, the last one at `now`; values oldest first.
+    private func readings(every seconds: TimeInterval, _ values: [Double]) -> [(date: Date, mgDl: Double)] {
+        var result: [(date: Date, mgDl: Double)] = []
+        for (index, value) in values.enumerated() {
+            let age = TimeInterval(values.count - 1 - index) * seconds
+            result.append((date: now.addingTimeInterval(-age), mgDl: value))
+        }
+        return result
+    }
+
+    /// A reading `seconds` after `now` (negative: before it).
+    private func at(_ seconds: TimeInterval, _ mgDl: Double) -> (date: Date, mgDl: Double) {
+        (date: now.addingTimeInterval(seconds), mgDl: mgDl)
+    }
+
+    private func fiveMinutes(_ readings: [(date: Date, mgDl: Double)]) -> Double? {
+        SmartAlerting.change(readings, window: SmartAlerting.shortWindow, minimumGap: SmartAlerting.shortMinimumGap,
+                             maximumGap: SmartAlerting.shortMaximumGap)
+    }
+
+    private func tenMinutes(_ readings: [(date: Date, mgDl: Double)]) -> Double? {
+        SmartAlerting.change(readings, window: SmartAlerting.longWindow, minimumGap: SmartAlerting.longMinimumGap,
+                             maximumGap: SmartAlerting.longMaximumGap)
+    }
+
+    func testLowIsSkippedWhenGlucoseRisesFastEnough() throws {
+        let fast = readings(every: 300, [60, 62, 67])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(fast)), 5.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(fast)), 7.0, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(fast, kind: .low))
+
+        let slow = readings(every: 300, [60, 62, 65])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(slow)), 3.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(slow)), 5.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(slow, kind: .low))
+
+        // Only the ten-minute rule: 2.5 in five minutes, 10.5 in ten.
+        let slowThenFast = readings(every: 300, [55, 63, 65.5])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(slowThenFast)), 2.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(slowThenFast)), 10.5, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(slowThenFast, kind: .low))
+
+        // xDrip+ compares with ">": exactly 4 in five minutes (6 in ten) is not enough.
+        let boundary = readings(every: 300, [58, 60, 64])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(boundary)), 4.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(boundary)), 6.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(boundary, kind: .low))
+
+        // A falling glucose is no reason to skip a Low.
+        let falling = readings(every: 300, [67, 62, 60])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(falling)), -2.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(falling, kind: .low))
+    }
+
+    func testHighIsSkippedWhenGlucoseFalls() throws {
+        let falling = readings(every: 300, [199, 199, 197.5])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(falling)), -1.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(falling)), -1.5, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(falling, kind: .high))
+
+        // Exactly 1 in five minutes and 2 in ten is not enough (">").
+        let boundary = readings(every: 300, [200, 199, 198])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(boundary)), -1.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(boundary)), -2.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(boundary, kind: .high))
+
+        let justOver = readings(every: 300, [200, 199, 197.9])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(justOver)), -1.1, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(justOver, kind: .high))
+
+        // Only the ten-minute rule: a small rise in the last step, but 2.1 lower than ten minutes ago.
+        let longOnly = readings(every: 300, [200, 197.5, 197.9])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(longOnly)), 0.4, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(longOnly)), -2.1, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(longOnly, kind: .high))
+
+        let rising = readings(every: 300, [190, 195, 200])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(rising)), 5.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(rising, kind: .high))
+    }
+
+    func testOneMinuteSensorMeansTheSameAsAFiveMinuteSensor() throws {
+        // 0.9 mg/dL a minute up: 4.5 per five minutes, 9.0 per ten (references 4 and 9 minutes older, scaled).
+        let rising09 = readings(every: 60, [60.0, 60.9, 61.8, 62.7, 63.6, 64.5, 65.4, 66.3, 67.2, 68.1, 69.0])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(rising09)), 4.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(rising09)), 9.0, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(rising09, kind: .low))
+
+        let rising07 = readings(every: 60, [60.0, 60.7, 61.4, 62.1, 62.8, 63.5, 64.2, 64.9, 65.6, 66.3, 67.0])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(rising07)), 3.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(rising07)), 7.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(rising07, kind: .low))
+
+        let falling03 = readings(every: 60, [200.0, 199.7, 199.4, 199.1, 198.8, 198.5, 198.2, 197.9, 197.6, 197.3, 197.0])
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(falling03)), -1.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(falling03)), -3.0, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(falling03, kind: .high))
+
+        let flat = readings(every: 60, [Double](repeating: 200, count: 11))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(flat, kind: .high))
+    }
+
+    func testALostPacketIsScaledNotDoubled() throws {
+        // The reading five minutes ago is missing: 5 mg/dL in ten minutes is 2.5 per five. xDrip+ would
+        // compare 66 with 61 and skip the Low (checked in the Python reference); here it is not skipped.
+        let lost = [at(-900, 60), at(-600, 61), at(0, 66)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(lost)), 2.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(lost)), 5.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(lost, kind: .low))
+    }
+
+    func testReferencesAreChosenByAgeSoJitterDoesNotMatter() throws {
+        // Gaps of 4.5 and 9.5 minutes: 5 mg/dL in 270 s and 7 in 570 s, scaled to 300 s and 600 s.
+        let jittered = [at(-570, 60), at(-270, 62), at(0, 67)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(jittered)), 5.555555555555555, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(jittered)), 7.368421052631579, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(jittered, kind: .low))
+
+        // The order of the input does not matter.
+        let unsorted = [at(0, 67), at(-600, 60), at(-300, 62)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(unsorted)), 5.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(unsorted)), 7.0, accuracy: 1e-9)
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(unsorted, kind: .low))
+
+        // A reading of zero is not a reading.
+        let withZero = [at(-600, 60), at(-300, 0), at(0, 67)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(withZero)), 3.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(withZero)), 7.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(withZero, kind: .low))
+    }
+
+    func testNothingIsSkippedWithoutBothReferences() throws {
+        // Two readings: a rise of 20 in five minutes, but no reading ten minutes back. xDrip+ needs three readings.
+        let two = [at(-300, 60), at(0, 80)]
+        XCTAssertEqual(try XCTUnwrap(fiveMinutes(two)), 20.0, accuracy: 1e-9)
+        XCTAssertNil(tenMinutes(two))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(two, kind: .low))
+
+        // The only reading before the newest is 20 minutes old: too old for the five-minute comparison.
+        let old = [at(-1500, 60), at(-1200, 60), at(0, 80)]
+        XCTAssertNil(fiveMinutes(old))
+        XCTAssertEqual(try XCTUnwrap(tenMinutes(old)), 10.0, accuracy: 1e-9)
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(old, kind: .low))
+
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd([at(0, 60)], kind: .low))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd([], kind: .high))
+    }
+
+    func testUrgentAlarmsAreNeverSkipped() {
+        XCTAssertEqual(AlertKind.allCases.filter { SmartAlerting.appliesTo($0) }, [.low, .high])
+        // Rising 10 per five minutes would skip a Low, but never an Urgent Low.
+        let rising = readings(every: 300, [40, 50, 60])
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(rising, kind: .low))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(rising, kind: .verylow))
+        let falling = readings(every: 300, [300, 290, 280])
+        XCTAssertTrue(SmartAlerting.isTrendingToEnd(falling, kind: .high))
+        XCTAssertFalse(SmartAlerting.isTrendingToEnd(falling, kind: .veryhigh))
+    }
+
+    func testSmartAlarmsAreOffByDefaultAndPersist() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SmartAlertingTests"))
+        defaults.removePersistentDomain(forName: "SmartAlertingTests")
+        XCTAssertFalse(defaults.experimentalSmartAlerting)
+        defaults.experimentalSmartAlerting = true
+        XCTAssertTrue(defaults.experimentalSmartAlerting)
+        defaults.removePersistentDomain(forName: "SmartAlertingTests")
+    }
+}
+
 // MARK: - Persistent High
 
 /// Records the notifications an alarm raises, without notification permission.
@@ -2856,6 +3034,871 @@ final class SatelliteMeterProtocolTests: XCTestCase {
     }
 }
 
+// MARK: - Bluetooth pens (InPen and Pendiq)
+
+/// An InPen that answers the way the protocol says: the reads of the connection, the bonding packet it accepts,
+/// and the records it sends as indications once the request is written.
+private final class ScriptedInPen {
+    static let characteristics: Set<CBUUID> = [
+        InPenProtocol.battery, InPenProtocol.attachTime, InPenProtocol.penTime, InPenProtocol.authentication, InPenProtocol.keepAlive,
+        InPenProtocol.bondControl, InPenProtocol.recordIndex, InPenProtocol.remainingIndex, InPenProtocol.recordRequest,
+        InPenProtocol.recordStart, InPenProtocol.recordEnd, InPenProtocol.recordIndicate, CBUUID(string: "2A24"), CBUUID(string: "2A29")]
+
+    var penIndex: Int
+    var penSeconds: Int64 = 4_000_000
+    var battery: UInt8 = 87
+    var authenticated: Bool
+    /// The bonding packet that authenticates this pen (nil: it takes none).
+    var acceptedBond: [UInt8]?
+    /// The pen still says "not authenticated" after an accepted bonding packet.
+    var staysUnauthenticated = false
+    var records: [Int: [UInt8]] = [:]
+    /// Which of the asked-for records the pen actually sends.
+    var sends: (Int) -> Bool = { _ in true }
+    /// The indications come before the pen's answer to the request write.
+    var recordsBeforeAnswer = false
+    private(set) var writes: [(uuid: CBUUID, bytes: [UInt8])] = []
+    private var first = 0
+    private var last = 0
+
+    init(penIndex: Int, authenticated: Bool) {
+        self.penIndex = penIndex
+        self.authenticated = authenticated
+    }
+
+    private func value(of uuid: CBUUID) -> [UInt8]? {
+        switch uuid {
+        case InPenProtocol.authentication: return [authenticated && !staysUnauthenticated ? 0 : 1]
+        case InPenProtocol.recordIndex: return BluetoothPenBytes.littleEndian16(penIndex)
+        case InPenProtocol.penTime: return BluetoothPenBytes.littleEndian32(penSeconds)
+        case InPenProtocol.battery: return [battery]
+        case InPenProtocol.attachTime: return BluetoothPenBytes.littleEndian32(1_000)
+        case InPenProtocol.remainingIndex: return [0x10, 0x00]
+        default: return [0x41]
+        }
+    }
+
+    private func deliverRecords(to session: inout InPenSession) -> [InPenSession.Command] {
+        var commands: [InPenSession.Command] = []
+        guard first <= last else { return commands }
+        for index in first...last where sends(index) {
+            if let record = records[index] { commands += session.didNotify(InPenProtocol.recordIndicate, value: record) }
+        }
+        return commands
+    }
+
+    func run(_ session: inout InPenSession, nowMillis: Int64) {
+        var queue = session.start()
+        var steps = 0
+        while !queue.isEmpty && steps < 1000 {
+            steps += 1
+            switch queue.removeFirst() {
+            case .read(let uuid):
+                queue += session.didRead(uuid, value: value(of: uuid), nowMillis: nowMillis)
+            case .subscribe(let uuid):
+                queue += session.didSubscribe(uuid, ok: true)
+            case .write(let uuid, let bytes):
+                writes.append((uuid, bytes))
+                if uuid == InPenProtocol.bondControl {
+                    if let acceptedBond, bytes == acceptedBond {
+                        authenticated = true
+                        queue += session.didWrite(uuid, .ok)
+                    } else {
+                        queue += session.didWrite(uuid, .refused)
+                    }
+                } else if uuid == InPenProtocol.recordStart {
+                    first = BluetoothPenBytes.u16LE(bytes, 0)
+                    queue += session.didWrite(uuid, .ok)
+                } else if uuid == InPenProtocol.recordEnd {
+                    last = BluetoothPenBytes.u16LE(bytes, 0)
+                    queue += session.didWrite(uuid, .ok)
+                } else if uuid == InPenProtocol.recordRequest {
+                    if recordsBeforeAnswer {
+                        queue += deliverRecords(to: &session)
+                        queue += session.didWrite(uuid, .ok)
+                    } else {
+                        queue += session.didWrite(uuid, .ok)
+                        queue += deliverRecords(to: &session)
+                    }
+                } else {
+                    queue += session.didWrite(uuid, .ok)
+                }
+            }
+        }
+    }
+}
+
+/// A Pendiq that checks every request it gets (framing, escaping, CRC) and answers like the pen does.
+private final class ScriptedPendiq {
+    var pin = "0000"
+    var remaining = 123.25
+    var rawOffset = 7200
+    /// Newest first, in real epoch seconds.
+    var log: [(seconds: Int64, units: Double)] = []
+    /// After this many answers the pen says nothing more.
+    var answersBeforeSilence = Int.max
+    /// Answers the first requests with an error packet.
+    var errorsToSend = 0
+    private(set) var requests: [[UInt8]] = []
+    private var stream = PendiqPacketStream()
+    private var answered = 0
+    private var nextLog = 0
+
+    static func reply(_ body: [UInt8]) -> [UInt8] {
+        var packet = BluetoothPenBytes.littleEndian32(Int64(4 + body.count + 2)) + body
+        packet += PendiqProtocol.crc16CCITT(packet + [0, 0], skipLast: 2, skipFirst: false)
+        return packet
+    }
+
+    static func wire(_ reply: [UInt8]) -> [[UInt8]] {
+        PendiqProtocol.fragments(of: [PendiqProtocol.startOfMessage] + reply + [PendiqProtocol.endOfMessage])
+    }
+
+    static func statusReply(counter: Int, pin: String, lastDate: Int64, lastAmount: Double, remaining: Double) -> [UInt8] {
+        var body = BluetoothPenBytes.littleEndian16(counter)
+        body += [PendiqProtocol.resultPacket, 1, PendiqProtocol.statusClassifier]
+        body += [1, 0]
+        body += Array(pin.utf8)
+        body += [1, 1, 3, 1]
+        body += Array("en".utf8)
+        body += BluetoothPenBytes.littleEndian32(lastDate)
+        body += BluetoothPenBytes.littleEndian16(Int(lastAmount * 100))
+        body += BluetoothPenBytes.littleEndian16(0)
+        body += [2]
+        body += BluetoothPenBytes.littleEndian16(Int(remaining * 100))
+        body += [1, 0, 0]
+        body += [0, 0, 0, 0, 0, 0]
+        return reply(body)
+    }
+
+    static func logReply(counter: Int, localSeconds: Int64, units: Double, adjustment: Double, kind: UInt8) -> [UInt8] {
+        var body = BluetoothPenBytes.littleEndian16(counter)
+        body += [PendiqProtocol.resultPacket, 1, PendiqProtocol.insulinClassifier]
+        body += BluetoothPenBytes.littleEndian32(localSeconds)
+        body += [0, 0]
+        body += BluetoothPenBytes.littleEndian16(Int((units * 100).rounded()))
+        body += BluetoothPenBytes.littleEndian16(Int((adjustment * 100).rounded()))
+        body += [kind]
+        return reply(body)
+    }
+
+    /// "No more records": a result that is not OK.
+    static func emptyLogReply(counter: Int) -> [UInt8] {
+        reply(BluetoothPenBytes.littleEndian16(counter) + [PendiqProtocol.resultPacket, PendiqProtocol.notOK, PendiqProtocol.insulinClassifier])
+    }
+
+    static func progressReply(counter: Int) -> [UInt8] {
+        reply(BluetoothPenBytes.littleEndian16(counter) + [PendiqProtocol.progressPacket, PendiqProtocol.ok, 0])
+    }
+
+    static func errorReply(counter: Int, code: UInt8) -> [UInt8] {
+        reply(BluetoothPenBytes.littleEndian16(counter) + [PendiqProtocol.progressPacket, PendiqProtocol.notOK, code])
+    }
+
+    private func answer(_ packet: [UInt8]) -> [[UInt8]]? {
+        guard answered < answersBeforeSilence else { return nil }
+        answered += 1
+        let counter = BluetoothPenBytes.u16LE(packet, 4)
+        if errorsToSend > 0 {
+            errorsToSend -= 1
+            return Self.wire(Self.errorReply(counter: counter, code: 3))
+        }
+        switch packet[8] {
+        case PendiqProtocol.opcodeGetStatus:
+            return Self.wire(Self.statusReply(counter: counter, pin: pin, lastDate: 1_799_990_000, lastAmount: 4.5, remaining: remaining))
+        case PendiqProtocol.opcodeSetInject, PendiqProtocol.opcodeSetTimeAlternative:
+            return Self.wire(Self.progressReply(counter: counter))
+        case PendiqProtocol.opcodeGetInsulinLog:
+            guard nextLog < log.count else { return Self.wire(Self.emptyLogReply(counter: counter)) }
+            let entry = log[nextLog]
+            nextLog += 1
+            return Self.wire(Self.logReply(counter: counter, localSeconds: entry.seconds + Int64(rawOffset), units: entry.units,
+                                           adjustment: 0, kind: 1))
+        default:
+            return nil
+        }
+    }
+
+    func run(_ session: inout PendiqSession, now: Date) {
+        var queue = session.start()
+        var steps = 0
+        while !queue.isEmpty && steps < 200 {
+            steps += 1
+            switch queue.removeFirst() {
+            case .subscribe:
+                queue += session.didSubscribe(ok: true)
+            case .send(let fragments, _):
+                var replies: [[[UInt8]]] = []
+                for piece in fragments {
+                    for packet in stream.add(piece) {
+                        requests.append(packet)
+                        if let wire = answer(packet) { replies.append(wire) }
+                    }
+                }
+                for wire in replies {
+                    for piece in wire { queue += session.didReceive(piece, now: now) }
+                }
+            }
+        }
+    }
+}
+
+/// The InPen and Pendiq ports of xDrip+. The byte vectors come from `tools/ble_pen_reference.py`, an independent Python
+/// port (AES through the `cryptography` package); the conversations are driven by scripted pens that answer as the
+/// protocols describe. Never compared with a real pen.
+final class BluetoothPenTests: XCTestCase {
+    private let nowSeconds: Int64 = 1_800_000_000
+    private let nowMillis: Int64 = 1_800_000_000_000
+    private let flagBytes: [UInt8] = [0xA1, 0x7B, 0x3C, 0x5D]
+    private let record1201 = "04B100003CE1F000041557000024CF05"
+    private let record1202 = "04B200003CE20E000515570A00285FA0"
+    private let record1203 = "04B300003CF000003CFD5613000CA912"
+    private let record1204 = "04B402003CF064FFFA145600000059F1"
+
+    private func bytes(_ hex: String) -> [UInt8] {
+        var result: [UInt8] = []
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            result.append(UInt8(hex[index..<next], radix: 16) ?? 0)
+            index = next
+        }
+        return result
+    }
+
+    private func hex(_ bytes: [UInt8]) -> String { BluetoothPenBytes.hex(bytes) }
+
+    /// A record built like the Python reference does (the checksum is the pen's CRC-16).
+    private func inPenRecord(index: Int, seconds: Int64, halfUnits: Int, twentieths: UInt8 = 0) -> [UInt8] {
+        var raw: [UInt8] = [UInt8(index >> 8), UInt8(index & 0xFF), 0]
+        raw += [UInt8(truncatingIfNeeded: seconds >> 24), UInt8(truncatingIfNeeded: seconds >> 16),
+                UInt8(truncatingIfNeeded: seconds >> 8), UInt8(truncatingIfNeeded: seconds)]
+        raw += [UInt8(truncatingIfNeeded: halfUnits >> 8), UInt8(truncatingIfNeeded: halfUnits)]
+        raw += [21, 87, twentieths, 0, 36]
+        let crc = InPenProtocol.crc16(raw, length: 14)
+        raw += [UInt8(crc >> 8), UInt8(crc & 0xFF)]
+        return raw
+    }
+
+    private func inPenSession(cursor: Int64, advertisement: Bool = true, units: Double = 2.0) -> InPenSession {
+        InPenSession(characteristics: ScriptedInPen.characteristics, cursor: cursor, flagBytes: advertisement ? flagBytes : nil,
+                     bondUnits: units, random: { [UInt8](repeating: 0x55, count: 16) })
+    }
+
+    private func dose(_ index: Int64, _ units: Double, at seconds: Int64) -> PenDose {
+        PenDose(relativeSeconds: index, timestampSeconds: seconds, tenths: Int((units * 10).rounded()), flags: 0)
+    }
+
+    // MARK: InPen bytes
+
+    func testBondPacketMatchesThePythonReference() {
+        let challenge = InPenProtocol.challenge(flagBytes: flagBytes) ?? []
+        XCTAssertEqual(hex(challenge), "D01079DE971FE81F678D53F4995D3C7B")
+        XCTAssertEqual(hex(InPenProtocol.formatted(challenge)), "2FEE84226CE511E7907BA6006A5D3C7B")
+        let randomA = (0..<16).map { UInt8($0 + 0x10) }
+        let randomB = (0..<16).map { UInt8($0 + 0xF0) }
+        let expected: [(Double, String)] = [(2.0, "EAAE594CA6B9DE41D915E133EAE0B2AB"), (1.5, "75C6993F778EAB6F8D9EB131098B20FA"),
+                                            (3.0, "2191E4EA87A8B729B2762F7C618C5D8A")]
+        for (units, packet) in expected {
+            // The random bytes cancel: the packet is the same for any of them.
+            XCTAssertEqual(InPenProtocol.bondPacket(units: units, flagBytes: flagBytes, random: randomA).map(hex), packet)
+            XCTAssertEqual(InPenProtocol.bondPacket(units: units, flagBytes: flagBytes, random: randomB).map(hex), packet)
+        }
+        XCTAssertNil(InPenProtocol.bondPacket(units: 2, flagBytes: [1, 2, 3], random: randomA))
+        XCTAssertNil(InPenProtocol.bondPacket(units: 2, flagBytes: flagBytes, random: [1, 2, 3]))
+        XCTAssertNil(InPenProtocol.challenge(flagBytes: [1]))
+    }
+
+    func testRecordsMatchThePythonReference() throws {
+        XCTAssertEqual(hex(inPenRecord(index: 1201, seconds: 3_990_000, halfUnits: 4)), record1201)
+        let first = try XCTUnwrap(InPenRecord.parse(bytes(record1201)))
+        XCTAssertEqual([first.index, first.flags, first.halfUnits, first.temperature, first.battery, first.durationMillis], [1201, 0, 4, 21, 87, 1800])
+        XCTAssertEqual(first.penClockMillis, 3_990_000_000)
+        XCTAssertEqual(first.units, 2.0)
+        XCTAssertTrue(first.checksumValid)
+        let second = try XCTUnwrap(InPenRecord.parse(bytes(record1202)))
+        XCTAssertEqual(second.penClockMillis, 3_990_030_500)
+        XCTAssertEqual(second.units, 2.5)
+        XCTAssertEqual(second.durationMillis, 2000)
+        let third = try XCTUnwrap(InPenRecord.parse(bytes(record1203)))
+        XCTAssertEqual([third.halfUnits, third.temperature, third.battery, third.durationMillis], [60, -3, 86, 600])
+        XCTAssertEqual(third.penClockMillis, 3_993_600_950)
+        let rewind = try XCTUnwrap(InPenRecord.parse(bytes(record1204)))
+        XCTAssertTrue(rewind.isRewind)
+        XCTAssertEqual(rewind.units, -3.0)
+        XCTAssertEqual(rewind.flags, 2)
+        // xDrip+ computes the checksum but never rejects on it.
+        let corrupted = try XCTUnwrap(InPenRecord.parse(bytes("04B100003CE1F000041557000024CE05")))
+        XCTAssertFalse(corrupted.checksumValid)
+        XCTAssertEqual(corrupted.index, 1201)
+        XCTAssertNil(InPenRecord.parse([1, 2, 3]))
+    }
+
+    func testPenTimeAndDosesMatchThePythonReference() throws {
+        let time = try XCTUnwrap(InPenPenTime.parse(bytes("00093D00"), sampleMillis: nowMillis))
+        XCTAssertEqual(time.penSeconds, 4_000_000)
+        XCTAssertEqual(time.epochMillis, 1_796_000_000_000)
+        let expected: [(Int64, Int, Int64)] = [(1201, 20, 1_799_990_000), (1202, 25, 1_799_990_030), (1203, 300, 1_799_993_600)]
+        for (raw, wanted) in zip([record1201, record1202, record1203], expected) {
+            let found = try XCTUnwrap(InPenRecord.parse(bytes(raw))?.dose(time: time, nowSeconds: nowSeconds))
+            XCTAssertEqual(found.relativeSeconds, wanted.0)
+            XCTAssertEqual(found.tenths, wanted.1)
+            XCTAssertEqual(found.timestampSeconds, wanted.2)
+        }
+        // A rewind is no dose, nor is a moment after now, nor an amount no pen delivers.
+        XCTAssertNil(InPenRecord.parse(bytes(record1204))?.dose(time: time, nowSeconds: nowSeconds))
+        XCTAssertNil(InPenRecord.parse(inPenRecord(index: 5, seconds: 4_000_400, halfUnits: 4))?.dose(time: time, nowSeconds: nowSeconds))
+        XCTAssertNil(InPenRecord.parse(inPenRecord(index: 6, seconds: 3_900_000, halfUnits: 130))?.dose(time: time, nowSeconds: nowSeconds))
+        // A clock before May 2016 is no clock.
+        XCTAssertNil(InPenPenTime.parse(bytes("00093D00"), sampleMillis: 1_000_000_000_000))
+        XCTAssertNil(InPenPenTime.parse([1, 2, 3], sampleMillis: nowMillis))
+    }
+
+    func testRecordRangesMatchThePythonReference() {
+        let cases: [(Int64, Int, ClosedRange<Int>?, Bool)] = [
+            (0, 5, 1...5, false), (5, 5, nil, false), (4, 5, 5...5, false), (0, 200, 120...200, false),
+            (1000, 1100, 1020...1100, false), (1000, 1041, 1001...1041, false), (120, 100, 20...100, true)]
+        for (cursor, last, range, reset) in cases {
+            let plan = InPenPlan.range(cursor: cursor, lastIndex: last)
+            XCTAssertEqual(plan.range, range, "cursor \(cursor), pen index \(last)")
+            XCTAssertEqual(plan.counterReset, reset, "cursor \(cursor), pen index \(last)")
+        }
+    }
+
+    func testAdvertisementIsRebuiltInTheStandardOrder() {
+        let advertisement: [String: Any] = [CBAdvertisementDataServiceUUIDsKey: [CBUUID(string: "BFD0")],
+                                            CBAdvertisementDataLocalNameKey: "InPen"]
+        let record = InPenAdvertisement.reconstructedRecord(advertisement)
+        XCTAssertEqual(hex(record), "0201060303D0BF0609496E50656E")
+        XCTAssertEqual(InPenAdvertisement.flagBytes(from: record).map(hex), "6E50656E")
+        XCTAssertNil(InPenAdvertisement.flagBytes(from: [1, 2, 3]))
+    }
+
+    func testPrimeDetection() {
+        var settings = InPenPrimeSettings()
+        settings.detect = true
+        let t: Int64 = 1_799_000_000
+        // A priming dose and a real one within the window.
+        var outcome = InPenPrimeDetection.classify([dose(1, 2.0, at: t), dose(2, 4.0, at: t + 60)], settings: settings, nowSeconds: nowSeconds)
+        XCTAssertEqual(outcome.doses.map(\.priming), [true, false])
+        XCTAssertEqual(outcome.doses.map(\.relativeSeconds), [1, 2])
+        XCTAssertTrue(outcome.held.isEmpty)
+        // Too far apart: the lone priming-sized dose counts as an air shot, or not, as the setting says.
+        outcome = InPenPrimeDetection.classify([dose(1, 2.0, at: t), dose(2, 4.0, at: t + 300)], settings: settings, nowSeconds: nowSeconds)
+        XCTAssertEqual(outcome.doses.map(\.priming), [true, false])
+        settings.orphanIsPrime = false
+        outcome = InPenPrimeDetection.classify([dose(1, 2.0, at: t), dose(2, 4.0, at: t + 300)], settings: settings, nowSeconds: nowSeconds)
+        XCTAssertEqual(outcome.doses.map(\.priming), [false, false])
+        settings.orphanIsPrime = true
+        // A lone priming-sized dose that just happened may still be followed by the real one: held back.
+        outcome = InPenPrimeDetection.classify([dose(3, 2.0, at: nowSeconds - 30)], settings: settings, nowSeconds: nowSeconds)
+        XCTAssertTrue(outcome.doses.isEmpty)
+        XCTAssertEqual(outcome.held.map(\.relativeSeconds), [3])
+        outcome = InPenPrimeDetection.classify([dose(3, 2.0, at: nowSeconds - 600)], settings: settings, nowSeconds: nowSeconds)
+        XCTAssertEqual(outcome.doses.map(\.priming), [true])
+        // Another size is never a prime, and with detection off nothing is.
+        outcome = InPenPrimeDetection.classify([dose(1, 3.0, at: t), dose(2, 4.0, at: t + 30)], settings: settings, nowSeconds: nowSeconds)
+        XCTAssertEqual(outcome.doses.map(\.priming), [false, false])
+        settings.detect = false
+        outcome = InPenPrimeDetection.classify([dose(1, 2.0, at: t), dose(2, 4.0, at: t + 60)], settings: settings, nowSeconds: nowSeconds)
+        XCTAssertEqual(outcome.doses.map(\.priming), [false, false])
+    }
+
+    // MARK: InPen conversations
+
+    func testAnAuthenticatedPenIsReadFromTheCursor() {
+        let pen = ScriptedInPen(penIndex: 1203, authenticated: true)
+        pen.records = [1201: bytes(record1201), 1202: bytes(record1202), 1203: bytes(record1203)]
+        var session = inPenSession(cursor: 1200)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .completed)
+        XCTAssertFalse(session.needsAuthentication)
+        XCTAssertEqual(pen.writes.map { hex($0.bytes) }, ["B104", "B304", "C7"])
+        let summary = session.summary(nowSeconds: nowSeconds)
+        XCTAssertEqual(summary.readCursor, 1203)
+        XCTAssertEqual(summary.doses.map(\.relativeSeconds), [1201, 1202, 1203])
+        XCTAssertEqual(summary.doses.map(\.tenths), [20, 25, 300])
+        XCTAssertEqual(summary.doses.map(\.timestampSeconds), [1_799_990_000, 1_799_990_030, 1_799_993_600])
+        XCTAssertEqual(summary.battery, 87)
+        XCTAssertFalse(summary.counterReset)
+    }
+
+    func testRecordsThatComeBeforeTheWriteAnswerAreStillTaken() {
+        let pen = ScriptedInPen(penIndex: 1203, authenticated: true)
+        pen.records = [1201: bytes(record1201), 1202: bytes(record1202), 1203: bytes(record1203)]
+        pen.recordsBeforeAnswer = true
+        var session = inPenSession(cursor: 1200)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .completed)
+        XCTAssertEqual(session.summary(nowSeconds: nowSeconds).doses.count, 3)
+    }
+
+    func testAnUnpairedPenIsBondedWithThePrimingDose() {
+        let pen = ScriptedInPen(penIndex: 1201, authenticated: false)
+        pen.acceptedBond = bytes("EAAE594CA6B9DE41D915E133EAE0B2AB")
+        pen.records = [1201: bytes(record1201)]
+        var session = inPenSession(cursor: 1200)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .completed)
+        XCTAssertTrue(session.needsAuthentication)
+        XCTAssertEqual(pen.writes.prefix(2).map { hex($0.bytes) }, ["F1", "EAAE594CA6B9DE41D915E133EAE0B2AB"])
+        XCTAssertEqual(pen.writes.prefix(2).map(\.uuid), [InPenProtocol.keepAlive, InPenProtocol.bondControl])
+        XCTAssertEqual(session.summary(nowSeconds: nowSeconds).doses.map(\.tenths), [20])
+    }
+
+    func testAWrongPrimingDoseIsRefused() {
+        let pen = ScriptedInPen(penIndex: 1201, authenticated: false)
+        pen.acceptedBond = bytes("EAAE594CA6B9DE41D915E133EAE0B2AB")
+        var session = inPenSession(cursor: 1200, units: 1.5)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .bondRefused)
+        XCTAssertEqual(hex(pen.writes.last?.bytes ?? []), "75C6993F778EAB6F8D9EB131098B20FA")
+        XCTAssertTrue(session.summary(nowSeconds: nowSeconds).doses.isEmpty)
+    }
+
+    func testWithoutAnAdvertisementThePenCannotBeBonded() {
+        let pen = ScriptedInPen(penIndex: 1201, authenticated: false)
+        var session = inPenSession(cursor: 1200, advertisement: false)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .notAuthenticated)
+        XCTAssertEqual(pen.writes.map { hex($0.bytes) }, ["F1"])
+    }
+
+    func testAPenThatStaysUnauthenticatedIsNotRead() {
+        let pen = ScriptedInPen(penIndex: 1201, authenticated: false)
+        pen.acceptedBond = bytes("EAAE594CA6B9DE41D915E133EAE0B2AB")
+        pen.staysUnauthenticated = true
+        var session = inPenSession(cursor: 1200)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .notAuthenticated)
+        XCTAssertFalse(pen.writes.contains { $0.uuid == InPenProtocol.recordRequest })
+    }
+
+    func testALongBacklogGetsAKeepAliveAndIsReadInFull() {
+        let pen = ScriptedInPen(penIndex: 200, authenticated: true)
+        for index in 120...200 { pen.records[index] = inPenRecord(index: index, seconds: 3_900_000 + Int64(index) * 60, halfUnits: 2) }
+        var session = inPenSession(cursor: 0)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .completed)
+        XCTAssertEqual(pen.writes.map { hex($0.bytes) }, ["F1", "7800", "C800", "C7"])
+        let summary = session.summary(nowSeconds: nowSeconds)
+        XCTAssertEqual(summary.doses.count, 81)
+        XCTAssertEqual(summary.readCursor, 200)
+    }
+
+    func testALinkThatDropsMidReadKeepsWhatArrived() {
+        let pen = ScriptedInPen(penIndex: 10, authenticated: true)
+        for index in 1...10 { pen.records[index] = inPenRecord(index: index, seconds: 3_900_000 + Int64(index) * 60, halfUnits: 2) }
+        pen.sends = { [1, 2, 3, 4, 6].contains($0) }
+        var session = inPenSession(cursor: 0)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertNil(session.outcome)
+        _ = session.ended()
+        XCTAssertEqual(session.outcome, .partial)
+        let summary = session.summary(nowSeconds: nowSeconds)
+        // The next read starts after the last record of the unbroken run, and takes 6 again.
+        XCTAssertEqual(summary.readCursor, 4)
+        XCTAssertEqual(summary.doses.map(\.relativeSeconds), [1, 2, 3, 4, 6])
+    }
+
+    func testACounterThatWentBackStartsAgain() {
+        let pen = ScriptedInPen(penIndex: 3, authenticated: true)
+        for index in 1...3 { pen.records[index] = inPenRecord(index: index, seconds: 3_900_000 + Int64(index) * 60, halfUnits: 2) }
+        var session = inPenSession(cursor: 5000)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .completed)
+        let summary = session.summary(nowSeconds: nowSeconds)
+        XCTAssertTrue(summary.counterReset)
+        XCTAssertEqual(summary.readCursor, 3)
+        XCTAssertEqual(summary.doses.count, 3)
+    }
+
+    func testAPenWithNothingNewCompletesAtOnce() {
+        let pen = ScriptedInPen(penIndex: 1203, authenticated: true)
+        var session = inPenSession(cursor: 1203)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .completed)
+        XCTAssertTrue(pen.writes.isEmpty)
+        XCTAssertEqual(session.summary(nowSeconds: nowSeconds).readCursor, 1203)
+    }
+
+    func testARewindIsCountedAndNoDose() {
+        let pen = ScriptedInPen(penIndex: 1204, authenticated: true)
+        pen.records = [1204: bytes(record1204)]
+        var session = inPenSession(cursor: 1203)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .completed)
+        let summary = session.summary(nowSeconds: nowSeconds)
+        XCTAssertTrue(summary.doses.isEmpty)
+        XCTAssertEqual(summary.rewinds, 1)
+        XCTAssertEqual(summary.readCursor, 1204)
+    }
+
+    func testAnUnreadableClockFailsTheRead() {
+        let pen = ScriptedInPen(penIndex: 1201, authenticated: true)
+        pen.penSeconds = 1_800_000_000
+        var session = inPenSession(cursor: 1200)
+        pen.run(&session, nowMillis: nowMillis)
+        XCTAssertEqual(session.outcome, .failed)
+    }
+
+    // MARK: Pendiq bytes
+
+    func testPendiqMessagesMatchThePythonReference() throws {
+        XCTAssertEqual(hex(PendiqProtocol.statusRequest(counter: 7)), "020B000000070001010CE2A603")
+        XCTAssertEqual(PendiqProtocol.fragments(of: PendiqProtocol.statusRequest(counter: 7)).map(hex), ["020B000000070001010CE2A60403"])
+        XCTAssertEqual(hex(PendiqProtocol.insulinLogRequest(counter: 8)), "020F000000080001010F00000000957003")
+        XCTAssertEqual(PendiqProtocol.fragments(of: PendiqProtocol.insulinLogRequest(counter: 8)).map(hex), ["020F000000080001010F0000000095700403"])
+        let inject = PendiqProtocol.setInject(counter: 9, units: 4.5)
+        XCTAssertEqual(hex(inject), "020E000000090001020500C201EE9403")
+        XCTAssertEqual(PendiqProtocol.fragments(of: inject).map(hex), ["020E0000000900010607060A00C201EE940403"])
+        // The pen's clock is the phone's standard time: the zone's offset without daylight saving, in winter or summer.
+        let berlin = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        let dubai = try XCTUnwrap(TimeZone(identifier: "Asia/Dubai"))
+        let fixed = try XCTUnwrap(TimeZone(secondsFromGMT: 7200))
+        let winter = Date(timeIntervalSince1970: 1_800_000_000)
+        let summer = Date(timeIntervalSince1970: 1_815_000_000)
+        for date in [winter, summer] {
+            let set = PendiqProtocol.setTime(counter: 10, nowSeconds: 1_800_000_000, timeZone: berlin, at: date)
+            XCTAssertEqual(PendiqProtocol.fragments(of: set).map(hex), ["02100000000A000106070E10E0496B01D8310403"])
+        }
+        XCTAssertEqual(PendiqProtocol.fragments(of: PendiqProtocol.setTime(counter: 10, nowSeconds: 1_800_000_000, timeZone: dubai, at: winter)).map(hex),
+                       ["02100000000A000106070E400A4A6B00DA810403"])
+        XCTAssertEqual(hex(PendiqProtocol.setTime(counter: 10, nowSeconds: 1_800_000_000, timeZone: fixed, at: winter)), "02100000000A0001020E20EE496B004D8F03")
+        // A counter whose bytes are control characters is escaped.
+        let escaping = PendiqProtocol.statusRequest(counter: 0x0302)
+        XCTAssertEqual(hex(escaping), "020B000000020301010C691E03")
+        XCTAssertEqual(hex(PendiqProtocol.escape(escaping)), "020B0000000607060801010C691E03")
+        XCTAssertEqual(PendiqProtocol.fragments(of: escaping).map(hex), ["020B0000000607060801010C691E0403"])
+        XCTAssertEqual(PendiqProtocol.unescape(PendiqProtocol.escape(escaping)), escaping)
+        XCTAssertEqual(hex(PendiqProtocol.crc16CCITT(Array("123456789".utf8), skipLast: 0, skipFirst: false)), "C331")
+        XCTAssertEqual(PendiqProtocol.sequence(forCounter: 1), 1)
+        XCTAssertEqual(PendiqProtocol.sequence(forCounter: 9999), 0)
+        XCTAssertEqual(PendiqProtocol.sequence(forCounter: 10_000), 1)
+    }
+
+    func testPendiqRepliesAreFramedLikeThePythonReference() {
+        let status = ScriptedPendiq.statusReply(counter: 7, pin: "0000", lastDate: 1_799_990_000, lastAmount: 4.5, remaining: 123.25)
+        XCTAssertEqual(hex(status), "2B000000070004010101003030303001010301656EF0AA496BC20100000225300100000000000000009DDA")
+        XCTAssertEqual(ScriptedPendiq.wire(status).map(hex),
+                       ["022B000000070006090101010030303030010503", "0201060801656EF0AA496BC20100000607250503", "02300100000000000000009DDA0403"])
+        let log = ScriptedPendiq.logReply(counter: 8, localSeconds: 1_800_006_200, units: 4.5, adjustment: 0.5, kind: 2)
+        XCTAssertEqual(hex(log), "16000000080004010438EA496B0000C2013200025F58")
+        XCTAssertEqual(ScriptedPendiq.wire(log).map(hex), ["02160000000800060901060938EA496B00000503", "02C201320006075F580403"])
+        XCTAssertEqual(hex(ScriptedPendiq.errorReply(counter: 9, code: 3)), "0B0000000900020203A694")
+        XCTAssertEqual(hex(ScriptedPendiq.progressReply(counter: 9)), "0B000000090002010096F1")
+    }
+
+    func testPendiqPacketsAreReassembledAndChecked() {
+        let status = ScriptedPendiq.statusReply(counter: 7, pin: "0000", lastDate: 1_799_990_000, lastAmount: 4.5, remaining: 123.25)
+        var stream = PendiqPacketStream()
+        let pieces = ScriptedPendiq.wire(status)
+        XCTAssertTrue(stream.add(pieces[0]).isEmpty)
+        XCTAssertTrue(stream.add(pieces[1]).isEmpty)
+        XCTAssertEqual(stream.add(pieces[2]), [status])
+        // Noise before a start byte is dropped, and a packet whose CRC fails is not passed on.
+        XCTAssertEqual(stream.add([0x00, 0x7F] + pieces[0]).count, 0)
+        XCTAssertEqual(stream.add(pieces[1] + pieces[2]), [status])
+        let escaped = bytes("160000000503040104060504030000C80000000192EE")
+        XCTAssertEqual(PendiqProtocol.hasValidCRC(escaped), true)
+        var other = PendiqPacketStream()
+        let wire = ScriptedPendiq.wire(escaped)
+        XCTAssertEqual(wire.map(hex), ["0216000000060A06080609010609060B060A0503", "02060906080000C80000000192EE0403"])
+        XCTAssertEqual(other.add(wire.flatMap { $0 }), [escaped])
+        var corrupted = PendiqPacketStream()
+        let bad = bytes("16000000080004010438EA496B0000C2013200025F59")
+        XCTAssertFalse(PendiqProtocol.hasValidCRC(bad))
+        XCTAssertTrue(corrupted.add(ScriptedPendiq.wire(bad).flatMap { $0 }).isEmpty)
+    }
+
+    func testPendiqPacketsAreClassified() throws {
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 7200))
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let status = ScriptedPendiq.statusReply(counter: 7, pin: "0000", lastDate: 1_799_990_000, lastAmount: 4.5, remaining: 123.25)
+        guard case .status(let parsed) = PendiqPacket.classify(status, timeZone: zone, at: date) else { return XCTFail("a status answer") }
+        XCTAssertEqual(parsed.pin, "0000")
+        XCTAssertEqual(parsed.lastDoseSeconds, 1_799_990_000)
+        XCTAssertEqual(parsed.lastAmount, 4.5)
+        XCTAssertEqual(parsed.remainingUnits, 123.25)
+        let log = ScriptedPendiq.logReply(counter: 8, localSeconds: 1_800_006_200, units: 4.5, adjustment: 0.5, kind: 2)
+        guard case .insulinLog(let entry?) = PendiqPacket.classify(log, timeZone: zone, at: date) else { return XCTFail("a log record") }
+        XCTAssertEqual(entry.timestampSeconds, 1_799_999_000)
+        XCTAssertEqual(entry.insulin, 4.5)
+        XCTAssertEqual(entry.adjustment, 0.5)
+        XCTAssertEqual(entry.kind, 2)
+        XCTAssertEqual(entry.dose.map(\.tenths), 45)
+        XCTAssertEqual(PendiqPacket.classify(ScriptedPendiq.emptyLogReply(counter: 9), timeZone: zone, at: date), .insulinLog(nil))
+        XCTAssertEqual(PendiqPacket.classify(ScriptedPendiq.errorReply(counter: 9, code: 3), timeZone: zone, at: date), .error(3))
+        XCTAssertEqual(PendiqPacket.classify(ScriptedPendiq.progressReply(counter: 9), timeZone: zone, at: date), .progress)
+        XCTAssertEqual(PendiqPacket.classify([1, 2, 3], timeZone: zone, at: date), .error(1))
+    }
+
+    func testPendiqNamesAreRecognised() {
+        for name in ["Pendiq2", "PENDIQ2", "pendiq2", "0A1B2C3D", "12345678"] { XCTAssertTrue(PendiqProtocol.isPendiqName(name), name) }
+        for name in ["InPen", "0a1b2c3d", "0A1B2C3", "0A1B2C3DE", "", "Pendiq"] { XCTAssertFalse(PendiqProtocol.isPendiqName(name), name) }
+        XCTAssertFalse(PendiqProtocol.isPendiqName(nil))
+        XCTAssertEqual(PendiqProtocol.service.uuidString, "0783B03E-8535-B5A0-7140-A304D2495CB7")
+    }
+
+    // MARK: Pendiq conversations
+
+    private func pendiqSession(cursor: Int64 = 1_799_900_000, pin: String = "0000", dose: Double? = nil, counter: @escaping () -> Int16)
+        -> PendiqSession {
+        PendiqSession(cursor: cursor, pin: pin, timeZone: TimeZone(secondsFromGMT: 7200) ?? .current, doseToPrepare: dose, nextCounter: counter)
+    }
+
+    private func counterSource() -> () -> Int16 {
+        var counter: Int16 = 0
+        return {
+            counter += 1
+            return counter
+        }
+    }
+
+    func testPendiqReadsTheLogNewestFirstUntilADoseItAlreadyHas() {
+        let pen = ScriptedPendiq()
+        pen.log = [(nowSeconds - 3600, 4.5), (nowSeconds - 7200, 2.0), (1_799_890_000, 3.0), (1_799_880_000, 1.0)]
+        var session = pendiqSession(counter: counterSource())
+        pen.run(&session, now: Date(timeIntervalSince1970: TimeInterval(nowSeconds)))
+        XCTAssertEqual(session.outcome, .completed)
+        // Status, the clock (the zone's standard offset), then one request per record until the known one.
+        XCTAssertEqual(pen.requests.map { $0[8] }, [12, 14, 15, 15, 15])
+        XCTAssertEqual(BluetoothPenBytes.u32LE(pen.requests[1], 9), nowSeconds + 7200)
+        XCTAssertEqual(pen.requests[1][13], 0)
+        XCTAssertEqual(pen.requests.map { BluetoothPenBytes.u16LE($0, 4) }, [1, 2, 3, 4, 5])
+        let summary = session.summary()
+        XCTAssertEqual(summary.doses.map(\.tenths), [20, 45])
+        XCTAssertEqual(summary.doses.map(\.timestampSeconds), [nowSeconds - 7200, nowSeconds - 3600])
+        XCTAssertEqual(summary.readCursor, nowSeconds - 3600)
+        XCTAssertTrue(summary.complete)
+        XCTAssertFalse(summary.dosePrepared)
+        XCTAssertEqual(summary.remainingUnits, 123.25)
+    }
+
+    func testPendiqDoesNotTakeDosesOlderThanTwoDays() {
+        let pen = ScriptedPendiq()
+        pen.log = [(nowSeconds - 3600, 4.5), (nowSeconds - 200_000, 2.0)]
+        var session = pendiqSession(cursor: 0, counter: counterSource())
+        pen.run(&session, now: Date(timeIntervalSince1970: TimeInterval(nowSeconds)))
+        XCTAssertEqual(session.outcome, .completed)
+        XCTAssertEqual(session.summary().doses.map(\.tenths), [45])
+        XCTAssertEqual(pen.requests.count, 4)
+    }
+
+    func testPendiqWithAnotherPinIsNotRead() {
+        let pen = ScriptedPendiq()
+        pen.pin = "1234"
+        pen.log = [(nowSeconds - 3600, 4.5)]
+        var session = pendiqSession(counter: counterSource())
+        pen.run(&session, now: Date(timeIntervalSince1970: TimeInterval(nowSeconds)))
+        XCTAssertEqual(session.outcome, .pinMismatch)
+        XCTAssertEqual(pen.requests.map { $0[8] }, [12])
+        XCTAssertTrue(session.summary().doses.isEmpty)
+    }
+
+    func testPendiqDialsADoseBeforeTheClockIsSet() {
+        let pen = ScriptedPendiq()
+        var session = pendiqSession(dose: 3.0, counter: counterSource())
+        pen.run(&session, now: Date(timeIntervalSince1970: TimeInterval(nowSeconds)))
+        XCTAssertEqual(session.outcome, .completed)
+        XCTAssertEqual(pen.requests.map { $0[8] }, [12, 5, 14, 15])
+        XCTAssertEqual(BluetoothPenBytes.u16LE(pen.requests[1], 10), 300)
+        XCTAssertTrue(session.summary().dosePrepared)
+    }
+
+    func testPendiqSendsARequestAgainWithANewCounterAndThenGivesUp() {
+        let pen = ScriptedPendiq()
+        pen.answersBeforeSilence = 0
+        var session = pendiqSession(counter: counterSource())
+        pen.run(&session, now: Date(timeIntervalSince1970: TimeInterval(nowSeconds)))
+        XCTAssertNil(session.outcome)
+        var counters: [Int] = [BluetoothPenBytes.u16LE(pen.requests.first ?? [], 4)]
+        XCTAssertTrue(pen.requests.isEmpty == false)
+        for _ in 0..<3 {
+            let commands = session.replyTimedOut()
+            guard case .send(let fragments, let wakeUp)? = commands.first else { return XCTFail("the request is sent again") }
+            XCTAssertFalse(wakeUp)
+            var stream = PendiqPacketStream()
+            let packets = fragments.flatMap { stream.add($0) }
+            counters.append(BluetoothPenBytes.u16LE(packets.first ?? [], 4))
+        }
+        XCTAssertEqual(counters, [1, 2, 3, 4])
+        XCTAssertTrue(session.replyTimedOut().isEmpty)
+        XCTAssertEqual(session.outcome, .failed)
+    }
+
+    func testPendiqAnswersWithAnErrorAreRetriedWithAFreshCounter() {
+        let pen = ScriptedPendiq()
+        pen.errorsToSend = 1
+        pen.log = [(nowSeconds - 3600, 4.5)]
+        var session = pendiqSession(counter: counterSource())
+        pen.run(&session, now: Date(timeIntervalSince1970: TimeInterval(nowSeconds)))
+        XCTAssertEqual(session.outcome, .completed)
+        XCTAssertEqual(pen.requests.map { $0[8] }, [12, 12, 14, 15, 15])
+        XCTAssertEqual(pen.requests.map { BluetoothPenBytes.u16LE($0, 4) }, [1, 2, 3, 4, 5])
+        XCTAssertEqual(session.summary().doses.map(\.tenths), [45])
+    }
+
+    func testPendiqThatGoesQuietMidLogKeepsWhatItSaidButNotTheCursor() {
+        let pen = ScriptedPendiq()
+        pen.log = [(nowSeconds - 3600, 4.5), (nowSeconds - 7200, 2.0)]
+        pen.answersBeforeSilence = 3
+        var session = pendiqSession(counter: counterSource())
+        pen.run(&session, now: Date(timeIntervalSince1970: TimeInterval(nowSeconds)))
+        XCTAssertNil(session.outcome)
+        _ = session.ended()
+        XCTAssertEqual(session.outcome, .partial)
+        let summary = session.summary()
+        XCTAssertEqual(summary.doses.map(\.tenths), [45])
+        // Older doses may be missing, so the next read starts where this one did.
+        XCTAssertEqual(summary.readCursor, 1_799_900_000)
+        XCTAssertFalse(summary.complete)
+    }
+
+    func testPendiqWakesASleepingPenOnlyUntilItHasSpoken() {
+        var session = pendiqSession(counter: counterSource())
+        XCTAssertEqual(session.start(), [.subscribe(PendiqProtocol.incoming)])
+        guard case .send(_, let first)? = session.didSubscribe(ok: true).first else { return XCTFail("the status request") }
+        XCTAssertTrue(first)
+        XCTAssertTrue(session.didSubscribe(ok: true).isEmpty)
+        var refused = pendiqSession(counter: counterSource())
+        _ = refused.start()
+        XCTAssertTrue(refused.didSubscribe(ok: false).isEmpty)
+        XCTAssertEqual(refused.outcome, .failed)
+    }
+
+    // MARK: Delivery
+
+    private func read(_ doses: [PenDose], cursor: Int64, reset: Bool = false, complete: Bool = true) -> BluetoothPenRead {
+        BluetoothPenRead(doses: doses, readCursor: cursor, counterReset: reset, complete: complete, battery: 80, remainingUnits: nil)
+    }
+
+    private func bluetoothPen(_ kind: BluetoothPenKind = .inPen) -> InsulinPen {
+        var pen = InsulinPen(serial: kind.rawValue + ":TEST", insulin: InsulinProfile.aspart.rawValue, addedAt: Date(timeIntervalSince1970: 0))
+        pen.kind = kind
+        pen.name = "Test pen"
+        return pen
+    }
+
+    func testTheInboxKeepsEveryDoseOnceAndMovesTheReadCursor() {
+        var pen = bluetoothPen()
+        pen.cursor = 10
+        let now = Date(timeIntervalSince1970: TimeInterval(nowSeconds))
+        pen = BluetoothPenInbox.apply(read([dose(9, 1, at: 100), dose(11, 3, at: 200), dose(12, 2, at: 300)], cursor: 12), to: pen, now: now)
+        XCTAssertEqual(pen.pending?.map(\.relativeSeconds), [11, 12])
+        XCTAssertEqual(pen.readCursor, 12)
+        XCTAssertEqual(pen.battery, 80)
+        XCTAssertEqual(pen.lastScanAt, now)
+        pen = BluetoothPenInbox.apply(read([dose(12, 2, at: 300), dose(13, 4, at: 400)], cursor: 13), to: pen, now: now)
+        XCTAssertEqual(pen.pending?.map(\.relativeSeconds), [11, 12, 13])
+        // A pen whose counter was reset starts over: what waited belongs to the old counter.
+        pen = BluetoothPenInbox.apply(read([dose(1, 5, at: 500)], cursor: 1, reset: true), to: pen, now: now)
+        XCTAssertEqual(pen.cursor, 0)
+        XCTAssertEqual(pen.pending?.map(\.relativeSeconds), [1])
+        XCTAssertEqual(pen.readCursor, 1)
+    }
+
+    func testOnlyAnInPenHasAirShotsMarked() {
+        var settings = InPenPrimeSettings()
+        settings.detect = true
+        let doses = [dose(1, 2.0, at: nowSeconds - 3000), dose(2, 4.0, at: nowSeconds - 2950)]
+        var inPen = bluetoothPen(.inPen)
+        inPen.pending = doses
+        XCTAssertEqual(BluetoothPenInbox.ready(inPen, primeSettings: settings, nowSeconds: nowSeconds).doses.map(\.priming), [true, false])
+        var pendiq = bluetoothPen(.pendiq)
+        pendiq.pending = doses
+        XCTAssertEqual(BluetoothPenInbox.ready(pendiq, primeSettings: settings, nowSeconds: nowSeconds).doses.map(\.priming), [false, false])
+        // What the person already reviewed is not offered again.
+        pendiq.cursor = 1
+        XCTAssertEqual(BluetoothPenInbox.ready(pendiq, primeSettings: settings, nowSeconds: nowSeconds).doses.map(\.relativeSeconds), [2])
+    }
+
+    @MainActor
+    func testDosesAreAddedToTheTreatmentsOnceAndNoLongerWait() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "BluetoothPenDeliveryTests"))
+        defaults.removePersistentDomain(forName: "BluetoothPenDeliveryTests")
+        let coreDataManager = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        var pen = bluetoothPen()
+        pen.pending = [dose(11, 3.0, at: nowSeconds - 7200), dose(12, 2.0, at: nowSeconds - 3600)]
+        pen.cursor = 10
+        InsulinPenStore.save(pen, defaults: defaults)
+        let now = Date(timeIntervalSince1970: TimeInterval(nowSeconds))
+
+        // With adding off the doses wait for the review.
+        defaults.set(false, forKey: BluetoothPenSettings.autoAddKey)
+        XCTAssertEqual(BluetoothPenInbox.process(pen, coreDataManager: coreDataManager, defaults: defaults, now: now),
+                       BluetoothPenInbox.Delivery(added: 0, waiting: 2))
+        XCTAssertEqual(InsulinPenStore.pen(serial: pen.serial, defaults: defaults)?.pending?.count, 2)
+
+        defaults.set(true, forKey: BluetoothPenSettings.autoAddKey)
+        XCTAssertEqual(BluetoothPenInbox.process(pen, coreDataManager: coreDataManager, defaults: defaults, now: now),
+                       BluetoothPenInbox.Delivery(added: 2, waiting: 0))
+        let stored = try XCTUnwrap(InsulinPenStore.pen(serial: pen.serial, defaults: defaults))
+        XCTAssertEqual(stored.cursor, 12)
+        XCTAssertNil(stored.pending)
+        XCTAssertEqual(stored.importedCount, 2)
+        let treatments = (try? coreDataManager.mainManagedObjectContext.fetch(TreatmentEntry.fetchRequest())) ?? []
+        XCTAssertEqual(treatments.map(\.value).sorted(), [2.0, 3.0])
+        XCTAssertEqual(Set(treatments.map(\.enteredBy)), [InsulinPenImport.enteredBy])
+        // Nothing left to add the second time.
+        XCTAssertEqual(BluetoothPenInbox.process(stored, coreDataManager: coreDataManager, defaults: defaults, now: now),
+                       BluetoothPenInbox.Delivery(added: 0, waiting: 0))
+        defaults.removePersistentDomain(forName: "BluetoothPenDeliveryTests")
+    }
+
+    // MARK: Records and settings
+
+    func testABluetoothPenRoundTripsAndAnOldRecordStillLoads() throws {
+        var pen = bluetoothPen(.pendiq)
+        pen.peripheral = UUID(uuidString: "11111111-2222-3333-4444-555555555555")
+        pen.advertisementFlags = flagBytes
+        pen.readCursor = 1_799_996_400
+        pen.pending = [dose(1_799_996_400, 4.5, at: 1_799_996_400)]
+        pen.battery = 70
+        pen.remainingUnits = 123.25
+        let decoded = try JSONDecoder().decode(InsulinPen.self, from: JSONEncoder().encode(pen))
+        XCTAssertEqual(decoded, pen)
+        XCTAssertEqual(decoded.displayName, "Test pen")
+        // A pen stored before Bluetooth pens existed has none of the new keys.
+        let old = try JSONDecoder().decode(InsulinPen.self, from: Data(#"{"serial":"ABC123XY","addedAt":0,"cursor":5,"importedCount":2}"#.utf8))
+        XCTAssertNil(old.kind)
+        XCTAssertNil(old.pending)
+        XCTAssertEqual(old.displayName, "ABC123XY")
+        XCTAssertEqual(old.cursor, 5)
+    }
+
+    func testBluetoothPenSettings() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "BluetoothPenSettingsTests"))
+        defaults.removePersistentDomain(forName: "BluetoothPenSettingsTests")
+        XCTAssertTrue(BluetoothPenSettings.autoAdd(defaults: defaults))
+        XCTAssertFalse(BluetoothPenSettings.keepConnecting(defaults: defaults))
+        XCTAssertEqual(BluetoothPenSettings.pendiqPin(defaults: defaults), "0000")
+        defaults.set("0", forKey: BluetoothPenSettings.pendiqPinKey)
+        XCTAssertEqual(BluetoothPenSettings.pendiqPin(defaults: defaults), "0000")
+        defaults.set("4711", forKey: BluetoothPenSettings.pendiqPinKey)
+        XCTAssertEqual(BluetoothPenSettings.pendiqPin(defaults: defaults), "4711")
+        XCTAssertEqual(BluetoothPenSettings.nextPendiqCounter(defaults: defaults), 1)
+        XCTAssertEqual(BluetoothPenSettings.nextPendiqCounter(defaults: defaults), 2)
+        XCTAssertEqual(BluetoothPenSettings.pendiqDoseUnits(defaults: defaults), 1.0)
+        defaults.set(2.5, forKey: BluetoothPenSettings.pendiqDoseUnitsKey)
+        XCTAssertEqual(BluetoothPenSettings.pendiqDoseUnits(defaults: defaults), 2.5)
+        // The InPen defaults are xDrip+'s.
+        var prime = InPenPrimeSettings.current(defaults: defaults)
+        XCTAssertEqual([prime.units, Double(prime.gapSeconds)], [2.0, 120])
+        XCTAssertFalse(prime.detect)
+        XCTAssertTrue(prime.orphanIsPrime)
+        defaults.set(true, forKey: BluetoothPenSettings.detectPrimingKey)
+        defaults.set(1.5, forKey: BluetoothPenSettings.primeUnitsKey)
+        defaults.set(3.0, forKey: BluetoothPenSettings.primeMinutesKey)
+        defaults.set(false, forKey: BluetoothPenSettings.orphanPrimesKey)
+        prime = InPenPrimeSettings.current(defaults: defaults)
+        XCTAssertEqual([prime.units, Double(prime.gapSeconds)], [1.5, 180])
+        XCTAssertTrue(prime.detect)
+        XCTAssertFalse(prime.orphanIsPrime)
+        defaults.removePersistentDomain(forName: "BluetoothPenSettingsTests")
+    }
+}
+
 // MARK: - Insulin pen manual merge
 
 /// The cases of JugglucoNG `PenManualMergeTests`, against the Swift `PenManualMergePlanner`.
@@ -3312,5 +4355,166 @@ final class TrendEngineStoredReadingsTests: XCTestCase {
         XCTAssertEqual(last.slopeArrow(), "\u{2191}")
         XCTAssertEqual(last.slopeName, "SingleUp")
         XCTAssertEqual(last.finalValue, 100 + 3 * 10)
+    }
+}
+
+/// Bluetooth meter readings as calibrations (xDrip+ `bluetooth_meter_for_calibrations(_auto)`). The decision table comes from
+/// `tools/meter_calibration_reference.py`, an independent Python port of the rules; times are seconds from the measurement.
+final class MeterCalibrationTests: XCTestCase {
+    private let measured = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func decision(_ mode: MeterCalibrationMode, mgDl: Double, now: TimeInterval, latest: TimeInterval?, last: TimeInterval?,
+                          stable: Bool, quiet: Bool) -> MeterCalibration.Decision {
+        let candidate = MeterCalibrationCandidate(date: measured, mgDl: mgDl, meterName: "Test meter")
+        let context = MeterCalibration.Context(
+            mode: mode,
+            now: measured.addingTimeInterval(now),
+            latestReadingDate: latest.map { measured.addingTimeInterval($0) },
+            lastCalibrationDate: last.map { measured.addingTimeInterval($0) },
+            trendIsStable: stable,
+            noiseIsAcceptable: quiet
+        )
+        return MeterCalibration.decide(candidate, in: context)
+    }
+
+    func testDecisionTableMatchesThePythonReference() {
+        var failures: [String] = []
+        func add(_ mode: MeterCalibrationMode, _ mgDl: Double, _ now: TimeInterval, _ latest: TimeInterval?, _ last: TimeInterval?,
+                 _ stable: Bool, _ quiet: Bool, _ expected: MeterCalibration.Decision, line: UInt = #line) {
+            let actual = decision(mode, mgDl: mgDl, now: now, latest: latest, last: last, stable: stable, quiet: quiet)
+            if actual != expected { failures.append("line \(line): expected \(expected), got \(actual)") }
+        }
+        // off ignores everything
+        add(.off, 120, 60, 60, nil, true, true, .discard(.off))
+        // ask, a minute old
+        add(.ask, 120, 60, 60, nil, true, true, .prompt)
+        // ask, exactly at the window
+        add(.ask, 120, 1200, 1200, nil, true, true, .prompt)
+        // ask, one second past the window
+        add(.ask, 120, 1201, 1201, nil, true, true, .discard(.tooLateForLatestReading))
+        // ask, calibration made at the same moment
+        add(.ask, 120, 60, 60, 0, true, true, .discard(.notNewerThanCalibration))
+        // ask, calibration made a second earlier
+        add(.ask, 120, 60, 60, -1, true, true, .prompt)
+        // ask, meter clock 601 s ahead
+        add(.ask, 120, -601, nil, nil, true, true, .discard(.future))
+        // ask, meter clock 600 s ahead counts as now
+        add(.ask, 120, -600, nil, nil, true, true, .prompt)
+        // ask, 12 hours and a second old
+        add(.ask, 120, 43201, 43201, nil, true, true, .discard(.tooOld))
+        // ask, 39.9 mg/dL
+        add(.ask, 39.9, 60, 60, nil, true, true, .discard(.valueOutOfRange))
+        // ask, 40 mg/dL
+        add(.ask, 40, 60, 60, nil, true, true, .prompt)
+        // ask, 400 mg/dL
+        add(.ask, 400, 60, 60, nil, true, true, .prompt)
+        // ask, 400.1 mg/dL
+        add(.ask, 400.1, 60, 60, nil, true, true, .discard(.valueOutOfRange))
+        // ask needs no earlier calibration or steady trend
+        add(.ask, 120, 600, nil, nil, false, false, .prompt)
+        // automatic, no calibration yet
+        add(.automatic, 120, 600, 600, nil, true, true, .discard(.noCalibration))
+        // automatic, calibration 3599 s before now
+        add(.automatic, 120, 600, 600, -2999, true, true, .discard(.recentCalibration))
+        // automatic, calibration exactly an hour before now
+        add(.automatic, 120, 600, 600, -3000, true, true, .calibrate)
+        // automatic, no reading in the last half hour
+        add(.automatic, 120, 600, nil, -7200, true, true, .wait)
+        // automatic, latest reading 5 s before the window
+        add(.automatic, 120, 600, 295, -7200, true, true, .wait)
+        // automatic, latest reading at the start of the window
+        add(.automatic, 120, 600, 300, -7200, true, true, .calibrate)
+        // automatic, latest reading at the target
+        add(.automatic, 120, 660, 600, -7200, true, true, .calibrate)
+        // automatic, latest reading at the end of the window
+        add(.automatic, 120, 900, 900, -7200, true, true, .calibrate)
+        // automatic, latest reading a second past the window
+        add(.automatic, 120, 901, 901, -7200, true, true, .discard(.missedWindow))
+        // automatic, trend not steady
+        add(.automatic, 120, 660, 600, -7200, false, true, .wait)
+        // automatic, sensor noisy
+        add(.automatic, 120, 660, 600, -7200, true, false, .wait)
+        // automatic, 39.9 mg/dL
+        add(.automatic, 39.9, 660, 600, -7200, true, true, .discard(.valueOutOfRange))
+        // automatic, calibration after the measurement
+        add(.automatic, 120, 660, 600, 30, true, true, .discard(.notNewerThanCalibration))
+        XCTAssertEqual(failures, [])
+    }
+
+    func testOnlyDirectSensorsCanBeCalibratedFromAMeter() {
+        for type in [CGMTransmitterType.sibionics2, .iCan, .aiDex, .anytime, .ottai, .careSensAir] {
+            XCTAssertTrue(MeterCalibration.supports(type), "\(type)")
+        }
+        // MQ's driver applies the fingerstick itself; Dexcom, Libre and the rest keep the manual calibration only.
+        for type in [CGMTransmitterType.mq, .dexcom, .dexcomG7, .miaomiao, .Libre2] {
+            XCTAssertFalse(MeterCalibration.supports(type), "\(type)")
+        }
+    }
+
+    private func isolatedDefaults(_ name: String) -> UserDefaults {
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    func testOfferKeepsOnlyTheNewestRecordAndOnlyWhenTheModeIsOn() {
+        let defaults = isolatedDefaults("MeterCalibrationTests.offer")
+        defer { defaults.removePersistentDomain(forName: "MeterCalibrationTests.offer") }
+        let records = [GlucoseMeterRecord(sequence: 1, date: measured, mgDl: 100),
+                       GlucoseMeterRecord(sequence: 3, date: measured.addingTimeInterval(600), mgDl: 130),
+                       GlucoseMeterRecord(sequence: 2, date: measured.addingTimeInterval(300), mgDl: 110)]
+
+        XCTAssertEqual(MeterCalibrationStore.mode(defaults: defaults), .off)
+        XCTAssertFalse(MeterCalibrationStore.offer(records, meterName: "Meter", defaults: defaults))
+        XCTAssertNil(MeterCalibrationStore.pending(defaults: defaults))
+
+        MeterCalibrationStore.setMode(.automatic, defaults: defaults)
+        XCTAssertEqual(MeterCalibrationStore.mode(defaults: defaults), .automatic)
+        XCTAssertTrue(MeterCalibrationStore.offer(records, meterName: "Meter", defaults: defaults))
+        XCTAssertEqual(MeterCalibrationStore.pending(defaults: defaults),
+                       MeterCalibrationCandidate(date: measured.addingTimeInterval(600), mgDl: 130, meterName: "Meter"))
+        // An older record does not replace a newer one that is waiting.
+        XCTAssertTrue(MeterCalibrationStore.offer([records[0]], meterName: "Meter", defaults: defaults))
+        XCTAssertEqual(MeterCalibrationStore.pending(defaults: defaults)?.mgDl, 130)
+        XCTAssertFalse(MeterCalibrationStore.offer([], meterName: "Meter", defaults: defaults))
+    }
+
+    func testConcludedReadingIsNeverOfferedAgain() throws {
+        let defaults = isolatedDefaults("MeterCalibrationTests.conclude")
+        defer { defaults.removePersistentDomain(forName: "MeterCalibrationTests.conclude") }
+        MeterCalibrationStore.setMode(.ask, defaults: defaults)
+        let record = GlucoseMeterRecord(sequence: 1, date: measured, mgDl: 120)
+        XCTAssertTrue(MeterCalibrationStore.offer([record], meterName: "Meter", defaults: defaults))
+        let candidate = try XCTUnwrap(MeterCalibrationStore.pending(defaults: defaults))
+
+        let now = measured.addingTimeInterval(90)
+        MeterCalibrationStore.conclude(candidate, result: "asked", now: now, defaults: defaults)
+        XCTAssertNil(MeterCalibrationStore.pending(defaults: defaults))
+        XCTAssertEqual(MeterCalibrationStore.handledUntil(defaults: defaults), measured)
+        XCTAssertEqual(MeterCalibrationStore.lastOutcome(defaults: defaults),
+                       MeterCalibrationOutcome(result: "asked", measured: measured, mgDl: 120, recordedAt: now))
+
+        // The same reading again (a deleted BG check that a later read brings back), and an older one: neither is offered.
+        XCTAssertFalse(MeterCalibrationStore.offer([record], meterName: "Meter", defaults: defaults))
+        XCTAssertFalse(MeterCalibrationStore.offer([GlucoseMeterRecord(sequence: 0, date: measured.addingTimeInterval(-60), mgDl: 99)],
+                                                   meterName: "Meter", defaults: defaults))
+        XCTAssertNil(MeterCalibrationStore.pending(defaults: defaults))
+        // A newer one is.
+        XCTAssertTrue(MeterCalibrationStore.offer([GlucoseMeterRecord(sequence: 2, date: measured.addingTimeInterval(1), mgDl: 99)],
+                                                  meterName: "Meter", defaults: defaults))
+    }
+
+    func testEveryReasonHasATextAndEveryOutcomeAnImportedSentence() {
+        let reasons: [MeterCalibration.Reason] = [.off, .future, .tooOld, .valueOutOfRange, .notNewerThanCalibration, .tooLateForLatestReading,
+                                                  .noCalibration, .recentCalibration, .missedWindow, .unsupported]
+        for reason in reasons {
+            XCTAssertFalse(MeterCalibration.reasonText(reason).isEmpty, reason.rawValue)
+            let outcome = MeterCalibrationOutcome(result: reason.rawValue, measured: measured, mgDl: 120, recordedAt: measured)
+            XCTAssertTrue(MeterCalibration.outcomeText(outcome, glucose: "120 mg/dL", time: "14:03").contains("120 mg/dL"), reason.rawValue)
+        }
+        for result in ["calibrated", "asked", "failed"] {
+            let outcome = MeterCalibrationOutcome(result: result, measured: measured, mgDl: 120, recordedAt: measured)
+            XCTAssertTrue(MeterCalibration.outcomeText(outcome, glucose: "120 mg/dL", time: "14:03").contains("14:03"), result)
+        }
     }
 }

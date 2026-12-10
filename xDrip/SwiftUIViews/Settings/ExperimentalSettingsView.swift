@@ -65,7 +65,7 @@ extension SettingsViewGroupedSettingsViewModel {
 }
 
 struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
-    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, foodPhoto, healthActivity }
+    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, meterCalibration, glucoMen, foodPhoto, healthActivity }
     let group: Group
 
     /// How the Home chart draws glucose, and what Home shows about the sensor.
@@ -91,7 +91,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsInsulin", "Insulin"),
                                                                 rows: [ExperimentalSettingsViewModel.insulinsGroupedRow(), ExperimentalSettingsViewModel.pensGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsGlucose", "Glucose"),
-                                                                rows: [ExperimentalSettingsViewModel.metersGroupedRow()]),
+                                                                rows: [ExperimentalSettingsViewModel.metersGroupedRow(), ExperimentalSettingsViewModel.glucoMenGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: "Nightscout", rows: [ExperimentalSettingsViewModel.nightscoutIobGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsMeals", "Meals"),
                                                                 rows: [ExperimentalSettingsViewModel.foodPhotoGroupedRow()]),
@@ -112,7 +112,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     private static func pensGroupedRow() -> SettingsGroupedRow {
         SettingsGroupedRow(
             id: "experimental.pens",
-            title: ExperimentalTexts.text("pens", "Insulin pens (NFC)"),
+            title: ExperimentalTexts.text("pens", "Insulin pens"),
             detail: { String(InsulinPenStore.pens().count) },
             settingsScreen: { ExperimentalSettingsViewModel.pensScreen }
         )
@@ -124,6 +124,15 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
             detail: { GlucoseMeterStore.meter()?.name ?? "" },
             settingsScreen: { ExperimentalSettingsViewModel.metersScreen }
+        )
+    }
+
+    private static func glucoMenGroupedRow() -> SettingsGroupedRow {
+        SettingsGroupedRow(
+            id: "experimental.glucoMen",
+            title: ExperimentalTexts.text("glucoMen.title", "GlucoMen (NFC)"),
+            detail: { String(GlucoMenStore.meters().count) },
+            settingsScreen: { ExperimentalSettingsViewModel.glucoMenScreen }
         )
     }
 
@@ -183,7 +192,13 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     static var metersScreen: SettingsScreen {
         SettingsScreen(title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
                        introduction: { ExperimentalTexts.text("meter.introduction", "Experimental and not yet confirmed on a real meter. Reads finger-stick readings from a Bluetooth glucose meter (the standard Glucose Profile: Contour Next One, Accu-Chek Guide and Instant, CareSens and others; or OneTouch Verio) and logs them as BG checks.") },
-                       providers: { [ExperimentalSettingsViewModel(group: .meters)] })
+                       providers: { [ExperimentalSettingsViewModel(group: .meters), ExperimentalSettingsViewModel(group: .meterCalibration)] })
+    }
+
+    static var glucoMenScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("glucoMen.title", "GlucoMen (NFC)"),
+                       introduction: { ExperimentalTexts.text("glucoMen.introduction", "Experimental and not yet confirmed on a real meter. Reads the results stored in a GlucoMen Aero 2K over NFC and logs the glucose results as BG checks and the ketone results as notes. Ported from xDrip+.") },
+                       providers: { [ExperimentalSettingsViewModel(group: .glucoMen)] })
     }
 
     static var foodPhotoScreen: SettingsScreen {
@@ -207,14 +222,14 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     }
 
     static var pensScreen: SettingsScreen {
-        SettingsScreen(title: ExperimentalTexts.text("pens", "Insulin pens (NFC)"),
-                       introduction: { ExperimentalTexts.text("pensIntroduction", "Experimental and not yet confirmed on a real pen. Reads the dose log of a NovoPen 6 or NovoPen Echo Plus over NFC and adds the doses you confirm to the treatments.") },
+        SettingsScreen(title: ExperimentalTexts.text("pens", "Insulin pens"),
+                       introduction: { ExperimentalTexts.text("pensIntroduction", "Experimental and not yet confirmed on a real pen. Reads the dose log of a NovoPen 6 or NovoPen Echo Plus over NFC, and of an InPen or a Pendiq 2.0 over Bluetooth, and adds the doses to the treatments.") },
                        providers: { [ExperimentalSettingsViewModel(group: .pens)] })
     }
 
     static var alertsScreen: SettingsScreen {
         SettingsScreen(title: ExperimentalTexts.text("alerts", "Alarms"),
-                       introduction: { ExperimentalTexts.text("alertsIntroduction", "Experimental additions to the alarms, from JugglucoNG. All are off by default.") },
+                       introduction: { ExperimentalTexts.text("alertsIntroduction", "Experimental additions to the alarms, from JugglucoNG and xDrip+. All are off by default.") },
                        providers: { [ExperimentalSettingsViewModel(group: .quietWindow), ExperimentalSettingsViewModel(group: .alerts)] })
     }
 
@@ -489,6 +504,25 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                 AnyView(NavigationLink(ExperimentalTexts.text("meter.open", "Meter and readings")) { GlucoseMeterSettingsView() })
                             }))
             ]
+        case .glucoMen:
+            return [
+                SettingsRow(id: "experimental.glucoMen.open", title: ExperimentalTexts.text("glucoMen.open", "Meter and scanning"),
+                            control: .custom(content: {
+                                AnyView(NavigationLink(ExperimentalTexts.text("glucoMen.open", "Meter and scanning")) { GlucoMenSettingsView() })
+                            }))
+            ]
+        case .meterCalibration:
+            return [
+                SettingsRow(id: "experimental.meterCalibration.mode", title: ExperimentalTexts.text("meterCalibration.title", "Calibrate from meter readings"), accessory: .none,
+                            control: .menu(options: {
+                                let selected = MeterCalibrationStore.mode()
+                                return MeterCalibrationMode.allCases.map { SettingsMenuOption(title: MeterCalibration.title(for: $0), isSelected: $0 == selected) }
+                            }, selectOption: { index in
+                                let choices = MeterCalibrationMode.allCases
+                                guard choices.indices.contains(index) else { return }
+                                MeterCalibrationStore.setMode(choices[index])
+                            }))
+            ]
         case .foodPhoto:
             return [
                 SettingsRow(id: "experimental.foodPhoto.open", title: ExperimentalTexts.text("foodPhoto.open", "Food photo settings"),
@@ -584,6 +618,9 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                 SettingsRow(id: "experimental.alerts.muteHighFalling", title: ExperimentalTexts.text("muteHighFalling", "No High alarm while falling"),
                             control: .toggle(isOn: { UserDefaults.standard.experimentalMuteHighWhileFalling },
                                              setIsOn: { UserDefaults.standard.experimentalMuteHighWhileFalling = $0 })),
+                SettingsRow(id: "experimental.alerts.smartAlerting", title: ExperimentalTexts.text("smartAlerting", "Smart alarms"),
+                            control: .toggle(isOn: { UserDefaults.standard.experimentalSmartAlerting },
+                                             setIsOn: { UserDefaults.standard.experimentalSmartAlerting = $0 })),
                 SettingsRow(id: "experimental.alerts.signalRestored", title: ExperimentalTexts.text("signalRestored", "Notify when signal is restored"),
                             control: .toggle(isOn: { UserDefaults.standard.experimentalSignalRestoredNotification },
                                              setIsOn: { UserDefaults.standard.experimentalSignalRestoredNotification = $0 })),
@@ -805,7 +842,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
 
     func sectionTitle() -> String? {
         switch group {
-        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
+        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .glucoMen, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
+        case .meterCalibration: return ExperimentalTexts.text("meterCalibration.title", "Calibrate from meter readings")
         case .chartMain: return ExperimentalTexts.text("chartSection", "Main chart")
         case .chartRibbon: return ExperimentalTexts.text("ribbonSection", "Sibionics Adaptive V2")
         case .homeSensor: return ExperimentalTexts.text("sensorSection", "Sensor")
@@ -849,7 +887,9 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         case .nightscoutIob:
             return ExperimentalTexts.text("nightscoutIobFooter", "Upload sends the insulin on board (IOB), how much of it is acting now (eIOB) and the carbs on board (COB) every five minutes while insulin is on board or a value changes, and every ten minutes while everything is zero. They come from the treatments logged on this phone and its insulin curves, only while a rapid insulin dose of the last 24 hours is logged. Not available while xDrip follows an AID's status from Nightscout.")
                 + "\n\n" + ExperimentalTexts.text("nightscoutIobFollowFooter", "Show the main phone's IOB and COB is for a phone that follows Nightscout and has no treatments of its own to work them out from. It shows the newest upload that is under 15 minutes old, labelled Remote, on the Home screen only. A phone that has its own treatments keeps its own numbers, and remote and local values are never shown together.")
-        case .restricted, .pens, .meters, .foodPhoto: return nil
+        case .restricted, .pens, .meters, .glucoMen, .foodPhoto: return nil
+        case .meterCalibration:
+            return ExperimentalTexts.text("meterCalibration.footer", "Ask me: when a meter read brings a new reading, the calibration prompt opens with its value filled in. Automatic: the reading calibrates the sensor by itself, between 5 and 15 minutes after the measurement (the sensor follows the blood a little late), once the trend of the last half hour is steady and the sensor not noisy. Both use the reading as a fingerstick made now, so only a reading that is read soon after the measurement is used: at most 20 minutes for Ask me, and for Automatic within 15 minutes. A reading is not used when it is not newer than the last calibration, is outside 40 to 400 mg/dL (2.2 to 22.2 mmol/L), or, for Automatic, when the sensor has no calibration yet or the last calibration is under an hour old. Works for Sibionics, iCan, AiDex, Anytime, Ottai and CareSens Air in master mode. The meter is read when the app opens, at most every 30 minutes, or with Read now. The result of the last reading is shown on the meter screen.")
         case .healthActivity:
             return ExperimentalTexts.text("healthActivity.footer", "Workouts as exercise reads the finished workouts of the last 14 days when the app opens and about every five minutes while glucose readings arrive, and logs each new one as an exercise treatment starting when the workout started. Its intensity comes from the workout's average METs when it has them (light under 3, vigorous from 6), otherwise from the kind of activity. A workout is skipped when an exercise entry already covers its time, and one you delete or edit is never imported again. Imported workouts are treatments like any other and go to Nightscout with the others. Steps and heart rate are only drawn, never stored or used for the forecast. Apple Health cannot be read while the phone is locked, and it never tells an app whether reading was allowed: if nothing appears, open Settings > Health > Data Access & Devices > xDrip and allow Workouts, Steps and Heart Rate.")
         case .quietWindow:
@@ -857,10 +897,15 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         case .doseHints:
             return ExperimentalTexts.text("doseHintsFooter", "NOT MEDICAL ADVICE. A line on the Home chart with arithmetic from your logged treatments and the model above: carbs when glucose is falling with insulin on board and would pass below the dose target within 45 minutes (rounded up, at least 5 g), or a correction when glucose is above the range and not coming down (the gap to the target divided by sensitivity, minus all insulin on board, rounded down to 0.5 U). Nothing is hinted within 20 mg/dL (1.1 mmol/L) of the target. It knows nothing about unlogged food, illness or exercise, and a wrong sensitivity or carb ratio makes it wrong. Decide doses with your own rules and your care team's.")
         case .alerts:
-            return ExperimentalTexts.text("alertsFooter", "No High alarm while falling: the High alarm stays quiet while glucose is already falling by at least 0.5 mg/dL (0.03 mmol/L) a minute; Very High always alarms. Notify when signal is restored: one silent notification when readings come back after a gap at least as long as the Missed Reading alarm's delay (30 minutes when that alarm is off).")
-                + "\n\n" + ExperimentalTexts.text("alertsEpisodeFooter", "End snooze when back in range: a snoozed Low, Very Low, High or Very High alarm is unsnoozed once glucose is at least 9 mg/dL (0.5 mmol/L) back on the safe side of its value, so a new episode alarms at once instead of waiting out the old snooze. Snooze All is not affected. Fast change alarms once per episode: Fast Drop and Fast Rise alarm once and then stay quiet until a reading no longer meets their condition.")
-                + "\n\n" + ExperimentalTexts.text("alertsDeltaFooter", "Fast change over 5-minute intervals (GDH, as in JugglucoNG): Fast Drop and Fast Rise alarm when the change per 5 minutes has passed their value for this many intervals in a row, past their trigger level. The change is measured over 5 minutes, so it means the same for a sensor that reads every minute and one that reads every 5 minutes; a change the other way or a gap starts over. Off keeps the comparison of the last two readings. Fast Drop and predicted low, one alarm: once one of them has been snoozed, the other stays quiet for this long.")
-                + "\n\n" + ExperimentalTexts.text("alertsPersistentHighFooter", "Persistent High (JugglucoNG): alarms when glucose has stayed above its value for this long without a break, the sign that a correction was not enough. Turn it on and set the value, sound and snooze in Settings > Alerts > Persistent High. It stays quiet while glucose falls by at least 1 mg/dL (0.06 mmol/L) a minute, but a fall that stays above the value does not restart the count. A reading at or below the value, or a gap of more than 30 minutes in the readings, does. A snoozed High alarm does not hold it back.")
+            // An array, not a chain of `+`: five long texts would be slow for the type checker.
+            let paragraphs: [String] = [
+                ExperimentalTexts.text("alertsFooter", "No High alarm while falling: the High alarm stays quiet while glucose is already falling by at least 0.5 mg/dL (0.03 mmol/L) a minute; Very High always alarms. Notify when signal is restored: one silent notification when readings come back after a gap at least as long as the Missed Reading alarm's delay (30 minutes when that alarm is off)."),
+                ExperimentalTexts.text("alertsEpisodeFooter", "End snooze when back in range: a snoozed Low, Very Low, High or Very High alarm is unsnoozed once glucose is at least 9 mg/dL (0.5 mmol/L) back on the safe side of its value, so a new episode alarms at once instead of waiting out the old snooze. Snooze All is not affected. Fast change alarms once per episode: Fast Drop and Fast Rise alarm once and then stay quiet until a reading no longer meets their condition."),
+                ExperimentalTexts.text("alertsDeltaFooter", "Fast change over 5-minute intervals (GDH, as in JugglucoNG): Fast Drop and Fast Rise alarm when the change per 5 minutes has passed their value for this many intervals in a row, past their trigger level. The change is measured over 5 minutes, so it means the same for a sensor that reads every minute and one that reads every 5 minutes; a change the other way or a gap starts over. Off keeps the comparison of the last two readings. Fast Drop and predicted low, one alarm: once one of them has been snoozed, the other stays quiet for this long."),
+                ExperimentalTexts.text("alertsSmartFooter", "Smart alarms (xDrip+ smart alerting): a Low or High alarm is not raised while glucose is already moving back out of its zone. A Low is skipped when glucose has risen by more than 4 mg/dL (0.2 mmol/L) in the last 5 minutes or by more than 10 mg/dL (0.6 mmol/L) in the last 10; a High when it has fallen by more than 1 mg/dL (0.06 mmol/L) in 5 minutes or by more than 2 mg/dL (0.1 mmol/L) in 10. The change is measured over 5 and 10 minutes whatever the sensor's interval, so a sensor that reads every minute and one that reads every 5 minutes mean the same. Nothing is snoozed: the next reading decides again, so the alarm comes as usual when glucose stops recovering. Very Low and Very High always alarm, and so does a Low or High when there are not enough recent readings to see the trend. The High limits are small: a High alarm is skipped as soon as glucose falls at all."),
+                ExperimentalTexts.text("alertsPersistentHighFooter", "Persistent High (JugglucoNG): alarms when glucose has stayed above its value for this long without a break, the sign that a correction was not enough. Turn it on and set the value, sound and snooze in Settings > Alerts > Persistent High. It stays quiet while glucose falls by at least 1 mg/dL (0.06 mmol/L) a minute, but a fall that stays above the value does not restart the count. A reading at or below the value, or a gap of more than 30 minutes in the readings, does. A snoozed High alarm does not hold it back.")
+            ]
+            return paragraphs.joined(separator: "\n\n")
         case .powerSaving:
             return ExperimentalTexts.text("powerSavingFooter", "While it saves: Nightscout, Apple Health and Dexcom Share get one reading every five minutes instead of every reading; the Live Activity and widgets refresh at most every five minutes, at once when glucose leaves the target range; the Home chart redraws its forecast and insulin every five minutes; the adaptive prediction relearns only while charging. Automatic saves while iPhone Low Power Mode is on or the battery is at 25 % or less. Nothing is saved while the phone charges.")
         case .insulins:
@@ -1375,6 +1420,12 @@ struct GlucoseMeterSettingsView: View {
                     }
                 }
             }
+            if let outcome = MeterCalibrationStore.lastOutcome() {
+                Section(header: Text(ExperimentalTexts.text("meterCalibration.last", "Last meter reading and calibration"))) {
+                    Text(MeterCalibration.outcomeText(outcome, glucose: glucoseText(outcome.mgDl),
+                                                      time: outcome.measured.formatted(date: .abbreviated, time: .shortened)))
+                }
+            }
         }
         .navigationTitle(ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"))
         .onChange(of: link.state) { _ in meter = GlucoseMeterStore.meter() }
@@ -1400,6 +1451,11 @@ struct GlucoseMeterSettingsView: View {
     private var isBusy: Bool {
         if case .reading = link.state { return true }
         return link.state == .scanning
+    }
+
+    private func glucoseText(_ mgDl: Double) -> String {
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+        return mgDl.mgDlToMmolAndToString(mgDl: isMgDl) + " " + (isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
     }
 
     private var statusText: String? {

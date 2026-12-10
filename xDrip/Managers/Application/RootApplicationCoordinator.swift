@@ -310,6 +310,9 @@ import AppIntents
             
             self.setupApplicationData()
 
+            // custom reminders: catch up with the time the app did not run and replace the pending notifications
+            CustomReminderScheduler.refresh(coreDataManager: self.coreDataManager)
+
             // A minute after launch, so the backup does not compete with the first readings.
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
                 if let coreDataManager = self.coreDataManager { AutomaticBackup.runIfDue(coreDataManager: coreDataManager) }
@@ -604,6 +607,9 @@ import AppIntents
         // a short visit to the app, leaving the old activity and its expiry warning in place.
         NotificationCenter.default.addObserver(self, selector: #selector(restartLiveActivityWhenActive), name: UIApplication.didBecomeActiveNotification, object: nil)
 
+        // a Bluetooth meter reading that may calibrate the sensor (Settings > Experimental features > Treatments and devices > Glucose meters)
+        NotificationCenter.default.addObserver(self, selector: #selector(evaluateMeterCalibration), name: .meterCalibrationCandidateAvailable, object: nil)
+
         // update the home screen when returning to the foreground
         ApplicationManager.shared.addClosureToRunWhenAppWillEnterForeground(key: applicationManagerKeyUpdateLabelsAndChart, closure: {
             self.shouldRenewLiveActivityOnActivation = true
@@ -622,6 +628,8 @@ import AppIntents
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 if let coreDataManager = self.coreDataManager { AutomaticBackup.runIfDue(coreDataManager: coreDataManager) }
                 GlucoseMeterLink.shared.syncIfDue()
+                BluetoothPenLink.shared.appBecameActive()
+                CustomReminderScheduler.refresh(coreDataManager: self.coreDataManager)
                 self.repairStoredSibionicsReadings()
                 self.updateLabelsAndChart(overrideApplicationState: true)
                 self.updateMiniChart()
@@ -824,6 +832,10 @@ import AppIntents
         // setup the Apple Health activity importer, it does nothing unless the experimental setting is on
         healthKitActivityManager = HealthKitActivityManager(coreDataManager: coreDataManager)
         
+        // vehicle mode: watches motion and the audio route, does nothing unless the user switched it on in Settings
+        VehicleModeManager.shared.start()
+        NotificationCenter.default.addObserver(self, selector: #selector(vehicleModeDidChange), name: .vehicleModeDidChange, object: nil)
+        
         // setup bgPostProcessingManager
         bgPostProcessingManager = BgPostProcessingManager(coreDataManager: coreDataManager, nightscoutSyncManager: nightscoutSyncManager, healthKitManager: healthKitManager)
         if UserDefaults.standard.enableSmoothing || UserDefaults.standard.enableLatestReadingSmoothing {
@@ -892,8 +904,14 @@ import AppIntents
         
         // the outbound API reads the newest reading from the same accessor
         OutboundApiManager.shared.configure(bgReadingsAccessor: bgReadingsAccessor)
+        // an InfluxDB destination also writes the calibrations and the meter values
+        if let calibrationsAccessor = calibrationsAccessor {
+            OutboundApiManager.shared.configure(calibrationsAccessor: calibrationsAccessor, managedObjectContext: coreDataManager.mainManagedObjectContext)
+        }
         // Tidepool reads readings and treatments from the same store
         TidepoolManager.shared.configure(coreDataManager: coreDataManager, bgReadingsAccessor: bgReadingsAccessor)
+        // Nocturne reads readings, calibrations and treatments from the same store
+        NocturneManager.shared.configure(coreDataManager: coreDataManager, bgReadingsAccessor: bgReadingsAccessor)
         
         // setup dexcomShareUploadManager
         dexcomShareUploadManager = DexcomShareUploadManager(bgReadingsAccessor: bgReadingsAccessor, state: dexcomShareUploadState, messageHandler: { (title:String, message:String) in
@@ -1263,6 +1281,7 @@ import AppIntents
         // also for cases where calibration is not needed, we go through this code
         if let activeSensor = activeSensor, let calibrator = calibrator, let bgReadingsAccessor = bgReadingsAccessor {
             trace("in processNewGlucoseData, calibrator = %{public}@", log: log, category: ConstantsLog.categoryRootView, type: .info, calibrator.description())
+            recordSensorAccuracyLabel(sensor: activeSensor, cgmTransmitter: cgmTransmitter)
 
             let previousVisibleReadingTimeStamp = latestVisibleReadingTimeStamp()
             
@@ -1460,6 +1479,10 @@ import AppIntents
 
                 guard shouldProcessDownstream else { return }
 
+                // vehicle mode reads the audio route and the motion history at every reading (the app may have been
+                // suspended in between), before the alerts are checked and the reading is spoken
+                VehicleModeManager.shared.processNewReading()
+
                 sensorNoiseManager?.update(activeSensor: activeSensor)
 
                 // Publish the final stored value before optional downstream consumers perform their work.
@@ -1508,6 +1531,11 @@ import AppIntents
                 // reads new workouts from Apple Health at most every five minutes
                 healthKitActivityManager?.sync(force: false)
                 
+                // a Bluetooth meter reading may be waiting for the sensor reading that goes with it
+                if MeterCalibrationStore.pending() != nil {
+                    DispatchQueue.main.async { [weak self] in self?.evaluateMeterCalibration() }
+                }
+                
                 bgReadingSpeaker?.speakNewReading(lastConnectionStatusChangeTimeStamp: lastConnectionStatusChangeTimeStamp())
                 
                 dexcomShareUploadManager?.uploadLatestBgReadings(lastConnectionStatusChangeTimeStamp: lastConnectionStatusChangeTimeStamp())
@@ -1517,6 +1545,9 @@ import AppIntents
                 
                 // Tidepool: uploads readings and treatments, at most every 15 minutes, once the user has signed in
                 TidepoolManager.shared.processNewData()
+                
+                // Nocturne (new .NET Nightscout): uploads readings and treatments, at most once a minute, once the user has signed in
+                NocturneManager.shared.processNewData()
                 
                 bluetoothPeripheralManager?.sendLatestReading()
 
@@ -1891,7 +1922,8 @@ import AppIntents
     /// opens an alert, that requests user to enter a calibration value, and calibrates
     /// - parameters:
     ///     - userRequested : if true, it's a requestCalibration initiated by user clicking on the calibrate button in the homescreen
-    private func requestCalibration(userRequested:Bool, expectedDexcomInitialCalibrationState: DexcomAlgorithmState? = nil) {
+    ///     - meterReading : a reading from the paired Bluetooth meter: the prompt opens with its value and says where it comes from
+    private func requestCalibration(userRequested:Bool, expectedDexcomInitialCalibrationState: DexcomAlgorithmState? = nil, meterReading: MeterCalibrationCandidate? = nil) {
         // unwrap calibrationsAccessor, coreDataManager , bgReadingsAccessor
         guard let calibrationsAccessor = calibrationsAccessor, let coreDataManager = self.coreDataManager, let bgReadingsAccessor = self.bgReadingsAccessor else {
             trace("in requestCalibration, calibrationsAccessor or coreDataManager or bgReadingsAccessor is nil, no further processing", log: log, category: ConstantsLog.categoryRootView, type: .error)
@@ -1939,11 +1971,13 @@ import AppIntents
             title: Texts_Calibrations.enterCalibrationValue + calibrationStage,
             placeholder: "...",
             usesDecimalKeyboard: !UserDefaults.standard.bloodGlucoseUnitIsMgDl,
-            initialText: prefill?.valueInMgDl.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl) ?? "",
-            message: prefill.map {
-                String(format: Texts_Calibrations.previousCalibrationPrefillMessage,
-                       $0.enteredAt.toStringInUserLocale(timeStyle: .short, dateStyle: .none))
-            }
+            initialText: meterReading?.mgDl.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
+                ?? prefill?.valueInMgDl.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl) ?? "",
+            message: meterReading.map { MeterCalibration.promptMessage(for: $0, isMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl) }
+                ?? prefill.map {
+                    String(format: Texts_Calibrations.previousCalibrationPrefillMessage,
+                           $0.enteredAt.toStringInUserLocale(timeStyle: .short, dateStyle: .none))
+                }
         ) { text in
             if let expectedDexcomInitialCalibrationState {
                 guard self.activeSensor?.id == activeSensor.id,
@@ -1985,6 +2019,7 @@ import AppIntents
     private func submitCalibrationValue(
         _ valueAsDouble: Double,
         readinessEvaluation: CalibrationReadinessEvaluation? = nil,
+        valueInMgDl: Double? = nil,
         calibrationsAccessor: CalibrationsAccessor,
         coreDataManager: CoreDataManager,
         bgReadingsAccessor: BgReadingsAccessor,
@@ -1992,7 +2027,8 @@ import AppIntents
         activeSensor: Sensor,
         deviceName: String?
     ) -> String? {
-        let valueAsDoubleConvertedToMgDl = valueAsDouble.mmolToMgdl(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
+        // `valueInMgDl` is a value that is already in mg/dL (a Bluetooth meter reading): no round trip through the person's unit
+        let valueAsDoubleConvertedToMgDl = valueInMgDl ?? valueAsDouble.mmolToMgdl(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
         let readinessTrace = readinessEvaluation?.traceDescription ?? "not evaluated by calibration guidance"
         trace(
             "calibration processing started. value = %{public}@ mg/dL, readiness: %{public}@",
@@ -2148,6 +2184,11 @@ import AppIntents
 
         case .mq:
             // The driver's own port of the transmitter algorithm turns the raw current into mg/dL; a fingerstick moves its reference inside the driver, xDrip's calibrator is not used.
+            calibrator = NoCalibrator()
+
+        case .smartGuide:
+            // The sensor's own factory-calibrated mg/dL value; a fingerstick is written to the sensor itself (`calibrate(calibration:)`, as xDrip+
+            // does for the Accu-Chek SmartGuide), so xDrip's calibrator stays out.
             calibrator = NoCalibrator()
 
         }
@@ -2418,6 +2459,19 @@ import AppIntents
         publishRootHomeState()
     }
     
+    /// Remembers which source, glucose model and calibration mode produce the readings of the active sensor. A stored reading does
+    /// not say, and Statistics → Sensor accuracy labels each sensor's fingerstick comparison with it. Writes only when it changed.
+    private func recordSensorAccuracyLabel(sensor: Sensor, cgmTransmitter: CGMTransmitter) {
+        let sibionics = cgmTransmitter as? CGMSibionics2Transmitter
+        let source = (cgmTransmitter as? CGMLibre3Transmitter)?.productName ?? sibionics?.productName ?? cgmTransmitter.cgmTransmitterType().detailedDescription()
+        let label = SensorAccuracyLabel(
+            source: source,
+            glucoseModelRaw: sibionics?.glucoseModel.rawValue,
+            calibrationModeRaw: sibionics?.calibrationMode.rawValue
+        )
+        SensorAccuracyLabelStore.record(sensorID: sensor.id, label: label)
+    }
+
     private func getCGMTransmitterDeviceName(for cgmTransmitter: CGMTransmitter) -> String? {
         if let bluetoothTransmitter = cgmTransmitter as? BluetoothTransmitter {
             return bluetoothTransmitter.deviceName
@@ -2975,6 +3029,96 @@ import AppIntents
         )
     }
     
+    /// A reading from the paired Bluetooth meter and what it does to the calibration: xDrip+ `bluetooth_meter_for_calibrations`
+    /// (ask) and `bluetooth_meter_for_calibrations_auto`. `MeterCalibration.decide` holds the rules. Runs when a meter read brings a
+    /// new reading and after every new sensor reading while a reading waits for the sensor reading that goes with it.
+    /// Never compiled, never tried with a real meter.
+    @objc private func evaluateMeterCalibration() {
+        guard let candidate = MeterCalibrationStore.pending() else { return }
+        let mode = MeterCalibrationStore.mode()
+        guard mode != .off else {
+            MeterCalibrationStore.conclude(candidate, result: MeterCalibration.Reason.off.rawValue)
+            return
+        }
+        guard let calibrationsAccessor = calibrationsAccessor, let coreDataManager = self.coreDataManager, let bgReadingsAccessor = self.bgReadingsAccessor else { return }
+
+        guard UserDefaults.standard.isMaster,
+              let cgmTransmitter = bluetoothPeripheralManager?.getCGMTransmitter(),
+              let bluetoothTransmitter = cgmTransmitter as? BluetoothTransmitter,
+              let activeSensor = activeSensor,
+              MeterCalibration.supports(cgmTransmitter.cgmTransmitterType()),
+              cgmTransmitter.overruleIsWebOOPEnabled(),
+              cgmTransmitter.transmitterCalibrationStatus()?.preventsCalibrationSubmission != true else {
+            trace("in evaluateMeterCalibration, no active sensor that a meter reading can calibrate, reading dropped", log: self.log, category: ConstantsLog.categoryRootView, type: .info)
+            MeterCalibrationStore.conclude(candidate, result: MeterCalibration.Reason.unsupported.rawValue)
+            return
+        }
+
+        // The same steadiness and noise checks as the calibration guidance on the sensor screen
+        let now = Date()
+        let recentReadings = bgReadingsAccessor.getLatestBgReadingSnapshots(
+            limit: nil,
+            fromDate: now.addingTimeInterval(-CalibrationReadinessConstants.trendLookback),
+            forSensor: activeSensor,
+            ignoreRawData: true,
+            ignoreCalculatedValue: false
+        )
+        let noiseState = ConstantsSensorNoise.displayState(
+            rawState: SensorNoiseState(rawValue: activeSensor.noiseStateRaw) ?? .collecting,
+            shortTermNoise: activeSensor.shortTermNoise?.doubleValue,
+            longTermNoise: activeSensor.longTermNoise?.doubleValue,
+            sensitivity: UserDefaults.standard.sensorNoiseSensitivity
+        )
+        let readiness = CalibrationReadinessEvaluator(now: now).evaluate(
+            hasActiveSensor: true,
+            recentReadings: recentReadings.map { CalibrationReadinessReading(timeStamp: $0.timeStamp, valueInMgDl: $0.finalValue) },
+            noiseState: noiseState
+        )
+        let context = MeterCalibration.Context(
+            mode: mode,
+            now: now,
+            latestReadingDate: recentReadings.map { $0.timeStamp }.max(),
+            lastCalibrationDate: calibrationsAccessor.lastCalibrationForActiveSensor(withActivesensor: activeSensor)?.timeStamp,
+            trendIsStable: readiness.stableTrend.level == .good,
+            noiseIsAcceptable: readiness.sensorNoise.level != .bad
+        )
+
+        switch MeterCalibration.decide(candidate, in: context) {
+        case .wait:
+            trace("in evaluateMeterCalibration, meter reading %{public}@ mg/dL waits for the sensor reading that goes with it", log: self.log, category: ConstantsLog.categoryRootView, type: .info, candidate.mgDl.description)
+
+        case .discard(let reason):
+            trace("in evaluateMeterCalibration, meter reading %{public}@ mg/dL not used: %{public}@", log: self.log, category: ConstantsLog.categoryRootView, type: .info, candidate.mgDl.description, reason.rawValue)
+            MeterCalibrationStore.conclude(candidate, result: reason.rawValue)
+
+        case .prompt:
+            trace("in evaluateMeterCalibration, asking whether to calibrate to meter reading %{public}@ mg/dL", log: self.log, category: ConstantsLog.categoryRootView, type: .info, candidate.mgDl.description)
+            MeterCalibrationStore.conclude(candidate, result: "asked")
+            requestCalibration(userRequested: true, meterReading: candidate)
+
+        case .calibrate:
+            trace("in evaluateMeterCalibration, calibrating to meter reading %{public}@ mg/dL", log: self.log, category: ConstantsLog.categoryRootView, type: .info, candidate.mgDl.description)
+            // The reading is dealt with before the calibration is made, so that nothing can calibrate twice with it
+            MeterCalibrationStore.conclude(candidate, result: "failed")
+            let errorMessage = submitCalibrationValue(
+                0,
+                readinessEvaluation: readiness.evaluating(calibrationValueInMgDl: candidate.mgDl),
+                valueInMgDl: candidate.mgDl,
+                calibrationsAccessor: calibrationsAccessor,
+                coreDataManager: coreDataManager,
+                bgReadingsAccessor: bgReadingsAccessor,
+                cgmTransmitter: cgmTransmitter,
+                activeSensor: activeSensor,
+                deviceName: bluetoothTransmitter.deviceName
+            )
+            if let errorMessage {
+                trace("in evaluateMeterCalibration, calibration to the meter reading failed: %{public}@", log: self.log, category: ConstantsLog.categoryRootView, type: .error, errorMessage)
+            } else {
+                MeterCalibrationStore.conclude(candidate, result: "calibrated")
+            }
+        }
+    }
+
     /// use the same warm-up durations as Home, only for sources with known sensor timing
     private func liveActivitySensorWarmupEndDate(sensorStartDate: Date? = nil) -> Date? {
         let now = Date()
@@ -2990,7 +3134,7 @@ import AppIntents
             }
             startDate = sensorStartDate ?? startDate
             switch transmitter?.cgmTransmitterType().sensorType() {
-            case .Libre, .Sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir:
+            case .Libre, .Sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide:
                 duration = transmitter?.sensorWarmupDurationInMinutes() ?? ConstantsMaster.minimumSensorWarmUpRequiredInMinutes
             case .Dexcom:
                 if transmitter?.cgmTransmitterType() == .dexcomG7 {
@@ -3014,6 +3158,11 @@ import AppIntents
         let endDate = startDate.addingTimeInterval(duration * 60)
         let confirmationUntil = (transmitter as? CGMG5Transmitter)?.sensorWarmupConfirmationUntil(for: startDate, now: now)
         return endDate > now || confirmationUntil != nil ? endDate : nil
+    }
+
+    /// vehicle mode started or ended: Home shows a car symbol while it is on
+    @objc private func vehicleModeDidChange() {
+        publishRootHomeState()
     }
 
     @objc private func restartLiveActivityWhenActive() {
@@ -3573,6 +3722,9 @@ extension RootApplicationCoordinator: @preconcurrency UNUserNotificationCenterDe
         } else if notification.request.identifier.hasPrefix(SensorExpiryReminderManager.notificationPrefix)
                     || notification.request.identifier.hasPrefix(Sibionics2ResetReminder.notificationPrefix) {
             completionHandler([.banner, .list, .sound])
+        } else if notification.request.identifier.hasPrefix(CustomReminderPlanner.identifierPrefix) {
+            // a custom reminder: banner with sound unless the reminder is silent; spoken when the reminder says so
+            completionHandler(CustomReminderScheduler.presentationOptions(for: notification))
         } else if notification.request.identifier == BluetoothPeripheralManager.bluetoothOffNotificationIdentifier {
             // Bluetooth was switched off while the app is open (possibly on another screen than Home): show the banner, without sound
             completionHandler([.banner, .list])
@@ -3620,6 +3772,9 @@ extension RootApplicationCoordinator: @preconcurrency UNUserNotificationCenterDe
             center.removeDeliveredNotifications(withIdentifiers: [identifier])
         } else if response.notification.request.identifier.hasPrefix(Sibionics2ResetReminder.notificationPrefix) {
             handleSibionics2ResetReminder(response)
+        } else if response.notification.request.identifier.hasPrefix(CustomReminderPlanner.identifierPrefix) {
+            // Done / Snooze on a custom reminder (a tap only opens the app)
+            CustomReminderScheduler.handle(response, coreDataManager: coreDataManager)
         } else if response.notification.request.identifier.hasPrefix(SensorHealthIssueManager.notificationIdentifierPrefix) {
             let notificationIdentifier = response.notification.request.identifier
             let isTerminal = response.notification.request.content.userInfo[SensorHealthIssueManager.notificationIsTerminalUserInfoKey] as? Bool == true
@@ -3881,6 +4036,9 @@ extension RootApplicationCoordinator: @preconcurrency FollowerDelegate {
                 // and it avoids RootView having to predict whether a previous
                 // post processing pass already covered the newest reading.
                 nightscoutSyncManager?.uploadLatestBgReadings(lastConnectionStatusChangeTimeStamp: lastConnectionStatusChangeTimeStamp())
+                
+                // vehicle mode: the follower's phone is the one in the car, so the same rules apply
+                VehicleModeManager.shared.processNewReading()
                 
                 // check alerts, create notification, set app badge
                 checkAlertsCreateNotificationAndSetAppBadge()
