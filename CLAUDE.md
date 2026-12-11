@@ -131,8 +131,16 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   comfortable reset), handled in `RootApplicationCoordinator`.
 - **Calibration** (`xDrip/Calibration/Sibionics2Calibrator.swift`): xDrip+ or JugglucoNG
   `CalibrationMath` (weighted OLS default, median slope, robust, elastic, ensemble) with
-  Fresh/Balanced/Stable weighting, evaluated in the user's display unit. Mode raw value 1 must stay
-  weighted OLS.
+  Fresh/Balanced/Stable weighting. Mode raw value 1 must stay weighted OLS. `Sibionics2JugglucoCalibrationMath`
+  follows JugglucoNG's unit-invariance fixes of 24-25 Nov 2026 (2accdacd1 ... c603f69dc): distances are divided by
+  `referenceScale` (median distance, at least 2 % of the glucose value), the residual floor is a fraction of the
+  value, the regression is centred, the ensemble judges spread relative to its prediction, and the anchor snap uses an
+  influence-weighted offset of all fingersticks (`blendedAnchorOffset`, no jump when the nearest one changes). The
+  result is the same in mg/dL and mmol/L to 1e-13, so `mgDlPerDisplayUnit` is only kept to mirror JugglucoNG. Before
+  the fix a fingerstick 10 mg/dL away pulled 1 % in mg/dL and 10 % in mmol/L. Vectors come from JugglucoNG's unchanged
+  `CalibrationMath.kt` on the JVM (`tools/juggluco_calibration_reference/run.py`, which also checks its Python port of
+  the Swift code on 200 random scenarios). The update itself recomputes no stored reading; new readings, a replay and a calibration
+  change (new fingerstick, deletion) use the new maths.
 
 ## Calibration of direct sensors
 
