@@ -300,6 +300,7 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         // battery value whenever this detail screen appears. There is deliberately no polling
         // timer because the battery changes slowly and unsupported heartbeat devices stay silent.
         updateGenericHeartbeatBatteryLevel()
+        refreshLibre2ConnectionIfNeeded()
 
         guard !didStart else {
             refresh()
@@ -355,6 +356,14 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         }
 
         refresh()
+    }
+
+    /// A Libre 2 that has been waiting for a connection for a minute asks iOS for it again when its screen opens. What the screen used to start (the scan
+    /// of the first connect) only runs while the app is in front, so this also keeps the connection from depending on the screen being open.
+    private func refreshLibre2ConnectionIfNeeded() {
+        guard let libre2 = bluetoothPeripheral as? Libre2, libre2.blePeripheral.shouldconnect,
+              let transmitter = bluetoothPeripheralManager?.getBluetoothTransmitter(for: libre2, createANewOneIfNecesssary: false) as? CGMLibre2Transmitter else { return }
+        transmitter.refreshConnectionIfNeeded(reason: "device screen opened")
     }
 
     func stop() {
@@ -1890,6 +1899,17 @@ private extension BluetoothPeripheralDetailState {
         case .waiting: indicatorColor = Color(.systemGray)
         }
         return SettingsIndicator(color: indicatorColor)
+    }
+
+    /// Same colours as the Libre 3 sensor status.
+    func libre2SensorStatusDetailIndicator(for status: Libre2SensorStatus) -> SettingsIndicator {
+        switch status.severity {
+        case .okay: return SettingsIndicator(color: .green)
+        case .warmup: return SettingsIndicator(color: Color(.systemYellow))
+        case .warning: return SettingsIndicator(color: Color(.systemOrange))
+        case .error: return SettingsIndicator(color: Color(.systemRed))
+        case .waiting: return SettingsIndicator(color: Color(.systemGray))
+        }
     }
 
     func sensorStatusDetailIndicator(for sensorStatus: String?) -> SettingsIndicator? {
@@ -3760,11 +3780,46 @@ private extension BluetoothPeripheralDetailState {
     func makeLibre2Sections(bluetoothPeripheral: BluetoothPeripheral) -> [BluetoothPeripheralDetailSection] {
         guard let libre2 = bluetoothPeripheral as? Libre2 else { return [] }
 
+        // The status comes from the running transmitter. After the app was ended it has seen no frame yet, so the last status it stored is shown with its age.
+        let address = libre2.blePeripheral.address
+        let transmitter = bluetoothPeripheralManager?.getBluetoothTransmitter(for: libre2, createANewOneIfNecesssary: false) as? CGMLibre2Transmitter
+        let liveStatus = transmitter?.currentSensorStatus() ?? .unknown
+        let storedStatus = Libre2DeviceStatus.restoredSensorStatus(for: address)
+        let sensorStatus = liveStatus != .unknown ? liveStatus : (storedStatus?.status ?? .unknown)
+        var sensorStatusText = Texts_BluetoothPeripheralView.libre2StatusTitle(sensorStatus)
+        if liveStatus == .unknown, let storedStatus {
+            sensorStatusText += " · " + RelativeDateTimeFormatter().localizedString(for: storedStatus.date, relativeTo: Date())
+        }
+        let linkProblem = Libre2DeviceStatus.lastLinkProblem(for: address)
+        let sensorStatusExplanation = Texts_BluetoothPeripheralView.libre2StatusExplanation(sensorStatus)
+        var sensorStatusAction: (() -> Void)?
+        if let explanation = sensorStatusExplanation {
+            sensorStatusAction = { [weak self] in
+                self?.showInfo(title: Texts_Common.sensorStatus, message: explanation)
+            }
+        }
+
         return [
             BluetoothPeripheralDetailSection(
                 id: "libre-2",
                 title: BluetoothPeripheralType.Libre2Type.rawValue,
                 rows: [
+                    row(
+                        id: "libre-2-sensor-status",
+                        title: Texts_Common.sensorStatus,
+                        detail: sensorStatusText,
+                        detailIndicator: sensorStatus == .unknown ? nil : libre2SensorStatusDetailIndicator(for: sensorStatus),
+                        showsDisclosure: sensorStatusExplanation != nil,
+                        action: sensorStatusAction
+                    ),
+                    row(
+                        id: "libre-2-last-link-problem",
+                        title: Texts_BluetoothPeripheralView.libre2LastLinkProblem,
+                        detail: linkProblem.map {
+                            Texts_BluetoothPeripheralView.libre2LinkProblemText($0.problem) + " · " + RelativeDateTimeFormatter().localizedString(for: $0.date, relativeTo: Date())
+                        } ?? Texts_BluetoothPeripheralView.libre2NoLinkProblem,
+                        detailIndicator: linkProblem != nil ? SettingsIndicator(color: Color.orange) : nil
+                    ),
                     row(
                         id: "libre-2-sensor-serial-number",
                         title: Texts_BluetoothPeripheralView.sensorSerialNumber,

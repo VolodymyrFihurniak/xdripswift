@@ -425,6 +425,19 @@ complete frame for 150 s is hung up and reconnected 5 s later (an immediate reco
 own hangup is never logged in); every link ends with a `Libre 2 link ended:` trace line
 (`Libre2LinkSummary`: reason, duration, frames, last frame age).
 
+Libre 2 connection and sensor status (`docs/libre2-connection-and-status.md`; **uncompiled, never tried on a phone or a sensor**): the base class calls `restartScanning()`
+(default `startScanning()`) where it starts over by itself, because the Libre 2's `startScanning()` is the user's NFC scan and after a timed-out connect it left the transmitter
+idle with the screen on "Connecting..."; the Libre 2 overrides it with `connectWithoutNFC` = `requestConnectionToStoredPeripheral()` (pending connect, works in the
+background) or, for a sensor that never connected, a scan. Never mix a scan and a pending connect (a scan hit on a `.connecting` peripheral is treated as connected).
+`refreshConnectionIfNeeded` runs on app foreground and when the device screen opens (at most once a minute).
+**The log-confirmed cause of a long "Connecting..." (owner's traces, 10 Dec 2026) was a replaced sensor on the same entry**: the entry kept the old sensor's Bluetooth name and iOS peripheral
+identifier, the pending connect could only reach the dead sensor, and the base class ignores every other peripheral while an address is stored. Background reconnects themselves worked (119 of 119).
+Now `Libre2SensorIdentity` compares the stored name (`storedBluetoothName`) with the NFC scan's expected name; on a difference `startBLEScanning` runs `lookForReplacementSensor` (drop identity, scan by name,
+foreground only: the sensor needs ~16 s to advertise) and `BluetoothPeripheralManager.adoptReplacementLibre2Identity` stores the new address and name in the same entry on connect. The post-scan message says to keep the
+screen open. Numbers: `tools/libre2_sensor_identity_reference.py`. Not handled: a known sensor under a new iOS identifier. The device screen has a Sensor status row and a Last link problem row:
+`Libre2SensorHealth`/`Libre2FrameOutcome`/`Libre2SensorStatus`/`Libre2DeviceStatus` at the end of `Libre2BLEUtilities.swift` (JugglucoNG error episode rules, vectors from
+`tools/libre2_sensor_health_reference.py`); a sustained error is a temporary sensor health issue (never terminal), a valid reading recovers it.
+
 Statistics → CGM data: "Time in ranges by time of day" (JugglucoNG `StatsRangeFlow` + day-part strip):
 `GlucoseReportAnalytics.hourlyRanges` (24 × five bands, `GlucoseReportHourRanges`), blocks
 `GlucoseReportDayPart` combine by hour mask, none = whole day. "Patterns" (fork extension, `GlucoseReportInsights`): low (< 70)

@@ -161,6 +161,38 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
         }
     }
     
+    /// A Libre 2 / 2 Plus entry that was scanned by NFC again after its sensor was replaced looks for the new sensor (`CGMLibre2Transmitter`
+    /// drops the old Bluetooth identity), and connects to a peripheral with another name and another iOS identifier than the ones stored in the entry.
+    /// Without storing them the next start of the app would bind the transmitter to the old, dead sensor again. The entry itself, with its alarms
+    /// and settings, is kept. Does nothing for another transmitter type, for an unchanged address, or when another entry already owns the new address.
+    private func adoptReplacementLibre2Identity(of bluetoothTransmitter: BluetoothTransmitter, in bluetoothPeripheral: BluetoothPeripheral) {
+        
+        guard bluetoothTransmitter is CGMLibre2Transmitter,
+              let newAddress = bluetoothTransmitter.deviceAddress, !newAddress.isEmpty,
+              newAddress != bluetoothPeripheral.blePeripheral.address else { return }
+        
+        // an address is the key of an entry (see firstIndexInBluetoothPeripherals): never give an entry the address of another one
+        guard !bluetoothPeripherals.contains(where: { $0.blePeripheral !== bluetoothPeripheral.blePeripheral && $0.blePeripheral.address == newAddress }) else {
+            trace("in didConnect, Libre 2 connected to %{public}@, which another entry already has, keeping the stored identity", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .error, newAddress)
+            return
+        }
+        
+        let oldAddress = bluetoothPeripheral.blePeripheral.address
+        
+        trace("in didConnect, Libre 2 entry %{public}@ now belongs to the sensor at %{public}@ (name %{public}@)", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .info, oldAddress, newAddress, bluetoothTransmitter.deviceName ?? "unknown")
+        
+        // what the device screen shows about the old sensor does not apply to the new one
+        Libre2DeviceStatus.setSensorStatus(nil, for: oldAddress)
+        Libre2DeviceStatus.setLastLinkProblem(nil, for: oldAddress)
+        
+        bluetoothPeripheral.blePeripheral.address = newAddress
+        
+        if let newName = bluetoothTransmitter.deviceName, !newName.isEmpty {
+            bluetoothPeripheral.blePeripheral.name = newName
+        }
+        
+    }
+    
     func didConnectTo(bluetoothTransmitter: BluetoothTransmitter) {
         if let libre3 = bluetoothTransmitter as? CGMLibre3Transmitter, !libre3.isAuthenticated { return }
         
@@ -186,6 +218,11 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
         
         // if tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral is nil, then this is a connection to an already known/stored BluetoothTransmitter.
         guard let tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral = tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral else {
+            
+            // a Libre 2 entry that has connected to a replacement sensor keeps that sensor's identity from now on, before the CGM address is compared
+            if let bluetoothPeripheral = getBluetoothPeripheral(for: bluetoothTransmitter) {
+                adoptReplacementLibre2Identity(of: bluetoothTransmitter, in: bluetoothPeripheral)
+            }
             
             // Need to call checkCurrentCGMTransmitterHelper
             checkCurrentCGMTransmitterHelper()
@@ -213,6 +250,11 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
         guard tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral == bluetoothTransmitter else {
             
             trace("in didConnect, tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral is not nil and not equal to  bluetoothTransmitter", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .info)
+            
+            // a Libre 2 entry that has connected to a replacement sensor keeps that sensor's identity from now on, before the CGM address is compared
+            if let bluetoothPeripheral = getBluetoothPeripheral(for: bluetoothTransmitter) {
+                adoptReplacementLibre2Identity(of: bluetoothTransmitter, in: bluetoothPeripheral)
+            }
             
             // Need to call checkCurrentCGMTransmitterHelper
             checkCurrentCGMTransmitterHelper()

@@ -321,8 +321,37 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         centralQueue.async { [weak self] in
             guard let self = self else { return }
             if let centralManager = self.centralManager, !self.retrievePeripherals(centralManager) {
-                _ = self.startScanning()
+                _ = self.restartScanning()
             }
+        }
+    }
+
+    /// Where this base class has to start over by itself after a connect attempt ended without a connection (the `connect()` fallback,
+    /// a connect attempt that timed out, a disconnect that is not followed by a reconnect). Defaults to `startScanning()`. A transmitter
+    /// whose `startScanning()` is something else, because it is the user's request (Libre 2 starts an NFC scan), overrides this, otherwise
+    /// the transmitter stays idle after the first timeout.
+    func restartScanning() -> BluetoothTransmitter.startScanningResult {
+        return startScanning()
+    }
+
+    /// The outcome of `requestConnectionToStoredPeripheral()`.
+    enum StoredPeripheralConnectResult {
+        /// the peripheral is connected already, nothing was asked
+        case alreadyConnected
+        /// iOS has been asked to connect when the peripheral is in range. That request has no time limit and is kept while the app is
+        /// in the background or suspended, which a scan without a service filter is not
+        case requested
+        /// no peripheral is known (never connected), Bluetooth is not on, or iOS cannot give it back: scanning is the only way left
+        case unavailable
+    }
+
+    /// Asks iOS for a (pending) connection to the peripheral stored for this transmitter, without scanning. Runs on the central queue,
+    /// whichever queue calls it. Asking again while a request is pending changes nothing.
+    final func requestConnectionToStoredPeripheral() -> StoredPeripheralConnectResult {
+        return runOnCentralQueueSync { () -> StoredPeripheralConnectResult in
+            guard let centralManager = centralManager, centralManager.state == .poweredOn, deviceAddress != nil else { return .unavailable }
+            if let peripheral = peripheral, peripheral.state == .connected { return .alreadyConnected }
+            return retrievePeripherals(centralManager) ? .requested : .unavailable
         }
     }
 
@@ -712,7 +741,7 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             peripheral = nil
         }
         
-        _ =  startScanning()
+        _ =  restartScanning()
         
     }
     
@@ -993,7 +1022,7 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             reconnectAfterDisconnect(central)
         } else {
             trace("in didDisconnectPeripheral, reconnect disabled for this disconnect or peripheral is nil, will not try to reconnect", log: log, category: ConstantsLog.categoryBlueToothTransmitter, type: .info)
-            _ = startScanning()
+            _ = restartScanning()
         }
         // Reset policy back to default (reconnect) after handling one disconnect
         shouldReconnectOnNextDisconnect = true

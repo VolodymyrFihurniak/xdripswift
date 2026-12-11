@@ -1143,3 +1143,61 @@ extension Texts_BluetoothPeripheralView {
     static let dexcomG6RestartNotificationFailed = NSLocalizedString("dexcomG6Restart.notificationFailed", tableName: filename, bundle: .main, value: "The sensor session could not be restarted. The sensor may have stopped: start it again in xDrip4iOS if readings do not come back.", comment: "Notification text when the preemptive restart of the Dexcom G6 session failed")
 
 }
+
+// MARK: - Libre 2 sensor status and link problem
+
+extension Texts_BluetoothPeripheralView {
+
+    static let libre2LastLinkProblem = NSLocalizedString("libre2.lastLinkProblem", tableName: filename, bundle: .main, value: "Last link problem", comment: "Libre 2 device screen row: why the link to the sensor stopped")
+    static let libre2NoLinkProblem = NSLocalizedString("libre2.noLinkProblem", tableName: filename, bundle: .main, value: "None since the last reading", comment: "Libre 2 device screen row: no link problem since the last valid reading")
+    static let libre2LinkProblemNoFrames = NSLocalizedString("libre2.linkProblem.noFrames", tableName: filename, bundle: .main, value: "Connected, but no data from the sensor", comment: "Libre 2 device screen: the link was up but the sensor sent no complete data for 2.5 minutes")
+    static let libre2LinkProblemLost = NSLocalizedString("libre2.linkProblem.lost", tableName: filename, bundle: .main, value: "Link lost before any data: %@", comment: "Libre 2 device screen: the link ended without data, the argument is the system's description of why")
+
+    static let libre2StatusUnknown = NSLocalizedString("libre2.status.unknown", tableName: filename, bundle: .main, value: "No data yet", comment: "Libre 2 sensor status: nothing received yet")
+    static let libre2StatusOk = NSLocalizedString("libre2.status.ok", tableName: filename, bundle: .main, value: "Sensor OK", comment: "Libre 2 sensor status: readings arrive")
+    static let libre2StatusWarmingUp = NSLocalizedString("libre2.status.warmingUp", tableName: filename, bundle: .main, value: "Sensor warming up", comment: "Libre 2 sensor status: first hour of the sensor")
+    static let libre2StatusSensorError = NSLocalizedString("libre2.status.sensorError", tableName: filename, bundle: .main, value: "Sensor error", comment: "Libre 2 sensor status: the sensor sends data without a glucose value")
+    static let libre2StatusReplaceSensor = NSLocalizedString("libre2.status.replaceSensor", tableName: filename, bundle: .main, value: "Replace sensor?", comment: "Libre 2 sensor status: the sensor error lasted 10 minutes")
+    static let libre2StatusScanSensor = NSLocalizedString("libre2.status.scanSensor", tableName: filename, bundle: .main, value: "Scan the sensor again", comment: "Libre 2 sensor status: data from the sensor can no longer be decoded")
+    static let libre2StatusNoSignal = NSLocalizedString("libre2.status.noSignal", tableName: filename, bundle: .main, value: "No signal", comment: "Libre 2 sensor status: no data for 10 minutes")
+    static let libre2StatusEnded = NSLocalizedString("libre2.status.ended", tableName: filename, bundle: .main, value: "Sensor ended", comment: "Libre 2 sensor status: the sensor reached its wear time")
+
+    static let libre2InfoSensorError = NSLocalizedString("libre2.info.sensorError", tableName: filename, bundle: .main, value: "The sensor sends data, but for several minutes without a glucose value. This often passes by itself. Keep the phone near the sensor and wait. If it lasts, the sensor may be faulty.", comment: "Libre 2 sensor status explanation")
+    static let libre2InfoReplaceSensor = NSLocalizedString("libre2.info.replaceSensor", tableName: filename, bundle: .main, value: "The sensor has sent no glucose value for more than 10 minutes. It is probably faulty or not inserted well. If it does not recover, replace it. A valid reading clears this message.", comment: "Libre 2 sensor status explanation")
+    static let libre2InfoScanSensor = NSLocalizedString("libre2.info.scanSensor", tableName: filename, bundle: .main, value: "The data from the sensor can no longer be decoded with the key this app holds, for example after another app scanned the sensor. Scan the sensor with the phone again.", comment: "Libre 2 sensor status explanation")
+    static let libre2InfoNoSignal = NSLocalizedString("libre2.info.noSignal", tableName: filename, bundle: .main, value: "No data has arrived from the sensor for 10 minutes. The connection status above says what the app is doing. It keeps trying to connect, also in the background.", comment: "Libre 2 sensor status explanation")
+    static let libre2InfoEnded = NSLocalizedString("libre2.info.ended", tableName: filename, bundle: .main, value: "The sensor has reached the end of its wear time. Start a new sensor.", comment: "Libre 2 sensor status explanation")
+
+    static func libre2StatusTitle(_ status: Libre2SensorStatus) -> String {
+        switch status {
+        case .unknown: return libre2StatusUnknown
+        case .ok: return libre2StatusOk
+        case .warmingUp: return libre2StatusWarmingUp
+        case .sensorError: return libre2StatusSensorError
+        case .replaceSensor: return libre2StatusReplaceSensor
+        case .scanSensor: return libre2StatusScanSensor
+        case .noSignal: return libre2StatusNoSignal
+        case .ended: return libre2StatusEnded
+        }
+    }
+
+    /// What a status means and what to do about it, nil for the statuses that need no explanation.
+    static func libre2StatusExplanation(_ status: Libre2SensorStatus) -> String? {
+        switch status {
+        case .sensorError: return libre2InfoSensorError
+        case .replaceSensor: return libre2InfoReplaceSensor
+        case .scanSensor: return libre2InfoScanSensor
+        case .noSignal: return libre2InfoNoSignal
+        case .ended: return libre2InfoEnded
+        case .unknown, .ok, .warmingUp: return nil
+        }
+    }
+
+    static func libre2LinkProblemText(_ problem: Libre2DeviceStatus.LinkProblem) -> String {
+        switch problem {
+        case .noFrames: return libre2LinkProblemNoFrames
+        case let .lost(error): return String(format: libre2LinkProblemLost, error)
+        }
+    }
+
+}
