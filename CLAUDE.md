@@ -386,6 +386,15 @@ every 5 min. Not ported: SMS, `DEVICE_INACTIVITY` / `EXTENDED_MISSED_READINGS` (
 Location is optional (off), "when in use" only (`NSLocationWhenInUseUsageDescription`), used on a phone in master mode only. Test numbers: `tools/alarm_escalation_reference.py` (`AlarmEscalationTests`). Unverified: CoreLocation during a
 Bluetooth wake, the delegate/actor code of the locator, the UI.
 
+Time-sensitive alarms and reliability check (`docs/reliability-check.md`, Settings → Alerts and notifications → Reliability check; idea from JugglucoNG `CgmReadiness`; **uncompiled, never tried on a phone,
+never signed with the new capability**): the main alarms in `AlertManager.checkAlertAndFire` (and the one-off sensor failure alarm) now get `content.interruptionLevel` from
+`AlertKind.notificationInterruptionLevel(policy:)`; `AlarmInterruptionPolicy` (UserDefaults `alarmInterruptionPolicy`, Off / "Lows and urgent alarms" default / All alarms) is at the end of `AlertKind.swift`
+with the pure `AlarmReliabilityEvaluator` (inputs `AlarmReliabilityInputs`, findings `AlarmReliabilityItem`, text table `reliability.*` in SettingsViews.strings) and the cache of the last summary; the probe, view model, screen
+and the settings row provider are at the end of `AlertsSettingsView.swift`, started from `RootApplicationCoordinator` (`AlarmReliabilityProbe.start()`, Bluetooth state through `bluetoothStatusProvider`).
+Entitlement `com.apple.developer.usernotifications.time-sensitive` in both `xdrip*.entitlements` and `USERNOTIFICATIONS_TIMESENSITIVE` in the fastlane `identifiers` lane: **the profiles need the workflows "2. Add Identifiers" and
+"3. Create Certificates" once before the next build, otherwise signing fails.** No Critical Alerts (Apple approval). iOS has no API for the Focus that is on, so that is a note, not a check. Background App Refresh is only a tip
+(the app declares no `fetch` mode). Tests: end of `MissedReadingSnoozeTests.swift` (`AlarmReliabilityTests` plus three alarm-level tests with the missed reading harness).
+
 Tidepool upload (`docs/tidepool.md`, xDrip+'s Tidepool uploader, no JugglucoNG counterpart, Settings → Sharing and services → Tidepool, off until signed in and switched on;
 **uncompiled, never tried against Tidepool**): `xDrip/Managers/Tidepool/Tidepool.swift` (pure maths: PKCE, authorization/token/refresh requests, time formats, `TidepoolDatumBuilder`
 cbg/smbg/bolus/food, `TidepoolBatcher`, `TidepoolWindow`, response parser; `TidepoolClient` over `TidepoolTransport`, `@MainActor TidepoolSyncEngine`, `TidepoolWebAuthentication`

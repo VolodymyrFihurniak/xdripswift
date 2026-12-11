@@ -1,0 +1,78 @@
+# Time-sensitive alarms and the reliability check
+
+Settings → Alerts and notifications → **Reliability check**. Port of the idea behind JugglucoNG `CgmReadiness.kt`
+(the settings that decide whether an alarm reaches the person), with the iOS counterparts. **Uncompiled, never tried on a
+phone, never signed with the new capability.**
+
+## Why
+
+iOS silences ordinary notifications during a Focus (Sleep, Do Not Disturb) and holds them in the notification summary when
+the person chose Scheduled Summary for the app. A night low is an ordinary notification until the app says otherwise.
+Before this change the main alarms in `AlertManager` set no interruption level (only the sensor-failure, expiry and
+reminder notifications set `.active`).
+
+## What changed
+
+- `AlarmInterruptionPolicy` (end of `AlertKind.swift`, UserDefaults `alarmInterruptionPolicy`, a portable setting):
+  - **Off**: every alarm is `.active`, as before.
+  - **Lows and urgent alarms** (default): `.timeSensitive` for low, urgent low, urgent high, fast drop, predicted low,
+    missed reading and sensor/transmitter failure (`AlertKind.isImportantForFocus`); every other alarm stays `.active`.
+    A kind added later is not important until it is listed there.
+  - **All alarms**: every alarm of the alarm system is `.timeSensitive`.
+- `AlertKind.notificationInterruptionLevel(policy:)` is applied in `AlertManager.checkAlertAndFire` and to the one-off
+  sensor failure alarm. A snoozed or rescheduled missed-reading alarm goes through the same path and keeps its level.
+  When a time-sensitive alarm is raised and the system setting is not enabled, the trace file says so (`timeSensitiveSetting`,
+  `scheduledDeliverySetting`).
+- **No Critical Alerts**: they need Apple's approval and would ignore the silent switch. Time-sensitive alarms do not
+  make the sound louder; the person can still switch Time Sensitive Notifications off for the app, which the screen reports.
+- Entitlement `com.apple.developer.usernotifications.time-sensitive` in `xDrip/xdrip.entitlements` and
+  `xDrip/xdripDebug.entitlements`; fastlane `identifiers` lane adds `USERNOTIFICATIONS_TIMESENSITIVE` to the app's App ID
+  (the constant exists in fastlane 2.228.0, which the Gemfile's fork is based on, and in 2.242.0; checked in the gem source).
+
+## Building with the capability (one time)
+
+The provisioning profile must contain the entitlement, otherwise signing fails with "Provisioning profile ... doesn't
+include the com.apple.developer.usernotifications.time-sensitive entitlement". After this branch is merged, run once, in
+this order, before the next "4. Build xDrip4iOS":
+
+1. **2. Add Identifiers** (adds the capability to the App ID),
+2. **3. Create Certificates** (`match` with `force: true`, regenerates the profiles).
+
+The unit-test job builds without code signing and is not affected. Until then the screen shows "Time-sensitive alarms:
+this build was signed without the capability" (`timeSensitiveSetting == .notSupported`) and iOS treats the alarms as `.active`.
+
+## The screen
+
+`AlarmReliabilityView` (end of `AlertsSettingsView.swift`). `AlarmReliabilityProbe` reads the settings (when the screen
+opens, when the app becomes active, and once at start) and `AlarmReliabilityEvaluator` (pure, end of `AlertKind.swift`)
+judges them. A change in the findings that need attention goes to the trace file once. The Alerts and notifications row shows
+the number of findings and a red/orange/green dot from the last check (`AlarmReliabilityCache`).
+
+| Finding | Status |
+|---|---|
+| Notifications denied / not asked yet | problem (Allow button asks, or opens the notification settings) |
+| Notifications provisional (delivered quietly) | warning |
+| Banners or lock screen off; notification sound off | warning |
+| Time Sensitive Notifications switched off by the person | problem (only while the priority is not Off) |
+| Build without the capability (`notSupported`) | warning, no button |
+| Priority Off | tip |
+| Scheduled Summary on for the app | warning, unless the priority is All alarms and time-sensitive is on |
+| Focus | tip only: iOS gives no API for the Focus that is on |
+| Bluetooth permission refused / restricted; Bluetooth off | problem (only for a phone that reads a Bluetooth sensor itself, master mode) |
+| Background App Refresh off or restricted | tip: the app declares only the `audio` and `bluetooth-central` background modes, no `fetch`, and Apple's Bluetooth relaunch rules (TN3115) do not depend on it |
+| Low Power Mode on | warning |
+| Snooze all running | warning |
+
+## Not done
+
+- No Home banner for a problem (JugglucoNG shows one on the dashboard); only the settings row and its dot.
+- No notification when a problem appears (notifications may be exactly what is broken).
+- Not checked: NFC availability (Libre), the silent switch, the volume, whether a Focus lets the app through.
+
+## Verify on a phone
+
+1. Build after the two workflows. Settings → Alerts and notifications → Reliability check: no "build without the capability" warning.
+2. Turn Time Sensitive Notifications off in the system settings for the app: a red finding with an Open Settings button.
+3. Turn on a Focus that allows no apps, raise a low alarm (test value or a low alarm limit above the current glucose): the
+   notification must come through with Time Sensitive on and stay silent with it off.
+4. Turn Scheduled Summary on for the app: warning; with "Lows and urgent alarms" a low still arrives at once.

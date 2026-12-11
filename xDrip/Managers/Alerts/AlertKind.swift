@@ -1,4 +1,7 @@
+import CoreBluetooth
 import Foundation
+import UIKit
+import UserNotifications
 
 // MARK: - AlertKind
 
@@ -1577,5 +1580,332 @@ final class AlarmEscalationStore {
     private func saveState(_ state: AlarmEscalationState) {
         cachedState = state
         defaults.set(try? JSONEncoder().encode(state), forKey: Self.stateKey)
+    }
+}
+
+// MARK: - Time-sensitive alarms
+
+/// Which alarms may break through a Focus and the notification summary (iOS interruption level `timeSensitive`).
+/// Set in Settings > Alerts and notifications > Reliability check. The level does not make the sound louder and
+/// is not a Critical Alert (that needs Apple's approval): the person can still switch Time Sensitive Notifications
+/// off for the app in the system settings, which the reliability check shows.
+enum AlarmInterruptionPolicy: Int, CaseIterable {
+    /// Every alarm is an ordinary (active) notification, as before the policy existed.
+    case off = 0
+
+    /// Low-side alarms, urgent high, fast drop, missed readings and a failed sensor. The default.
+    case important = 1
+
+    /// Every alarm raised by the alarm system.
+    case all = 2
+
+    static let defaultsKey = "alarmInterruptionPolicy"
+
+    /// The stored choice, `important` until the person changes it.
+    static var current: AlarmInterruptionPolicy {
+        get {
+            guard let stored = UserDefaults.standard.object(forKey: defaultsKey) as? Int,
+                  let policy = AlarmInterruptionPolicy(rawValue: stored) else { return .important }
+            return policy
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
+        }
+    }
+}
+
+extension AlertKind {
+    /// An alarm about a glucose that is dangerous or about monitoring that has stopped: a low or very low,
+    /// a very high, a fast drop, a predicted low, a missed reading (no signal means no low alarm can come) and a failed sensor.
+    /// A kind added later is not important until it is listed here.
+    var isImportantForFocus: Bool {
+        switch self {
+        case .verylow, .low, .veryhigh, .fastdrop, .predictedLow, .missedreading, .sensorTransmitterFailure:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// The interruption level of this alarm's notification under `policy`.
+    func notificationInterruptionLevel(policy: AlarmInterruptionPolicy = .current) -> UNNotificationInterruptionLevel {
+        switch policy {
+        case .off:
+            return .active
+        case .important:
+            return isImportantForFocus ? .timeSensitive : .active
+        case .all:
+            return .timeSensitive
+        }
+    }
+}
+
+extension UNNotificationSetting {
+    /// Short name for the trace file.
+    var traceName: String {
+        switch self {
+        case .notSupported: return "notSupported"
+        case .disabled: return "disabled"
+        case .enabled: return "enabled"
+        @unknown default: return "unknown"
+        }
+    }
+}
+
+// MARK: - Reliability check
+
+/// Wording of the reliability check. Table SettingsViews, keys `reliability.*`.
+enum AlarmReliabilityTexts {
+    static func text(_ key: String, _ english: String) -> String {
+        NSLocalizedString("reliability." + key, tableName: "SettingsViews", bundle: .main, value: english, comment: "")
+    }
+
+    static func priorityName(_ policy: AlarmInterruptionPolicy) -> String {
+        switch policy {
+        case .off: return text("priority.off", "Off")
+        case .important: return text("priority.important", "Lows and urgent alarms")
+        case .all: return text("priority.all", "All alarms")
+        }
+    }
+}
+
+/// How serious a finding is. `info` is a tip that never counts as a problem.
+enum AlarmReliabilityStatus: Int, Comparable {
+    case ready = 0
+    case info = 1
+    case warning = 2
+    case critical = 3
+
+    static func < (lhs: AlarmReliabilityStatus, rhs: AlarmReliabilityStatus) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// What the reliability check looks at, in the order it lists them.
+enum AlarmReliabilityItemID: String, CaseIterable {
+    case notifications
+    case alertStyle
+    case sound
+    case timeSensitive
+    case scheduledSummary
+    case focus
+    case bluetoothPermission
+    case bluetoothPower
+    case backgroundRefresh
+    case lowPowerMode
+    case snoozeAll
+}
+
+/// What the button of a finding does.
+enum AlarmReliabilityAction: Equatable {
+    case requestNotificationPermission
+    case openNotificationSettings
+    case openAppSettings
+}
+
+struct AlarmReliabilityItem: Identifiable, Equatable {
+    let id: AlarmReliabilityItemID
+    let status: AlarmReliabilityStatus
+    let title: String
+    let detail: String
+    var action: AlarmReliabilityAction?
+
+    /// Warnings and critical findings count; tips and the items in order do not.
+    var needsAttention: Bool { status == .warning || status == .critical }
+}
+
+struct AlarmReliabilitySummary: Equatable {
+    let critical: Int
+    let warning: Int
+    let info: Int
+
+    var attention: Int { critical + warning }
+}
+
+/// Everything the check judges, read once. Plain values, so the rules below are tested without a phone.
+struct AlarmReliabilityInputs: Equatable {
+    var authorization: UNAuthorizationStatus = .authorized
+    var alert: UNNotificationSetting = .enabled
+    var lockScreen: UNNotificationSetting = .enabled
+    var sound: UNNotificationSetting = .enabled
+    var timeSensitive: UNNotificationSetting = .enabled
+    var scheduledDelivery: UNNotificationSetting = .disabled
+    var backgroundRefresh: UIBackgroundRefreshStatus = .available
+    var lowPowerMode = false
+    var bluetoothAuthorization: CBManagerAuthorization = .allowedAlways
+    /// True when this phone reads a Bluetooth sensor itself (master mode with a Bluetooth CGM).
+    var usesBluetoothSensor = false
+    /// The phone's Bluetooth is switched off. False while Core Bluetooth has not reported yet.
+    var bluetoothPoweredOff = false
+    var interruptionPolicy: AlarmInterruptionPolicy = .important
+    /// Until when "Snooze all" holds every alarm, when it does.
+    var snoozeAllUntil: Date?
+    var now = Date()
+}
+
+/// The reliability check, after JugglucoNG `CgmReadiness` (the settings that decide whether an alarm reaches the person)
+/// with the iOS counterparts: notification permission, banners and sound, Time Sensitive Notifications, the notification
+/// summary, Focus (iOS does not tell an app which Focus is on, so that is a note), Bluetooth, Background App Refresh and
+/// Low Power Mode. No Critical Alerts: they need Apple's approval.
+enum AlarmReliabilityEvaluator {
+    static func title(for id: AlarmReliabilityItemID) -> String {
+        switch id {
+        case .notifications: return AlarmReliabilityTexts.text("notifications.title", "Notifications")
+        case .alertStyle: return AlarmReliabilityTexts.text("alertStyle.title", "Banners and lock screen")
+        case .sound: return AlarmReliabilityTexts.text("sound.title", "Notification sound")
+        case .timeSensitive: return AlarmReliabilityTexts.text("timeSensitive.title", "Time-sensitive alarms")
+        case .scheduledSummary: return AlarmReliabilityTexts.text("scheduledSummary.title", "Notification summary")
+        case .focus: return AlarmReliabilityTexts.text("focus.title", "Focus and Do Not Disturb")
+        case .bluetoothPermission: return AlarmReliabilityTexts.text("bluetoothPermission.title", "Bluetooth permission")
+        case .bluetoothPower: return AlarmReliabilityTexts.text("bluetoothPower.title", "Bluetooth")
+        case .backgroundRefresh: return AlarmReliabilityTexts.text("backgroundRefresh.title", "Background App Refresh")
+        case .lowPowerMode: return AlarmReliabilityTexts.text("lowPowerMode.title", "Low Power Mode")
+        case .snoozeAll: return AlarmReliabilityTexts.text("snoozeAll.title", "Snooze all")
+        }
+    }
+
+    /// The findings, in the fixed order of `AlarmReliabilityItemID`; items that do not apply are left out.
+    static func items(_ inputs: AlarmReliabilityInputs) -> [AlarmReliabilityItem] {
+        var result = [AlarmReliabilityItem]()
+
+        func add(_ id: AlarmReliabilityItemID, _ status: AlarmReliabilityStatus, _ key: String, _ english: String, action: AlarmReliabilityAction? = nil) {
+            result.append(AlarmReliabilityItem(id: id, status: status, title: AlarmReliabilityEvaluator.title(for: id), detail: AlarmReliabilityTexts.text(id.rawValue + "." + key, english), action: action))
+        }
+
+        // Notification permission: every alarm is a notification
+        let canShowNotifications: Bool
+        switch inputs.authorization {
+        case .authorized, .ephemeral:
+            add(.notifications, .ready, "ready", "Allowed.")
+            canShowNotifications = true
+        case .provisional:
+            add(.notifications, .warning, "provisional", "iOS delivers them quietly, without a sound or a banner. Allow alerts and sounds for the app in Settings so that alarms are heard.", action: .openNotificationSettings)
+            canShowNotifications = true
+        case .denied:
+            add(.notifications, .critical, "denied", "Alarms are notifications, so none of them can reach you. Allow notifications for the app in Settings.", action: .openNotificationSettings)
+            canShowNotifications = false
+        case .notDetermined:
+            add(.notifications, .critical, "notDetermined", "iOS has not asked yet, or the question was dismissed. Tap Allow to be asked again.", action: .requestNotificationPermission)
+            canShowNotifications = false
+        @unknown default:
+            add(.notifications, .warning, "unknown", "This version of the app does not know the state of the notification permission. Check it in Settings.", action: .openNotificationSettings)
+            canShowNotifications = true
+        }
+
+        if canShowNotifications {
+            if inputs.alert == .disabled || inputs.lockScreen == .disabled {
+                add(.alertStyle, .warning, "off", "Banners or the lock screen are off for the app, so an alarm may not show on a locked phone. Switch them on in Settings.", action: .openNotificationSettings)
+            } else {
+                add(.alertStyle, .ready, "ready", "Banners and the lock screen are on.")
+            }
+
+            if inputs.sound == .disabled {
+                add(.sound, .warning, "off", "Sounds are off for the app's notifications, so an alarm arrives silently unless its alarm type plays a sound itself. Switch Sounds on in Settings.", action: .openNotificationSettings)
+            } else {
+                add(.sound, .ready, "ready", "Notification sounds are on.")
+            }
+
+            if inputs.interruptionPolicy == .off {
+                add(.timeSensitive, .info, "policyOff", "Alarms are ordinary notifications, so a Focus can silence them. Choose Lows and urgent alarms or All alarms under Alarm priority to let them through.")
+            } else {
+                switch inputs.timeSensitive {
+                case .enabled:
+                    add(.timeSensitive, .ready, "ready", "Alarms marked time-sensitive reach you through a Focus and the notification summary.")
+                case .disabled:
+                    add(.timeSensitive, .critical, "disabled", "Time Sensitive Notifications is switched off for the app, so a Focus can silence its alarms. Switch it on in Settings.", action: .openNotificationSettings)
+                case .notSupported:
+                    add(.timeSensitive, .warning, "notSupported", "This build of the app was signed without the Time Sensitive Notifications capability, so iOS treats every alarm as an ordinary notification. It is added by the Add Identifiers and Create Certificates workflows, then a new build.")
+                @unknown default:
+                    add(.timeSensitive, .warning, "notSupported", "This build of the app was signed without the Time Sensitive Notifications capability, so iOS treats every alarm as an ordinary notification. It is added by the Add Identifiers and Create Certificates workflows, then a new build.")
+                }
+            }
+
+            if inputs.scheduledDelivery == .enabled {
+                if inputs.interruptionPolicy == .all && inputs.timeSensitive == .enabled {
+                    add(.scheduledSummary, .ready, "bypassed", "The app is in your notification summary, but time-sensitive alarms are not held back by it.")
+                } else {
+                    add(.scheduledSummary, .warning, "holdsBack", "The app's notifications are delivered in your scheduled summary, so an alarm that is not time-sensitive can arrive hours late. Turn Scheduled Summary off for the app in Settings, or choose All alarms under Alarm priority.", action: .openNotificationSettings)
+                }
+            }
+        }
+
+        // iOS has no way to read the Focus that is on
+        add(.focus, .info, "note", "iOS does not tell the app which Focus is on. In Settings > Focus, open each Focus you use, allow the app under Apps and keep Time Sensitive Notifications on there.")
+
+        if inputs.usesBluetoothSensor {
+            switch inputs.bluetoothAuthorization {
+            case .allowedAlways:
+                add(.bluetoothPermission, .ready, "ready", "Allowed.")
+                if inputs.bluetoothPoweredOff {
+                    add(.bluetoothPower, .critical, "off", "Bluetooth is off, so the sensor cannot reach the phone and no alarm can come. Switch Bluetooth on in Control Center or Settings.")
+                } else {
+                    add(.bluetoothPower, .ready, "ready", "Bluetooth is on.")
+                }
+            case .denied:
+                add(.bluetoothPermission, .critical, "denied", "The app may not use Bluetooth, so it cannot read the sensor. Allow Bluetooth for the app in Settings.", action: .openAppSettings)
+            case .restricted:
+                add(.bluetoothPermission, .critical, "restricted", "Bluetooth is restricted on this phone (Screen Time or a profile), so the app cannot read the sensor.")
+            case .notDetermined:
+                add(.bluetoothPermission, .warning, "notDetermined", "The app has not asked for Bluetooth yet. It asks when a sensor is added.")
+            @unknown default:
+                add(.bluetoothPermission, .warning, "notDetermined", "The app has not asked for Bluetooth yet. It asks when a sensor is added.")
+            }
+        }
+
+        switch inputs.backgroundRefresh {
+        case .available:
+            add(.backgroundRefresh, .ready, "ready", "On.")
+        case .denied:
+            add(.backgroundRefresh, .info, "denied", "iOS may hold back background work of the app. A Bluetooth sensor keeps sending readings without it, but switching it on is the safer setting: Settings > General > Background App Refresh.", action: .openAppSettings)
+        case .restricted:
+            add(.backgroundRefresh, .info, "restricted", "Background App Refresh is restricted on this phone (Screen Time or a profile) and the app cannot change it.")
+        @unknown default:
+            add(.backgroundRefresh, .info, "restricted", "Background App Refresh is restricted on this phone (Screen Time or a profile) and the app cannot change it.")
+        }
+
+        if inputs.lowPowerMode {
+            add(.lowPowerMode, .warning, "on", "iOS reduces background activity while Low Power Mode is on, which can delay readings and alarms. Switch it off in Settings > Battery.")
+        } else {
+            add(.lowPowerMode, .ready, "ready", "Off.")
+        }
+
+        if let until = inputs.snoozeAllUntil, until > inputs.now {
+            let format = AlarmReliabilityTexts.text("snoozeAll.active", "All alarms are snoozed until %@. Nothing will sound before then.")
+            result.append(AlarmReliabilityItem(id: .snoozeAll, status: .warning, title: title(for: .snoozeAll), detail: String(format: format, CustomReminderFormat.timeText(until, now: inputs.now)), action: nil))
+        }
+
+        return result
+    }
+
+    static func summary(of items: [AlarmReliabilityItem]) -> AlarmReliabilitySummary {
+        AlarmReliabilitySummary(critical: items.filter { $0.status == .critical }.count,
+                                warning: items.filter { $0.status == .warning }.count,
+                                info: items.filter { $0.status == .info }.count)
+    }
+
+    /// Most serious first; items of the same status keep their order.
+    static func sortedBySeverity(_ items: [AlarmReliabilityItem]) -> [AlarmReliabilityItem] {
+        items.enumerated().sorted { lhs, rhs in
+            lhs.element.status == rhs.element.status ? lhs.offset < rhs.offset : lhs.element.status > rhs.element.status
+        }.map { $0.element }
+    }
+}
+
+/// The result of the last check, for the row in Alerts and notifications (read from any thread).
+final class AlarmReliabilityCache {
+    static let shared = AlarmReliabilityCache()
+
+    private let lock = NSLock()
+    private var stored: AlarmReliabilitySummary?
+
+    var lastSummary: AlarmReliabilitySummary? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return stored
+        }
+        set {
+            lock.lock()
+            stored = newValue
+            lock.unlock()
+        }
     }
 }

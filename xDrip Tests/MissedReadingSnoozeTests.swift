@@ -1,3 +1,5 @@
+import CoreBluetooth
+import UIKit
 import XCTest
 import UserNotifications
 @testable import xdrip
@@ -199,6 +201,58 @@ final class MissedReadingSnoozeTests: XCTestCase {
     private func clearNotifications() {
         self.center!.removePendingNotificationRequests(withIdentifiers: [AlertKind.missedreading.notificationIdentifier()])
     }
+
+    /// Sets the stored alarm priority for one test (nil = nothing stored) and puts back what was there.
+    private func useInterruptionPolicy(_ policy: AlarmInterruptionPolicy?) {
+        let saved = UserDefaults.standard.object(forKey: AlarmInterruptionPolicy.defaultsKey)
+        addTeardownBlock {
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: AlarmInterruptionPolicy.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: AlarmInterruptionPolicy.defaultsKey)
+            }
+        }
+        if let policy {
+            AlarmInterruptionPolicy.current = policy
+        } else {
+            UserDefaults.standard.removeObject(forKey: AlarmInterruptionPolicy.defaultsKey)
+        }
+    }
+
+    @MainActor func testMissedReadingAlarmBreaksThroughAFocusByDefault() async throws {
+        useInterruptionPolicy(nil)
+        let (_, manager, _) = makeManager(readingAge: 0)
+        defer { clearNotifications() }
+
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+
+        let pending = await self.center!.pendingNotificationRequests()
+        let request = try XCTUnwrap(pending.first { $0.identifier == AlertKind.missedreading.notificationIdentifier() })
+        XCTAssertEqual(request.content.interruptionLevel, .timeSensitive)
+    }
+
+    @MainActor func testMissedReadingAlarmIsAnOrdinaryNotificationWhenThePriorityIsOff() async throws {
+        useInterruptionPolicy(.off)
+        let (_, manager, _) = makeManager(readingAge: 0)
+        defer { clearNotifications() }
+
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+
+        let pending = await self.center!.pendingNotificationRequests()
+        let request = try XCTUnwrap(pending.first { $0.identifier == AlertKind.missedreading.notificationIdentifier() })
+        XCTAssertEqual(request.content.interruptionLevel, .active)
+    }
+
+    @MainActor func testSnoozedMissedReadingAlarmKeepsItsInterruptionLevel() async throws {
+        useInterruptionPolicy(.important)
+        let (_, manager, _) = makeManager(readingAge: 35 * 60)
+        defer { clearNotifications() }
+        manager.snooze(alertKind: .missedreading, snoozePeriodInMinutes: 120, response: nil)
+
+        let pending = await self.center!.pendingNotificationRequests()
+        let request = try XCTUnwrap(pending.first { $0.identifier == AlertKind.missedreading.notificationIdentifier() })
+        XCTAssertEqual(request.content.interruptionLevel, .timeSensitive)
+    }
 }
 
 /// Records notification changes without requiring simulator notification permission.
@@ -239,5 +293,211 @@ private struct ExpiryCleanupScheduler: SensorExpiryNotificationScheduling {
 
     func remove(identifiers: [String], delivered: Bool) {
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+}
+
+// MARK: - Time-sensitive alarms and the reliability check
+
+final class AlarmReliabilityTests: XCTestCase {
+    private let importantKinds: Set<AlertKind> = [.verylow, .low, .veryhigh, .fastdrop, .predictedLow, .missedreading, .sensorTransmitterFailure]
+
+    private func saveAndClearPolicy() {
+        let saved = UserDefaults.standard.object(forKey: AlarmInterruptionPolicy.defaultsKey)
+        addTeardownBlock {
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: AlarmInterruptionPolicy.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: AlarmInterruptionPolicy.defaultsKey)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: AlarmInterruptionPolicy.defaultsKey)
+    }
+
+    private func item(_ id: AlarmReliabilityItemID, _ inputs: AlarmReliabilityInputs) -> AlarmReliabilityItem? {
+        AlarmReliabilityEvaluator.items(inputs).first { $0.id == id }
+    }
+
+    // MARK: Policy
+
+    func testPolicyIsImportantUntilChosenAndIgnoresAnUnknownStoredValue() {
+        saveAndClearPolicy()
+        XCTAssertEqual(AlarmInterruptionPolicy.current, .important)
+        UserDefaults.standard.set(7, forKey: AlarmInterruptionPolicy.defaultsKey)
+        XCTAssertEqual(AlarmInterruptionPolicy.current, .important)
+        AlarmInterruptionPolicy.current = .all
+        XCTAssertEqual(AlarmInterruptionPolicy.current, .all)
+        AlarmInterruptionPolicy.current = .off
+        XCTAssertEqual(AlarmInterruptionPolicy.current, .off)
+    }
+
+    func testImportantPolicyLetsOnlyDangerAndLostMonitoringThrough() {
+        for kind in AlertKind.allCases {
+            let expected: UNNotificationInterruptionLevel = importantKinds.contains(kind) ? .timeSensitive : .active
+            XCTAssertEqual(kind.notificationInterruptionLevel(policy: .important), expected, "kind \(kind.rawValue)")
+        }
+    }
+
+    func testOffPolicyKeepsEveryAlarmActiveAndAllPolicyMakesEveryAlarmTimeSensitive() {
+        for kind in AlertKind.allCases {
+            XCTAssertEqual(kind.notificationInterruptionLevel(policy: .off), .active, "kind \(kind.rawValue)")
+            XCTAssertEqual(kind.notificationInterruptionLevel(policy: .all), .timeSensitive, "kind \(kind.rawValue)")
+        }
+    }
+
+    // MARK: Evaluator
+
+    func testNothingNeedsAttentionWhenEverythingIsOn() {
+        let items = AlarmReliabilityEvaluator.items(AlarmReliabilityInputs())
+        XCTAssertEqual(items.map(\.id), [.notifications, .alertStyle, .sound, .timeSensitive, .focus, .backgroundRefresh, .lowPowerMode])
+        let summary = AlarmReliabilityEvaluator.summary(of: items)
+        XCTAssertEqual(summary, AlarmReliabilitySummary(critical: 0, warning: 0, info: 1))
+        XCTAssertEqual(summary.attention, 0)
+        XCTAssertEqual(items.first { $0.id == .focus }?.status, .info)
+    }
+
+    func testDeniedNotificationsAreCriticalAndHideTheSettingsThatDependOnThem() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.authorization = .denied
+        inputs.timeSensitive = .disabled
+        let items = AlarmReliabilityEvaluator.items(inputs)
+        XCTAssertEqual(items.map(\.id), [.notifications, .focus, .backgroundRefresh, .lowPowerMode])
+        XCTAssertEqual(items.first?.status, .critical)
+        XCTAssertEqual(items.first?.action, .openNotificationSettings)
+    }
+
+    func testUnansweredNotificationQuestionOffersToAsk() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.authorization = .notDetermined
+        let found = item(.notifications, inputs)
+        XCTAssertEqual(found?.status, .critical)
+        XCTAssertEqual(found?.action, .requestNotificationPermission)
+    }
+
+    func testProvisionalNotificationsAreAWarning() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.authorization = .provisional
+        XCTAssertEqual(item(.notifications, inputs)?.status, .warning)
+        XCTAssertNotNil(item(.sound, inputs))
+    }
+
+    func testBannerLockScreenAndSoundSettings() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.alert = .disabled
+        XCTAssertEqual(item(.alertStyle, inputs)?.status, .warning)
+        inputs.alert = .enabled
+        inputs.lockScreen = .disabled
+        XCTAssertEqual(item(.alertStyle, inputs)?.status, .warning)
+        inputs.lockScreen = .enabled
+        XCTAssertEqual(item(.alertStyle, inputs)?.status, .ready)
+        inputs.sound = .disabled
+        XCTAssertEqual(item(.sound, inputs)?.status, .warning)
+        XCTAssertEqual(item(.sound, inputs)?.action, .openNotificationSettings)
+    }
+
+    func testTimeSensitiveSettingStates() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.interruptionPolicy = .important
+        inputs.timeSensitive = .enabled
+        XCTAssertEqual(item(.timeSensitive, inputs)?.status, .ready)
+        inputs.timeSensitive = .disabled
+        XCTAssertEqual(item(.timeSensitive, inputs)?.status, .critical)
+        XCTAssertEqual(item(.timeSensitive, inputs)?.action, .openNotificationSettings)
+        inputs.timeSensitive = .notSupported
+        XCTAssertEqual(item(.timeSensitive, inputs)?.status, .warning)
+        XCTAssertNil(item(.timeSensitive, inputs)?.action)
+    }
+
+    func testTimeSensitiveIsOnlyATipWhenThePriorityIsOff() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.interruptionPolicy = .off
+        for setting in [UNNotificationSetting.enabled, .disabled, .notSupported] {
+            inputs.timeSensitive = setting
+            XCTAssertEqual(item(.timeSensitive, inputs)?.status, .info)
+        }
+    }
+
+    func testScheduledSummaryHoldsBackAlarmsThatAreNotTimeSensitive() {
+        var inputs = AlarmReliabilityInputs()
+        XCTAssertNil(item(.scheduledSummary, inputs))
+        inputs.scheduledDelivery = .enabled
+        inputs.interruptionPolicy = .important
+        XCTAssertEqual(item(.scheduledSummary, inputs)?.status, .warning)
+        inputs.interruptionPolicy = .off
+        XCTAssertEqual(item(.scheduledSummary, inputs)?.status, .warning)
+        inputs.interruptionPolicy = .all
+        XCTAssertEqual(item(.scheduledSummary, inputs)?.status, .ready)
+        inputs.timeSensitive = .disabled
+        XCTAssertEqual(item(.scheduledSummary, inputs)?.status, .warning)
+    }
+
+    func testBluetoothFindingsOnlyForAPhoneThatReadsTheSensor() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.bluetoothAuthorization = .denied
+        inputs.bluetoothPoweredOff = true
+        XCTAssertNil(item(.bluetoothPermission, inputs))
+        XCTAssertNil(item(.bluetoothPower, inputs))
+
+        inputs.usesBluetoothSensor = true
+        XCTAssertEqual(item(.bluetoothPermission, inputs)?.status, .critical)
+        XCTAssertEqual(item(.bluetoothPermission, inputs)?.action, .openAppSettings)
+        XCTAssertNil(item(.bluetoothPower, inputs), "no power finding while the permission is refused")
+
+        inputs.bluetoothAuthorization = .restricted
+        XCTAssertEqual(item(.bluetoothPermission, inputs)?.status, .critical)
+        XCTAssertNil(item(.bluetoothPermission, inputs)?.action)
+
+        inputs.bluetoothAuthorization = .notDetermined
+        XCTAssertEqual(item(.bluetoothPermission, inputs)?.status, .warning)
+
+        inputs.bluetoothAuthorization = .allowedAlways
+        XCTAssertEqual(item(.bluetoothPermission, inputs)?.status, .ready)
+        XCTAssertEqual(item(.bluetoothPower, inputs)?.status, .critical)
+        inputs.bluetoothPoweredOff = false
+        XCTAssertEqual(item(.bluetoothPower, inputs)?.status, .ready)
+    }
+
+    func testBackgroundRefreshIsATipAndLowPowerModeAWarning() {
+        var inputs = AlarmReliabilityInputs()
+        XCTAssertEqual(item(.backgroundRefresh, inputs)?.status, .ready)
+        inputs.backgroundRefresh = .denied
+        XCTAssertEqual(item(.backgroundRefresh, inputs)?.status, .info)
+        XCTAssertEqual(item(.backgroundRefresh, inputs)?.action, .openAppSettings)
+        inputs.backgroundRefresh = .restricted
+        XCTAssertEqual(item(.backgroundRefresh, inputs)?.status, .info)
+        XCTAssertNil(item(.backgroundRefresh, inputs)?.action)
+
+        XCTAssertEqual(item(.lowPowerMode, inputs)?.status, .ready)
+        inputs.lowPowerMode = true
+        XCTAssertEqual(item(.lowPowerMode, inputs)?.status, .warning)
+    }
+
+    func testSnoozeAllIsReportedOnlyWhileItHolds() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.now = Date(timeIntervalSince1970: 1_800_000_000)
+        inputs.snoozeAllUntil = inputs.now.addingTimeInterval(3600)
+        XCTAssertEqual(item(.snoozeAll, inputs)?.status, .warning)
+        inputs.snoozeAllUntil = inputs.now.addingTimeInterval(-1)
+        XCTAssertNil(item(.snoozeAll, inputs))
+        inputs.snoozeAllUntil = nil
+        XCTAssertNil(item(.snoozeAll, inputs))
+    }
+
+    func testSeverityOrderKeepsTheOriginalOrderWithinAStatus() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.sound = .disabled
+        inputs.lowPowerMode = true
+        inputs.timeSensitive = .disabled
+        let sorted = AlarmReliabilityEvaluator.sortedBySeverity(AlarmReliabilityEvaluator.items(inputs))
+        XCTAssertEqual(sorted.map(\.id), [.timeSensitive, .sound, .lowPowerMode, .focus, .notifications, .alertStyle, .backgroundRefresh])
+        let summary = AlarmReliabilityEvaluator.summary(of: sorted)
+        XCTAssertEqual(summary, AlarmReliabilitySummary(critical: 1, warning: 2, info: 1))
+        XCTAssertEqual(summary.attention, 3)
+    }
+
+    func testCacheKeepsTheLastSummary() {
+        let cache = AlarmReliabilityCache()
+        XCTAssertNil(cache.lastSummary)
+        cache.lastSummary = AlarmReliabilitySummary(critical: 1, warning: 0, info: 2)
+        XCTAssertEqual(cache.lastSummary?.attention, 1)
     }
 }
