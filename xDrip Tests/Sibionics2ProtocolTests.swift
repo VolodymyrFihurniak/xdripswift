@@ -660,19 +660,87 @@ final class Sibionics2ProtocolTests: XCTestCase {
             180, at: time.addingTimeInterval(-60), anchors: single), 180)
     }
 
-    func testJugglucoSnapDependsOnTheDisplayUnitItWasTunedFor() {
+    /// Since JugglucoNG's unit-invariance fixes of 24-25 November 2026 the fit gives the same value in mg/dL and
+    /// mmol/L. These fingersticks are the pair the fork's earlier test used to show the opposite: with the nearest
+    /// one 5 mg/dL away, the old snap moved the Sane OLS result to 166.09 in mg/dL and to 165.97 in mmol/L
+    /// (JugglucoNG before 2accdacd1, run on the JVM). Over the twelve sets of the vector test the old ensemble
+    /// differed by up to 7.5 mg/dL between the units; the new one by under 1e-13.
+    func testJugglucoCalibrationDoesNotDependOnTheDisplayUnit() {
         let time = Date(timeIntervalSince1970: 1_800_000_000)
         let anchors = [
             Sibionics2CalibrationAnchor(sensorMgDl: 90, fingerstickMgDl: 100, timeStamp: time),
             Sibionics2CalibrationAnchor(sensorMgDl: 180, fingerstickMgDl: 170, timeStamp: time.addingTimeInterval(3600)),
         ]
-        let mgDl = Sibionics2JugglucoCalibrationMath.calibratedValue(
-            175, at: time.addingTimeInterval(7200), anchors: anchors, mgDlPerDisplayUnit: 1)
-        let mmol = Sibionics2JugglucoCalibrationMath.calibratedValue(
-            175, at: time.addingTimeInterval(7200), anchors: anchors, mgDlPerDisplayUnit: ConstantsBloodGlucose.mmollToMgdl)
-        XCTAssertTrue(mgDl.isFinite && mmol.isFinite)
-        // In mmol/L the 5 mg/dL gap to the nearest fingerstick is small, so its offset pulls harder.
-        XCTAssertNotEqual(mgDl, mmol, accuracy: 0.01)
+        for algorithm in Sibionics2JugglucoCalibrationAlgorithm.allCases {
+            for weighting in Sibionics2CalibrationWeighting.allCases {
+                let mgDl = Sibionics2JugglucoCalibrationMath.calibratedValue(
+                    175, at: time.addingTimeInterval(7200), anchors: anchors,
+                    algorithm: algorithm, weighting: weighting, mgDlPerDisplayUnit: 1)
+                let mmol = Sibionics2JugglucoCalibrationMath.calibratedValue(
+                    175, at: time.addingTimeInterval(7200), anchors: anchors,
+                    algorithm: algorithm, weighting: weighting, mgDlPerDisplayUnit: ConstantsBloodGlucose.mmollToMgdl)
+                XCTAssertTrue(mgDl.isFinite && mmol.isFinite)
+                XCTAssertEqual(mgDl, mmol, accuracy: 1e-9, "\(algorithm) \(weighting)")
+            }
+        }
+    }
+
+    /// JugglucoNG's own `CalibrationMath.kt` (unchanged, commit cffd265c8) run on the JVM over twelve fingerstick
+    /// sets, five algorithms and three weight profiles; both display units must give the Kotlin value.
+    /// Regenerate with `tools/juggluco_calibration_reference/run.py` (see `JugglucoCalibrationVectors`).
+    func testJugglucoCalibrationMatchesTheUnchangedKotlinVectorsInBothUnits() throws {
+        let vectors = JugglucoCalibrationVectors.parse()
+        XCTAssertEqual(vectors.scenarios.count, 12)
+        XCTAssertEqual(vectors.expected.count, 180)
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        for row in vectors.expected {
+            let scenario = try XCTUnwrap(vectors.scenarios[row.scenario], row.scenario)
+            let algorithm = try XCTUnwrap(JugglucoCalibrationVectors.algorithm(named: row.algorithm), row.algorithm)
+            let weighting = try XCTUnwrap(JugglucoCalibrationVectors.weighting(named: row.mode), row.mode)
+            let anchors = scenario.anchors.map { anchor in
+                Sibionics2CalibrationAnchor(sensorMgDl: anchor.sensor, fingerstickMgDl: anchor.fingerstick,
+                                            timeStamp: base.addingTimeInterval(-anchor.hoursBefore * 3600))
+            }
+            for unit in [1, ConstantsBloodGlucose.mmollToMgdl] {
+                let value = Sibionics2JugglucoCalibrationMath.calibratedValue(
+                    scenario.target, at: base, anchors: anchors,
+                    algorithm: algorithm, weighting: weighting, mgDlPerDisplayUnit: unit)
+                XCTAssertEqual(value, row.value, accuracy: 1e-6,
+                               "\(row.scenario) \(row.algorithm) \(row.mode) unit \(unit)")
+            }
+        }
+    }
+
+    /// JugglucoNG `AdaptiveEnsembleUnitTests`: the prediction has no jump where the nearest fingerstick changes.
+    /// The thresholds are JugglucoNG's; its JVM run leaves them wide margins (largest step 0.318 mg/dL against 1.0,
+    /// jumps 1.3e-4 against 0.01, 9.3e-5 and 1.2e-4 against 0.5).
+    func testJugglucoCalibrationIsContinuousWhereTheNearestFingerstickChanges() {
+        let time = Date(timeIntervalSince1970: 1_800_000_000)
+        func value(_ target: Double, _ anchors: [Sibionics2CalibrationAnchor],
+                   _ algorithm: Sibionics2JugglucoCalibrationAlgorithm) -> Double {
+            Sibionics2JugglucoCalibrationMath.calibratedValue(target, at: time, anchors: anchors, algorithm: algorithm)
+        }
+        let conflicting = [
+            Sibionics2CalibrationAnchor(sensorMgDl: 100, fingerstickMgDl: 130, timeStamp: time.addingTimeInterval(-3 * 3600)),
+            Sibionics2CalibrationAnchor(sensorMgDl: 160, fingerstickMgDl: 100, timeStamp: time.addingTimeInterval(-3600)),
+        ]
+        var previous = value(100, conflicting, .saneWeightedOLS)
+        var largestStep = 0.0
+        for step in 1...120 {
+            let current = value(100 + Double(step) * 0.5, conflicting, .saneWeightedOLS)
+            largestStep = max(largestStep, abs(current - previous))
+            previous = current
+        }
+        XCTAssertLessThan(largestStep, 1.0)
+
+        let pair = [
+            Sibionics2CalibrationAnchor(sensorMgDl: 100, fingerstickMgDl: 120, timeStamp: time.addingTimeInterval(-2 * 3600)),
+            Sibionics2CalibrationAnchor(sensorMgDl: 160, fingerstickMgDl: 140, timeStamp: time.addingTimeInterval(-3600)),
+        ]
+        XCTAssertLessThan(abs(value(127.5001, pair, .saneWeightedOLS) - value(127.4999, pair, .saneWeightedOLS)), 0.01)
+        for algorithm in [Sibionics2JugglucoCalibrationAlgorithm.elasticTimeWeightedInterpolation, .adaptiveEnsemble] {
+            XCTAssertLessThan(abs(value(130.0001, pair, algorithm) - value(129.9999, pair, algorithm)), 0.5, "\(algorithm)")
+        }
     }
 
     func testCalibrationModesMapToJugglucoAlgorithmsAndKeepStoredValues() throws {
@@ -784,6 +852,267 @@ final class Sibionics2ProtocolTests: XCTestCase {
         )
         XCTAssertEqual(TroubleshootingLogSource(directTransmitterType: .sibionics2), .sibionics2)
     }
+}
+
+/// Inputs and expected values of `testJugglucoCalibrationMatchesTheUnchangedKotlinVectorsInBothUnits`, printed by
+/// `tools/juggluco_calibration_reference/run.py` from JugglucoNG's unchanged `CalibrationMath.kt` (cffd265c8).
+/// `SCN|name|reading mg/dL|hours before the reading:sensor mg/dL:fingerstick mg/dL,...` and
+/// `VEC|name|algorithm|weighting|expected mg/dL`.
+private enum JugglucoCalibrationVectors {
+    struct Anchor {
+        let hoursBefore: Double
+        let sensor: Double
+        let fingerstick: Double
+    }
+
+    struct Scenario {
+        let target: Double
+        let anchors: [Anchor]
+    }
+
+    struct Row {
+        let scenario: String
+        let algorithm: String
+        let mode: String
+        let value: Double
+    }
+
+    static func algorithm(named name: String) -> Sibionics2JugglucoCalibrationAlgorithm? {
+        switch name {
+        case "sane_weighted_ols": return .saneWeightedOLS
+        case "xdrip_median_slope": return .xDripMedianSlope
+        case "time_weighted_robust_regression": return .timeWeightedRobustRegression
+        case "elastic_time_weighted_interpolation": return .elasticTimeWeightedInterpolation
+        case "adaptive_ensemble": return .adaptiveEnsemble
+        default: return nil
+        }
+    }
+
+    static func weighting(named name: String) -> Sibionics2CalibrationWeighting? {
+        switch name {
+        case "fresh": return .fresh
+        case "balanced": return .balanced
+        case "stable": return .stable
+        default: return nil
+        }
+    }
+
+    static func parse() -> (scenarios: [String: Scenario], expected: [Row]) {
+        var scenarios = [String: Scenario]()
+        var expected = [Row]()
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: "|").map { String($0) }
+            guard let kind = parts.first else { continue }
+            if kind == "SCN", parts.count == 4, let target = Double(parts[2]) {
+                var anchors = [Anchor]()
+                for entry in parts[3].split(separator: ",") {
+                    let numbers = entry.split(separator: ":").compactMap { Double($0) }
+                    if numbers.count == 3 {
+                        anchors.append(Anchor(hoursBefore: numbers[0], sensor: numbers[1], fingerstick: numbers[2]))
+                    }
+                }
+                scenarios[parts[1]] = Scenario(target: target, anchors: anchors)
+            } else if kind == "VEC", parts.count == 5, let value = Double(parts[4]) {
+                expected.append(Row(scenario: parts[1], algorithm: parts[2], mode: parts[3], value: value))
+            }
+        }
+        return (scenarios, expected)
+    }
+
+    static let text = """
+    SCN|juggluco|130.0|4.0:90.0:110.0,3.0:120.0:105.0,2.0:160.0:175.0,1.0:220.0:200.0
+    SCN|weightSwitch|125.0|4.0:109.0:231.0,1.0:174.0:58.0
+    SCN|twoAnchor|130.0|3.0:100.0:115.0,1.0:160.0:150.0
+    SCN|coincident|120.0|2.0:120.0:130.0,1.0:120.0:145.0
+    SCN|tightFit|130.0|3.0:100.01:100.02,2.0:130.01:130.02,1.0:160.01:160.02
+    SCN|tightCluster|130.0|2.0:128.0:130.0,1.0:132.0:135.0
+    SCN|oldAnchors|130.0|48.0:100.0:115.0,24.0:160.0:150.0
+    SCN|nearlyCoincident|130.0|3.0:100.0:110.0,1.0:100.0001:110.0001
+    SCN|forkGap|175.0|2.0:90.0:100.0,1.0:180.0:170.0
+    SCN|constantOffset|200.0|4.0:100.0:110.0,3.0:140.0:150.0,2.0:180.0:190.0,1.0:220.0:230.0
+    SCN|fiveSticks|150.0|70.0:96.0:104.0,52.0:131.0:120.0,30.0:175.0:168.0,11.0:142.0:151.0,2.5:110.0:122.0
+    SCN|fourteen|140.0|1.0:80.0:81.0,5.5:91.0:94.45,10.0:102.0:107.89999999999999,14.5:113.0:112.35,19.0:124.0:125.80000000000001,23.5:135.0:139.25,28.0:146.0:143.7,32.5:157.0:157.15,37.0:168.0:170.6,41.5:179.0:175.04999999999998,46.0:190.0:188.5,50.5:201.0:201.95,55.0:212.0:206.39999999999998,59.5:223.0:219.85
+    VEC|juggluco|sane_weighted_ols|fresh|133.1670692622113
+    VEC|juggluco|sane_weighted_ols|balanced|133.1440213644525
+    VEC|juggluco|sane_weighted_ols|stable|133.1386124439942
+    VEC|juggluco|xdrip_median_slope|fresh|134.73901098901098
+    VEC|juggluco|xdrip_median_slope|balanced|134.73901098901098
+    VEC|juggluco|xdrip_median_slope|stable|134.73901098901098
+    VEC|juggluco|time_weighted_robust_regression|fresh|133.04646224740998
+    VEC|juggluco|time_weighted_robust_regression|balanced|133.0955531888265
+    VEC|juggluco|time_weighted_robust_regression|stable|133.11410430356094
+    VEC|juggluco|elastic_time_weighted_interpolation|fresh|131.357573616885
+    VEC|juggluco|elastic_time_weighted_interpolation|balanced|131.38419581451933
+    VEC|juggluco|elastic_time_weighted_interpolation|stable|131.39466745527508
+    VEC|juggluco|adaptive_ensemble|fresh|132.1478268282397
+    VEC|juggluco|adaptive_ensemble|balanced|132.1624965005531
+    VEC|juggluco|adaptive_ensemble|stable|132.16877454300433
+    VEC|weightSwitch|sane_weighted_ols|fresh|111.64953625794465
+    VEC|weightSwitch|sane_weighted_ols|balanced|118.20972231106904
+    VEC|weightSwitch|sane_weighted_ols|stable|120.55034841568184
+    VEC|weightSwitch|xdrip_median_slope|fresh|134.60000000000002
+    VEC|weightSwitch|xdrip_median_slope|balanced|134.60000000000002
+    VEC|weightSwitch|xdrip_median_slope|stable|134.60000000000002
+    VEC|weightSwitch|time_weighted_robust_regression|fresh|123.24959279947595
+    VEC|weightSwitch|time_weighted_robust_regression|balanced|128.93634604094095
+    VEC|weightSwitch|time_weighted_robust_regression|stable|130.9382158207649
+    VEC|weightSwitch|elastic_time_weighted_interpolation|fresh|153.64527169412133
+    VEC|weightSwitch|elastic_time_weighted_interpolation|balanced|161.53482226911066
+    VEC|weightSwitch|elastic_time_weighted_interpolation|stable|164.2246181334355
+    VEC|weightSwitch|adaptive_ensemble|fresh|137.3024203981354
+    VEC|weightSwitch|adaptive_ensemble|balanced|142.80538573098863
+    VEC|weightSwitch|adaptive_ensemble|stable|144.7138690702542
+    VEC|twoAnchor|sane_weighted_ols|fresh|132.07876466867143
+    VEC|twoAnchor|sane_weighted_ols|balanced|132.16430019559527
+    VEC|twoAnchor|sane_weighted_ols|stable|132.19459732994386
+    VEC|twoAnchor|xdrip_median_slope|fresh|132.5
+    VEC|twoAnchor|xdrip_median_slope|balanced|132.5
+    VEC|twoAnchor|xdrip_median_slope|stable|132.5
+    VEC|twoAnchor|time_weighted_robust_regression|fresh|132.35258766964373
+    VEC|twoAnchor|time_weighted_robust_regression|balanced|132.4335918582853
+    VEC|twoAnchor|time_weighted_robust_regression|stable|132.46204538589404
+    VEC|twoAnchor|elastic_time_weighted_interpolation|fresh|132.40706164695294
+    VEC|twoAnchor|elastic_time_weighted_interpolation|balanced|132.43255750537895
+    VEC|twoAnchor|elastic_time_weighted_interpolation|stable|132.44211626736825
+    VEC|twoAnchor|adaptive_ensemble|fresh|132.2720224794664
+    VEC|twoAnchor|adaptive_ensemble|balanced|132.3148348452322
+    VEC|twoAnchor|adaptive_ensemble|stable|132.33019668673458
+    VEC|coincident|sane_weighted_ols|fresh|138.5044526538532
+    VEC|coincident|sane_weighted_ols|balanced|138.3699377075829
+    VEC|coincident|sane_weighted_ols|stable|138.322567257079
+    VEC|coincident|xdrip_median_slope|fresh|137.82070578932755
+    VEC|coincident|xdrip_median_slope|balanced|137.64438782057726
+    VEC|coincident|xdrip_median_slope|stable|137.5825141920359
+    VEC|coincident|time_weighted_robust_regression|fresh|137.74059352409358
+    VEC|coincident|time_weighted_robust_regression|balanced|137.60829671936384
+    VEC|coincident|time_weighted_robust_regression|stable|137.56188673647603
+    VEC|coincident|elastic_time_weighted_interpolation|fresh|137.88033845845433
+    VEC|coincident|elastic_time_weighted_interpolation|balanced|137.7257233330149
+    VEC|coincident|elastic_time_weighted_interpolation|stable|137.67174700662483
+    VEC|coincident|adaptive_ensemble|fresh|137.96302622761937
+    VEC|coincident|adaptive_ensemble|balanced|137.85967996669365
+    VEC|coincident|adaptive_ensemble|stable|137.82348366995816
+    VEC|tightFit|sane_weighted_ols|fresh|130.01
+    VEC|tightFit|sane_weighted_ols|balanced|130.01
+    VEC|tightFit|sane_weighted_ols|stable|130.01000000000002
+    VEC|tightFit|xdrip_median_slope|fresh|130.01
+    VEC|tightFit|xdrip_median_slope|balanced|130.01
+    VEC|tightFit|xdrip_median_slope|stable|130.01
+    VEC|tightFit|time_weighted_robust_regression|fresh|130.01000000000005
+    VEC|tightFit|time_weighted_robust_regression|balanced|130.01
+    VEC|tightFit|time_weighted_robust_regression|stable|130.01000000000002
+    VEC|tightFit|elastic_time_weighted_interpolation|fresh|130.01
+    VEC|tightFit|elastic_time_weighted_interpolation|balanced|130.01
+    VEC|tightFit|elastic_time_weighted_interpolation|stable|130.01000000000002
+    VEC|tightFit|adaptive_ensemble|fresh|130.01000000000002
+    VEC|tightFit|adaptive_ensemble|balanced|130.01000000000002
+    VEC|tightFit|adaptive_ensemble|stable|130.01000000000005
+    VEC|tightCluster|sane_weighted_ols|fresh|132.50156873665648
+    VEC|tightCluster|sane_weighted_ols|balanced|132.50156873665648
+    VEC|tightCluster|sane_weighted_ols|stable|132.50156873665645
+    VEC|tightCluster|xdrip_median_slope|fresh|132.5
+    VEC|tightCluster|xdrip_median_slope|balanced|132.5
+    VEC|tightCluster|xdrip_median_slope|stable|132.5
+    VEC|tightCluster|time_weighted_robust_regression|fresh|132.50240593524094
+    VEC|tightCluster|time_weighted_robust_regression|balanced|132.50108296719364
+    VEC|tightCluster|time_weighted_robust_regression|stable|132.50061886736475
+    VEC|tightCluster|elastic_time_weighted_interpolation|fresh|132.50206120314274
+    VEC|tightCluster|elastic_time_weighted_interpolation|balanced|132.50162232460514
+    VEC|tightCluster|elastic_time_weighted_interpolation|stable|132.5014634739349
+    VEC|tightCluster|adaptive_ensemble|fresh|132.50401378554088
+    VEC|tightCluster|adaptive_ensemble|balanced|132.5035367543653
+    VEC|tightCluster|adaptive_ensemble|stable|132.50336750568212
+    VEC|oldAnchors|sane_weighted_ols|fresh|130.84547667335968
+    VEC|oldAnchors|sane_weighted_ols|balanced|131.42659945681842
+    VEC|oldAnchors|sane_weighted_ols|stable|131.73920546247717
+    VEC|oldAnchors|xdrip_median_slope|fresh|132.5
+    VEC|oldAnchors|xdrip_median_slope|balanced|132.5
+    VEC|oldAnchors|xdrip_median_slope|stable|132.5
+    VEC|oldAnchors|time_weighted_robust_regression|fresh|131.01184357529598
+    VEC|oldAnchors|time_weighted_robust_regression|balanced|131.73333333333335
+    VEC|oldAnchors|time_weighted_robust_regression|stable|132.05036627803233
+    VEC|oldAnchors|elastic_time_weighted_interpolation|fresh|132.15061037839791
+    VEC|oldAnchors|elastic_time_weighted_interpolation|balanced|132.1773517547246
+    VEC|oldAnchors|elastic_time_weighted_interpolation|stable|132.22198333730984
+    VEC|oldAnchors|adaptive_ensemble|fresh|131.63470333761708
+    VEC|oldAnchors|adaptive_ensemble|balanced|131.91413908298296
+    VEC|oldAnchors|adaptive_ensemble|stable|132.0642636841389
+    VEC|nearlyCoincident|sane_weighted_ols|fresh|140.00000000000003
+    VEC|nearlyCoincident|sane_weighted_ols|balanced|140.00000000000003
+    VEC|nearlyCoincident|sane_weighted_ols|stable|140.00000000000003
+    VEC|nearlyCoincident|xdrip_median_slope|fresh|140.0
+    VEC|nearlyCoincident|xdrip_median_slope|balanced|140.0
+    VEC|nearlyCoincident|xdrip_median_slope|stable|140.0
+    VEC|nearlyCoincident|time_weighted_robust_regression|fresh|140.0
+    VEC|nearlyCoincident|time_weighted_robust_regression|balanced|140.0
+    VEC|nearlyCoincident|time_weighted_robust_regression|stable|140.0
+    VEC|nearlyCoincident|elastic_time_weighted_interpolation|fresh|140.0
+    VEC|nearlyCoincident|elastic_time_weighted_interpolation|balanced|140.0
+    VEC|nearlyCoincident|elastic_time_weighted_interpolation|stable|140.0
+    VEC|nearlyCoincident|adaptive_ensemble|fresh|140.0
+    VEC|nearlyCoincident|adaptive_ensemble|balanced|140.00000000000003
+    VEC|nearlyCoincident|adaptive_ensemble|stable|140.0
+    VEC|forkGap|sane_weighted_ols|fresh|166.9055287171229
+    VEC|forkGap|sane_weighted_ols|balanced|166.9055287171229
+    VEC|forkGap|sane_weighted_ols|stable|166.9055287171229
+    VEC|forkGap|xdrip_median_slope|fresh|166.11111111111111
+    VEC|forkGap|xdrip_median_slope|balanced|166.11111111111111
+    VEC|forkGap|xdrip_median_slope|stable|166.11111111111111
+    VEC|forkGap|time_weighted_robust_regression|fresh|167.39632573962575
+    VEC|forkGap|time_weighted_robust_regression|balanced|167.4227851005717
+    VEC|forkGap|time_weighted_robust_regression|stable|167.43206709714923
+    VEC|forkGap|elastic_time_weighted_interpolation|fresh|167.00506573098778
+    VEC|forkGap|elastic_time_weighted_interpolation|balanced|167.01459649366606
+    VEC|forkGap|elastic_time_weighted_interpolation|stable|167.01803916503553
+    VEC|forkGap|adaptive_ensemble|fresh|167.8831812106908
+    VEC|forkGap|adaptive_ensemble|balanced|167.89146090904424
+    VEC|forkGap|adaptive_ensemble|stable|167.89439900152163
+    VEC|constantOffset|sane_weighted_ols|fresh|210.00000000000003
+    VEC|constantOffset|sane_weighted_ols|balanced|210.0
+    VEC|constantOffset|sane_weighted_ols|stable|210.0
+    VEC|constantOffset|xdrip_median_slope|fresh|210.0
+    VEC|constantOffset|xdrip_median_slope|balanced|210.0
+    VEC|constantOffset|xdrip_median_slope|stable|210.0
+    VEC|constantOffset|time_weighted_robust_regression|fresh|209.99999999999997
+    VEC|constantOffset|time_weighted_robust_regression|balanced|209.99999999999997
+    VEC|constantOffset|time_weighted_robust_regression|stable|210.00000000000003
+    VEC|constantOffset|elastic_time_weighted_interpolation|fresh|209.99999999999997
+    VEC|constantOffset|elastic_time_weighted_interpolation|balanced|210.0
+    VEC|constantOffset|elastic_time_weighted_interpolation|stable|210.00000000000003
+    VEC|constantOffset|adaptive_ensemble|fresh|210.00000000000003
+    VEC|constantOffset|adaptive_ensemble|balanced|210.00000000000003
+    VEC|constantOffset|adaptive_ensemble|stable|210.00000000000003
+    VEC|fiveSticks|sane_weighted_ols|fresh|154.57608211887774
+    VEC|fiveSticks|sane_weighted_ols|balanced|152.4040628872511
+    VEC|fiveSticks|sane_weighted_ols|stable|151.29341264651907
+    VEC|fiveSticks|xdrip_median_slope|fresh|150.342167721519
+    VEC|fiveSticks|xdrip_median_slope|balanced|150.342167721519
+    VEC|fiveSticks|xdrip_median_slope|stable|150.342167721519
+    VEC|fiveSticks|time_weighted_robust_regression|fresh|154.46183781606
+    VEC|fiveSticks|time_weighted_robust_regression|balanced|152.40707610239866
+    VEC|fiveSticks|time_weighted_robust_regression|stable|151.47794178009815
+    VEC|fiveSticks|elastic_time_weighted_interpolation|fresh|155.65317063247883
+    VEC|fiveSticks|elastic_time_weighted_interpolation|balanced|153.56347628564305
+    VEC|fiveSticks|elastic_time_weighted_interpolation|stable|152.37036588424445
+    VEC|fiveSticks|adaptive_ensemble|fresh|154.58419422591885
+    VEC|fiveSticks|adaptive_ensemble|balanced|153.055413668788
+    VEC|fiveSticks|adaptive_ensemble|stable|152.2466651426619
+    VEC|fourteen|sane_weighted_ols|fresh|141.29413649225944
+    VEC|fourteen|sane_weighted_ols|balanced|140.81000006189225
+    VEC|fourteen|sane_weighted_ols|stable|140.76266271203292
+    VEC|fourteen|xdrip_median_slope|fresh|141.0
+    VEC|fourteen|xdrip_median_slope|balanced|141.0
+    VEC|fourteen|xdrip_median_slope|stable|141.0
+    VEC|fourteen|time_weighted_robust_regression|fresh|141.1223592349413
+    VEC|fourteen|time_weighted_robust_regression|balanced|140.81930059555714
+    VEC|fourteen|time_weighted_robust_regression|stable|140.74765838251184
+    VEC|fourteen|elastic_time_weighted_interpolation|fresh|141.28301553337084
+    VEC|fourteen|elastic_time_weighted_interpolation|balanced|140.9221184318284
+    VEC|fourteen|elastic_time_weighted_interpolation|stable|140.8653452088302
+    VEC|fourteen|adaptive_ensemble|fresh|141.1863950980436
+    VEC|fourteen|adaptive_ensemble|balanced|140.94416840878517
+    VEC|fourteen|adaptive_ensemble|stable|140.90530931073707
+    """
 }
 
 final class SensorReachAndLinkProblemTests: XCTestCase {

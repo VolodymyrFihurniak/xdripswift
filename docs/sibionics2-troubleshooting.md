@@ -57,7 +57,7 @@ xDrip+ uses xDrip's own weighted calibration. The other methods are shown by nam
 - **Elastic interpolation**: a local fit weighted by glucose proximity, blended with the robust trend.
 - **Adaptive ensemble**: a weighted blend of the four above.
 
-One fingerstick is always a plain offset. **Calibration weighting** (Fresh, the JugglucoNG default; Balanced; Stable) sets how quickly older fingersticks lose influence. JugglucoNG evaluates the fit in the user's display unit, so the calculation follows xDrip's mg/dL or mmol/L setting. Only fingersticks taken at or before a reading affect it.
+One fingerstick is always a plain offset. **Calibration weighting** (Fresh, the JugglucoNG default; Balanced; Stable) sets how quickly older fingersticks lose influence. Since JugglucoNG's November 2026 fixes the fit gives the same value whether xDrip shows mg/dL or mmol/L (before, the nearest fingerstick pulled about ten times harder in mmol/L), and a new fingerstick no longer makes the value jump when it becomes the nearest one. Only fingersticks taken at or before a reading affect it.
 
 ## Sibionics 1 specifics
 
