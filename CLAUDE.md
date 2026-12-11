@@ -544,6 +544,15 @@ xDrip+'s 90 % bias ratio as tendency); `GlucoseReportAnalytics.sensorAccuracy`. 
 A reading does not say which model made it, so `RootApplicationCoordinator.recordSensorAccuracyLabel` keeps the source, `Sibionics2GlucoseModel` and calibration mode per `Sensor.id`
 (`SensorAccuracyLabelStore`, UserDefaults); a model change replays the history, so a sensor is shown under its current model only. Tests: end of `GMIStatisticsTests.swift`, numbers from
 `tools/sensor_accuracy_reference.py`. Not in the PDF report or a status line; xDrip+'s side-by-side algorithm evaluation is not ported.
+Advanced glucose metrics (`docs/advanced-glucose-metrics.md`, JugglucoNG `ui/stats/StatsAnalytics.kt` + `StatsViewModel.kt`, no setting; **uncompiled, never tried on a phone**): Statistics → CGM data, cards below the
+summary (`StatisticsAdvancedMetricsView` in `StatisticsView.swift`, phone `StatisticsCGMDataPage`, iPad `ipadContent`): comparison with the period before (7/30/60/90 days only; needs ≥ 24 readings now and ≥ 60 % of that count before),
+GRI (`3.0 VLow% + 2.4 Low% + 1.6 VHigh% + 0.8 High%`, zones A-E per 20), LBGI/HBGI, median + IQR, GVI, PGS, MAGE, MODD, dawn rise, best in-range streak. Pure maths = `GlucoseAdvancedAnalytics` at the end of `ReportModels.swift`
+(`GlucoseReportAnalytics.advancedMetrics`, filled by `StatisticsManager.makeAdvancedMetrics`; the previous period is fetched with `fetchSamples` directly, **never through `cachedSamples`**, which would replace the one-window cache of the
+current period). **Owner decisions/deviations**: GRI on the fixed consensus bands 54/70/180/250 (owner chose them on a decision card, JugglucoNG uses the user's own bands), exactly 250 mg/dL is high (JugglucoNG: very high),
+comparison up to 90 days (JugglucoNG 30), doubles for floats, PGS trend not shown (JugglucoNG's sign reads backwards). Not ported: weekday stats and user-ordered cards (`StatsLayout.kt`), PDF report. Strings `common_statistics_*` (abbreviations are literals).
+Tests `AdvancedGlucoseMetricsTests` (end of `GMIStatisticsTests.swift`): numbers from the unchanged Kotlin on the JVM (`tools/advanced_metrics_reference/run.py <JugglucoNG clone> [zone]`, run for UTC and Europe/Kyiv) cross-checked by
+`reference.py` (Python port of the Swift code, 0 mismatches); series are integer-only (`datasets.py`) so Swift regenerates them exactly.
+
 ## Nightscout "Send history again" (xDrip+ NightscoutBackfillActivity)
 
 Settings → Nightscout → Upload options → Send History Again (`docs/nightscout-backfill.md`; **uncompiled, never tried against a real server**).

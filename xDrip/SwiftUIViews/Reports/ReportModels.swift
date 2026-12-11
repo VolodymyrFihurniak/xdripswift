@@ -217,6 +217,8 @@ struct GlucoseReportAnalytics {
     var insights = GlucoseReportInsights()
     /// The readings against the fingersticks of the period (xDrip+ accuracy evaluation).
     var sensorAccuracy = SensorAccuracyReport()
+    /// Glycemia Risk Index, LBGI/HBGI, MAGE, MODD, GVI and the comparison with the period before (JugglucoNG statistics).
+    var advancedMetrics: GlucoseAdvancedMetrics?
 
     var hasData: Bool {
         sampleCount > 0
@@ -1825,5 +1827,642 @@ enum SensorAccuracyEngine {
         }
         report.groups = groups
         return report
+    }
+}
+
+// MARK: - Advanced glucose metrics
+
+// Port of JugglucoNG's `StatsAnalytics` (ui/stats/StatsAnalytics.kt) and the way its `StatsViewModel` wires the
+// numbers together: Glycemia Risk Index, Kovatchev's LBGI/HBGI, the glucose variability index (GVI), the personal
+// glycemic state (PGS, `psg` in JugglucoNG), MAGE, MODD, the dawn rise, the longest in-range streak, the
+// interquartile range and the comparison with the period before. Pure maths over `GlucoseMetricPoint`s: no Core Data, no UI.
+// Vectors in `AdvancedGlucoseMetricsTests` come from the unchanged Kotlin run on the JVM (`tools/advanced_metrics_reference`).
+// Differences from JugglucoNG: doubles instead of floats, the five bands are the consensus limits this screen already
+// uses (JugglucoNG takes the user's own bands), and a reading of exactly 250 mg/dL is high, not very high, as in the
+// consensus and in `GlucoseReportRangeDistribution`.
+
+/// One reading for the advanced metrics: whole milliseconds since 1970 and mg/dL.
+struct GlucoseMetricPoint: Equatable {
+    var milliseconds: Int64
+    var mgDl: Double
+}
+
+/// The limits the risk index, the personal glycemic state and the in-range streak work on, in mg/dL.
+struct GlucoseMetricBands: Equatable {
+    var veryLow: Double
+    var low: Double
+    var high: Double
+    var veryHigh: Double
+
+    /// The international consensus limits (54 / 70 / 180 / 250) of the rest of the Statistics screen.
+    static let consensus = GlucoseMetricBands(
+        veryLow: GlucoseReportClinicalConstants.veryLowMgDl,
+        low: GlucoseReportClinicalConstants.timeInRangeLowMgDl,
+        high: GlucoseReportClinicalConstants.timeInRangeHighMgDl,
+        veryHigh: GlucoseReportClinicalConstants.veryHighMgDl
+    )
+}
+
+/// Share of readings, in percent, in each of the five bands.
+struct GlucoseBandShares: Equatable {
+    var veryLow = 0.0
+    var low = 0.0
+    var inRange = 0.0
+    var high = 0.0
+    var veryHigh = 0.0
+}
+
+/// Glycemia Risk Index zones, split at every 20 points (Klonoff et al., 2023).
+enum GlycemiaRiskZone: Int, CaseIterable, Equatable {
+    case a, b, c, d, e
+
+    init(value: Double) {
+        if value < 20 {
+            self = .a
+        } else if value < 40 {
+            self = .b
+        } else if value < 60 {
+            self = .c
+        } else if value < 80 {
+            self = .d
+        } else {
+            self = .e
+        }
+    }
+
+    var letter: String {
+        switch self {
+        case .a: return "A"
+        case .b: return "B"
+        case .c: return "C"
+        case .d: return "D"
+        case .e: return "E"
+        }
+    }
+}
+
+/// GRI = 3.0 x very low % + 2.4 x low % + 1.6 x very high % + 0.8 x high %, at most 100.
+struct GlycemiaRiskIndex: Equatable {
+    var value = 0.0
+    var zone = GlycemiaRiskZone.a
+    var hypoComponent = 0.0
+    var hyperComponent = 0.0
+}
+
+/// Kovatchev's low and high blood glucose indices.
+struct GlucoseRiskIndices: Equatable {
+    var lbgi = 0.0
+    var hbgi = 0.0
+}
+
+enum GlucoseVariabilityLevel: Equatable {
+    case veryStable, stable, moderate, unstable
+}
+
+struct GlucoseVariabilityIndex: Equatable {
+    var value = 1.0
+    var level = GlucoseVariabilityLevel.veryStable
+    /// 100 at GVI 0.8, 0 from GVI 2.4.
+    var stabilityPercent = 100.0
+    var rateOfChangeMgDlPerMinute = 0.0
+}
+
+enum PersonalGlycemicStateKind: Equatable {
+    case stable, elevated, low, unstable
+}
+
+/// JugglucoNG's personal glycemic state: the average, how sure it is and how the first half of the period compares with the second.
+struct PersonalGlycemicState: Equatable {
+    var baselineMgDl = 0.0
+    var state = PersonalGlycemicStateKind.stable
+    /// (first half average - second half average) / second half average, between -1 and 1: positive when glucose was higher earlier.
+    var trend = 0.0
+    var confidencePercent = 0.0
+}
+
+/// One calendar day of readings, for the in-range streak.
+struct GlucoseDayRange: Equatable {
+    let start: Date
+    let readingCount: Int
+    let inRangePercent: Double
+}
+
+/// The numbers that are carried across two periods.
+struct GlucosePeriodScalars: Equatable {
+    var readingCount = 0
+    var averageMgDl = 0.0
+    var inRangePercent = 0.0
+    var cvPercent = 0.0
+    var griValue = 0.0
+}
+
+struct GlucosePeriodComparison: Equatable {
+    let current: GlucosePeriodScalars
+    let inRangeDelta: Double
+    let averageDelta: Double
+    let cvDelta: Double
+    let griDelta: Double
+    let previous: GlucosePeriodScalars
+}
+
+/// Everything the advanced metrics cards read for one period.
+struct GlucoseAdvancedMetrics: Equatable {
+    var readingCount = 0
+    var medianMgDl = 0.0
+    var firstQuartileMgDl = 0.0
+    var thirdQuartileMgDl = 0.0
+    var gri = GlycemiaRiskIndex()
+    var risk = GlucoseRiskIndices()
+    var gvi = GlucoseVariabilityIndex()
+    var psg = PersonalGlycemicState()
+    var mageMgDl = 0.0
+    var moddMgDl = 0.0
+    var dawnRiseMgDl = 0.0
+    var bestStreakDays = 0
+    var comparison: GlucosePeriodComparison?
+
+    var interquartileRangeMgDl: Double {
+        max(thirdQuartileMgDl - firstQuartileMgDl, 0)
+    }
+}
+
+enum GlucoseAdvancedAnalytics {
+    static let minuteMilliseconds: Int64 = 60_000
+    static let dayMilliseconds: Int64 = 86_400_000
+    /// The longest period that is compared with the one before it (7, 30, 60 and 90 days).
+    static let maximumComparisonDays = 90
+    /// Below this a change from one period to the next is noise.
+    static let minimumComparisonReadings = 24
+    /// The earlier period needs this share of the current period's readings to count.
+    static let minimumComparisonCoverage = 0.6
+
+    private static let defaultCadenceMilliseconds: Int64 = 5 * minuteMilliseconds
+    private static let variabilityBucketMilliseconds: Int64 = 5 * minuteMilliseconds
+    private static let noiseSpikeThresholdMgDl = 18.0
+    private static let noiseNeighbourDistanceMgDl = 9.0
+    private static let maximumRateMgDlPerMinute = 6.0
+    private static let maximumPsgConfidenceSamples = 288.0
+
+    // MARK: Input
+
+    /// Readings as points, oldest first.
+    static func points(from samples: [(date: Date, mgDl: Double)]) -> [GlucoseMetricPoint] {
+        sortedByTime(samples.map {
+            GlucoseMetricPoint(milliseconds: Int64(($0.date.timeIntervalSince1970 * 1000).rounded()), mgDl: $0.mgDl)
+        })
+    }
+
+    static func sortedByTime(_ points: [GlucoseMetricPoint]) -> [GlucoseMetricPoint] {
+        var previous = Int64.min
+        for point in points {
+            if point.milliseconds < previous {
+                return points.sorted { $0.milliseconds < $1.milliseconds }
+            }
+            previous = point.milliseconds
+        }
+        return points
+    }
+
+    /// Median gap between readings, between one and fifteen minutes; five minutes when there are too few.
+    static func cadenceMilliseconds(_ points: [GlucoseMetricPoint]) -> Int64 {
+        guard points.count >= 3 else { return defaultCadenceMilliseconds }
+        var deltas = [Int64]()
+        deltas.reserveCapacity(points.count - 1)
+        for index in 1 ..< points.count {
+            let delta = points[index].milliseconds - points[index - 1].milliseconds
+            if delta >= minuteMilliseconds && delta <= 15 * minuteMilliseconds {
+                deltas.append(delta)
+            }
+        }
+        guard !deltas.isEmpty else { return defaultCadenceMilliseconds }
+        deltas.sort()
+        return deltas[deltas.count / 2]
+    }
+
+    /// Linear-interpolated percentile (0...1) over an already sorted list.
+    static func percentile(_ sorted: [Double], _ fraction: Double) -> Double {
+        guard !sorted.isEmpty else { return 0 }
+        guard sorted.count > 1 else { return sorted[0] }
+        let position = min(max(fraction, 0), 1) * Double(sorted.count - 1)
+        let lower = Int(position)
+        let upper = min(lower + 1, sorted.count - 1)
+        let weight = position - Double(lower)
+        return sorted[lower] + (sorted[upper] - sorted[lower]) * weight
+    }
+
+    // MARK: Bands, GRI, LBGI/HBGI
+
+    static func bandShares(_ values: [Double], bands: GlucoseMetricBands = .consensus) -> GlucoseBandShares {
+        guard !values.isEmpty else { return GlucoseBandShares() }
+        var veryLow = 0, low = 0, inRange = 0, high = 0, veryHigh = 0
+        for value in values {
+            if value < bands.veryLow {
+                veryLow += 1
+            } else if value < bands.low {
+                low += 1
+            } else if value <= bands.high {
+                inRange += 1
+            } else if value <= bands.veryHigh {
+                high += 1
+            } else {
+                veryHigh += 1
+            }
+        }
+        let total = Double(values.count)
+        return GlucoseBandShares(
+            veryLow: Double(veryLow) * 100 / total,
+            low: Double(low) * 100 / total,
+            inRange: Double(inRange) * 100 / total,
+            high: Double(high) * 100 / total,
+            veryHigh: Double(veryHigh) * 100 / total
+        )
+    }
+
+    static func glycemiaRiskIndex(_ values: [Double], bands: GlucoseMetricBands = .consensus) -> GlycemiaRiskIndex {
+        guard !values.isEmpty else { return GlycemiaRiskIndex() }
+        let shares = bandShares(values, bands: bands)
+        let hypo = 3.0 * shares.veryLow + 2.4 * shares.low
+        let hyper = 1.6 * shares.veryHigh + 0.8 * shares.high
+        let value = min(max(hypo + hyper, 0), 100)
+        return GlycemiaRiskIndex(value: value, zone: GlycemiaRiskZone(value: value), hypoComponent: hypo, hyperComponent: hyper)
+    }
+
+    /// Risk of each reading is 10 f(x)^2 with f(x) = 1.509 (ln(x)^1.084 - 5.381); LBGI averages it over the readings below the
+    /// symmetry point (about 112.6 mg/dL), HBGI over the readings above, both divided by all readings.
+    static func riskIndices(_ values: [Double]) -> GlucoseRiskIndices {
+        var lowSum = 0.0
+        var highSum = 0.0
+        var counted = 0
+        for value in values where value > 0 {
+            let transformed = 1.509 * (pow(log(value), 1.084) - 5.381)
+            let risk = 10 * transformed * transformed
+            if transformed < 0 {
+                lowSum += risk
+            } else {
+                highSum += risk
+            }
+            counted += 1
+        }
+        guard counted > 0 else { return GlucoseRiskIndices() }
+        return GlucoseRiskIndices(lbgi: lowSum / Double(counted), hbgi: highSum / Double(counted))
+    }
+
+    // MARK: Noise-robust series, GVI, PGS
+
+    /// The series the variability scores work on: the median of every five-minute bucket (so a 1-minute sensor counts like a
+    /// 5-minute one), lone spikes replaced by the mean of their neighbours and jumps limited to 6 mg/dL per minute.
+    static func variabilitySeries(_ input: [GlucoseMetricPoint]) -> [GlucoseMetricPoint] {
+        let points = sortedByTime(input)
+        if points.count <= 8 { return points }
+
+        var series = [GlucoseMetricPoint]()
+        var start = 0
+        while start < points.count {
+            let bucket = points[start].milliseconds / variabilityBucketMilliseconds
+            var end = start + 1
+            while end < points.count && points[end].milliseconds / variabilityBucketMilliseconds == bucket {
+                end += 1
+            }
+            let center = points[start + (end - start) / 2]
+            let median = percentile(points[start ..< end].map { $0.mgDl }.sorted(), 0.5)
+            series.append(GlucoseMetricPoint(milliseconds: center.milliseconds, mgDl: median))
+            start = end
+        }
+        if series.count <= 2 { return series }
+
+        for index in 1 ..< series.count - 1 {
+            let previous = series[index - 1].mgDl
+            let current = series[index].mgDl
+            let next = series[index + 1].mgDl
+            let neighbourhoodMiddle = (previous + next) / 2
+            if abs(current - neighbourhoodMiddle) >= noiseSpikeThresholdMgDl && abs(previous - next) <= noiseNeighbourDistanceMgDl {
+                series[index].mgDl = neighbourhoodMiddle
+            }
+        }
+
+        for index in 1 ..< series.count {
+            let previous = series[index - 1]
+            let current = series[index]
+            let elapsedMinutes = max(Double(current.milliseconds - previous.milliseconds) / 60_000, 1)
+            let maximumDelta = maximumRateMgDlPerMinute * elapsedMinutes
+            let delta = current.mgDl - previous.mgDl
+            if abs(delta) > maximumDelta {
+                series[index].mgDl = previous.mgDl + (delta < 0 ? -maximumDelta : maximumDelta)
+            }
+        }
+        return series
+    }
+
+    static func variabilityIndex(_ input: [GlucoseMetricPoint], averageMgDl: Double, standardDeviationMgDl: Double) -> GlucoseVariabilityIndex {
+        guard input.count >= 2 else { return GlucoseVariabilityIndex() }
+        let points = sortedByTime(input)
+        var totalDelta = 0.0
+        var rateSum = 0.0
+        var rateSamples = 0
+        for index in 1 ..< points.count {
+            let delta = abs(points[index].mgDl - points[index - 1].mgDl)
+            let elapsedMinutes = Double(points[index].milliseconds - points[index - 1].milliseconds) / 60_000
+            totalDelta += delta
+            if elapsedMinutes > 0 && elapsedMinutes < 30 {
+                rateSum += delta / elapsedMinutes
+                rateSamples += 1
+            }
+        }
+        let meanDelta = totalDelta / Double(max(points.count - 1, 1))
+        let cvFactor = averageMgDl > 0 ? max(standardDeviationMgDl / averageMgDl, 0) : 0
+        let rateOfChange = rateSamples > 0 ? rateSum / Double(rateSamples) : 0
+        let normalizedDelta = averageMgDl > 0 ? min(max(meanDelta / averageMgDl, 0), 1.2) : 0
+        let normalizedRate = min(max(rateOfChange / 3.5, 0), 1)
+        let value = min(max(1 + cvFactor * 1.1 + normalizedDelta * 0.9 + normalizedRate * 0.6, 0.8), 3)
+        let stability = min(max((2.4 - value) / 1.6 * 100, 0), 100)
+        let level: GlucoseVariabilityLevel
+        if value < 1.25 {
+            level = .veryStable
+        } else if value < 1.55 {
+            level = .stable
+        } else if value < 1.90 {
+            level = .moderate
+        } else {
+            level = .unstable
+        }
+        return GlucoseVariabilityIndex(value: value, level: level, stabilityPercent: stability, rateOfChangeMgDlPerMinute: rateOfChange)
+    }
+
+    static func personalGlycemicState(
+        _ input: [GlucoseMetricPoint],
+        averageMgDl: Double,
+        cvPercent: Double,
+        bands: GlucoseMetricBands = .consensus
+    ) -> PersonalGlycemicState {
+        guard !input.isEmpty else { return PersonalGlycemicState() }
+        let points = sortedByTime(input)
+        let half = points.count / 2
+        let firstHalfAverage = half > 0 ? mean(points[..<half].map { $0.mgDl }) : averageMgDl
+        let secondHalfAverage = half < points.count ? mean(points[half...].map { $0.mgDl }) : averageMgDl
+        let trend = secondHalfAverage > 0 ? min(max((firstHalfAverage - secondHalfAverage) / secondHalfAverage, -1), 1) : 0
+        let sampleShare = min(Double(points.count), maximumPsgConfidenceSamples) / maximumPsgConfidenceSamples
+        let confidence = min(max(sampleShare * min(max(100 - cvPercent, 0), 100), 0), 100)
+        let state: PersonalGlycemicStateKind
+        if averageMgDl < bands.low {
+            state = .low
+        } else if averageMgDl > bands.high {
+            state = .elevated
+        } else if cvPercent > 36 {
+            state = .unstable
+        } else {
+            state = .stable
+        }
+        return PersonalGlycemicState(baselineMgDl: averageMgDl, state: state, trend: trend, confidencePercent: confidence)
+    }
+
+    // MARK: MAGE, MODD, dawn rise, streak
+
+    /// Mean amplitude of the swings (peak to nadir and back) that are larger than one standard deviation, on the noise-robust series.
+    static func mage(_ points: [GlucoseMetricPoint]) -> Double {
+        let values = variabilitySeries(points).map { $0.mgDl }
+        guard values.count >= 5 else { return 0 }
+        let average = mean(values)
+        let variance = values.reduce(0.0) { $0 + ($1 - average) * ($1 - average) } / Double(values.count)
+        let deviation = variance.squareRoot()
+        guard deviation > 0 else { return 0 }
+
+        var extrema = [values[0]]
+        for index in 1 ..< values.count - 1 {
+            let previous = values[index - 1]
+            let current = values[index]
+            let next = values[index + 1]
+            let isPeak = current > previous && current >= next
+            let isNadir = current < previous && current <= next
+            if isPeak || isNadir {
+                extrema.append(current)
+            }
+        }
+        extrema.append(values[values.count - 1])
+
+        var total = 0.0
+        var counted = 0
+        for index in 1 ..< extrema.count {
+            let amplitude = abs(extrema[index] - extrema[index - 1])
+            if amplitude > deviation {
+                total += amplitude
+                counted += 1
+            }
+        }
+        return counted == 0 ? 0 : total / Double(counted)
+    }
+
+    /// Mean of daily differences: every reading against the reading nearest to the same time a day earlier (at most half a cadence away).
+    static func modd(_ points: [GlucoseMetricPoint]) -> Double {
+        guard points.count >= 2 else { return 0 }
+        let tolerance = max(cadenceMilliseconds(points) / 2, 30_000)
+        let last = points.count - 1
+        var sum = 0.0
+        var counted = 0
+        var candidateIndex = 0
+        for point in points {
+            let target = point.milliseconds - dayMilliseconds
+            while candidateIndex < last && points[candidateIndex + 1].milliseconds <= target {
+                candidateIndex += 1
+            }
+            // The loop stops at the last reading at or before the target; the first one after it can be the nearer of the two.
+            var candidate = points[candidateIndex]
+            if candidateIndex < last {
+                let next = points[candidateIndex + 1]
+                if abs(next.milliseconds - target) < abs(candidate.milliseconds - target) {
+                    candidate = next
+                }
+            }
+            if abs(candidate.milliseconds - target) <= tolerance {
+                sum += abs(point.mgDl - candidate.mgDl)
+                counted += 1
+            }
+        }
+        return counted == 0 ? 0 : sum / Double(counted)
+    }
+
+    /// Readings of one local calendar day: where they start and end in the point list.
+    struct LocalDay {
+        let start: Date
+        let range: Range<Int>
+    }
+
+    /// Splits the readings by local calendar day and returns the local hour of each reading.
+    static func localDays(_ points: [GlucoseMetricPoint], calendar: Calendar) -> (days: [LocalDay], hours: [Int]) {
+        var days = [LocalDay]()
+        var hours = [Int]()
+        hours.reserveCapacity(points.count)
+        var currentKey = 0
+        var currentStart = Date(timeIntervalSince1970: 0)
+        var begin = 0
+        for (index, point) in points.enumerated() {
+            let date = Date(timeIntervalSince1970: Double(point.milliseconds) / 1000)
+            let components = calendar.dateComponents([.year, .month, .day, .hour], from: date)
+            let key = (components.year ?? 0) * 10_000 + (components.month ?? 0) * 100 + (components.day ?? 0)
+            hours.append(components.hour ?? 0)
+            if index == 0 {
+                currentKey = key
+                currentStart = calendar.startOfDay(for: date)
+            } else if key != currentKey {
+                days.append(LocalDay(start: currentStart, range: begin ..< index))
+                currentKey = key
+                currentStart = calendar.startOfDay(for: date)
+                begin = index
+            }
+        }
+        if !points.isEmpty {
+            days.append(LocalDay(start: currentStart, range: begin ..< points.count))
+        }
+        return (days, hours)
+    }
+
+    /// The dawn phenomenon: the median over the days of the climb from the lowest reading between 00:00 and 05:59 to the highest one
+    /// after it between 04:00 and 09:59.
+    static func dawnRise(_ points: [GlucoseMetricPoint], days: [LocalDay], hours: [Int]) -> Double {
+        var rises = [Double]()
+        for day in days {
+            var nadirIndex: Int?
+            for index in day.range where hours[index] <= 5 {
+                if let current = nadirIndex {
+                    if points[index].mgDl < points[current].mgDl { nadirIndex = index }
+                } else {
+                    nadirIndex = index
+                }
+            }
+            guard let nadir = nadirIndex else { continue }
+            var peakIndex: Int?
+            for index in day.range where hours[index] >= 4 && hours[index] <= 9 && points[index].milliseconds > points[nadir].milliseconds {
+                if let current = peakIndex {
+                    if points[index].mgDl > points[current].mgDl { peakIndex = index }
+                } else {
+                    peakIndex = index
+                }
+            }
+            guard let peak = peakIndex else { continue }
+            let rise = points[peak].mgDl - points[nadir].mgDl
+            if rise > 0 {
+                rises.append(rise)
+            }
+        }
+        guard !rises.isEmpty else { return 0 }
+        rises.sort()
+        return rises[rises.count / 2]
+    }
+
+    static func dayRanges(_ points: [GlucoseMetricPoint], days: [LocalDay], bands: GlucoseMetricBands = .consensus) -> [GlucoseDayRange] {
+        days.map { day in
+            var inRange = 0
+            for index in day.range where points[index].mgDl >= bands.low && points[index].mgDl <= bands.high {
+                inRange += 1
+            }
+            return GlucoseDayRange(start: day.start, readingCount: day.range.count, inRangePercent: Double(inRange) * 100 / Double(day.range.count))
+        }
+    }
+
+    /// Longest run of consecutive calendar days with at least `thresholdPercent` of the readings in range.
+    static func bestInRangeStreak(_ days: [GlucoseDayRange], thresholdPercent: Double = 70, calendar: Calendar) -> Int {
+        var best = 0
+        var current = 0
+        var previousStart: Date?
+        for day in days {
+            var consecutive = false
+            if let previousStart, let next = calendar.date(byAdding: .day, value: 1, to: previousStart) {
+                consecutive = calendar.isDate(next, inSameDayAs: day.start)
+            }
+            if day.inRangePercent >= thresholdPercent {
+                current = consecutive ? current + 1 : 1
+            } else {
+                current = 0
+            }
+            best = max(best, current)
+            previousStart = day.start
+        }
+        return best
+    }
+
+    // MARK: Comparison with the period before
+
+    static func periodScalars(_ values: [Double], bands: GlucoseMetricBands = .consensus) -> GlucosePeriodScalars {
+        guard !values.isEmpty else { return GlucosePeriodScalars() }
+        let average = mean(values)
+        let variance = values.reduce(0.0) { $0 + ($1 - average) * ($1 - average) } / Double(values.count)
+        let deviation = variance.squareRoot()
+        return GlucosePeriodScalars(
+            readingCount: values.count,
+            averageMgDl: average,
+            inRangePercent: bandShares(values, bands: bands).inRange,
+            cvPercent: average > 0 ? deviation / average * 100 : 0,
+            griValue: glycemiaRiskIndex(values, bands: bands).value
+        )
+    }
+
+    static func compare(current: GlucosePeriodScalars, previous: GlucosePeriodScalars) -> GlucosePeriodComparison? {
+        guard current.readingCount > 0, previous.readingCount > 0 else { return nil }
+        return GlucosePeriodComparison(
+            current: current,
+            inRangeDelta: current.inRangePercent - previous.inRangePercent,
+            averageDelta: current.averageMgDl - previous.averageMgDl,
+            cvDelta: current.cvPercent - previous.cvPercent,
+            griDelta: current.griValue - previous.griValue,
+            previous: previous
+        )
+    }
+
+    /// The comparison, or nil when either period has too few readings to say anything honest.
+    static func comparison(currentValues: [Double], previousValues: [Double], bands: GlucoseMetricBands = .consensus) -> GlucosePeriodComparison? {
+        guard currentValues.count >= minimumComparisonReadings,
+              Double(previousValues.count) >= Double(currentValues.count) * minimumComparisonCoverage else { return nil }
+        return compare(current: periodScalars(currentValues, bands: bands), previous: periodScalars(previousValues, bands: bands))
+    }
+
+    // MARK: Everything for one period
+
+    /// - Parameters:
+    ///   - points: the readings of the period.
+    ///   - previousValues: mg/dL values of the equally long period before it, when there is one to compare with.
+    static func metrics(
+        points input: [GlucoseMetricPoint],
+        previousValues: [Double]? = nil,
+        bands: GlucoseMetricBands = .consensus,
+        calendar: Calendar = .current
+    ) -> GlucoseAdvancedMetrics {
+        let points = sortedByTime(input)
+        guard !points.isEmpty else { return GlucoseAdvancedMetrics() }
+
+        let values = points.map { $0.mgDl }
+        let sortedValues = values.sorted()
+        let count = sortedValues.count
+        let average = mean(values)
+        let median = count % 2 == 0 ? (sortedValues[count / 2 - 1] + sortedValues[count / 2]) / 2 : sortedValues[count / 2]
+
+        // The variability scores use the noise-robust series, the personal glycemic state the plain average.
+        let series = variabilitySeries(points)
+        let seriesValues = series.map { $0.mgDl }
+        let seriesAverage = mean(seriesValues)
+        let seriesVariance = seriesValues.reduce(0.0) { $0 + ($1 - seriesAverage) * ($1 - seriesAverage) } / Double(seriesValues.count)
+        let seriesDeviation = seriesVariance.squareRoot()
+        let seriesCv = seriesAverage > 0 ? seriesDeviation / seriesAverage * 100 : 0
+
+        let local = localDays(points, calendar: calendar)
+        let ranges = dayRanges(points, days: local.days, bands: bands)
+
+        return GlucoseAdvancedMetrics(
+            readingCount: count,
+            medianMgDl: median,
+            firstQuartileMgDl: percentile(sortedValues, 0.25),
+            thirdQuartileMgDl: percentile(sortedValues, 0.75),
+            gri: glycemiaRiskIndex(values, bands: bands),
+            risk: riskIndices(values),
+            gvi: variabilityIndex(series, averageMgDl: seriesAverage, standardDeviationMgDl: seriesDeviation),
+            psg: personalGlycemicState(series, averageMgDl: average, cvPercent: seriesCv, bands: bands),
+            mageMgDl: mage(points),
+            moddMgDl: modd(points),
+            dawnRiseMgDl: dawnRise(points, days: local.days, hours: local.hours),
+            bestStreakDays: bestInRangeStreak(ranges, calendar: calendar),
+            comparison: previousValues.flatMap { comparison(currentValues: values, previousValues: $0, bands: bands) }
+        )
+    }
+
+    private static func mean(_ values: [Double]) -> Double {
+        values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
     }
 }

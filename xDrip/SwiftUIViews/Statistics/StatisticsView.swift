@@ -130,6 +130,10 @@ struct StatisticsView: View {
                             StatisticsSensorAccuracyCard(report: analytics.sensorAccuracy, usesMgDl: analytics.usesMgDl)
                         }
                     }
+
+                    if let metrics = analytics.advancedMetrics, metrics.readingCount > 0 {
+                        StatisticsAdvancedMetricsView(analytics: analytics, metrics: metrics, columnCount: width >= 980 ? 4 : 2)
+                    }
                 } else {
                     StatisticsAGPCard(analytics: analytics)
 
@@ -265,6 +269,9 @@ private struct StatisticsCGMDataPage: View {
             }
         }
         StatisticsSummaryView(analytics: analytics)
+        if let metrics = analytics.advancedMetrics, metrics.readingCount > 0 {
+            StatisticsAdvancedMetricsView(analytics: analytics, metrics: metrics)
+        }
     }
 }
 
@@ -733,6 +740,367 @@ private struct StatisticsSummaryView: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// How a number reads next to its threshold: the colour of the word under it.
+private enum StatisticsMetricTone {
+    case good, caution, bad, neutral
+
+    var color: Color {
+        switch self {
+        case .good: return ConstantsAppColors.statisticsInRange
+        case .caution: return ConstantsAppColors.statisticsHigh
+        case .bad: return ConstantsAppColors.statisticsLow
+        case .neutral: return Color(.colorSecondary)
+        }
+    }
+}
+
+private struct StatisticsMetricTile: View {
+    let title: String
+    let value: String
+    var status: String?
+    var detail: String?
+    var tone = StatisticsMetricTone.neutral
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title.uppercased())
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color(.colorSecondary))
+            Text(value)
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(Color(.colorPrimary))
+            if let status {
+                Text(status)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tone.color)
+            }
+            if let detail {
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(Color(.colorTertiary))
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Glycemia Risk Index with LBGI and HBGI, the variability and spread numbers (GVI, MAGE, day to day, dawn rise, IQR, PGS, best
+/// streak) and the comparison with the period before (`GlucoseAdvancedMetrics`, JugglucoNG statistics). The words under the
+/// numbers use JugglucoNG's thresholds: rough guides, not a diagnosis.
+private struct StatisticsAdvancedMetricsView: View {
+    let analytics: GlucoseReportAnalytics
+    let metrics: GlucoseAdvancedMetrics
+    var columnCount = 2
+
+    private let tileSpacing: CGFloat = 10
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: tileSpacing), count: columnCount)
+    }
+
+    private var usesMgDl: Bool { analytics.usesMgDl }
+
+    private var periodDays: Int {
+        Int((analytics.periodEnd.timeIntervalSince(analytics.periodStart) / 86_400).rounded())
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let comparison = metrics.comparison {
+                StatisticsSection(title: String(format: Texts_Common.statisticsComparisonTitle, periodDays)) {
+                    comparisonCard(comparison)
+                }
+            }
+
+            StatisticsSection(title: Texts_Common.statisticsRiskTitle, detail: "GRI") {
+                VStack(alignment: .leading, spacing: 8) {
+                    griTile
+                    LazyVGrid(columns: columns, spacing: tileSpacing) {
+                        lbgiTile
+                        hbgiTile
+                    }
+                    footnote(Texts_Common.statisticsRiskFooter)
+                        .padding(.horizontal, 10)
+                }
+            }
+
+            StatisticsSection(title: Texts_Common.statisticsVariabilityTitle) {
+                VStack(alignment: .leading, spacing: 8) {
+                    LazyVGrid(columns: columns, spacing: tileSpacing) {
+                        StatisticsMetricTile(
+                            title: Texts_Common.statisticsMedian,
+                            value: GlucoseReportFormatting.glucose(metrics.medianMgDl, usesMgDl: usesMgDl),
+                            detail: String(format: Texts_Common.statisticsMedianDetail,
+                                           GlucoseReportFormatting.axisGlucose(metrics.firstQuartileMgDl, usesMgDl: usesMgDl),
+                                           GlucoseReportFormatting.axisGlucose(metrics.thirdQuartileMgDl, usesMgDl: usesMgDl))
+                        )
+                        StatisticsMetricTile(
+                            title: "IQR",
+                            value: GlucoseReportFormatting.glucose(metrics.interquartileRangeMgDl, usesMgDl: usesMgDl),
+                            detail: Texts_Common.statisticsIqrDetail
+                        )
+                        gviTile
+                        pgsTile
+                        mageTile
+                        moddTile
+                        dawnTile
+                        StatisticsMetricTile(
+                            title: Texts_Common.statisticsBestStreak,
+                            value: String(metrics.bestStreakDays),
+                            detail: Texts_Common.statisticsBestStreakDetail,
+                            tone: metrics.bestStreakDays >= 3 ? .good : .caution
+                        )
+                    }
+                    footnote(Texts_Common.statisticsVariabilityFooter)
+                        .padding(.horizontal, 10)
+                }
+            }
+        }
+    }
+
+    // MARK: Risk
+
+    private var griTile: some View {
+        let gri = metrics.gri
+        let zoneText: String
+        switch gri.zone {
+        case .a: zoneText = String(format: Texts_Common.statisticsGriZoneLowest, gri.zone.letter)
+        case .e: zoneText = String(format: Texts_Common.statisticsGriZoneHighest, gri.zone.letter)
+        default: zoneText = String(format: Texts_Common.statisticsGriZone, gri.zone.letter)
+        }
+        let tone: StatisticsMetricTone
+        switch gri.zone {
+        case .a, .b: tone = .good
+        case .c: tone = .caution
+        case .d, .e: tone = .bad
+        }
+        return StatisticsMetricTile(
+            title: "GRI",
+            value: GlucoseReportFormatting.number(gri.value, decimalPlaces: 1),
+            status: zoneText,
+            detail: String(format: Texts_Common.statisticsGriComponents,
+                           GlucoseReportFormatting.number(gri.hypoComponent, decimalPlaces: 0),
+                           GlucoseReportFormatting.number(gri.hyperComponent, decimalPlaces: 0)),
+            tone: tone
+        )
+    }
+
+    private var lbgiTile: some View {
+        let value = metrics.risk.lbgi
+        let word: String
+        if value < 1.1 {
+            word = Texts_Common.statisticsRiskMinimal
+        } else if value < 2.5 {
+            word = Texts_Common.statisticsRiskLow
+        } else if value < 5 {
+            word = Texts_Common.statisticsRiskModerate
+        } else {
+            word = Texts_Common.statisticsRiskHigh
+        }
+        return StatisticsMetricTile(
+            title: "LBGI",
+            value: GlucoseReportFormatting.number(value, decimalPlaces: 1),
+            status: word,
+            detail: "< " + GlucoseReportFormatting.number(2.5, decimalPlaces: 1),
+            tone: value < 2.5 ? .good : .bad
+        )
+    }
+
+    private var hbgiTile: some View {
+        let value = metrics.risk.hbgi
+        let word: String
+        if value < 4.5 {
+            word = Texts_Common.statisticsRiskLow
+        } else if value < 9 {
+            word = Texts_Common.statisticsRiskModerate
+        } else {
+            word = Texts_Common.statisticsRiskHigh
+        }
+        return StatisticsMetricTile(
+            title: "HBGI",
+            value: GlucoseReportFormatting.number(value, decimalPlaces: 1),
+            status: word,
+            detail: "< " + GlucoseReportFormatting.number(4.5, decimalPlaces: 1),
+            tone: value < 4.5 ? .good : .bad
+        )
+    }
+
+    // MARK: Variability and spread
+
+    private var gviTile: some View {
+        let gvi = metrics.gvi
+        let word: String
+        switch gvi.level {
+        case .veryStable: word = Texts_Common.statisticsLevelVeryStable
+        case .stable: word = Texts_Common.statisticsLevelStable
+        case .moderate: word = Texts_Common.statisticsLevelModerate
+        case .unstable: word = Texts_Common.statisticsLevelUnstable
+        }
+        return StatisticsMetricTile(
+            title: "GVI",
+            value: GlucoseReportFormatting.number(gvi.value, decimalPlaces: 2),
+            status: word,
+            detail: "< " + GlucoseReportFormatting.number(1.55, decimalPlaces: 2),
+            tone: gvi.value < 1.55 ? .good : (gvi.value < 1.90 ? .caution : .bad)
+        )
+    }
+
+    private var pgsTile: some View {
+        let psg = metrics.psg
+        let word: String
+        let tone: StatisticsMetricTone
+        switch psg.state {
+        case .stable:
+            word = Texts_Common.statisticsLevelStable
+            tone = .good
+        case .elevated:
+            word = Texts_Common.statisticsStateElevated
+            tone = .bad
+        case .low:
+            word = Texts_Common.statisticsStateLow
+            tone = .bad
+        case .unstable:
+            word = Texts_Common.statisticsLevelUnstable
+            tone = .caution
+        }
+        return StatisticsMetricTile(
+            title: "PGS",
+            value: GlucoseReportFormatting.glucose(psg.baselineMgDl, usesMgDl: usesMgDl),
+            status: word,
+            detail: String(format: Texts_Common.statisticsPgsConfidence, GlucoseReportFormatting.percentage(psg.confidencePercent)),
+            tone: tone
+        )
+    }
+
+    private var mageTile: some View {
+        let value = metrics.mageMgDl
+        let (word, tone) = spreadWord(value, steadyBelow: 45, moderateBelow: 90)
+        return StatisticsMetricTile(
+            title: "MAGE",
+            value: GlucoseReportFormatting.glucose(value, usesMgDl: usesMgDl),
+            status: word,
+            detail: "< " + GlucoseReportFormatting.glucose(45, usesMgDl: usesMgDl),
+            tone: tone
+        )
+    }
+
+    private var moddTile: some View {
+        let value = metrics.moddMgDl
+        let (word, tone) = value > 0 ? spreadWord(value, steadyBelow: 36, moderateBelow: 60) : (Texts_Common.statisticsNone, StatisticsMetricTone.neutral)
+        return StatisticsMetricTile(
+            title: Texts_Common.statisticsDayToDay,
+            value: value > 0 ? GlucoseReportFormatting.glucose(value, usesMgDl: usesMgDl) : "—",
+            status: word,
+            detail: "< " + GlucoseReportFormatting.glucose(36, usesMgDl: usesMgDl),
+            tone: tone
+        )
+    }
+
+    private var dawnTile: some View {
+        let value = metrics.dawnRiseMgDl
+        let (word, tone) = value > 0 ? spreadWord(value, steadyBelow: 30, moderateBelow: 55) : (Texts_Common.statisticsNone, StatisticsMetricTone.neutral)
+        return StatisticsMetricTile(
+            title: Texts_Common.statisticsDawnRise,
+            value: value > 0 ? "+" + GlucoseReportFormatting.glucose(value, usesMgDl: usesMgDl) : "—",
+            status: word,
+            detail: Texts_Common.statisticsDawnRiseDetail,
+            tone: tone
+        )
+    }
+
+    /// Stable / Moderate / Unstable by two thresholds, as JugglucoNG words MAGE, day to day and dawn rise.
+    private func spreadWord(_ value: Double, steadyBelow: Double, moderateBelow: Double) -> (String, StatisticsMetricTone) {
+        if value < steadyBelow { return (Texts_Common.statisticsLevelStable, .good) }
+        if value < moderateBelow { return (Texts_Common.statisticsLevelModerate, .caution) }
+        return (Texts_Common.statisticsLevelUnstable, .bad)
+    }
+
+    // MARK: Comparison
+
+    private func comparisonCard(_ comparison: GlucosePeriodComparison) -> some View {
+        StatisticsCard {
+            comparisonRow(
+                title: Texts_Common.statisticsTimeInRange,
+                value: GlucoseReportFormatting.percentage(comparison.current.inRangePercent, decimals: 1),
+                before: GlucoseReportFormatting.percentage(comparison.previous.inRangePercent, decimals: 1),
+                delta: signed(comparison.inRangeDelta, text: GlucoseReportFormatting.percentage(abs(comparison.inRangeDelta), decimals: 1), decimals: 1),
+                tone: trendTone(comparison.inRangeDelta, higherIsBetter: true)
+            )
+            Divider()
+            comparisonRow(
+                title: Texts_Common.averageStatistics,
+                value: GlucoseReportFormatting.glucose(comparison.current.averageMgDl, usesMgDl: usesMgDl),
+                before: GlucoseReportFormatting.glucose(comparison.previous.averageMgDl, usesMgDl: usesMgDl),
+                delta: signed(comparison.averageDelta, text: GlucoseReportFormatting.glucose(abs(comparison.averageDelta), usesMgDl: usesMgDl), decimals: usesMgDl ? 0 : 1),
+                tone: .neutral
+            )
+            Divider()
+            comparisonRow(
+                title: Texts_Common.cvStatistics,
+                value: GlucoseReportFormatting.percentage(comparison.current.cvPercent, decimals: 1),
+                before: GlucoseReportFormatting.percentage(comparison.previous.cvPercent, decimals: 1),
+                delta: signed(comparison.cvDelta, text: GlucoseReportFormatting.percentage(abs(comparison.cvDelta), decimals: 1), decimals: 1),
+                tone: trendTone(comparison.cvDelta, higherIsBetter: false)
+            )
+            Divider()
+            comparisonRow(
+                title: "GRI",
+                value: GlucoseReportFormatting.number(comparison.current.griValue, decimalPlaces: 1),
+                before: GlucoseReportFormatting.number(comparison.previous.griValue, decimalPlaces: 1),
+                delta: signed(comparison.griDelta, text: GlucoseReportFormatting.number(abs(comparison.griDelta), decimalPlaces: 1), decimals: 1),
+                tone: trendTone(comparison.griDelta, higherIsBetter: false)
+            )
+            footnote(Texts_Common.statisticsComparisonFooter)
+        }
+    }
+
+    private func comparisonRow(title: String, value: String, before: String, delta: String, tone: StatisticsMetricTone) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color(.colorPrimary))
+                Text(String(format: Texts_Common.statisticsComparisonBefore, before))
+                    .font(.caption)
+                    .foregroundStyle(Color(.colorSecondary))
+                    .monospacedDigit()
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(value)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color(.colorPrimary))
+                    .monospacedDigit()
+                Text(delta)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tone.color)
+                    .monospacedDigit()
+            }
+        }
+    }
+
+    /// A change of three points or more is worth a colour, anything smaller is ordinary variation.
+    private func trendTone(_ delta: Double, higherIsBetter: Bool) -> StatisticsMetricTone {
+        guard abs(delta) >= 3 else { return .neutral }
+        return (delta > 0) == higherIsBetter ? .good : .caution
+    }
+
+    /// `text` is the magnitude already formatted; a change that rounds to nothing carries no sign.
+    private func signed(_ delta: Double, text: String, decimals: Int) -> String {
+        let rounded = abs(delta).round(toDecimalPlaces: decimals)
+        guard rounded > 0 else { return text }
+        return (delta < 0 ? "-" : "+") + text
+    }
+
+    private func footnote(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(Color(.colorSecondary))
     }
 }
 
