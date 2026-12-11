@@ -564,3 +564,554 @@ final class SensorAccuracyTests: XCTestCase {
         XCTAssertNotNil(stored["s\(SensorAccuracyLabelStore.maximumEntries + 4)"])
     }
 }
+
+
+/// Glycemia Risk Index, LBGI/HBGI, GVI, PGS, MAGE, MODD, dawn rise, streak and the comparison with the period before
+/// (`GlucoseAdvancedAnalytics`, port of JugglucoNG `StatsAnalytics`). The series are made with the same integer arithmetic as
+/// `tools/advanced_metrics_reference/datasets.py`; every expected number comes from `run.py`, which runs the unchanged
+/// JugglucoNG Kotlin on the JVM (32-bit floats, hence the 1e-3 accuracy), and `reference.py` (Python port of the Swift code)
+/// agrees with all of them.
+final class AdvancedGlucoseMetricsTests: XCTestCase {
+    private static let startMilliseconds: Int64 = 1_772_409_600_000 // 2026-03-02T00:00:00Z, a Monday
+    private static let hourlyProfile = [95, 92, 90, 88, 90, 100, 120, 150, 170, 160, 140, 130,
+                                        135, 150, 165, 155, 140, 130, 150, 175, 160, 140, 120, 105]
+    private let accuracy = 1e-3
+
+    private func calendar(offsetHours: Int) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: offsetHours * 3600)!
+        return calendar
+    }
+
+    // MARK: Series
+
+    private struct Lcg {
+        var state: Int
+
+        mutating func next() -> Int {
+            state = (state * 1_103_515_245 + 12_345) & 0x7FFF_FFFF
+            return state
+        }
+
+        mutating func below(_ limit: Int) -> Int {
+            (next() >> 8) % limit
+        }
+    }
+
+    private func profile(_ minuteOfDay: Int) -> Int {
+        let hour = minuteOfDay / 60
+        let minute = minuteOfDay % 60
+        let current = Self.hourlyProfile[hour]
+        let next = Self.hourlyProfile[(hour + 1) % 24]
+        return (current * 60 + (next - current) * minute) / 60
+    }
+
+    private func point(_ milliseconds: Int64, _ value: Int) -> GlucoseMetricPoint {
+        GlucoseMetricPoint(milliseconds: milliseconds, mgDl: Double(value))
+    }
+
+    private func synthetic(days: Int, step: Int, seed: Int, gaps: Bool) -> [GlucoseMetricPoint] {
+        var random = Lcg(state: seed)
+        var points = [GlucoseMetricPoint]()
+        for day in 0 ..< days {
+            let shift = random.below(41) - 20
+            for minute in stride(from: 0, to: 1440, by: step) {
+                let noise = random.below(15) - 7
+                var value = profile(minute) + shift + noise
+                if day % 4 == 1 && minute >= 180 && minute < 225 { value -= 55 }
+                if day % 5 == 2 && minute >= 780 && minute < 840 { value += 120 }
+                value = max(40, min(320, value))
+                if gaps && ((day == 3 && minute >= 600 && minute < 840) || (day == 9 && minute < 300)) { continue }
+                let dayStart: Int64 = Self.startMilliseconds + Int64(day) * 86_400_000
+                points.append(point(dayStart + Int64(minute) * 60_000, value))
+            }
+        }
+        return points
+    }
+
+    private func typical14Points() -> [GlucoseMetricPoint] { synthetic(days: 14, step: 5, seed: 20_260_302, gaps: true) }
+    private func minute3Points() -> [GlucoseMetricPoint] { synthetic(days: 3, step: 1, seed: 777, gaps: false) }
+
+    /// About one reading in ten removed, so a five-minute bucket of a 1-minute sensor holds two to five readings.
+    private func thinned2Points() -> [GlucoseMetricPoint] {
+        var drop = Lcg(state: 99)
+        return synthetic(days: 2, step: 1, seed: 4242, gaps: false).filter { _ in drop.below(10) != 0 }
+    }
+
+    private func series(from values: [Int], stepMinutes: Int, startMinute: Int = 0) -> [GlucoseMetricPoint] {
+        values.enumerated().map { index, value in
+            let minutes: Int = startMinute + index * stepMinutes
+            return point(Self.startMilliseconds + Int64(minutes) * 60_000, value)
+        }
+    }
+
+    private func flat40Points() -> [GlucoseMetricPoint] { series(from: Array(repeating: 110, count: 40), stepMinutes: 5) }
+
+    private func swings40Points() -> [GlucoseMetricPoint] {
+        series(from: (0 ..< 40).map { ($0 / 5) % 2 == 0 ? 90 : 150 }, stepMinutes: 5, startMinute: 480)
+    }
+
+    private func repeatingPoints() -> [GlucoseMetricPoint] {
+        let oneDay = (0 ..< 288).map { 100 + $0 % 24 }
+        return series(from: oneDay + oneDay, stepMinutes: 5)
+    }
+
+    /// Day one flat 100, day two flat 130 and `minutesLate` minutes late.
+    private func shiftedSecondDay(minutesLate: Int) -> [GlucoseMetricPoint] {
+        series(from: Array(repeating: 100, count: 288), stepMinutes: 5)
+            + series(from: Array(repeating: 130, count: 288), stepMinutes: 5, startMinute: 1440 + minutesLate)
+    }
+
+    private func late3Points() -> [GlucoseMetricPoint] { shiftedSecondDay(minutesLate: 3) }
+    private func late1Points() -> [GlucoseMetricPoint] { shiftedSecondDay(minutesLate: 1) }
+
+    /// Flat 90 until 04:00, then one more mg/dL with every reading.
+    private func dawnPoints() -> [GlucoseMetricPoint] {
+        series(from: (0 ..< 108).map { $0 / 12 < 4 ? 90 : 90 + ($0 - 48) }, stepMinutes: 5)
+    }
+
+    /// A lone spike (160), a jump of 80 mg/dL, a drop of 90 and a second spike (150) between 94 and 96.
+    private func edgesPoints() -> [GlucoseMetricPoint] {
+        var values = [Int](repeating: 100, count: 3)
+        values.append(160)
+        values.append(contentsOf: [Int](repeating: 100, count: 6))
+        values.append(contentsOf: [Int](repeating: 180, count: 10))
+        values.append(contentsOf: [Int](repeating: 90, count: 5))
+        values.append(contentsOf: [95, 94, 150, 96, 97])
+        values.append(contentsOf: [Int](repeating: 100, count: 6))
+        return series(from: values, stepMinutes: 5, startMinute: 480)
+    }
+
+    func testTheSeriesAreTheOnesTheReferenceScriptsUse() {
+        // Count, sum of the values and the last reading, from datasets.py.
+        let expected: [(String, [GlucoseMetricPoint], Int, Double, Int64)] = [
+            ("typical14", typical14Points(), 3924, 514_987, 1_773_618_900_000),
+            ("minute3", minute3Points(), 4320, 602_824, 1_772_668_740_000),
+            ("thinned2", thinned2Points(), 2596, 382_175, 1_772_582_340_000),
+            ("edges", edgesPoints(), 36, 4442, 1_772_448_900_000),
+            ("dawn", dawnPoints(), 108, 11_490, 1_772_441_700_000),
+            ("repeating", repeatingPoints(), 576, 64_224, 1_772_582_100_000),
+            ("late3", late3Points(), 576, 66_240, 1_772_582_280_000)
+        ]
+        for (name, points, count, sum, last) in expected {
+            XCTAssertEqual(points.count, count, name)
+            XCTAssertEqual(points.reduce(0) { $0 + $1.mgDl }, sum, name)
+            XCTAssertEqual(points.last?.milliseconds, last, name)
+        }
+    }
+
+    // MARK: Everything for a period, against the Kotlin original
+
+    private struct Expected {
+        let count: Int
+        let median: Double
+        let firstQuartile: Double
+        let thirdQuartile: Double
+        let variabilityCount: Int
+        let variabilitySum: Double
+        let gri: Double
+        let griZone: GlycemiaRiskZone
+        let griHypo: Double
+        let griHyper: Double
+        let lbgi: Double
+        let hbgi: Double
+        let gvi: Double
+        let gviLevel: GlucoseVariabilityLevel
+        let gviStability: Double
+        let gviRate: Double
+        let psgBaseline: Double
+        let psgState: PersonalGlycemicStateKind
+        let psgTrend: Double
+        let psgConfidence: Double
+        let mage: Double
+        let modd: Double
+        let dawn: Double
+        let streak: Int
+    }
+
+    private func expectations() -> [(String, [GlucoseMetricPoint], Expected)] {
+        var all = [(String, [GlucoseMetricPoint], Expected)]()
+        all.append(("typical14", typical14Points(), Expected(
+                count: 3924, median: 134.0, firstQuartile: 107.0, thirdQuartile: 154.0,
+                variabilityCount: 3924, variabilitySum: 514891.0,
+                gri: 8.496432, griZone: .a, griHypo: 5.3363914, griHyper: 3.1600409,
+                lbgi: 0.80082256, hbgi: 2.194678,
+                gvi: 1.4913279, gviLevel: .stable, gviStability: 56.792015, gviRate: 1.0626847,
+                psgBaseline: 131.24031, psgState: .stable, psgTrend: 0.01792212, psgConfidence: 75.21137,
+                mage: 86.85714, modd: 18.727324, dawn: 93.0, streak: 14)))
+        all.append(("minute3", minute3Points(), Expected(
+                count: 4320, median: 143.0, firstQuartile: 114.0, thirdQuartile: 164.0,
+                variabilityCount: 864, variabilitySum: 120470.0,
+                gri: 11.652778, griZone: .a, griHypo: 3.375, griHyper: 8.277778,
+                lbgi: 0.62672627, hbgi: 3.0855486,
+                gvi: 1.4271011, gviLevel: .stable, gviStability: 60.806187, gviRate: 0.75272393,
+                psgBaseline: 139.54259, psgState: .stable, psgTrend: 0.06684159, psgConfidence: 75.11185,
+                mage: 82.8, modd: 19.887848, dawn: 95.0, streak: 3)))
+        all.append(("thinned2", thinned2Points(), Expected(
+                count: 2596, median: 154.0, firstQuartile: 120.0, thirdQuartile: 171.0,
+                variabilityCount: 576, variabilitySum: 84809.5,
+                gri: 12.75809, griZone: .a, griHypo: 4.0677967, griHyper: 8.690293,
+                lbgi: 0.36523923, hbgi: 3.5809708,
+                gvi: 1.3705046, gviLevel: .stable, gviStability: 64.34347, gviRate: 0.7598097,
+                psgBaseline: 147.21687, psgState: .stable, psgTrend: 0.031219348, psgConfidence: 80.229965,
+                mage: 60.75, modd: 7.0920715, dawn: 148.0, streak: 2)))
+        all.append(("edges", edgesPoints(), Expected(
+                count: 36, median: 100.0, firstQuartile: 99.25, thirdQuartile: 180.0,
+                variabilityCount: 36, variabilitySum: 4347.0,
+                gri: 0.0, griZone: .a, griHypo: 0.0, griHyper: 0.0,
+                lbgi: 0.5444736, hbgi: 2.3474998,
+                gvi: 1.5337468, gviLevel: .stable, gviStability: 54.14083, gviRate: 1.0400001,
+                psgBaseline: 123.388885, psgState: .stable, psgTrend: 0.19878606, psgConfidence: 8.901098,
+                mage: 85.0, modd: 0.0, dawn: 0.0, streak: 1)))
+        all.append(("flat40", flat40Points(), Expected(
+                count: 40, median: 110.0, firstQuartile: 110.0, thirdQuartile: 110.0,
+                variabilityCount: 40, variabilitySum: 4400.0,
+                gri: 0.0, griZone: .a, griHypo: 0.0, griHyper: 0.0,
+                lbgi: 0.01777463, hbgi: 0.0,
+                gvi: 1.0, gviLevel: .veryStable, gviStability: 87.50001, gviRate: 0.0,
+                psgBaseline: 110.0, psgState: .stable, psgTrend: 0.0, psgConfidence: 13.888889,
+                mage: 0.0, modd: 0.0, dawn: 0.0, streak: 1)))
+        all.append(("swings40", swings40Points(), Expected(
+                count: 40, median: 120.0, firstQuartile: 90.0, thirdQuartile: 150.0,
+                variabilityCount: 40, variabilitySum: 4770.0,
+                gri: 0.0, griZone: .a, griHypo: 0.0, griHyper: 0.0,
+                lbgi: 0.8623733, hbgi: 1.442827,
+                gvi: 1.7017651, gviLevel: .moderate, gviStability: 43.63969, gviRate: 2.1538463,
+                psgBaseline: 120.0, psgState: .stable, psgTrend: -0.0125, psgConfidence: 10.716454,
+                mage: 60.0, modd: 0.0, dawn: 0.0, streak: 1)))
+        all.append(("repeating", repeatingPoints(), Expected(
+                count: 576, median: 111.5, firstQuartile: 105.75, thirdQuartile: 117.25,
+                variabilityCount: 576, variabilitySum: 64224.0,
+                gri: 0.0, griZone: .a, griHypo: 0.0, griHyper: 0.0,
+                lbgi: 0.091715574, hbgi: 0.0469908,
+                gvi: 1.1479223, gviLevel: .veryStable, gviStability: 78.25486, gviRate: 0.37599814,
+                psgBaseline: 111.5, psgState: .stable, psgTrend: 0.0, psgConfidence: 93.79176,
+                mage: 23.0, modd: 0.0, dawn: 23.0, streak: 2)))
+        all.append(("late3", late3Points(), Expected(
+                count: 576, median: 115.0, firstQuartile: 100.0, thirdQuartile: 130.0,
+                variabilityCount: 576, variabilitySum: 66240.0,
+                gri: 0.0, griZone: .a, griHypo: 0.0, griHyper: 0.0,
+                lbgi: 0.24102557, hbgi: 0.36314237,
+                gvi: 1.1450046, gviLevel: .veryStable, gviStability: 78.43722, gviRate: 0.006521739,
+                psgBaseline: 115.0, psgState: .stable, psgTrend: -0.23076923, psgConfidence: 86.95652,
+                mage: 30.0, modd: 30.0, dawn: 0.0, streak: 2)))
+        all.append(("late1", late1Points(), Expected(
+                count: 576, median: 115.0, firstQuartile: 100.0, thirdQuartile: 130.0,
+                variabilityCount: 576, variabilitySum: 66240.0,
+                gri: 0.0, griZone: .a, griHypo: 0.0, griHyper: 0.0,
+                lbgi: 0.24102557, hbgi: 0.36314237,
+                gvi: 1.1453773, gviLevel: .veryStable, gviStability: 78.413925, gviRate: 0.008695652,
+                psgBaseline: 115.0, psgState: .stable, psgTrend: -0.23076923, psgConfidence: 86.95652,
+                mage: 30.0, modd: 30.0, dawn: 0.0, streak: 2)))
+        all.append(("dawn", dawnPoints(), Expected(
+                count: 108, median: 95.5, firstQuartile: 90.0, thirdQuartile: 122.25,
+                variabilityCount: 108, variabilitySum: 11490.0,
+                gri: 0.0, griZone: .a, griHypo: 0.0, griHyper: 0.0,
+                lbgi: 0.8880209, hbgi: 0.34434542,
+                gvi: 1.225519, gviLevel: .veryStable, gviStability: 73.40507, gviRate: 0.11028031,
+                psgBaseline: 106.388885, psgState: .stable, psgTrend: -0.26303855, psgConfidence: 30.615372,
+                mage: 59.0, modd: 0.0, dawn: 59.0, streak: 1)))
+        return all
+    }
+
+    func testEveryMetricMatchesTheKotlinOriginalOnEachSeries() {
+        let utc = calendar(offsetHours: 0)
+        for (name, points, expected) in expectations() {
+            let metrics = GlucoseAdvancedAnalytics.metrics(points: points, calendar: utc)
+            XCTAssertEqual(metrics.readingCount, expected.count, name)
+            XCTAssertEqual(metrics.medianMgDl, expected.median, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.firstQuartileMgDl, expected.firstQuartile, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.thirdQuartileMgDl, expected.thirdQuartile, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.interquartileRangeMgDl, expected.thirdQuartile - expected.firstQuartile, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.gri.value, expected.gri, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.gri.zone, expected.griZone, name)
+            XCTAssertEqual(metrics.gri.hypoComponent, expected.griHypo, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.gri.hyperComponent, expected.griHyper, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.risk.lbgi, expected.lbgi, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.risk.hbgi, expected.hbgi, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.gvi.value, expected.gvi, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.gvi.level, expected.gviLevel, name)
+            XCTAssertEqual(metrics.gvi.stabilityPercent, expected.gviStability, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.gvi.rateOfChangeMgDlPerMinute, expected.gviRate, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.psg.baselineMgDl, expected.psgBaseline, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.psg.state, expected.psgState, name)
+            XCTAssertEqual(metrics.psg.trend, expected.psgTrend, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.psg.confidencePercent, expected.psgConfidence, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.mageMgDl, expected.mage, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.moddMgDl, expected.modd, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.dawnRiseMgDl, expected.dawn, accuracy: accuracy, name)
+            XCTAssertEqual(metrics.bestStreakDays, expected.streak, name)
+            XCTAssertNil(metrics.comparison, name)
+
+            // The noise-robust series: five-minute medians, lone spikes replaced, jumps limited.
+            let variability = GlucoseAdvancedAnalytics.variabilitySeries(points)
+            XCTAssertEqual(variability.count, expected.variabilityCount, name)
+            XCTAssertEqual(variability.reduce(0) { $0 + $1.mgDl }, expected.variabilitySum, accuracy: accuracy, name)
+        }
+    }
+
+    func testTheNoiseRulesChangeOnlyTheSpikesAndTheJumps() {
+        // Raw sum 4442, filtered sum 4347 (Kotlin run, reference.py agrees). The lone spike 160 (reading 3) and the lone spike 150
+        // (reading 27) become 100 and 95; the rise 100 -> 180 (80 mg/dL in 5 minutes) is cut to 6 mg/dL per minute, 30 per reading,
+        // and so is the fall 180 -> 90.
+        let raw = edgesPoints()
+        let variability = GlucoseAdvancedAnalytics.variabilitySeries(raw)
+        XCTAssertEqual(variability.count, raw.count)
+        XCTAssertEqual(variability[3].mgDl, 100)
+        XCTAssertEqual(variability[10].mgDl, 130)
+        XCTAssertEqual(variability[11].mgDl, 160)
+        XCTAssertEqual(variability[12].mgDl, 180)
+        XCTAssertEqual(variability[20].mgDl, 150)
+        XCTAssertEqual(variability[21].mgDl, 120)
+        XCTAssertEqual(variability[22].mgDl, 90)
+        XCTAssertEqual(variability[27].mgDl, 95)
+        XCTAssertEqual(variability.map(\.mgDl).reduce(0, +), 4347)
+        let changed = zip(raw, variability).enumerated().filter { $0.element.0.mgDl != $0.element.1.mgDl }.map { $0.offset }
+        XCTAssertEqual(changed, [3, 10, 11, 20, 21, 27])
+    }
+
+    func testSeriesOfEightReadingsOrFewerIsLeftAlone() {
+        let points = series(from: [100, 100, 100, 200, 100, 100, 100, 100], stepMinutes: 5)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.variabilitySeries(points), points)
+    }
+
+    func testReadingsInAnyOrderGiveTheSameMetrics() {
+        let utc = calendar(offsetHours: 0)
+        let ordered = GlucoseAdvancedAnalytics.metrics(points: typical14Points(), calendar: utc)
+        let reversed = GlucoseAdvancedAnalytics.metrics(points: typical14Points().reversed(), calendar: utc)
+        XCTAssertEqual(ordered, reversed)
+    }
+
+    func testNoReadingsGiveEmptyMetrics() {
+        XCTAssertEqual(GlucoseAdvancedAnalytics.metrics(points: [], calendar: calendar(offsetHours: 0)), GlucoseAdvancedMetrics())
+    }
+
+    func testSamplesBecomeSortedPointsInMilliseconds() {
+        let base = Date(timeIntervalSince1970: 1_772_409_600)
+        let points = GlucoseAdvancedAnalytics.points(from: [
+            (date: base.addingTimeInterval(300), mgDl: 120),
+            (date: base, mgDl: 100),
+            (date: base.addingTimeInterval(600), mgDl: 140)
+        ])
+        XCTAssertEqual(points.map(\.milliseconds), [1_772_409_600_000, 1_772_409_900_000, 1_772_410_200_000])
+        XCTAssertEqual(points.map(\.mgDl), [100, 120, 140])
+    }
+
+    // MARK: Days and hours follow the time zone
+
+    func testDawnRiseStreakAndDaysAreReadInTheLocalTimeZone() {
+        // 2 March 2026 in Kyiv is UTC+2 for the whole series: the first local day starts at 22:00 UTC. Kotlin run with
+        // -Duser.timezone=Europe/Kyiv (run.py second argument).
+        let kyiv = calendar(offsetHours: 2)
+        let typical = typical14Points()
+        let typicalMetrics = GlucoseAdvancedAnalytics.metrics(points: typical, calendar: kyiv)
+        XCTAssertEqual(typicalMetrics.dawnRiseMgDl, 91.0, accuracy: accuracy)
+        XCTAssertEqual(typicalMetrics.bestStreakDays, 15)
+
+        let local = GlucoseAdvancedAnalytics.localDays(typical, calendar: kyiv)
+        let ranges = GlucoseAdvancedAnalytics.dayRanges(typical, days: local.days)
+        let expectedDays: [(Int, Double)] = [(264, 99.242424), (288, 88.54167), (288, 95.83333), (240, 92.5), (288, 97.91667), (288, 90.625), (288, 92.36111), (288, 91.66667), (288, 100.0), (228, 100.0), (288, 98.26389), (288, 96.875), (288, 89.58333), (288, 94.79167), (24, 100.0)]
+        XCTAssertEqual(ranges.count, expectedDays.count)
+        for (range, expected) in zip(ranges, expectedDays) {
+            XCTAssertEqual(range.readingCount, expected.0)
+            XCTAssertEqual(range.inRangePercent, expected.1, accuracy: accuracy)
+        }
+        for (threshold, expected) in [(90.0, 10), (95.0, 4), (97.0, 3), (99.0, 2)] {
+            XCTAssertEqual(GlucoseAdvancedAnalytics.bestInRangeStreak(ranges, thresholdPercent: threshold, calendar: kyiv), expected, "\(threshold)")
+        }
+
+        let minuteLocal = GlucoseAdvancedAnalytics.localDays(minute3Points(), calendar: kyiv)
+        let minuteRanges = GlucoseAdvancedAnalytics.dayRanges(minute3Points(), days: minuteLocal.days)
+        let expectedMinuteDays: [(Int, Double)] = [(1320, 87.045456), (1440, 86.041664), (1440, 95.208336), (120, 100.0)]
+        XCTAssertEqual(minuteRanges.map(\.readingCount), expectedMinuteDays.map { $0.0 })
+        for (range, expected) in zip(minuteRanges, expectedMinuteDays) {
+            XCTAssertEqual(range.inRangePercent, expected.1, accuracy: accuracy)
+        }
+        let minuteMetrics = GlucoseAdvancedAnalytics.metrics(points: minute3Points(), calendar: kyiv)
+        XCTAssertEqual(minuteMetrics.dawnRiseMgDl, 93.0, accuracy: accuracy)
+        XCTAssertEqual(minuteMetrics.bestStreakDays, 4)
+    }
+
+    func testStreakThresholdsInUTC() {
+        let utc = calendar(offsetHours: 0)
+        let typical = typical14Points()
+        let local = GlucoseAdvancedAnalytics.localDays(typical, calendar: utc)
+        let ranges = GlucoseAdvancedAnalytics.dayRanges(typical, days: local.days)
+        XCTAssertEqual(ranges.count, 14)
+        XCTAssertEqual(ranges.map(\.readingCount), [288, 288, 288, 240, 288, 288, 288, 288, 288, 228, 288, 288, 288, 288])
+        for (threshold, expected) in [(70.0, 14), (90.0, 10), (95.0, 4), (97.0, 3), (99.0, 2)] {
+            XCTAssertEqual(GlucoseAdvancedAnalytics.bestInRangeStreak(ranges, thresholdPercent: threshold, calendar: utc), expected, "\(threshold)")
+        }
+    }
+
+    func testTheStreakCountsOnlyConsecutiveDaysOnTarget() {
+        // JugglucoNG StatsAnalyticsTests: 80, 75, 40, 90, 90, 90 gives 3; a gap in the dates breaks the run.
+        let utc = calendar(offsetHours: 0)
+        let first = utc.date(from: DateComponents(year: 2026, month: 3, day: 2))!
+        func day(_ offset: Int, _ percent: Double) -> GlucoseDayRange {
+            GlucoseDayRange(start: utc.date(byAdding: .day, value: offset, to: first)!, readingCount: 288, inRangePercent: percent)
+        }
+        let run = [day(0, 80), day(1, 75), day(2, 40), day(3, 90), day(4, 90), day(5, 90)]
+        XCTAssertEqual(GlucoseAdvancedAnalytics.bestInRangeStreak(run, calendar: utc), 3)
+        let gaps = [day(0, 90), day(1, 90), day(5, 90), day(9, 90)]
+        XCTAssertEqual(GlucoseAdvancedAnalytics.bestInRangeStreak(gaps, calendar: utc), 2)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.bestInRangeStreak([], calendar: utc), 0)
+        // Exactly 70 % counts.
+        XCTAssertEqual(GlucoseAdvancedAnalytics.bestInRangeStreak([day(0, 70), day(1, 69.9)], calendar: utc), 1)
+    }
+
+    // MARK: GRI, LBGI and HBGI
+
+    func testGriFollowsThePublishedWeighting() {
+        // JugglucoNG test: 10 % very low, 10 % low, 60 % in range, 10 % high, 10 % very high.
+        var values = [Double](repeating: 40, count: 10)
+        values.append(contentsOf: [Double](repeating: 60, count: 10))
+        values.append(contentsOf: [Double](repeating: 120, count: 60))
+        values.append(contentsOf: [Double](repeating: 200, count: 10))
+        values.append(contentsOf: [Double](repeating: 300, count: 10))
+        let gri = GlucoseAdvancedAnalytics.glycemiaRiskIndex(values)
+        XCTAssertEqual(gri.hypoComponent, 54, accuracy: 1e-9)
+        XCTAssertEqual(gri.hyperComponent, 24, accuracy: 1e-9)
+        XCTAssertEqual(gri.value, 78, accuracy: 1e-9)
+        XCTAssertEqual(gri.zone, .d)
+    }
+
+    func testGriIsZeroInRangeAndNeverAboveOneHundred() {
+        XCTAssertEqual(GlucoseAdvancedAnalytics.glycemiaRiskIndex(Array(repeating: 110.0, count: 50)).value, 0)
+        let lows = GlucoseAdvancedAnalytics.glycemiaRiskIndex(Array(repeating: 40.0, count: 50))
+        XCTAssertEqual(lows.value, 100)
+        XCTAssertEqual(lows.zone, .e)
+        XCTAssertEqual(lows.hypoComponent, 300, accuracy: 1e-9)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.glycemiaRiskIndex([]), GlycemiaRiskIndex())
+    }
+
+    func testGriZonesSplitAtEveryTwentyPoints() {
+        XCTAssertEqual(GlycemiaRiskZone(value: 19.9), .a)
+        XCTAssertEqual(GlycemiaRiskZone(value: 20), .b)
+        XCTAssertEqual(GlycemiaRiskZone(value: 40), .c)
+        XCTAssertEqual(GlycemiaRiskZone(value: 60), .d)
+        XCTAssertEqual(GlycemiaRiskZone(value: 80), .e)
+        XCTAssertEqual(GlycemiaRiskZone.allCases.map(\.letter), ["A", "B", "C", "D", "E"])
+    }
+
+    func testTheBandsAreTheConsensusLimitsAndTwoFiftyIsHigh() {
+        // The fork's Statistics bands: below 54, 54 to below 70, 70 to 180, above 180 to 250, above 250. JugglucoNG counts a reading
+        // of exactly 250 as very high; here it is high (one reading of 250: 0.8 x 100 = 80, Python port).
+        let shares = GlucoseAdvancedAnalytics.bandShares([54, 53.9, 70, 69.9, 180, 180.1, 250, 250.1])
+        XCTAssertEqual(shares, GlucoseBandShares(veryLow: 12.5, low: 25, inRange: 25, high: 25, veryHigh: 12.5))
+        XCTAssertEqual(GlucoseAdvancedAnalytics.glycemiaRiskIndex([250]).value, 80, accuracy: 1e-9)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.glycemiaRiskIndex([250.5]).hyperComponent, 160, accuracy: 1e-9)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.glycemiaRiskIndex([250.5]).value, 100)
+    }
+
+    func testOtherBandsMoveTheIndex() {
+        // JugglucoNG test: 68 mg/dL is a low on the consensus limits and in range for someone whose low limit is 65.
+        var values = [Double](repeating: 120, count: 80)
+        values.append(contentsOf: [Double](repeating: 68, count: 20))
+        let personal = GlucoseMetricBands(veryLow: 58, low: 65, high: 162, veryHigh: 250)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.glycemiaRiskIndex(values, bands: personal).value, 0, accuracy: 1e-9)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.glycemiaRiskIndex(values).value, 48, accuracy: 1e-9)
+    }
+
+    func testRiskIndicesAgainstTheKotlinOriginal() {
+        let expected: [(Double, Double, Double)] = [
+            (40, 36.417545, 0), (50, 22.500446, 0), (66, 9.786299, 0), (112.6, 0, 1.8709447E-5), (300, 0, 33.95199)
+        ]
+        for (value, lbgi, hbgi) in expected {
+            let risk = GlucoseAdvancedAnalytics.riskIndices(Array(repeating: value, count: 20))
+            XCTAssertEqual(risk.lbgi, lbgi, accuracy: accuracy, "\(value)")
+            XCTAssertEqual(risk.hbgi, hbgi, accuracy: accuracy, "\(value)")
+        }
+        // Depth counts for more than the number of lows: JugglucoNG test, 3.66 against 0.99.
+        let deep = GlucoseAdvancedAnalytics.riskIndices([40.0] + [Double](repeating: 110, count: 9))
+        let shallow = GlucoseAdvancedAnalytics.riskIndices([66.0] + [Double](repeating: 110, count: 9))
+        XCTAssertEqual(deep.lbgi, 3.6577518, accuracy: accuracy)
+        XCTAssertEqual(shallow.lbgi, 0.994627, accuracy: accuracy)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.riskIndices([]), GlucoseRiskIndices())
+        XCTAssertEqual(GlucoseAdvancedAnalytics.riskIndices([0, -5]), GlucoseRiskIndices())
+    }
+
+    // MARK: MAGE, MODD
+
+    func testMageAndModdOnTheHandMadeSeries() {
+        let flat = GlucoseAdvancedAnalytics.mage(flat40Points())
+        XCTAssertEqual(flat, 0)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.mage(swings40Points()), 60, accuracy: accuracy)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.mage(series(from: [100, 120, 100, 120], stepMinutes: 5)), 0, "fewer than five readings")
+        XCTAssertEqual(GlucoseAdvancedAnalytics.modd(repeatingPoints()), 0, accuracy: accuracy)
+        // A reading grid shifted by 1 or 3 minutes still pairs with the nearest reading a day earlier (JugglucoNG tests).
+        XCTAssertEqual(GlucoseAdvancedAnalytics.modd(late1Points()), 30, accuracy: accuracy)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.modd(late3Points()), 30, accuracy: accuracy)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.modd([point(Self.startMilliseconds, 100)]), 0)
+    }
+
+    func testTheCadenceIsTheMedianGap() {
+        XCTAssertEqual(GlucoseAdvancedAnalytics.cadenceMilliseconds(series(from: Array(repeating: 100, count: 20), stepMinutes: 1)), 60_000)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.cadenceMilliseconds(series(from: Array(repeating: 100, count: 20), stepMinutes: 5)), 300_000)
+        // A two-hour sensor gap is not a cadence.
+        let withGap = series(from: [100, 100], stepMinutes: 5) + series(from: [100, 100, 100], stepMinutes: 5, startMinute: 360)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.cadenceMilliseconds(withGap), 300_000)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.cadenceMilliseconds([point(0, 100), point(60_000, 100)]), 300_000)
+    }
+
+    func testDawnRiseNeedsAnOvernightLowAndALaterMorningPeak() {
+        XCTAssertEqual(GlucoseAdvancedAnalytics.metrics(points: dawnPoints(), calendar: calendar(offsetHours: 0)).dawnRiseMgDl, 59, accuracy: accuracy)
+        // Readings only around noon: no overnight window, no rise.
+        let noon = series(from: Array(repeating: 120, count: 60), stepMinutes: 5, startMinute: 720)
+        XCTAssertEqual(GlucoseAdvancedAnalytics.metrics(points: noon, calendar: calendar(offsetHours: 0)).dawnRiseMgDl, 0)
+    }
+
+    // MARK: Comparison with the period before
+
+    func testComparisonOfTheTwoHalvesOfTheTypicalSeries() {
+        let typical = typical14Points()
+        let split = Self.startMilliseconds + 7 * 86_400_000
+        let previous = typical.filter { $0.milliseconds < split }.map(\.mgDl)
+        let current = typical.filter { $0.milliseconds >= split }.map(\.mgDl)
+        let previousScalars = GlucoseAdvancedAnalytics.periodScalars(previous)
+        let currentScalars = GlucoseAdvancedAnalytics.periodScalars(current)
+        XCTAssertEqual(previousScalars.readingCount, 1968)
+        XCTAssertEqual(previousScalars.averageMgDl, 132.24289, accuracy: accuracy)
+        XCTAssertEqual(previousScalars.inRangePercent, 93.902435, accuracy: accuracy)
+        XCTAssertEqual(previousScalars.cvPercent, 24.97024, accuracy: accuracy)
+        XCTAssertEqual(previousScalars.griValue, 9.268293, accuracy: accuracy)
+        XCTAssertEqual(currentScalars.readingCount, 1956)
+        XCTAssertEqual(currentScalars.averageMgDl, 130.2316, accuracy: accuracy)
+        XCTAssertEqual(currentScalars.inRangePercent, 95.756645, accuracy: accuracy)
+        XCTAssertEqual(currentScalars.cvPercent, 24.937544, accuracy: accuracy)
+        XCTAssertEqual(currentScalars.griValue, 7.7198367, accuracy: accuracy)
+
+        let comparison = GlucoseAdvancedAnalytics.comparison(currentValues: current, previousValues: previous)
+        XCTAssertEqual(comparison?.inRangeDelta ?? 0, 1.8542099, accuracy: accuracy)
+        XCTAssertEqual(comparison?.averageDelta ?? 0, -2.0112915, accuracy: accuracy)
+        XCTAssertEqual(comparison?.cvDelta ?? 0, -0.03269577, accuracy: accuracy)
+        XCTAssertEqual(comparison?.griDelta ?? 0, -1.5484567, accuracy: accuracy)
+        XCTAssertEqual(comparison?.previous, previousScalars)
+        XCTAssertEqual(comparison?.current, currentScalars)
+
+        // The full metrics carry the same comparison when the earlier period is given.
+        let metrics = GlucoseAdvancedAnalytics.metrics(
+            points: typical.filter { $0.milliseconds >= split }, previousValues: previous, calendar: calendar(offsetHours: 0)
+        )
+        XCTAssertEqual(metrics.comparison, comparison)
+    }
+
+    func testComparisonNeedsEnoughReadingsInBothPeriods() {
+        let enough = Array(repeating: 120.0, count: 100)
+        XCTAssertNotNil(GlucoseAdvancedAnalytics.comparison(currentValues: enough, previousValues: enough))
+        // Fewer than 24 readings now: nothing honest to say.
+        XCTAssertNil(GlucoseAdvancedAnalytics.comparison(currentValues: Array(repeating: 120.0, count: 23), previousValues: enough))
+        XCTAssertNotNil(GlucoseAdvancedAnalytics.comparison(currentValues: Array(repeating: 120.0, count: 24), previousValues: enough))
+        // The earlier period needs 60 % of the current readings.
+        XCTAssertNil(GlucoseAdvancedAnalytics.comparison(currentValues: enough, previousValues: Array(repeating: 120.0, count: 59)))
+        XCTAssertNotNil(GlucoseAdvancedAnalytics.comparison(currentValues: enough, previousValues: Array(repeating: 120.0, count: 60)))
+        XCTAssertNil(GlucoseAdvancedAnalytics.compare(current: GlucosePeriodScalars(), previous: GlucoseAdvancedAnalytics.periodScalars(enough)))
+        XCTAssertNil(GlucoseAdvancedAnalytics.compare(current: GlucoseAdvancedAnalytics.periodScalars(enough), previous: GlucosePeriodScalars()))
+        XCTAssertEqual(GlucoseAdvancedAnalytics.periodScalars([]), GlucosePeriodScalars())
+    }
+
+    func testTheComparisonIsLimitedToPeriodsUpToNinetyDays() {
+        XCTAssertEqual(GlucoseAdvancedAnalytics.maximumComparisonDays, 90)
+        XCTAssertEqual(GlucoseReportPeriod.allCases.filter { $0.rawValue <= GlucoseAdvancedAnalytics.maximumComparisonDays }.map(\.rawValue), [7, 30, 60, 90])
+    }
+}
