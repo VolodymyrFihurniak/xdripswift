@@ -399,8 +399,9 @@ never signed with the new capability**): the main alarms in `AlertManager.checkA
 `AlertKind.notificationInterruptionLevel(policy:)`; `AlarmInterruptionPolicy` (UserDefaults `alarmInterruptionPolicy`, Off / "Lows and urgent alarms" default / All alarms) is at the end of `AlertKind.swift`
 with the pure `AlarmReliabilityEvaluator` (inputs `AlarmReliabilityInputs`, findings `AlarmReliabilityItem`, text table `reliability.*` in SettingsViews.strings) and the cache of the last summary; the probe, view model, screen
 and the settings row provider are at the end of `AlertsSettingsView.swift`, started from `RootApplicationCoordinator` (`AlarmReliabilityProbe.start()`, Bluetooth state through `bluetoothStatusProvider`).
-Entitlement `com.apple.developer.usernotifications.time-sensitive` in both `xdrip*.entitlements` and `USERNOTIFICATIONS_TIMESENSITIVE` in the fastlane `identifiers` lane: **the profiles need the workflows "2. Add Identifiers" and
-"3. Create Certificates" once before the next build, otherwise signing fails.** No Critical Alerts (Apple approval). iOS has no API for the Focus that is on, so that is a note, not a check. Background App Refresh is only a tip
+Entitlement `com.apple.developer.usernotifications.time-sensitive` in both `xdrip*.entitlements`; **the App Store Connect API refuses `USERNOTIFICATIONS_TIMESENSITIVE` as a capability type**
+(the "2. Add Identifiers" run failed on it, so the lane no longer lists it): **the owner ticks "Time Sensitive Notifications" on the app's App ID in the Apple Developer portal and runs "3. Create Certificates" once,
+otherwise the signed build fails (profile lacks the entitlement).** No Critical Alerts (Apple approval). iOS has no API for the Focus that is on, so that is a note, not a check. Background App Refresh is only a tip
 (the app declares no `fetch` mode). Tests: end of `MissedReadingSnoozeTests.swift` (`AlarmReliabilityTests` plus three alarm-level tests with the missed reading harness).
 
 Tidepool upload (`docs/tidepool.md`, xDrip+'s Tidepool uploader, no JugglucoNG counterpart, Settings → Sharing and services → Tidepool, off until signed in and switched on;

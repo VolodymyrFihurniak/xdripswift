@@ -26,17 +26,20 @@ reminder notifications set `.active`).
 - **No Critical Alerts**: they need Apple's approval and would ignore the silent switch. Time-sensitive alarms do not
   make the sound louder; the person can still switch Time Sensitive Notifications off for the app, which the screen reports.
 - Entitlement `com.apple.developer.usernotifications.time-sensitive` in `xDrip/xdrip.entitlements` and
-  `xDrip/xdripDebug.entitlements`; fastlane `identifiers` lane adds `USERNOTIFICATIONS_TIMESENSITIVE` to the app's App ID
-  (the constant exists in fastlane 2.228.0, which the Gemfile's fork is based on, and in 2.242.0; checked in the gem source).
+  `xDrip/xdripDebug.entitlements`. **The fastlane `identifiers` lane cannot add the capability**: the App Store Connect API
+  answers "'USERNOTIFICATIONS_TIMESENSITIVE' is not a valid value for the attribute 'capabilityType'" (run 48939888100 of
+  "2. Add Identifiers", 2026-12-12; the constant exists in the fastlane gem, the API does not accept it), so it is not in the lane.
 
-## Building with the capability (one time)
+## Building with the capability (one time, by hand)
 
 The provisioning profile must contain the entitlement, otherwise signing fails with "Provisioning profile ... doesn't
-include the com.apple.developer.usernotifications.time-sensitive entitlement". After this branch is merged, run once, in
-this order, before the next "4. Build xDrip4iOS":
+include the com.apple.developer.usernotifications.time-sensitive entitlement". Before the next signed
+"4. Build xDrip4iOS" of a build that has this entitlement:
 
-1. **2. Add Identifiers** (adds the capability to the App ID),
-2. **3. Create Certificates** (`match` with `force: true`, regenerates the profiles).
+1. In the Apple Developer portal: Certificates, Identifiers & Profiles → Identifiers → the app's App ID
+   (`com.<TEAMID>.xdripswift`) → Capabilities → tick **Time Sensitive Notifications** → Save. Only the main app's App ID
+   needs it, not the widget or the watch app.
+2. Run **3. Create Certificates** (`match` with `force: true`, regenerates the profiles so they contain the entitlement).
 
 The unit-test job builds without code signing and is not affected. Until then the screen shows "Time-sensitive alarms:
 this build was signed without the capability" (`timeSensitiveSetting == .notSupported`) and iOS treats the alarms as `.active`.
@@ -71,7 +74,7 @@ the number of findings and a red/orange/green dot from the last check (`AlarmRel
 
 ## Verify on a phone
 
-1. Build after the two workflows. Settings → Alerts and notifications → Reliability check: no "build without the capability" warning.
+1. Build after the portal step and "3. Create Certificates". Settings → Alerts and notifications → Reliability check: no "build without the capability" warning.
 2. Turn Time Sensitive Notifications off in the system settings for the app: a red finding with an Open Settings button.
 3. Turn on a Focus that allows no apps, raise a low alarm (test value or a low alarm limit above the current glucose): the
    notification must come through with Time Sensitive on and stay silent with it off.

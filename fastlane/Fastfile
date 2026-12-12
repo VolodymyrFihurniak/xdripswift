@@ -171,9 +171,11 @@ platform :ios do
     configure_bundle_id("xdrip", "com.#{TEAMID}.xdripswift", [
       Spaceship::ConnectAPI::BundleIdCapability::Type::APP_GROUPS,
       Spaceship::ConnectAPI::BundleIdCapability::Type::HEALTHKIT,
-      Spaceship::ConnectAPI::BundleIdCapability::Type::NFC_TAG_READING,
-      # lets glucose alarms break through a Focus (interruptionLevel .timeSensitive); the profiles need a new `certs` run
-      Spaceship::ConnectAPI::BundleIdCapability::Type::USERNOTIFICATIONS_TIMESENSITIVE
+      Spaceship::ConnectAPI::BundleIdCapability::Type::NFC_TAG_READING
+      # Time Sensitive Notifications (entitlement com.apple.developer.usernotifications.time-sensitive) is NOT listed here:
+      # the App Store Connect API refuses it ("'USERNOTIFICATIONS_TIMESENSITIVE' is not a valid value for the attribute
+      # 'capabilityType'", run 48939888100, 2026-12-12), so it is ticked by hand on the App ID in the developer portal
+      # (docs/reliability-check.md), after which "3. Create Certificates" regenerates the profiles.
     ])
 
     configure_bundle_id("xDrip Widget Extension", "com.#{TEAMID}.xdripswift.xDripWidget", [
