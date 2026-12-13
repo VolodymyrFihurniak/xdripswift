@@ -625,10 +625,13 @@ final class Sibionics2ProtocolTests: XCTestCase {
             Sibionics2CalibrationAnchor(sensorMgDl: 100, fingerstickMgDl: 110, timeStamp: time),
             Sibionics2CalibrationAnchor(sensorMgDl: 200, fingerstickMgDl: 220, timeStamp: time.addingTimeInterval(3600)),
         ]
+        // Not 220: JugglucoNG's maths (cffd265c8) no longer snaps to the nearest fingerstick, it blends the offset of
+        // all of them. Value from the unchanged CalibrationMath.kt on the JVM, scenario "legacyPair" in
+        // tools/juggluco_calibration_reference/Harness.kt (the Kotlin before 2accdacd1 gave 220).
         XCTAssertEqual(
             Sibionics2JugglucoCalibrationMath.calibratedValue(200, at: time.addingTimeInterval(7200), anchors: anchors),
-            220,
-            accuracy: 0.00001
+            219.42386831275724,
+            accuracy: 1e-9
         )
     }
 

@@ -30,6 +30,8 @@ private val scenarios: List<Scenario> = listOf(
     // A constant +10 error: every fit, offset fallback and anchor offset agree on it (the fork's older test).
     Scenario("constantOffset", 200.0, listOf(
         Anchor(4.0, 100.0, 110.0), Anchor(3.0, 140.0, 150.0), Anchor(2.0, 180.0, 190.0), Anchor(1.0, 220.0, 230.0))),
+    // The two-fingerstick case the fork's older test used (110 at 100, 220 at 200, read at 200 two hours after the first).
+    Scenario("legacyPair", 200.0, listOf(Anchor(2.0, 100.0, 110.0), Anchor(1.0, 200.0, 220.0))),
     Scenario("fiveSticks", 150.0, listOf(
         Anchor(70.0, 96.0, 104.0), Anchor(52.0, 131.0, 120.0), Anchor(30.0, 175.0, 168.0),
         Anchor(11.0, 142.0, 151.0), Anchor(2.5, 110.0, 122.0))),
