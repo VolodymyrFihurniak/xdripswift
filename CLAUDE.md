@@ -131,8 +131,16 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   comfortable reset), handled in `RootApplicationCoordinator`.
 - **Calibration** (`xDrip/Calibration/Sibionics2Calibrator.swift`): xDrip+ or JugglucoNG
   `CalibrationMath` (weighted OLS default, median slope, robust, elastic, ensemble) with
-  Fresh/Balanced/Stable weighting, evaluated in the user's display unit. Mode raw value 1 must stay
-  weighted OLS.
+  Fresh/Balanced/Stable weighting. Mode raw value 1 must stay weighted OLS. `Sibionics2JugglucoCalibrationMath`
+  follows JugglucoNG's unit-invariance fixes of 24-25 Nov 2026 (2accdacd1 ... c603f69dc): distances are divided by
+  `referenceScale` (median distance, at least 2 % of the glucose value), the residual floor is a fraction of the
+  value, the regression is centred, the ensemble judges spread relative to its prediction, and the anchor snap uses an
+  influence-weighted offset of all fingersticks (`blendedAnchorOffset`, no jump when the nearest one changes). The
+  result is the same in mg/dL and mmol/L to 1e-13, so `mgDlPerDisplayUnit` is only kept to mirror JugglucoNG. Before
+  the fix a fingerstick 10 mg/dL away pulled 1 % in mg/dL and 10 % in mmol/L. Vectors come from JugglucoNG's unchanged
+  `CalibrationMath.kt` on the JVM (`tools/juggluco_calibration_reference/run.py`, which also checks its Python port of
+  the Swift code on 200 random scenarios). The update itself recomputes no stored reading; new readings, a replay and a calibration
+  change (new fingerstick, deletion) use the new maths.
 
 ## Calibration of direct sensors
 
@@ -386,6 +394,16 @@ every 5 min. Not ported: SMS, `DEVICE_INACTIVITY` / `EXTENDED_MISSED_READINGS` (
 Location is optional (off), "when in use" only (`NSLocationWhenInUseUsageDescription`), used on a phone in master mode only. Test numbers: `tools/alarm_escalation_reference.py` (`AlarmEscalationTests`). Unverified: CoreLocation during a
 Bluetooth wake, the delegate/actor code of the locator, the UI.
 
+Time-sensitive alarms and reliability check (`docs/reliability-check.md`, Settings → Alerts and notifications → Reliability check; idea from JugglucoNG `CgmReadiness`; **uncompiled, never tried on a phone,
+never signed with the new capability**): the main alarms in `AlertManager.checkAlertAndFire` (and the one-off sensor failure alarm) now get `content.interruptionLevel` from
+`AlertKind.notificationInterruptionLevel(policy:)`; `AlarmInterruptionPolicy` (UserDefaults `alarmInterruptionPolicy`, Off / "Lows and urgent alarms" default / All alarms) is at the end of `AlertKind.swift`
+with the pure `AlarmReliabilityEvaluator` (inputs `AlarmReliabilityInputs`, findings `AlarmReliabilityItem`, text table `reliability.*` in SettingsViews.strings) and the cache of the last summary; the probe, view model, screen
+and the settings row provider are at the end of `AlertsSettingsView.swift`, started from `RootApplicationCoordinator` (`AlarmReliabilityProbe.start()`, Bluetooth state through `bluetoothStatusProvider`).
+Entitlement `com.apple.developer.usernotifications.time-sensitive` in both `xdrip*.entitlements`; **the App Store Connect API refuses `USERNOTIFICATIONS_TIMESENSITIVE` as a capability type**
+(the "2. Add Identifiers" run failed on it, so the lane no longer lists it): **the owner ticks "Time Sensitive Notifications" on the app's App ID in the Apple Developer portal and runs "3. Create Certificates" once,
+otherwise the signed build fails (profile lacks the entitlement).** No Critical Alerts (Apple approval). iOS has no API for the Focus that is on, so that is a note, not a check. Background App Refresh is only a tip
+(the app declares no `fetch` mode). Tests: end of `MissedReadingSnoozeTests.swift` (`AlarmReliabilityTests` plus three alarm-level tests with the missed reading harness).
+
 Tidepool upload (`docs/tidepool.md`, xDrip+'s Tidepool uploader, no JugglucoNG counterpart, Settings → Sharing and services → Tidepool, off until signed in and switched on;
 **uncompiled, never tried against Tidepool**): `xDrip/Managers/Tidepool/Tidepool.swift` (pure maths: PKCE, authorization/token/refresh requests, time formats, `TidepoolDatumBuilder`
 cbg/smbg/bolus/food, `TidepoolBatcher`, `TidepoolWindow`, response parser; `TidepoolClient` over `TidepoolTransport`, `@MainActor TidepoolSyncEngine`, `TidepoolWebAuthentication`
@@ -544,6 +562,15 @@ xDrip+'s 90 % bias ratio as tendency); `GlucoseReportAnalytics.sensorAccuracy`. 
 A reading does not say which model made it, so `RootApplicationCoordinator.recordSensorAccuracyLabel` keeps the source, `Sibionics2GlucoseModel` and calibration mode per `Sensor.id`
 (`SensorAccuracyLabelStore`, UserDefaults); a model change replays the history, so a sensor is shown under its current model only. Tests: end of `GMIStatisticsTests.swift`, numbers from
 `tools/sensor_accuracy_reference.py`. Not in the PDF report or a status line; xDrip+'s side-by-side algorithm evaluation is not ported.
+Advanced glucose metrics (`docs/advanced-glucose-metrics.md`, JugglucoNG `ui/stats/StatsAnalytics.kt` + `StatsViewModel.kt`, no setting; **uncompiled, never tried on a phone**): Statistics → CGM data, cards below the
+summary (`StatisticsAdvancedMetricsView` in `StatisticsView.swift`, phone `StatisticsCGMDataPage`, iPad `ipadContent`): comparison with the period before (7/30/60/90 days only; needs ≥ 24 readings now and ≥ 60 % of that count before),
+GRI (`3.0 VLow% + 2.4 Low% + 1.6 VHigh% + 0.8 High%`, zones A-E per 20), LBGI/HBGI, median + IQR, GVI, PGS, MAGE, MODD, dawn rise, best in-range streak. Pure maths = `GlucoseAdvancedAnalytics` at the end of `ReportModels.swift`
+(`GlucoseReportAnalytics.advancedMetrics`, filled by `StatisticsManager.makeAdvancedMetrics`; the previous period is fetched with `fetchSamples` directly, **never through `cachedSamples`**, which would replace the one-window cache of the
+current period). **Owner decisions/deviations**: GRI on the fixed consensus bands 54/70/180/250 (owner chose them on a decision card, JugglucoNG uses the user's own bands), exactly 250 mg/dL is high (JugglucoNG: very high),
+comparison up to 90 days (JugglucoNG 30), doubles for floats, PGS trend not shown (JugglucoNG's sign reads backwards). Not ported: weekday stats and user-ordered cards (`StatsLayout.kt`), PDF report. Strings `common_statistics_*` (abbreviations are literals).
+Tests `AdvancedGlucoseMetricsTests` (end of `GMIStatisticsTests.swift`): numbers from the unchanged Kotlin on the JVM (`tools/advanced_metrics_reference/run.py <JugglucoNG clone> [zone]`, run for UTC and Europe/Kyiv) cross-checked by
+`reference.py` (Python port of the Swift code, 0 mismatches); series are integer-only (`datasets.py`) so Swift regenerates them exactly.
+
 ## Nightscout "Send history again" (xDrip+ NightscoutBackfillActivity)
 
 Settings → Nightscout → Upload options → Send History Again (`docs/nightscout-backfill.md`; **uncompiled, never tried against a real server**).

@@ -842,6 +842,19 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                     }
                 ),
                 SettingsGroupedRow(
+                    id: "alertsAndNotifications.reliability",
+                    title: AlarmReliabilityTexts.text("title", "Reliability check"),
+                    detail: {
+                        AlarmReliabilitySettingsProvider.summary()
+                    },
+                    detailIndicator: {
+                        AlarmReliabilitySettingsProvider.indicator()
+                    },
+                    settingsScreen: {
+                        AlarmReliabilitySettingsProvider.screen
+                    }
+                ),
+                SettingsGroupedRow(
                     id: "alertsAndNotifications.vehicleMode",
                     title: VehicleModeText.text("title", "Vehicle mode"),
                     detail: {

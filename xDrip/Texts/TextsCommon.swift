@@ -461,6 +461,130 @@ class Texts_Common {
         return NSLocalizedString("common_statistics_accuracySensorFallback", tableName: filename, bundle: Bundle.main, value: "Sensor", comment: "statistics accuracy: name of a sensor with no remembered source")
     }()
 
+    static let statisticsComparisonTitle = {
+        return NSLocalizedString("common_statistics_comparisonTitle", tableName: filename, bundle: Bundle.main, value: "Compared with the previous %ld days", comment: "statistics card title: this period against the period of the same length before it")
+    }()
+
+    static let statisticsComparisonBefore = {
+        return NSLocalizedString("common_statistics_comparisonBefore", tableName: filename, bundle: Bundle.main, value: "Before: %@", comment: "statistics comparison: the value of the period before")
+    }()
+
+    static let statisticsComparisonFooter = {
+        return NSLocalizedString("common_statistics_comparisonFooter", tableName: filename, bundle: Bundle.main, value: "The period just before this one, counted the same way. A change of a few points can be ordinary day-to-day variation.", comment: "statistics comparison footer")
+    }()
+
+    static let statisticsRiskTitle = {
+        return NSLocalizedString("common_statistics_riskTitle", tableName: filename, bundle: Bundle.main, value: "Glycemia Risk Index", comment: "statistics card title: GRI with LBGI and HBGI")
+    }()
+
+    static let statisticsGriZone = {
+        return NSLocalizedString("common_statistics_griZone", tableName: filename, bundle: Bundle.main, value: "Zone %@", comment: "statistics GRI zone letter")
+    }()
+
+    static let statisticsGriZoneLowest = {
+        return NSLocalizedString("common_statistics_griZoneLowest", tableName: filename, bundle: Bundle.main, value: "Zone %@ · lowest risk", comment: "statistics GRI zone A")
+    }()
+
+    static let statisticsGriZoneHighest = {
+        return NSLocalizedString("common_statistics_griZoneHighest", tableName: filename, bundle: Bundle.main, value: "Zone %@ · highest risk", comment: "statistics GRI zone E")
+    }()
+
+    static let statisticsGriComponents = {
+        return NSLocalizedString("common_statistics_griComponents", tableName: filename, bundle: Bundle.main, value: "Lows %@ · Highs %@", comment: "statistics GRI: how many points come from lows and from highs")
+    }()
+
+    static let statisticsRiskFooter = {
+        return NSLocalizedString("common_statistics_riskFooter", tableName: filename, bundle: Bundle.main, value: "GRI is one score for the whole period, counted on the consensus limits of 54, 70, 180 and 250 mg/dL (3.0, 3.9, 10.0 and 13.9 mmol/L): lows weigh about three times as much as highs. Zones A to E run in steps of 20 points, lower is better. LBGI and HBGI weigh each reading by how far it is from the range, so depth counts for more than the number of lows or highs. The words beside the numbers are rough guides, not a diagnosis.", comment: "statistics risk index footer")
+    }()
+
+    static let statisticsRiskMinimal = {
+        return NSLocalizedString("common_statistics_riskMinimal", tableName: filename, bundle: Bundle.main, value: "Minimal", comment: "statistics risk word")
+    }()
+
+    static let statisticsRiskLow = {
+        return NSLocalizedString("common_statistics_riskLow", tableName: filename, bundle: Bundle.main, value: "Low", comment: "statistics risk word")
+    }()
+
+    static let statisticsRiskModerate = {
+        return NSLocalizedString("common_statistics_riskModerate", tableName: filename, bundle: Bundle.main, value: "Moderate", comment: "statistics risk word")
+    }()
+
+    static let statisticsRiskHigh = {
+        return NSLocalizedString("common_statistics_riskHigh", tableName: filename, bundle: Bundle.main, value: "High", comment: "statistics risk word")
+    }()
+
+    static let statisticsVariabilityTitle = {
+        return NSLocalizedString("common_statistics_variabilityTitle", tableName: filename, bundle: Bundle.main, value: "Variability and spread", comment: "statistics card title: GVI, MAGE, day to day, dawn rise and the like")
+    }()
+
+    static let statisticsVariabilityFooter = {
+        return NSLocalizedString("common_statistics_variabilityFooter", tableName: filename, bundle: Bundle.main, value: "GVI combines the spread of the readings with how fast they change. MAGE is the average size of swings larger than one standard deviation. Day to day compares each reading with the same time the day before; a low number means your days repeat. Dawn rise is the median climb from the overnight low to the morning peak. PGS (personal glycemic state) is your average with how sure it is. IQR is the spread of the middle half of the readings. The words beside the numbers are rough guides, not a diagnosis.", comment: "statistics variability footer")
+    }()
+
+    static let statisticsLevelVeryStable = {
+        return NSLocalizedString("common_statistics_levelVeryStable", tableName: filename, bundle: Bundle.main, value: "Very stable", comment: "statistics variability word")
+    }()
+
+    static let statisticsLevelStable = {
+        return NSLocalizedString("common_statistics_levelStable", tableName: filename, bundle: Bundle.main, value: "Stable", comment: "statistics variability word")
+    }()
+
+    static let statisticsLevelModerate = {
+        return NSLocalizedString("common_statistics_levelModerate", tableName: filename, bundle: Bundle.main, value: "Moderate", comment: "statistics variability word")
+    }()
+
+    static let statisticsLevelUnstable = {
+        return NSLocalizedString("common_statistics_levelUnstable", tableName: filename, bundle: Bundle.main, value: "Unstable", comment: "statistics variability word")
+    }()
+
+    static let statisticsStateElevated = {
+        return NSLocalizedString("common_statistics_stateElevated", tableName: filename, bundle: Bundle.main, value: "Elevated", comment: "statistics personal glycemic state: average above range")
+    }()
+
+    static let statisticsStateLow = {
+        return NSLocalizedString("common_statistics_stateLow", tableName: filename, bundle: Bundle.main, value: "Low", comment: "statistics personal glycemic state: average below range")
+    }()
+
+    static let statisticsNone = {
+        return NSLocalizedString("common_statistics_none", tableName: filename, bundle: Bundle.main, value: "None", comment: "statistics: nothing to report")
+    }()
+
+    static let statisticsMedian = {
+        return NSLocalizedString("common_statistics_median", tableName: filename, bundle: Bundle.main, value: "Median", comment: "statistics: median glucose")
+    }()
+
+    static let statisticsMedianDetail = {
+        return NSLocalizedString("common_statistics_medianDetail", tableName: filename, bundle: Bundle.main, value: "Middle half %@ to %@", comment: "statistics median: range of the middle half of the readings")
+    }()
+
+    static let statisticsIqrDetail = {
+        return NSLocalizedString("common_statistics_iqrDetail", tableName: filename, bundle: Bundle.main, value: "Spread of the middle half", comment: "statistics interquartile range detail")
+    }()
+
+    static let statisticsDayToDay = {
+        return NSLocalizedString("common_statistics_dayToDay", tableName: filename, bundle: Bundle.main, value: "Day to day", comment: "statistics MODD title")
+    }()
+
+    static let statisticsDawnRise = {
+        return NSLocalizedString("common_statistics_dawnRise", tableName: filename, bundle: Bundle.main, value: "Dawn rise", comment: "statistics dawn phenomenon title")
+    }()
+
+    static let statisticsDawnRiseDetail = {
+        return NSLocalizedString("common_statistics_dawnRiseDetail", tableName: filename, bundle: Bundle.main, value: "Overnight low to morning peak", comment: "statistics dawn rise detail")
+    }()
+
+    static let statisticsBestStreak = {
+        return NSLocalizedString("common_statistics_bestStreak", tableName: filename, bundle: Bundle.main, value: "Best streak", comment: "statistics longest run of days in range")
+    }()
+
+    static let statisticsBestStreakDetail = {
+        return NSLocalizedString("common_statistics_bestStreakDetail", tableName: filename, bundle: Bundle.main, value: "days in a row with 70% or more in range", comment: "statistics best streak detail")
+    }()
+
+    static let statisticsPgsConfidence = {
+        return NSLocalizedString("common_statistics_pgsConfidence", tableName: filename, bundle: Bundle.main, value: "Confidence %@", comment: "statistics personal glycemic state detail")
+    }()
+
     static let statisticsMinimum = {
         return NSLocalizedString("common_statistics_minimum", tableName: filename, bundle: Bundle.main, value: "Min", comment: "statistics: lowest value, short")
     }()

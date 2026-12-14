@@ -602,6 +602,7 @@ public final class StatisticsManager: @unchecked Sendable {
         )
 
         let sensorAccuracy = makeSensorAccuracy(samples: samples, fromDate: periodStart, toDate: periodEnd)
+        let advancedMetrics = makeAdvancedMetrics(samples: samples, periodStart: periodStart, period: configuration.period)
 
         return GlucoseReportAnalytics(
             periodStart: periodStart,
@@ -640,8 +641,37 @@ public final class StatisticsManager: @unchecked Sendable {
             insights: GlucoseReportInsights.make(
                 samples: samples.map { (date: $0.date, mgDl: $0.valueMgDl) },
                 carbs: treatmentSamples(fromDate: periodStart, toDate: periodEnd).filter { $0.type == .Carbs }.map { (date: $0.date, grams: $0.value) }),
-            sensorAccuracy: sensorAccuracy
+            sensorAccuracy: sensorAccuracy,
+            advancedMetrics: advancedMetrics
         )
+    }
+
+    /// Glycemia Risk Index, LBGI/HBGI, MAGE, MODD, GVI and the rest of `GlucoseAdvancedMetrics` for the period, with the
+    /// comparison against the equally long period before it (up to 90 days).
+    private func makeAdvancedMetrics(samples: [CGMSample], periodStart: Date, period: GlucoseReportPeriod) -> GlucoseAdvancedMetrics {
+        let points = GlucoseAdvancedAnalytics.points(from: samples.map { (date: $0.date, mgDl: $0.valueMgDl) })
+        return GlucoseAdvancedAnalytics.metrics(
+            points: points,
+            previousValues: previousPeriodValues(periodStart: periodStart, period: period),
+            calendar: calendar
+        )
+    }
+
+    /// Valid readings of the period of the same length that ends where this one starts, or nil for a period that is
+    /// not compared (`GlucoseAdvancedAnalytics.maximumComparisonDays`).
+    private func previousPeriodValues(periodStart: Date, period: GlucoseReportPeriod) -> [Double]? {
+        guard period.rawValue <= GlucoseAdvancedAnalytics.maximumComparisonDays else { return nil }
+        let previousStart = periodStart.addingTimeInterval(-Double(period.rawValue) * 24 * 60 * 60)
+        // Not `cachedSamples`: asking it for a window outside the cached one would replace the cache of the current period.
+        let previousSamples: [CGMSample]
+        if let sampleCache, sampleCache.startDate <= previousStart, sampleCache.endDate >= periodStart {
+            previousSamples = sampleCache.samples.filter { $0.date >= previousStart && $0.date <= periodStart }
+        } else {
+            previousSamples = fetchSamples(fromDate: previousStart, toDate: periodStart)
+        }
+        return previousSamples
+            .filter { $0.date < periodStart && Self.isValidGlucoseMgDl($0.valueMgDl) }
+            .map(\.valueMgDl)
     }
 
     /// Builds only the metrics supported by the resolved analytics provider.
