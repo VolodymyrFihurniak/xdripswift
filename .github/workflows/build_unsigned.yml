@@ -1,0 +1,113 @@
+name: Unsigned build and tests
+run-name: Unsigned build (${{ inputs.ref || github.ref_name }})
+
+# Compiles xDrip4iOS and runs its tests without code signing and without any secrets.
+# Signing, certificates and TestFlight stay in build_xdrip.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build (empty = the branch selected above)
+        required: false
+        default: ''
+  # Uncomment to build every pull request into master automatically:
+  # pull_request:
+  #   branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-build-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test (no signing)
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: Select Xcode version
+        run: sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Set up Temurin JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 9.5.0
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.5.0'
+          cache-provider: basic
+
+      - name: Run Sibionics 2 JVM tests
+        run: gradle -p Sibionics2Core jvmTest
+
+      - name: Build Sibionics 2 XCFramework
+        run: gradle -p Sibionics2Core assembleSibionics2CoreReleaseXCFramework
+
+      - name: Verify Sibionics 2 XCFramework
+        run: |
+          framework_path="Sibionics2Core/build/XCFrameworks/release/Sibionics2Core.xcframework"
+          if [ ! -d "$framework_path" ]; then
+            echo "::error::Expected XCFramework was not created at $framework_path"
+            exit 1
+          fi
+
+      - name: Compile the app for iOS devices (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build -project xdrip.xcodeproj -scheme xdrip -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee "$RUNNER_TEMP/device-build.log"
+
+      - name: Show compile errors
+        if: failure()
+        run: grep -E 'error:' "$RUNNER_TEMP/device-build.log" | sort -u | head -100 || true
+
+      - name: Prepare iOS test simulator
+        run: |
+          runtime_id="com.apple.CoreSimulator.SimRuntime.iOS-26-2"
+          if ! xcrun simctl list runtimes available | grep -Fq "$runtime_id"; then
+            xcodebuild -downloadPlatform iOS -buildVersion 26.2
+          fi
+          simulator_id=$(xcrun simctl create "xDrip CI iPhone 17" "com.apple.CoreSimulator.SimDeviceType.iPhone-17" "$runtime_id")
+          echo "TEST_SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
+
+      - name: Run xDrip tests
+        env:
+          XCODE_RESULT_BUNDLE: ${{ runner.temp }}/xdrip-tests.xcresult
+        run: |
+          set +e
+          xcodebuild test -project xdrip.xcodeproj -scheme xdrip -destination "platform=iOS Simulator,id=$TEST_SIMULATOR_ID" -parallel-testing-enabled NO -resultBundlePath "$XCODE_RESULT_BUNDLE" CODE_SIGNING_ALLOWED=NO
+          test_status=$?
+          if [ -d "$XCODE_RESULT_BUNDLE" ]; then
+            failed_ids=$(xcrun xcresulttool get test-results summary --path "$XCODE_RESULT_BUNDLE" --format json 2>/dev/null | python3 -c 'import json,sys; [print(f["testIdentifierString"]) for f in json.load(sys.stdin).get("testFailures", [])]' 2>/dev/null)
+            if [ -n "$failed_ids" ]; then
+              echo "##[group]XCTest failure details"
+              while IFS= read -r failed_id; do
+                echo "--- $failed_id"
+                xcrun xcresulttool get test-results test-details --test-id "$failed_id" --path "$XCODE_RESULT_BUNDLE" --format json 2>&1 | head -c 8000
+              done <<< "$failed_ids"
+              echo "##[endgroup]"
+            fi
+          fi
+          exit "$test_status"
+
+      - name: Upload test results and build log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-build-results
+          path: |
+            ${{ runner.temp }}/xdrip-tests.xcresult
+            ${{ runner.temp }}/device-build.log
+          if-no-files-found: ignore
