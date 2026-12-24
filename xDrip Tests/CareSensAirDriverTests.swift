@@ -78,6 +78,18 @@ final class CareSensAirDriverTests: XCTestCase {
         XCTAssertEqual(CareSensAirPolicy.failureBackoff(failures: 1000), 80)
     }
 
+    /// A sensor that delivers is asked for again while the app is still awake after the disconnect.
+    func testADeliveringSensorIsAskedForAgainWithinEightSeconds() {
+        XCTAssertEqual(CareSensAirPolicy.reconnectDelay(failures: 1, hasDelivered: true), 5)
+        XCTAssertEqual(CareSensAirPolicy.reconnectDelay(failures: 2, hasDelivered: true), 8)
+        XCTAssertEqual(CareSensAirPolicy.reconnectDelay(failures: 1000, hasDelivered: true), 8)
+    }
+
+    func testASensorThatIsStillBeingPairedKeepsTheGrowingPause() {
+        XCTAssertEqual(CareSensAirPolicy.reconnectDelay(failures: 2, hasDelivered: false), 10)
+        XCTAssertEqual(CareSensAirPolicy.reconnectDelay(failures: 1000, hasDelivered: false), 80)
+    }
+
     func testRequestCursorNeverGoesBelowZero() {
         XCTAssertEqual(CareSensAirPolicy.requestCursor(sessionCursor: 10, earlier: 0), 10)
         XCTAssertEqual(CareSensAirPolicy.requestCursor(sessionCursor: 10, earlier: 2), 8)
