@@ -540,7 +540,6 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         return BluetoothPeripheralDetailSection(
             id: "libre-activation",
             title: TextsLibreNFC.activationSectionTitle,
-            footer: TextsLibreNFC.activationFooter,
             rows: [row(
                 id: "libre-activation-start",
                 title: TextsLibreNFC.activationRow,
@@ -1057,7 +1056,6 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         let connectionSection = BluetoothPeripheralDetailSection(
             id: "sibionics2-authentication-address",
             title: Texts_BluetoothPeripheralView.sibionics2ConnectionTitle,
-            footer: Texts_BluetoothPeripheralView.sibionics2BluetoothAddressFooter,
             rows: [
                 row(
                     id: "sibionics2-authentication-address-value",
@@ -1095,7 +1093,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         let settingsSection = BluetoothPeripheralDetailSection(
             id: "sibionics2-settings",
             title: expectedBluetoothPeripheralType == .Sibionics1Type ? Texts_BluetoothPeripheralView.sibionics1SettingsTitle : Texts_BluetoothPeripheralView.sibionics2SettingsTitle,
-            footer: expectedBluetoothPeripheralType == .Sibionics1Type ? Texts_BluetoothPeripheralView.sibionics1SettingsFooter : Texts_BluetoothPeripheralView.sibionics2SettingsFooter,
+            // The forced reset happens even with the toggle off, which nothing else on this screen says.
+            footer: expectedBluetoothPeripheralType == .Sibionics1Type ? nil : Texts_BluetoothPeripheralView.sibionics2SettingsFooter,
             rows: [
                 row(
                     id: "sibionics2-probe-code",
@@ -1283,7 +1282,6 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         return BluetoothPeripheralDetailSection(
             id: "sibionics-connection-log",
             title: Texts_BluetoothPeripheralView.sibionicsLogTitle,
-            footer: Texts_BluetoothPeripheralView.sibionicsLogFooter,
             rows: rows
         )
     }
@@ -1351,7 +1349,6 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         return BluetoothPeripheralDetailSection(
             id: "sibionics-device-info",
             title: Texts_BluetoothPeripheralView.sibionicsDeviceInfoTitle,
-            footer: Texts_BluetoothPeripheralView.sibionicsDeviceInfoFooter,
             rows: rows
         )
     }
@@ -4088,7 +4085,7 @@ private extension BluetoothPeripheralDetailState {
             BluetoothPeripheralDetailSection(
                 id: "ican",
                 title: Texts_BluetoothPeripheralView.iCanSectionTitle,
-                footer: Texts_BluetoothPeripheralView.iCanSectionFooter,
+                footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
                 rows: rows
             )
         ]
@@ -4157,7 +4154,7 @@ private extension BluetoothPeripheralDetailState {
             BluetoothPeripheralDetailSection(
                 id: "aidex",
                 title: Texts_BluetoothPeripheralView.aiDexSectionTitle,
-                footer: Texts_BluetoothPeripheralView.aiDexSectionFooter,
+                footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
                 rows: rows
             )
         ]
@@ -4278,7 +4275,8 @@ private extension BluetoothPeripheralDetailState {
             BluetoothPeripheralDetailSection(
                 id: "anytime",
                 title: Texts_BluetoothPeripheralView.anytimeSectionTitle,
-                footer: Texts_BluetoothPeripheralView.anytimeSectionFooter,
+                // Only CT5 has the estimate-from-current toggle that the longer text warns about.
+                footer: family == .ct5 ? Texts_BluetoothPeripheralView.anytimeSectionFooter : Texts_BluetoothPeripheralView.untestedSensorFooter,
                 rows: rows
             )
         ]
@@ -4352,7 +4350,7 @@ private extension BluetoothPeripheralDetailState {
             BluetoothPeripheralDetailSection(
                 id: "caresensair",
                 title: Texts_BluetoothPeripheralView.caresensAirSectionTitle,
-                footer: Texts_BluetoothPeripheralView.caresensAirSectionFooter,
+                footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
                 rows: statusRows
             )
         ]
@@ -4560,13 +4558,12 @@ private extension BluetoothPeripheralDetailState {
             BluetoothPeripheralDetailSection(
                 id: "ottai",
                 title: Texts_BluetoothPeripheralView.ottaiSectionTitle,
-                footer: Texts_BluetoothPeripheralView.ottaiSectionFooter,
+                footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
                 rows: statusRows
             ),
             BluetoothPeripheralDetailSection(
                 id: "ottai-material",
                 title: Texts_BluetoothPeripheralView.ottaiMaterialSectionTitle,
-                footer: Texts_BluetoothPeripheralView.ottaiMaterialDeviceFooter,
                 rows: makeOttaiMaterialRows(materials: materials, bluetoothPeripheral: bluetoothPeripheral)
             )
         ]

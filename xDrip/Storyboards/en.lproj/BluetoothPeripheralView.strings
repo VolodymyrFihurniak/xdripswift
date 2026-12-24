@@ -194,7 +194,7 @@
 "sibionics2.bluetoothAddressDetected" = "detected automatically";
 "sibionics2.probeCodeTitle" = "Sensor QR code";
 "sibionics2.settingsTitle" = "Sibionics 2 settings";
-"sibionics2.settingsFooter" = "The QR code supplies factory sensitivity. Calibration adjusts readings using fingersticks. Automatic reset can begin four hours before day 22 when glucose is stable; a safety reset is forced four hours before day 23 even if automatic reset is off. You can also reset manually.";
+"sibionics2.settingsFooter" = "With automatic reset off, the sensor is still reset four hours before day 23.";
 "sibionics2.probeCodeFooter" = "Enter the 14-character probe code from the sensor QR label. The stock JugglucoNG algorithm decodes its factory sensitivity automatically. Leave empty to use the sensor advertisement fallback.";
 "sibionics2.probeCodeAutomatic" = "automatic from Bluetooth name";
 "sibionics2.probeCodeInvalid" = "Enter a valid 14-character sensor probe code.";
@@ -222,7 +222,6 @@
 "sibionics1.discoveryTitle" = "Nearby Sibionics 1 sensors";
 "sibionics1.discoveryEmpty" = "Searching for Sibionics 1 sensors…";
 "sibionics1.settingsTitle" = "Sibionics 1 settings";
-"sibionics1.settingsFooter" = "The sensor protocol is detected automatically. Factory sensitivity comes from the scanned sensor label, the sensor name or, when neither carries it, the default for the sensor type. Calibration adjusts readings using fingersticks. You can reset the sensor manually.";
 "sibionics1.sensitivityTitle" = "Factory sensitivity";
 "sibionics1.sensitivityFallback" = "sensor type default";
 "sibionics1.labelScannerTitle" = "Scan sensor label";
@@ -241,7 +240,6 @@
 "sibionics.manualSensitivityOff" = "Off";
 "sibionics.manualSensitivityMessage" = "A value from 0.8 to 2.5 overrides the probe code, label and sensor name, and history is recalculated with it. Leave empty to use the codes again.";
 "sibionics.deviceInfoTitle" = "Sensor information";
-"sibionics.deviceInfoFooter" = "Reported by the sensor over Bluetooth. The battery level (Sibionics 2 only) is read at each connection and every six hours.";
 "sibionics.battery" = "Sensor battery";
 "sibionics.notReported" = "Not reported yet";
 "sibionics.skinTemperature" = "Skin temperature";
@@ -255,7 +253,6 @@
 "sibionics.protocolChinese" = "AA55 (Chinese)";
 "sibionics.keyGroup" = "Key group";
 "sibionics.logTitle" = "Connection log";
-"sibionics.logFooter" = "The latest events on the sensor link, newest first; up to 200 are kept. Copy the log to send it with a problem report.";
 "sibionics.logCopy" = "Copy log";
 "sibionics.logCopied" = "Copied";
 "sibionics.logEmpty" = "No events yet";
@@ -267,7 +264,7 @@
 "sibionics.glucoseModelAdaptiveV1" = "Adaptive V1 (experimental)";
 "sibionics.glucoseModelBalanced" = "Balanced (experimental)";
 "sibionics.glucoseModelResponsive" = "Responsive (experimental)";
-"sibionics.glucoseModelFooter" = "Stock is the manufacturer's algorithm. Balanced (from JugglucoNG) smooths the stock value's small 0.1 mmol/L steps and follows it at once on a real change, a turn or a low. Responsive (from JugglucoNG) tracks glucose and its speed and leans a little ahead of a trend, never far from the stock value. Adaptive V1 (from JugglucoNG) follows the sensor's chemical signal with two motion models and returns to the stock value whenever the evidence weakens; it shows the stock value for the first two hours. Adaptive V2 is an experimental estimator from JugglucoNG: it works from the sensor's calibrated signal before the manufacturer's display filtering, follows changes sooner and is less smooth. A minute it cannot estimate shows the stock value. Changing the model recalculates the sensor's history. Compare with a meter before relying on it.";
+"sibionics.glucoseModelFooter" = "Stock is the manufacturer's algorithm. Balanced smooths small steps, Responsive leans a little ahead of a trend, Adaptive V1 follows the sensor's own signal and Adaptive V2 is an experimental estimator. Changing the model recalculates the sensor's history. Compare with a meter before relying on it.";
 "sibionics.lastLinkProblem" = "Last link problem";
 "sibionics.noLinkProblem" = "None since the last reading";
 "sibionics.problemLinkLost" = "Link lost";
@@ -278,7 +275,7 @@
 "ican.scanNoticeTitle" = "iCan Sensor Connection";
 "ican.scanNoticeMessage" = "This app connects directly to an iCan (Sinocare) i3 or i6 sensor, but it cannot start a sensor. Start the sensor with the manufacturer's app first.\n\nBefore scanning, close the manufacturer's app: a sensor talks to one phone at a time. The iCan sensors found nearby are listed with their signal strength, pick yours. With several in range, hold the phone close to yours: it shows the strongest signal.\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.";
 "ican.sectionTitle" = "iCan sensor";
-"ican.sectionFooter" = "Values are the sensor's own readings. Finger-stick calibration, battery level and the manufacturer's cloud are not supported. Never tried on a real sensor.";
+"sensor.untestedFooter" = "Not yet tested on a real sensor. Check readings with a meter.";
 "ican.model" = "Model";
 "ican.family" = "Sensor family";
 "ican.software" = "Software";
@@ -313,7 +310,6 @@
 "aidex.scanNoticeTitle" = "AiDex Sensor Connection";
 "aidex.scanNoticeMessage" = "This app connects directly to an AiDex X or LinX sensor and starts one that has not been started yet. Sensors of the F series (named AiDEX F-…) need a key from the manufacturer's cloud, which this app does not use, so they cannot be connected.\n\nBefore scanning, close the manufacturer's app: a sensor talks to one phone at a time. The AiDex sensors found nearby are listed with their name (it carries the serial number) and signal strength, pick yours. If iOS asks to pair with the sensor, accept.\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.";
 "aidex.sectionTitle" = "AiDex sensor";
-"aidex.sectionFooter" = "Values are the sensor's own factory-calibrated readings. Calibration, the manufacturer's cloud and F-series sensors are not supported. Never tried on a real sensor.";
 "aidex.model" = "Model";
 "aidex.wearTime" = "Rated wear time";
 "aidex.wearDaysFormat" = "%d days";
@@ -342,7 +338,7 @@
 "anytime.scanNoticeTitle" = "Anytime Sensor Connection";
 "anytime.scanNoticeMessage" = "This app connects directly to an Anytime (Yuwell) transmitter of the CT2, CT4 or CT5 family and binds it to this phone. The CT2.5 and CT3 lines compute their glucose in a manufacturer's native library that this app does not have, so they are refused.\n\nBefore scanning, close the manufacturer's app: a transmitter talks to one phone at a time. The supported Anytime transmitters found nearby are listed with their name and signal strength, pick yours.\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.";
 "anytime.sectionTitle" = "Anytime sensor";
-"anytime.sectionFooter" = "Values come from the transmitter or from this app's port of the manufacturer's model, depending on the family. Finger calibration is not available, and a CT4 without a sensor code uses a default factory slope. After its rated life a CT5 stops computing glucose; with \"Estimate from current after rated life\" on (off by default) readings are derived from the sensor current instead. They are less accurate and look like any other reading outside this screen. Never tried on a real sensor.";
+"anytime.sectionFooter" = "Estimates from current after the rated life are less accurate and look like ordinary readings. Not yet tested on a real sensor; check readings with a meter.";
 "anytime.family" = "Sensor family";
 "anytime.bluetoothName" = "Bluetooth name";
 "anytime.transmitterVersion" = "Transmitter version";
@@ -385,7 +381,7 @@
 "mq.scanNoticeTitle" = "MQ / Glutec Sensor Connection";
 "mq.scanNoticeMessage" = "This app connects directly to an MQ / Glutec transmitter over Bluetooth and does not use the manufacturer's online service. That service is what gives the official app the sensor's factory sensitivity, so here a value appears only after you enter that sensitivity or calibrate with a fingerstick.\n\nBefore scanning, close the manufacturer's app: a transmitter talks to one phone at a time. The MQ transmitters found nearby are listed with their name and signal strength, pick yours.\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.";
 "mq.sectionTitle" = "Glutec CGM";
-"mq.sectionFooter" = "Glucose is calculated in this app from the sensor current with the manufacturer's algorithm. A value needs a slope: either the factory sensitivity entered below (used from packet 19) or a fingerstick calibration with xDrip's calibration button (after packet 8). Until one of them exists the transmitter is followed but no value is shown. Accuracy has not been compared with a reference. Never tried on a real sensor.";
+"mq.sectionFooter" = "No value is shown until you enter the sensitivity below or calibrate with a fingerstick. Not yet tested on a real sensor; check readings with a meter.";
 "mq.bluetoothName" = "Bluetooth name";
 "mq.sessionStart" = "Session start";
 "mq.expectedEnd" = "Expected end";
@@ -408,7 +404,7 @@
 "mq.problemBeginWorkLoop" = "The transmitter kept restarting its session";
 "mq.problemWriteFailed" = "A command could not be written";
 "mq.inputsTitle" = "Algorithm inputs";
-"mq.inputsFooter" = "Without the manufacturer's service this app does not know these values. Leave them as they are unless you know them. Changing any of them discards the slope solved so far; readings already shown are not changed. The defaults are the built-in values of the app this driver comes from (version 0, 720 packages, multiplier 1.1); the traces in its notes showed version 1, 720 packages and multiplier 1.0.";
+"mq.inputsFooter" = "Change these only if you know the values for your sensor. A change discards the solved slope.";
 "mq.sensitivity" = "Sensitivity";
 "mq.sensitivityNotSet" = "Not set";
 "mq.sensitivityMessage" = "The factory sensitivity of the sensor, for example 2.93: a value from 0.1 to 99.9. Leave empty to use a fingerstick instead. Choose the scale below too: a wrong scale gives values far off.";
@@ -431,8 +427,7 @@
 "ottai.scanNoticeTitle" = "Ottai Sensor Connection";
 "ottai.scanNoticeMessage" = "This app connects directly to an Ottai sensor over Bluetooth and never contacts the manufacturer's online service. That service is what issues the keys and the glucose coefficients of a sensor, so they must be imported first (see the sensor material section on this screen). The Ottai sensors found nearby are listed with their signal strength, pick yours. A sensor whose signature does not match the imported material is rejected.\n\nBefore scanning, close the manufacturer's app: a sensor talks to one phone at a time. A sensor that is not activated yet is not activated here; use the manufacturer's app for that.\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.";
 "ottai.materialSectionTitle" = "Sensor material";
-"ottai.materialAddFooter" = "The keys and glucose coefficients of an Ottai sensor come from the manufacturer's online service, which this app does not use. Import them as the portable JSON that JugglucoNG exports: copy it, then tap Import. The material stays in the Keychain of this device only, is not part of app backups and is never written to the Activity Log. Scanning needs it.";
-"ottai.materialDeviceFooter" = "Importing the material of a different sensor starts the status above over. Removing the material stops the connection until it is imported again. The material is kept in the Keychain of this device only and is never written to the Activity Log.";
+"ottai.materialAddFooter" = "Copy the sensor material (the JSON that JugglucoNG exports), then tap Import. Scanning needs it.";
 "ottai.materialRow" = "Sensor material";
 "ottai.materialMissing" = "Not imported";
 "ottai.materialImportedFormat" = "Imported for sensor %@";
@@ -452,7 +447,6 @@
 "ottai.importNoExpression" = " It has no glucose expression or recognised coefficients, so no reading can be calculated from it.";
 "ottai.scanNeedsMaterial" = "Import the sensor material first. Without the keys of the sensor the connection cannot be made.";
 "ottai.sectionTitle" = "Ottai CGM";
-"ottai.sectionFooter" = "Glucose is calculated in this app from the sensor current with the expression and coefficients of the imported material; nothing is sent to the manufacturer. A sensor that is not activated is not activated here, and an ended sensor is not read. Never tried on a real sensor.";
 "ottai.bluetoothName" = "Bluetooth name";
 "ottai.sessionStart" = "Session start";
 "ottai.expectedEnd" = "Expected end";
@@ -489,7 +483,6 @@
 "caresensair.scanNoticeTitle" = "CareSens Air Connection";
 "caresensair.scanNoticeMessage" = "This app connects directly to a CareSens Air transmitter over Bluetooth and never contacts the manufacturer's online service. Glucose is calculated in this app from the sensor's raw signal with the open calibration engine of JugglucoNG, so it can differ from the manufacturer's app.\n\nBefore scanning, close the manufacturer's app: a transmitter talks to one phone at a time. The first connection makes iOS ask for the transmitter's PIN in a system dialog: type the 6-character PIN printed on the sensor box and tap Pair. The CareSens Air transmitters found nearby are listed with their name and signal strength, pick yours.\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.";
 "caresensair.sectionTitle" = "CareSens Air";
-"caresensair.sectionFooter" = "Readings come every 5 minutes. The calibration engine replays every record it has received, so a changed calibration needs no new data. Records the transmitter no longer holds cannot be recovered. Never tried on a real sensor.";
 "caresensair.bluetoothName" = "Bluetooth name";
 "caresensair.serial" = "Transmitter serial";
 "caresensair.firmware" = "Firmware";
@@ -529,7 +522,7 @@
 "smartguide.scanNoticeTitle" = "Accu-Chek SmartGuide Connection";
 "smartguide.scanNoticeMessage" = "This app connects directly to an Accu-Chek SmartGuide sensor over Bluetooth, as xDrip+ does, and never contacts the manufacturer's online service. Glucose is the value the sensor itself reports.\n\nBefore scanning, close the manufacturer's app: a sensor talks to one phone at a time. The first connection makes iOS ask for the sensor's PIN in a system dialog: type the 6-digit PIN and tap Pair. Every device that advertises the standard Bluetooth glucose service is listed with its name and signal strength, pick your sensor.\n\nThe sensor sends a reading every 5 minutes while the connection is up; readings missed while the app was not connected are asked for afterwards (up to 8 hours back).\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.";
 "smartguide.sectionTitle" = "Accu-Chek SmartGuide";
-"smartguide.sectionFooter" = "The sensor reports a value every 5 minutes (its own reporting period) and keeps the connection open. A fingerstick you enter is written to the sensor itself. Records the sensor no longer holds cannot be recovered. Never tried on a real sensor.";
+"smartguide.sectionFooter" = "A fingerstick you enter is written to the sensor itself. Not yet tested on a real sensor; check readings with a meter.";
 "smartguide.bluetoothName" = "Bluetooth name";
 "smartguide.serial" = "Sensor serial";
 "smartguide.model" = "Model";
@@ -599,7 +592,7 @@
 "dexcomG6Restart.title" = "Restart session ahead of its end";
 "dexcomG6Restart.extendedTitle" = "Extended time travel";
 "dexcomG6Restart.lastTitle" = "Last restart";
-"dexcomG6Restart.footer" = "After 9 days the session is restarted with a start time in the past (\"time travel\"), so the sensor goes on without the 2 hour warm-up gap and without waiting for the end of the 10 days. Dexcom does not support this: it depends on the transmitter firmware, the transmitter can refuse it and leave the sensor stopped, and readings after a restart can be off and may need calibration. A restart does not make the sensor itself last longer than it is made for. Use it at your own risk.";
+"dexcomG6Restart.footer" = "Dexcom does not support this: a restart can leave the sensor stopped or give wrong readings, and it does not extend the sensor's own life.";
 "dexcomG6Restart.footerCoexistence" = "Not available in co-existence mode: the restart commands must be sent by this app.";
 "dexcomG6Restart.footerFirmwareUnknown" = "The transmitter firmware has not been read yet. It is read at the next connection. A restart is only sent to firmware that xDrip+ knows to accept it.";
 "dexcomG6Restart.footerFirmwareNotKnown" = "Firmware %@ of this transmitter is not known to accept a restart, so no restart is ever sent.";

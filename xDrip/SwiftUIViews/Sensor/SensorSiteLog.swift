@@ -171,7 +171,7 @@ struct SensorSiteView: View {
 
     var body: some View {
         List {
-            Section(footer: Text(SensorSiteTexts.text("footer", "A private note kept on this phone for each sensor. It is not uploaded, and the app does not suggest where to place the next sensor."))) {
+            Section {
                 ForEach(SensorSite.allCases, id: \.self) { site in
                     Button {
                         choose(site)

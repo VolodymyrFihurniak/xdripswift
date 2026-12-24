@@ -1459,7 +1459,6 @@
 "sensorSite.lowerBack" = "Lower back";
 "sensorSite.buttocks" = "Buttocks";
 "sensorSite.other" = "Other";
-"sensorSite.footer" = "A private note kept on this phone for each sensor. It is not uploaded, and the app does not suggest where to place the next sensor.";
 "sensorSite.otherPlaceholder" = "Where?";
 "sensorSite.clear" = "Clear";
 "sensorSite.previous" = "Earlier sensors";
