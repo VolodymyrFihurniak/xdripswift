@@ -321,7 +321,7 @@ private struct BluetoothPeripheralStatusBannerView: View {
             .padding(.vertical, 3)
         } else {
             BluetoothConnectionStatusRow(
-                title: state.connectionStatus.fullStatusText, antenna: state.connectionStatus.antennaSystemImage,
+                title: state.nfcScanIsRunning ? Texts_BluetoothPeripheralView.nfcScanNeeded : state.connectionStatus.fullStatusText, antenna: state.connectionStatus.antennaSystemImage,
                 tint: state.connectionStatus.tintColor, elapsed: state.connectionWaitStartedAt.map { Text($0, style: .timer) }
             )
         }

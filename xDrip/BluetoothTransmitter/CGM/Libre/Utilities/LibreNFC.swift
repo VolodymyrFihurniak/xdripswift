@@ -459,7 +459,7 @@ class LibreNFC: NSObject, NFCTagReaderSessionDelegate {
                             throw Libre2Gen2PairingError.invalidMemory
                         }
                         patchInfo = refreshed
-                        let header = try await self.readLegacyFRAM(tag: tag, blocks: 3)
+                        let header = try await self.readLegacyFRAM(tag: tag, blocks: 3, session: session, connection: firstTag)
                         return try Libre2LegacyNFCSnapshot(fram: header, uid: sensorUID, patchInfo: patchInfo).state
                     } sendStart: {
                         let command = self.nfcCommand(.activate, unlockCode: self.unlockCode, patchInfo: patchInfo, sensorUID: sensorUID)
@@ -468,7 +468,7 @@ class LibreNFC: NSObject, NFCTagReaderSessionDelegate {
                         _ = try await self.sendActivation(tag: tag, code: Int(command.code), parameters: command.parameters)
                     }
                 }
-                let rawFRAM = try await self.readLegacyFRAM(tag: tag, blocks: 43)
+                let rawFRAM = try await self.readLegacyFRAM(tag: tag, blocks: 43, session: session, connection: firstTag)
                 if self.setupCompletion != nil || identification.needsFullLegacyCRC {
                     let snapshot = try Libre2LegacyNFCSnapshot(fram: rawFRAM, uid: sensorUID, patchInfo: patchInfo)
                     // An unfamiliar batch byte is accepted only after the entire legacy FRAM checks out.
@@ -513,7 +513,9 @@ class LibreNFC: NSObject, NFCTagReaderSessionDelegate {
             xdrip.trace("%{public}@", log: self.log, category: ConstantsLog.categoryLibreNFC, type: .info, info)
 
             do {
-                let response = try await customCommandAsync(tag: tag, code: Int(cmd.code), params: cmd.parameters)
+                let response = try await self.retryingTagRequest(subCmd.description, session: session, tag: firstTag) {
+                    try await customCommandAsync(tag: tag, code: Int(cmd.code), params: cmd.parameters)
+                }
                 let respLog = "NFC: '" + subCmd.description + " command response " + response.count.description + " bytes : 0x" + response.hexEncodedString() + ", error: nil"
                 xdrip.trace("%{public}@", log: self.log, category: ConstantsLog.categoryLibreNFC, type: .info, respLog)
 
@@ -592,12 +594,15 @@ class LibreNFC: NSObject, NFCTagReaderSessionDelegate {
         }
     }
 
-    private func readLegacyFRAM(tag: NFCISO15693Tag, blocks: Int) async throws -> Data {
+    @MainActor
+    private func readLegacyFRAM(tag: NFCISO15693Tag, blocks: Int, session: NFCTagReaderSession, connection: NFCTag) async throws -> Data {
         var fram = Data()
         for first in stride(from: 0, to: blocks, by: 3) {
             try Task.checkCancellation()
             let count = min(3, blocks - first)
-            let reply = try await readMultipleBlocksAsync(tag: tag, blockRange: NSRange(location: first, length: count))
+            let reply = try await retryingTagRequest("reading \(count) blocks from #\(first)", session: session, tag: connection) {
+                try await readMultipleBlocksAsync(tag: tag, blockRange: NSRange(location: first, length: count))
+            }
             guard reply.count == count, reply.allSatisfy({ $0.count == 8 }) else {
                 throw Libre2Gen2PairingError.invalidMemory
             }
@@ -607,6 +612,32 @@ class LibreNFC: NSObject, NFCTagReaderSessionDelegate {
     }
 
     // MARK: - helper functions
+
+    /// Runs a tag request again while the link to the tag keeps dropping ("Tag connection lost", then "Tag is not connected"), as the connect and system
+    /// info requests already do. Reading the memory and enabling Bluetooth had one attempt each, so one short loss of contact failed the whole scan
+    /// (DiaBLE, where this comes from, retries the reads too). The tag is connected again before each new attempt.
+    @MainActor
+    private func retryingTagRequest<T>(_ name: String, session: NFCTagReaderSession, tag: NFCTag, _ request: () async throws -> T) async throws -> T {
+        let retries = ConstantsLibre.retryAttemptsForLibre2NFCScans
+        var retry = 0
+
+        while true {
+            do {
+                return try await request()
+            } catch {
+                xdrip.trace("NFC:     - error while %{public}@: %{public}@", log: self.log, category: ConstantsLog.categoryLibreNFC, type: .info, name, error.localizedDescription)
+
+                // a session that has ended (cancelled, timed out) cannot be used again
+                guard retry < retries, session.isReady else { throw error }
+
+                retry += 1
+                session.alertMessage = TextsLibreNFC.nfcErrorMessageScanErrorRetrying + retry.description + "/" + retries.description
+                self.scanRepeatHapticFeedback()
+                try await Task.sleep(nanoseconds: 200000000)
+                try? await session.connect(to: tag)
+            }
+        }
+    }
 
     func readRaw(_ address: UInt16, _ bytes: Int, buffer: Data = Data(), tag: NFCISO15693Tag, handler: @escaping (UInt16, Data, Error?) -> Void) {
         let tagWrapper = NFCISO15693TagWrapper(tag)

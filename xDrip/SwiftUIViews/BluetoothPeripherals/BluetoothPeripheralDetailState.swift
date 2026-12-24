@@ -54,6 +54,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
     // Allows the status footer to show a warning without changing the banner status text.
     @Published private(set) var statusFooterIsWarning = false
     @Published private(set) var connectionStatus = BluetoothPeripheralDisplayStatus.notScanning
+    /// True while the NFC scan of a Libre 2 is under way. Nothing is connecting or searching over Bluetooth then, and the screen says so.
+    @Published private(set) var nfcScanIsRunning = false
     @Published private(set) var bluetoothAuthorization = CBManager.authorization
     @Published private(set) var connectionWaitStartedAt: Date?
     @Published private(set) var category = BluetoothPeripheralCategory.CGM
@@ -1439,8 +1441,8 @@ private extension BluetoothPeripheralDetailState {
             return BluetoothPeripheralConnectButtonState(title: Texts_SettingsView.labelTransmitterIdTextForButton, isEnabled: true, tintColor: .blue)
         }
 
-        if nfcScanNeeded {
-            return BluetoothPeripheralConnectButtonState(title: Texts_BluetoothPeripheralView.scanning, isEnabled: true, tintColor: .neutral)
+        if nfcScanIsRunning {
+            return BluetoothPeripheralConnectButtonState(title: Texts_BluetoothPeripheralView.nfcScanNeeded, isEnabled: true, tintColor: .neutral)
         }
 
         if nfcScanSuccessful {
@@ -1459,6 +1461,11 @@ private extension BluetoothPeripheralDetailState {
     }
 
     func makeConnectionDisplayStatus() -> BluetoothPeripheralDisplayStatus {
+        // NFC goes first: an enabled entry is not connecting until the scan has ended
+        if nfcScanIsRunning {
+            return .notScanning
+        }
+
         let bluetoothTransmitter: BluetoothTransmitter?
 
         if let bluetoothPeripheral = bluetoothPeripheral {
@@ -1699,7 +1706,10 @@ private extension BluetoothPeripheralDetailState {
                     configureSpecificDelegate(for: bluetoothTransmitter)
 
                     if bluetoothPeripheral.bluetoothPeripheralType().needsNFCScanToConnect() {
-                        handleScanningResult(startScanningResult: bluetoothTransmitter.startScanning())
+                        let startScanningResult = bluetoothTransmitter.startScanning()
+                        // a saved Gen 2 pairing goes straight to Bluetooth, without an NFC scan
+                        nfcScanIsRunning = startScanningResult == .nfcScanNeeded
+                        handleScanningResult(startScanningResult: startScanningResult)
                     } else {
                         bluetoothTransmitter.connect()
                     }
@@ -1779,6 +1789,7 @@ private extension BluetoothPeripheralDetailState {
         let namedDevice = TroubleshootingBluetoothDeviceName(bluetoothPeripheral.blePeripheral.name)
 
         bluetoothPeripheralManager.setConnectionEnabled(false, for: bluetoothPeripheral)
+        nfcScanIsRunning = false
 
         // Log only after the user's persisted `shouldconnect` choice has been saved, and only when
         // the user confirmed Disconnect. NFC/authentication failure cleanup also reaches this helper
@@ -2104,6 +2115,11 @@ private extension BluetoothPeripheralDetailState {
         currentDexcomConfiguration?.g6BluetoothSlot = dexcomG6BluetoothSlot
         currentDexcomConfiguration?.g7BluetoothSlot = dexcomG7BluetoothSlot
 
+        // after the Libre setup screen the sensor has already been scanned
+        if type.needsNFCScanToConnect() && libre2Pairing == nil {
+            nfcScanIsRunning = true
+        }
+
         bluetoothPeripheralManager.startScanningForNewDevice(
             type: type,
             transmitterId: transmitterIdTempValue,
@@ -2289,6 +2305,7 @@ private extension BluetoothPeripheralDetailState {
 
             nfcScanSuccessful = false
             nfcScanNeeded = false
+            nfcScanIsRunning = false
 
             trace("in observeValue, nfcScanFailed has been set to true so will disconnect and offer to scan again", log: log, category: ConstantsLog.categoryBluetoothPeripheralViewController, type: .error)
             nfcScanFailed(for: bluetoothPeripheral)
@@ -2298,6 +2315,7 @@ private extension BluetoothPeripheralDetailState {
 
             nfcScanSuccessful = true
             nfcScanNeeded = false
+            nfcScanIsRunning = false
             explicitlyStartedScanAt = Date()
 
             trace("in observeValue, nfcScanSuccessful has been set to true so will inform the user and try and update the connection status to Scanning", log: log, category: ConstantsLog.categoryBluetoothPeripheralViewController, type: .error)
