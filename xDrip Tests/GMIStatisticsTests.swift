@@ -1189,6 +1189,7 @@ final class GlucoseCSVExportTests: XCTestCase {
         XCTAssertEqual(semicolon.textField("P:20; F:15"), "\"P:20; F:15\"")
     }
 
+    @MainActor
     func testExportWritesBothFilesAndLeavesOutWhatTheAppHides() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
