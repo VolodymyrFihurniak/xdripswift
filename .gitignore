@@ -125,3 +125,7 @@ commit.txt
 
 # Tools of tools/check_swift.py
 tools/.tslib/
+
+# Python bytecode of the scripts in tools/
+__pycache__/
+*.pyc
