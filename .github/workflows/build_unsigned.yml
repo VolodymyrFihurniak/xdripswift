@@ -24,11 +24,11 @@ concurrency:
 jobs:
   build:
     name: Build and test (no signing)
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - name: Select Xcode version
-        run: sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
+        run: sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer
 
       - name: Checkout
         uses: actions/checkout@v5
@@ -75,9 +75,10 @@ jobs:
 
       - name: Prepare iOS test simulator
         run: |
-          runtime_id="com.apple.CoreSimulator.SimRuntime.iOS-26-2"
+          sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          runtime_id="com.apple.CoreSimulator.SimRuntime.iOS-${sdk_version//./-}"
           if ! xcrun simctl list runtimes available | grep -Fq "$runtime_id"; then
-            xcodebuild -downloadPlatform iOS -buildVersion 26.2
+            xcodebuild -downloadPlatform iOS -buildVersion "$sdk_version"
           fi
           simulator_id=$(xcrun simctl create "xDrip CI iPhone 17" "com.apple.CoreSimulator.SimDeviceType.iPhone-17" "$runtime_id")
           echo "TEST_SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"

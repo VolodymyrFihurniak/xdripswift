@@ -7774,7 +7774,7 @@
 			repositoryURL = "https://github.com/ml-explore/mlx-swift-lm";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 3.31.4;
+				minimumVersion = 3.32.3;
 			};
 		};
 		FD070001000000000000R002 /* XCRemoteSwiftPackageReference "swift-huggingface" */ = {
@@ -7798,7 +7798,7 @@
 			repositoryURL = "https://github.com/ml-explore/mlx-swift";
 			requirement = {
 				kind = exactVersion;
-				version = 0.31.4;
+				version = 0.32.3;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

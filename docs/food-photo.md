@@ -71,7 +71,7 @@ added without touching the rest. A failed engine is named in the problem list ("
     4B (3-bit and 4-bit), Qwen3-VL 2B / 4B, LFM2.5-VL 1.6B, Ministral 3 3B, Gemma 3 4B, SmolVLM2 500M and the old
     Qwen2-VL 2B. Each is a conversion made with mlx-vlm that carries the vision tower's weights (checked in the
     repository's `model.safetensors.index.json`; a text-only conversion such as `mlx-community/Qwen3.5-9B-4bit` crashes
-    mlx-swift-lm's VLM loader) for an architecture mlx-swift-lm 3.31.4 registers (`qwen3_5`, `qwen3_vl`, `lfm2_vl`,
+    mlx-swift-lm's VLM loader) for an architecture mlx-swift-lm registers (`qwen3_5`, `qwen3_vl`, `lfm2_vl`,
     `mistral3`, `gemma3`, `smolvlm`, `qwen2_vl`). Gemma 4 E2B is registered too but needs 3.5 GB of weights, more
     than Gemma 3 4B, so it is not listed; there is no lighter Gemma with a vision tower. The models of about 2.5 GB and
     more are listed but refused on a phone that cannot hold them.
@@ -184,16 +184,15 @@ without a depth camera shows neither and says that the amount will not be measur
 ### How the MLX packages are linked (and why it looks unusual)
 
 The app links four Swift packages (`xdrip.xcodeproj`, "Package Dependencies"): `mlx-swift-lm`
-(`upToNextMinor 3.31.4`: products `MLXVLM`, `MLXLMCommon`), `mlx-swift` (`exact 0.31.4`: `MLX`),
+(`upToNextMinor 3.32.3`: products `MLXVLM`, `MLXLMCommon`), `mlx-swift` (`exact 0.32.3`: `MLX`),
 `swift-huggingface` (`upToNextMajor 0.9.0`: `HuggingFace`) and `swift-transformers`
 (`upToNextMajor 1.3.0`: `Tokenizers`). No `Package.resolved` is committed; CI resolves the pins.
 
 - **iOS 17.0 is the new minimum** of the app and its tests (mlx-swift-lm needs iOS 17). The widget
   extension stays on 16.2 and the notification extension on 17.4. iPhone 8 and X can no longer install the app.
-- **Versions are pinned low on purpose.** `mlx-swift` 0.31.5 and later declare swift-tools-version
-  6.3, and `mlx-swift-lm` 3.32 and later require `mlx-swift` 0.33; the CI runs Xcode 26.2 (Swift 6.2) and
-  cannot read a 6.3 manifest (`mlx-swift` 0.31.4 is tools 5.12, `mlx-swift-lm` 3.31 is tools 6.1).
-  Raise the pins only together with the CI's Xcode (26.4 or later).
+- **The pins follow the CI's Xcode (27.1).** `mlx-swift` 0.32.3 is the first release that builds with the
+  iOS 27 SDK without crashing at launch on iOS older than 26.4, and `mlx-swift-lm` 3.32.3 requires it.
+  Both need a Swift toolchain that reads swift-tools-version 6.3, so the build no longer works with Xcode 26.
 - **The package macros are not used.** mlx-swift-lm's `#hubDownloader()` and
   `#huggingFaceTokenizerLoader()` pull in swift-syntax and need macro trust on CI. `FoodPhotoMLX.swift`
   contains the tokenizer bridge by hand (`FoodPhotoTokenizerLoader`) and loads the model **from a folder**
@@ -223,7 +222,7 @@ The app links four Swift packages (`xdrip.xcodeproj`, "Package Dependencies"): `
 - The Foundation Models guided generation and its availability check. On the owner's phone (build 34, language
   Ukrainian) Apple's status stayed "model not ready"; the likely cause is the unsupported language (see above), but
   that is a guess from developer reports, not something verified on the phone.
-- **The MLX engine** was written against the 3.31.4 sources of the packages read from a clone, never
+- **The MLX engine** was written against the 3.31.4 sources of the packages read from a clone (the pins are now 3.32.3 and 0.32.3), never
   built or run: package resolution, the Cmlx (C++/Metal) compile and every API call (`VLMModelFactory.loadContainer`,
   `ChatSession`, `UserInput.Image.ciImage`) are first checked by the CI. The memory rule (weights plus a third) is
   a guess calibrated on nothing; the quality of any model on food photos is unknown. The background download

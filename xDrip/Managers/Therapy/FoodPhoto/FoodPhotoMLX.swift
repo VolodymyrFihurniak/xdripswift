@@ -4,9 +4,9 @@
 //
 //  Food photo (fork extension): an MLX vision-language model that runs on the phone and is shown the photo itself,
 //  as the second choice next to Apple's text-only model.
-//  - Packages (project.pbxproj): mlx-swift-lm 3.31.x (products MLXVLM, MLXLMCommon), mlx-swift 0.31.4 and
-//    swift-transformers (Tokenizers). Later mlx-swift releases need swift-tools-version 6.3 (Xcode 26.4), so they are
-//    held back while the build uses Xcode 26.2. The minimum iOS of the app is 17 because of mlx-swift-lm.
+//  - Packages (project.pbxproj): mlx-swift-lm 3.32.x (products MLXVLM, MLXLMCommon), mlx-swift 0.32.3 and
+//    swift-transformers (Tokenizers). mlx-swift 0.32.3 is the first release that builds with Xcode 27 and still starts
+//    on iOS older than 26.4; do not go back to an earlier one. The minimum iOS of the app is 17 because of mlx-swift-lm.
 //  - The weights come from Hugging Face once, when the person taps Download. `FoodPhotoModelDownloader` fetches each
 //    file with a background URLSession, so the download goes on with the screen locked, after a lost connection and
 //    after the app was closed. The files live in Application Support/FoodPhotoModels (not backed up), where iOS does

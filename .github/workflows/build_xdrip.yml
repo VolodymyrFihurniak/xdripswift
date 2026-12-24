@@ -158,7 +158,7 @@ jobs:
   build:
     name: Build
     needs: [validate, check_alive_and_permissions, check_latest_from_upstream]
-    runs-on: macos-26
+    runs-on: xcode-27
     permissions:
       contents: write
     if: | # runs if started manually, or if sync schedule is set and enabled and scheduled on the first Saturday each month, or if sync schedule is set and enabled and new commits were found
@@ -169,7 +169,7 @@ jobs:
         )
     steps:
       - name: Select Xcode version
-        run: "sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer"
+        run: "sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer"
       
       - name: Checkout Repo for syncing
         if: |
@@ -249,10 +249,11 @@ jobs:
 
       - name: Prepare iOS test simulator
         run: |
-          runtime_id="com.apple.CoreSimulator.SimRuntime.iOS-26-2"
+          sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          runtime_id="com.apple.CoreSimulator.SimRuntime.iOS-${sdk_version//./-}"
           xcrun simctl list runtimes available
           if ! xcrun simctl list runtimes available | grep -Fq "$runtime_id"; then
-            xcodebuild -downloadPlatform iOS -buildVersion 26.2
+            xcodebuild -downloadPlatform iOS -buildVersion "$sdk_version"
           fi
           simulator_id=$(xcrun simctl create "xDrip CI iPhone 17" "com.apple.CoreSimulator.SimDeviceType.iPhone-17" "$runtime_id")
           echo "TEST_SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"

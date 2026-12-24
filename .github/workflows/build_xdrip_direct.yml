@@ -7,13 +7,13 @@ on:
 jobs:
   build:
     name: Build
-    runs-on: macos-26
+    runs-on: xcode-27
     permissions:
       contents: write
 
     steps:
       - name: Select Xcode version
-        run: sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
+        run: sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer
 
       - name: Checkout Repo for building
         uses: actions/checkout@v5
@@ -48,8 +48,18 @@ jobs:
             exit 1
           fi
 
+      - name: Prepare iOS test simulator
+        run: |
+          sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          runtime_id="com.apple.CoreSimulator.SimRuntime.iOS-${sdk_version//./-}"
+          if ! xcrun simctl list runtimes available | grep -Fq "$runtime_id"; then
+            xcodebuild -downloadPlatform iOS -buildVersion "$sdk_version"
+          fi
+          simulator_id=$(xcrun simctl create "xDrip CI iPhone 17" "com.apple.CoreSimulator.SimDeviceType.iPhone-17" "$runtime_id")
+          echo "TEST_SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
+
       - name: Run xDrip tests
-        run: xcodebuild test -project xdrip.xcodeproj -scheme xdrip -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
+        run: xcodebuild test -project xdrip.xcodeproj -scheme xdrip -destination "platform=iOS Simulator,id=$TEST_SIMULATOR_ID" -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
 
       - name: Patch Match Tables
         run: find /usr/local/lib/ruby/gems -name table_printer.rb | xargs sed -i "" "/puts(Terminal::Table.new(params))/d"

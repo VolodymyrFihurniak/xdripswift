@@ -56,9 +56,9 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
 - Since 7.4.0 (`aa459e4`): upstream's NovoPen reader (`Managers/NovoPen`, Treatments tab, pens registered) and the
   fork's JugglucoNG pen reader (`Therapy/InsulinPenReader.swift`, Experimental features) both stay; a pen read with
   both can be imported twice. A new Libre 2 is started by upstream's NFC setup, the fork's explicit start row stays.
-  Upstream moved CI to Xcode 27.1; the fork stays on `macos-26` + Xcode 26.2 (Kotlin 2.4.10 of `Sibionics2Core`
-  supports Xcode up to 26.4), so upstream code must compile there. Tests are ad-hoc signed
-  (`CODE_SIGN_IDENTITY=-`), as upstream does.
+  Like upstream, the build workflows run on the `xcode-27` runner with `/Applications/Xcode_27.1.app`, and the test
+  simulator takes its iOS version from the selected SDK. Kotlin 2.5.0 of `Sibionics2Core` is the first to support
+  Xcode 27. Tests are ad-hoc signed (`CODE_SIGN_IDENTITY=-`), as upstream does.
 - `meterReadingQualifier` (CareSens Dual HI/LO) and `.Ketones` treatments are local only
   (`TreatmentEntry.canSyncWithNightscout`). Every fork uploader or statistic that reads glucose checks must leave
   qualified readings out (backfill, Nocturne, Tidepool, sensor accuracy do).
@@ -305,8 +305,8 @@ and a closed app; `AppDelegate` forwards `handleEventsForBackgroundURLSession`) 
 request and loads the folder (`ModelConfiguration(directory:extraEOSTokens:)`, `FoodPhotoNoDownloader`). `FoodPhotoMemory` refuses a model whose weights + max(512 MB, a third) exceed
 `os_proc_available_memory()` (iOS ends an app over its limit silently; the three ~3 GB models are refused on most phones); MLX's cache is limited to 32 MB and cleared after each photo; the
 GPU refuses background work, so analysing needs the app on screen. **The app links four Swift packages and its minimum is iOS 17.0** (widget 16.2, notification extension 17.4 unchanged):
-`mlx-swift-lm` upToNextMinor 3.31.4, `mlx-swift` exact 0.31.4, `swift-huggingface` upToNextMajor 0.9.0 (**linked but no longer imported**), `swift-transformers` upToNextMajor 1.3.0, no
-`Package.resolved`. Pinned low because `mlx-swift` >= 0.31.5 is swift-tools-version 6.3 and the CI's Xcode 26.2 cannot read it (raise only with the CI Xcode >= 26.4). The package macros are not
+`mlx-swift-lm` upToNextMinor 3.32.3, `mlx-swift` exact 0.32.3, `swift-huggingface` upToNextMajor 0.9.0 (**linked but no longer imported**), `swift-transformers` upToNextMajor 1.3.0, no
+`Package.resolved`. The pins follow the CI's Xcode 27.1: `mlx-swift` 0.32.3 is the first release that builds with the iOS 27 SDK and still starts on iOS before 26.4 (move Xcode and the two pins together). The package macros are not
 used (no swift-syntax/macro trust): the tokenizer bridge is written out (`FoodPhotoTokenizerLoader`) and the file is behind `#if canImport(MLXVLM) && ...` (`FoodPhotoMLXSupport.isLinked`). No
 increased-memory entitlement (needs the fastlane `identifiers`/profile setup). Written against package sources read from a clone, **never built**: package resolution, the Cmlx compile and every MLX API
 call are first checked by the CI. **Apple Intelligence** is asked in English and is not gated on `supportsLocale` (that is for apps that prompt in the person's language); "model not ready" (what the owner's Ukrainian phone showed, likely because Apple's
