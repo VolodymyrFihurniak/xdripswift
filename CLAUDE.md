@@ -699,6 +699,13 @@ the master and the follower path, `.vehicleModeDidChange` republishes Home), `Ro
 mode (fork addition), walking/running/cycling at once, 12 hours without a word from the motion source ends it. New file `VehicleMode.swift` + `VehicleModeTests.swift`
 use pbxproj ids `7B1C0DE5...`.
 
+## CSV export
+
+Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncompiled, never tried on a phone**): `GlucoseCSVBuilder` / `GlucoseCSVFormat` at the end of
+`ReportModels.swift` (pure rows; `;` and decimal comma follow the region), `StatisticsManager.exportCSV` at the end of `StatisticsManager.swift` (dictionary fetch of readings a
+week at a time, treatments, two files in `tmp/csv-export`), the date screen at the end of `GenerateReportView.swift`, strings `common_csv_*`, tests
+`GlucoseCSVExportTests` at the end of `GMIStatisticsTests.swift`.
+
 ## Localisation
 
 Ukrainian and English are complete; other languages are left as upstream has them. Every new

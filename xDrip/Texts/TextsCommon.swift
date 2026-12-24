@@ -767,6 +767,66 @@ class Texts_Common {
         return NSLocalizedString("common_report_shareAccessibility", tableName: filename, bundle: Bundle.main, value: "Share Report", comment: "report preview share button accessibility label")
     }()
 
+    static let csvExport = {
+        return NSLocalizedString("common_csv_export", tableName: filename, bundle: Bundle.main, value: "Export to CSV", comment: "CSV export row, screen title and button")
+    }()
+
+    static let csvFrom = {
+        return NSLocalizedString("common_csv_from", tableName: filename, bundle: Bundle.main, value: "From", comment: "CSV export first day")
+    }()
+
+    static let csvTo = {
+        return NSLocalizedString("common_csv_to", tableName: filename, bundle: Bundle.main, value: "To", comment: "CSV export last day")
+    }()
+
+    static let csvFooter = {
+        return NSLocalizedString("common_csv_footer", tableName: filename, bundle: Bundle.main, value: "Glucose readings and treatments as spreadsheet files.", comment: "CSV export footer")
+    }()
+
+    static let csvNoData = {
+        return NSLocalizedString("common_csv_noData", tableName: filename, bundle: Bundle.main, value: "There is no data for these days.", comment: "CSV export found nothing")
+    }()
+
+    static let csvDate = {
+        return NSLocalizedString("common_csv_date", tableName: filename, bundle: Bundle.main, value: "Date", comment: "CSV column")
+    }()
+
+    static let csvTime = {
+        return NSLocalizedString("common_csv_time", tableName: filename, bundle: Bundle.main, value: "Time", comment: "CSV column")
+    }()
+
+    static let csvGlucoseColumnFormat = {
+        return NSLocalizedString("common_csv_glucoseColumnFormat", tableName: filename, bundle: Bundle.main, value: "Glucose (%@)", comment: "CSV column, %@ is the unit")
+    }()
+
+    static let csvType = {
+        return NSLocalizedString("common_csv_type", tableName: filename, bundle: Bundle.main, value: "Type", comment: "CSV column")
+    }()
+
+    static let csvValue = {
+        return NSLocalizedString("common_csv_value", tableName: filename, bundle: Bundle.main, value: "Value", comment: "CSV column")
+    }()
+
+    static let csvUnit = {
+        return NSLocalizedString("common_csv_unit", tableName: filename, bundle: Bundle.main, value: "Unit", comment: "CSV column")
+    }()
+
+    static let csvDuration = {
+        return NSLocalizedString("common_csv_duration", tableName: filename, bundle: Bundle.main, value: "Duration (min)", comment: "CSV column")
+    }()
+
+    static let csvNotes = {
+        return NSLocalizedString("common_csv_notes", tableName: filename, bundle: Bundle.main, value: "Notes", comment: "CSV column")
+    }()
+
+    static let csvSource = {
+        return NSLocalizedString("common_csv_source", tableName: filename, bundle: Bundle.main, value: "Source", comment: "CSV column: what entered the treatment")
+    }()
+
+    static let csvUTCOffset = {
+        return NSLocalizedString("common_csv_utcOffset", tableName: filename, bundle: Bundle.main, value: "UTC offset", comment: "CSV column")
+    }()
+
     static let reportPeriodTitleFormat = {
         return NSLocalizedString("common_report_periodTitleFormat", tableName: filename, bundle: Bundle.main, value: "%d day Report", comment: "report preview title without patient, parameter is report period days")
     }()

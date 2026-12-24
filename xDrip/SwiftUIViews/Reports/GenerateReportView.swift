@@ -18,9 +18,11 @@ struct GenerateReportView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel: GenerateReportViewModel
     private let presentation: GenerateReportPresentation
+    private let statisticsManager: StatisticsManager
 
     init(statisticsManager: StatisticsManager, presentation: GenerateReportPresentation = .modal) {
         self.presentation = presentation
+        self.statisticsManager = statisticsManager
         _viewModel = StateObject(wrappedValue: GenerateReportViewModel(statisticsManager: statisticsManager))
     }
 
@@ -63,6 +65,7 @@ struct GenerateReportView: View {
             patientSection
             reportDataSection
             outputOptionsSection
+            csvExportSection
         }
         .ipadReadableContentWidth(760)
         .disabled(viewModel.isGenerating)
@@ -178,6 +181,14 @@ struct GenerateReportView: View {
                 generateButton
             }
             .padding(.top, 6)
+        }
+    }
+
+    private var csvExportSection: some View {
+        Section {
+            NavigationLink(Texts_Common.csvExport) {
+                GlucoseCSVExportView(statisticsManager: statisticsManager)
+            }
         }
     }
 
@@ -422,4 +433,97 @@ private func selectionRow(title: String, isSelected: Bool) -> some View {
                 .foregroundStyle(.green)
         }
     }
+}
+
+/// Picks the days and shares their readings and treatments as CSV files.
+private struct GlucoseCSVExportView: View {
+    let statisticsManager: StatisticsManager
+
+    @State private var firstDay = Calendar.current.date(byAdding: .day, value: -13, to: Date()) ?? Date()
+    @State private var lastDay = Date()
+    @State private var isExporting = false
+    @State private var shareItem: GlucoseCSVShareItem?
+    @State private var message: String?
+
+    var body: some View {
+        Form {
+            Section {
+                DatePicker(Texts_Common.csvFrom, selection: $firstDay, in: ...lastDay, displayedComponents: .date)
+                DatePicker(Texts_Common.csvTo, selection: $lastDay, in: firstDay...Date(), displayedComponents: .date)
+            } footer: {
+                Text(Texts_Common.csvFooter)
+            }
+
+            Section {
+                Button(action: export) {
+                    HStack {
+                        Text(Texts_Common.csvExport)
+                        Spacer()
+                        if isExporting {
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(isExporting)
+            }
+        }
+        .ipadReadableContentWidth(760)
+        .navigationTitle(Texts_Common.csvExport)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $shareItem) { item in
+            GlucoseCSVShareSheet(files: item.files)
+        }
+        .alert(Texts_Common.csvExport, isPresented: Binding(
+            get: { message != nil },
+            set: { if !$0 { message = nil } }
+        )) {
+            Button(Texts_Common.Ok, role: .cancel) {}
+        } message: {
+            Text(message ?? "")
+        }
+    }
+
+    private func export() {
+        guard !isExporting else { return }
+        isExporting = true
+
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: firstDay)
+        let lastDayStart = calendar.startOfDay(for: lastDay)
+        let end = calendar.date(byAdding: .day, value: 1, to: lastDayStart) ?? lastDay
+        let builder = GlucoseCSVBuilder(
+            usesMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl,
+            format: .forLocale(.current)
+        )
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("csv-export", isDirectory: true)
+
+        Task {
+            do {
+                let files = try await statisticsManager.exportCSV(from: start, to: end, builder: builder, directory: directory)
+                if files.isEmpty {
+                    message = Texts_Common.csvNoData
+                } else {
+                    shareItem = GlucoseCSVShareItem(files: files)
+                }
+            } catch {
+                message = error.localizedDescription
+            }
+            isExporting = false
+        }
+    }
+}
+
+private struct GlucoseCSVShareItem: Identifiable {
+    let id = UUID()
+    let files: [URL]
+}
+
+private struct GlucoseCSVShareSheet: UIViewControllerRepresentable {
+    let files: [URL]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: files, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

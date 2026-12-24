@@ -1825,3 +1825,131 @@ public final class StatisticsManager: @unchecked Sendable {
         var estimatedHbA1cPercentage: Double = 0
     }
 }
+
+// MARK: - CSV export
+
+extension StatisticsManager {
+    /// Writes the readings and treatments of `[from, to)` into `directory` as CSV files and returns
+    /// them: none when there is no data, one when there are readings or treatments only.
+    func exportCSV(from: Date, to: Date, builder: GlucoseCSVBuilder, directory: URL) async throws -> [URL] {
+        try await withCheckedThrowingContinuation { continuation in
+            operationQueue.addOperation { [weak self] in
+                guard let self else {
+                    continuation.resume(returning: [])
+                    return
+                }
+
+                continuation.resume(with: Result {
+                    try self.writeCSVFiles(from: from, to: to, builder: builder, directory: directory)
+                })
+            }
+        }
+    }
+
+    private func writeCSVFiles(from: Date, to: Date, builder: GlucoseCSVBuilder, directory: URL) throws -> [URL] {
+        let fileManager = FileManager.default
+        // Only the newest export is kept, the previous one holds health data nobody needs any more.
+        try? fileManager.removeItem(at: directory)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let days = builder.day(from) + "_" + builder.day(to.addingTimeInterval(-1))
+        var files: [URL] = []
+
+        let glucoseURL = directory.appendingPathComponent("xDrip_glucose_\(days).csv")
+        try Data((GlucoseCSVBuilder.byteOrderMark + builder.glucoseHeader).utf8).write(to: glucoseURL, options: .atomic)
+        let handle = try FileHandle(forWritingTo: glucoseURL)
+        defer { try? handle.close() }
+        _ = try handle.seekToEnd()
+
+        // A year of one-minute readings is half a million rows, so they are read a week at a time.
+        var hasReadings = false
+        var windowStart = from
+        while windowStart < to {
+            let windowEnd = min(windowStart.addingTimeInterval(7 * 24 * 60 * 60), to)
+            try autoreleasepool {
+                let readings = try csvReadings(from: windowStart, to: windowEnd)
+                guard !readings.isEmpty else { return }
+
+                hasReadings = true
+                try handle.write(contentsOf: Data(readings.map { builder.line($0) }.joined().utf8))
+            }
+            windowStart = windowEnd
+        }
+
+        if hasReadings {
+            files.append(glucoseURL)
+        } else {
+            try? fileManager.removeItem(at: glucoseURL)
+        }
+
+        let treatments = try csvTreatments(from: from, to: to)
+        if !treatments.isEmpty {
+            let treatmentsURL = directory.appendingPathComponent("xDrip_treatments_\(days).csv")
+            let text = GlucoseCSVBuilder.byteOrderMark + builder.treatmentHeader
+                + treatments.map { builder.line($0) }.joined()
+            try Data(text.utf8).write(to: treatmentsURL, options: .atomic)
+            files.append(treatmentsURL)
+        }
+
+        return files
+    }
+
+    private func csvReadings(from: Date, to: Date) throws -> [GlucoseCSVReading] {
+        let context = coreDataManager.privateManagedObjectContext
+        let request = NSFetchRequest<NSDictionary>(entityName: "BgReading")
+        request.resultType = .dictionaryResultType
+        request.propertiesToFetch = ["timeStamp", "calculatedValue", "adjustedValue", "smoothedValue"]
+        request.predicate = NSPredicate(
+            format: "timeStamp >= %@ AND timeStamp < %@ AND isSuppressedByFiveMinuteCadence == NO",
+            from as NSDate, to as NSDate
+        )
+        request.sortDescriptors = [NSSortDescriptor(key: #keyPath(BgReading.timeStamp), ascending: true)]
+
+        var result: Result<[GlucoseCSVReading], Error> = .success([])
+        context.performAndWait {
+            result = Result {
+                try context.fetch(request).compactMap { (row: NSDictionary) -> GlucoseCSVReading? in
+                    guard let date = row["timeStamp"] as? Date,
+                          let calculated = row["calculatedValue"] as? Double else {
+                        return nil
+                    }
+
+                    // BgReading.historicalValue: smoothed, else adjusted, else calculated.
+                    let value = (row["smoothedValue"] as? NSNumber)?.doubleValue
+                        ?? (row["adjustedValue"] as? NSNumber)?.doubleValue
+                        ?? calculated
+                    guard Self.isValidGlucoseMgDl(value) else { return nil }
+
+                    return GlucoseCSVReading(date: date, mgDl: value)
+                }
+            }
+        }
+
+        return try result.get()
+    }
+
+    private func csvTreatments(from: Date, to: Date) throws -> [GlucoseCSVTreatment] {
+        let context = coreDataManager.privateManagedObjectContext
+        let request: NSFetchRequest<TreatmentEntry> = TreatmentEntry.fetchRequest()
+        request.predicate = NSPredicate(format: "date >= %@ AND date < %@ AND treatmentdeleted == NO", from as NSDate, to as NSDate)
+        request.sortDescriptors = [NSSortDescriptor(key: #keyPath(TreatmentEntry.date), ascending: true)]
+
+        var result: Result<[GlucoseCSVTreatment], Error> = .success([])
+        context.performAndWait {
+            result = Result {
+                try context.fetch(request).map { entry in
+                    GlucoseCSVTreatment(
+                        date: entry.date,
+                        type: entry.treatmentType,
+                        value: entry.value,
+                        durationMinutes: entry.valueSecondary,
+                        notes: entry.notes,
+                        source: entry.enteredBy
+                    )
+                }
+            }
+        }
+
+        return try result.get()
+    }
+}
