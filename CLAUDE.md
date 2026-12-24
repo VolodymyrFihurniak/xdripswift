@@ -623,6 +623,11 @@ The parser never guesses: a number without a unit or keyword goes to `unrecognis
 Sensor site log (`docs/sensor-site-log.md`, Sensor management → Sensor site; xDrip+ `NewSensorLocation`): `xDrip/SwiftUIViews/Sensor/SensorSiteLog.swift`, one entry per sensor start date in UserDefaults `sensorSiteLog` (newest 30),
 local only, records and never advises where the next sensor should go.
 
+Sensor history (`docs/sensor-history.md`, Sensor management → Sensor history; fork feature, **uncompiled, never tried on a phone**): second half of `SensorSiteLog.swift`.
+`SensorHistoryBuilder` (pure) / `SensorHistoryLoader` over Core Data `Sensor` rows: worked time to the last reading, `SensorAccuracyEngine` accuracy, site, source.
+Cleanup removes old readings and checks, so `SensorHistoryStore` (Application Support/`sensor-history.json`) keeps each sensor's compared pairs and last reading;
+`HouseKeeper` runs the loader before deleting. Test numbers: `tools/sensor_history_reference.py`.
+
 ## Nightscout API v3 (follower)
 
 Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,

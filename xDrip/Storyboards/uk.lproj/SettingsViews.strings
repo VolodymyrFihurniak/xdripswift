@@ -1921,6 +1921,18 @@
 "sensorSite.otherPlaceholder" = "Де саме?";
 "sensorSite.clear" = "Очистити";
 "sensorSite.previous" = "Попередні сенсори";
+"sensorHistory.title" = "Історія сенсорів";
+"sensorHistory.active" = "Активний";
+"sensorHistory.empty" = "Сенсорів ще не було.";
+"sensorHistory.footer" = "Точність: вимірювання глюкометром порівнюється з показником сенсора через 10 хвилин.";
+"sensorHistory.started" = "Запущено";
+"sensorHistory.stopped" = "Зупинено";
+"sensorHistory.lastReading" = "Останній показник";
+"sensorHistory.worked" = "Пропрацював";
+"sensorHistory.algorithm" = "Алгоритм";
+"sensorHistory.accuracy" = "Точність";
+"sensorHistory.kept" = "Враховано вимірювання, дані яких уже видалено.";
+"sensorHistory.noChecks" = "Немає вимірювань глюкометром для порівняння.";
 "sensorSite.title" = "Місце сенсора";
 
 /* Nocturne upload (Nocturne.swift, NocturneSettingsView.swift) */
