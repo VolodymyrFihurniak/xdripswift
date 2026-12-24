@@ -23,8 +23,8 @@ reminder notifications set `.active`).
   sensor failure alarm. A snoozed or rescheduled missed-reading alarm goes through the same path and keeps its level.
   When a time-sensitive alarm is raised and the system setting is not enabled, the trace file says so (`timeSensitiveSetting`,
   `scheduledDeliverySetting`).
-- **No Critical Alerts**: they need Apple's approval and would ignore the silent switch. Time-sensitive alarms do not
-  make the sound louder; the person can still switch Time Sensitive Notifications off for the app, which the screen reports.
+- **No Critical Alerts**: they need Apple's approval. Time-sensitive alarms do not beat the silent switch (see Ring
+  through Silent mode below for what does) or make the sound louder; the person can still switch Time Sensitive Notifications off for the app, which the screen reports.
 - Entitlement `com.apple.developer.usernotifications.time-sensitive` in `xDrip/xdrip.entitlements` and
   `xDrip/xdripDebug.entitlements`. **The fastlane `identifiers` lane cannot add the capability**: the App Store Connect API
   answers "'USERNOTIFICATIONS_TIMESENSITIVE' is not a valid value for the attribute 'capabilityType'" (run 48939888100 of
@@ -65,6 +65,41 @@ the number of findings and a red/orange/green dot from the last check (`AlarmRel
 | Background App Refresh off or restricted | tip: the app declares only the `audio` and `bluetooth-central` background modes, no `fetch`, and Apple's Bluetooth relaunch rules (TN3115) do not depend on it |
 | Low Power Mode on | warning |
 | Snooze all running | warning |
+
+## Ring through Silent mode (AlarmKit, iOS 26 and later)
+
+A time-sensitive notification breaks through a Focus but stays silent when the silent switch is on, and a planned
+notification (missed readings) cannot use the app's "override mute" player. AlarmKit alarms ring like the Clock app's
+alarm whatever the silent switch and the Focus say. **Uncompiled and never tried on a phone.**
+
+- Two alarms can ring this way, each with its own switch on the Reliability check screen, **both off until switched on**:
+  urgent low and missed readings (`SystemAlarmPolicy`, UserDefaults `systemAlarmUrgentLow`, `systemAlarmMissedReading`).
+  Switching one on asks for the iOS permission (`NSAlarmKitUsageDescription`). The section is hidden before iOS 26.
+  "Test in 15 seconds" rings a test alarm.
+- **Urgent low**: when the alarm is raised, a system alarm is set two seconds ahead, the notification is silent and the
+  app's own player stops. If iOS refuses the alarm, the alarm sounds as before. A ringing alarm is not set again, and
+  glucose recovering does not stop it (as with the app's repeating alarms).
+- **Missed readings**: the system alarm is planned for the same moment as the notification and moved by every reading,
+  so it still rings when the app no longer runs. The notification keeps its sound as a fallback. Snooze moves both.
+- **Stop** on the system alarm answers the alarm (also for alarm escalation) and snoozes it: urgent low for 15 minutes
+  at most, missed readings for the alarm type's snooze period (at least 5 minutes). The App Intent writes the tap down
+  and `AlertManager` applies it, at once or when the app next runs.
+- Opening the app, a tap or swipe on the alarm's notification and closing its snooze screen silence a ringing system
+  alarm; missed readings are then planned again one alarm delay ahead.
+- An alarm type without sound, the quiet window, Snooze All and a disabled alarm set no system alarm. The alarm type's
+  sound is used on iOS 26.1 and later when it is a `.caf` file; otherwise the system alarm sound.
+- Code: `SystemAlarmScheduling` and `AlarmKitCenter` at the end of `AlertManager.swift`, `StopSystemAlarmIntent` in
+  `LiveActivityIntent.swift`. No new capability or entitlement.
+
+To verify on a phone:
+
+1. Switch both on, allow alarms, tap "Test in 15 seconds", set the phone to silent and lock it: it must ring.
+2. **The open question is scheduling from the background**: with the app in the background and the phone locked and
+   silent, stop the sensor's readings (move the phone away) and wait for the missed readings delay. The alarm must ring.
+   The trace file says `planned system alarm` for every move, or `unable to plan system alarm` with the reason.
+3. Raise an urgent low (set the urgent low limit above the current glucose) with the app in the background: it must ring
+   once, and Stop must snooze it for 15 minutes.
+4. Bring readings back while the missed readings alarm rings: it must stop by itself.
 
 ## Not done
 

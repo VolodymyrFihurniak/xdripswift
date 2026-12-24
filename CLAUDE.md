@@ -418,6 +418,13 @@ Entitlement `com.apple.developer.usernotifications.time-sensitive` in both `xdri
 otherwise the signed build fails (profile lacks the entitlement).** No Critical Alerts (Apple approval). iOS has no API for the Focus that is on, so that is a note, not a check. Background App Refresh is only a tip
 (the app declares no `fetch` mode). Tests: end of `MissedReadingSnoozeTests.swift` (`AlarmReliabilityTests` plus three alarm-level tests with the missed reading harness).
 
+System alarms through Silent mode (`docs/reliability-check.md` "Ring through Silent mode", AlarmKit, iOS 26+, no JugglucoNG counterpart; **uncompiled, never tried on a phone,
+scheduling from a Bluetooth wake is unproven**): opt-in per kind (urgent low, missed readings) on the Reliability check screen. Pure rules `SystemAlarmPolicy` / `SystemAlarmStopLedger`
+in `AlertKind.swift`; `AlertManager` talks to `SystemAlarmScheduling` (tests pass `TestSystemAlarms`), `AlarmKitCenter` at the end of `AlertManager.swift` keeps one alarm per kind
+(UserDefaults `systemAlarmIds`, calls serialised, new alarm set before the old one is removed); Stop = `StopSystemAlarmIntent` in `LiveActivityIntent.swift`, which only writes the
+ledger. Urgent low: the notification goes silent and the app's player stops (falls back when iOS refuses); missed readings: the notification keeps its sound. Any new path that
+plans or removes the missed reading notification must plan or cancel the system alarm too. Test numbers: `tools/system_alarm_reference.py`.
+
 Tidepool upload (`docs/tidepool.md`, xDrip+'s Tidepool uploader, no JugglucoNG counterpart, Settings → Sharing and services → Tidepool, off until signed in and switched on;
 **uncompiled, never tried against Tidepool**): `xDrip/Managers/Tidepool/Tidepool.swift` (pure maths: PKCE, authorization/token/refresh requests, time formats, `TidepoolDatumBuilder`
 cbg/smbg/bolus/food, `TidepoolBatcher`, `TidepoolWindow`, response parser; `TidepoolClient` over `TidepoolTransport`, `@MainActor TidepoolSyncEngine`, `TidepoolWebAuthentication`

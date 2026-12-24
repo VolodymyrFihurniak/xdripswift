@@ -1600,3 +1600,12 @@
 "reliability.introduction" = "Checks the iOS settings that decide whether an alarm reaches you: notifications, Focus, the notification summary, Bluetooth and background activity.";
 "reliability.ok" = "OK";
 "reliability.footer" = "iOS does not let an app read which Focus is on or switch a notification setting for you, so this screen only tells you what to change.";
+"reliability.silentMode.title" = "Silent mode";
+"reliability.silentMode.off" = "The silent switch can mute an alarm. Under Ring through Silent mode below, urgent low and missed readings can ring like a Clock alarm instead.";
+"reliability.silentMode.ready" = "The alarms chosen below ring like a Clock alarm, even in Silent mode.";
+"reliability.silentMode.denied" = "Alarms are not allowed for the app, so nothing rings through Silent mode. Switch Alarms on for the app in Settings.";
+"reliability.silentMode.notDetermined" = "iOS has not asked whether the app may set alarms. Tap Allow to be asked.";
+"reliability.silent.header" = "Ring through Silent mode";
+"reliability.silent.footer" = "These ring like a Clock alarm, even in Silent mode or during a Focus.";
+"reliability.silent.test" = "Test in 15 seconds";
+"reliability.silent.testTitle" = "Test alarm";

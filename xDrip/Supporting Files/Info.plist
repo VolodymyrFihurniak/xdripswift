@@ -88,6 +88,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Reach an InfluxDB server on your local network to write glucose readings to it</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>Rings the urgent low and missed readings alarms even when the phone is silent</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to CGM Transmitter and M5Stack</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>

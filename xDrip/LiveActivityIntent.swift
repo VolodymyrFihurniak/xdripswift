@@ -26,3 +26,29 @@ struct RestartLiveActivityIntent: LiveActivityIntent {
         return .result()
     }
 }
+
+/// The Stop button of a system alarm (AlarmKit): iOS silences the alarm itself and runs this in the app, which writes the
+/// tap down for `AlertManager` (`SystemAlarmStopLedger`), as the app may only just be starting.
+struct StopSystemAlarmIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Stop alarm"
+    static var isDiscoverable: Bool { false }
+
+    /// `AlertKind` raw value of the alarm that was stopped.
+    @Parameter(title: "Alarm kind")
+    var kind: Int
+
+    init() {}
+
+    init(kind: AlertKind) {
+        self.kind = kind.rawValue
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        if let alertKind = AlertKind(rawValue: kind) {
+            SystemAlarmStopLedger.record(alertKind, at: Date())
+            NotificationCenter.default.post(name: .systemAlarmStopped, object: nil)
+        }
+        return .result()
+    }
+}

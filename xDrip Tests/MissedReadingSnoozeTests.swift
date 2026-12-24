@@ -166,9 +166,9 @@ final class MissedReadingSnoozeTests: XCTestCase {
         return reminderIDs
     }
 
-    @MainActor private func makeManager(readingAge: TimeInterval) -> (CoreDataManager, AlertManager, BgReading) {
+    @MainActor private func makeManager(readingAge: TimeInterval, systemAlarms: TestSystemAlarms = TestSystemAlarms(allowed: [])) -> (CoreDataManager, AlertManager, BgReading) {
         // Keep these integration tests independent of the simulator app's saved alert settings.
-        let keys = [UserDefaults.Key.isMaster.rawValue, UserDefaults.Key.snoozeAllAlertsUntilDate.rawValue]
+        let keys = [UserDefaults.Key.isMaster.rawValue, UserDefaults.Key.snoozeAllAlertsUntilDate.rawValue, SystemAlarmStopLedger.defaultsKey]
         let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
         addTeardownBlock {
             for (key, value) in zip(keys, saved) {
@@ -177,6 +177,7 @@ final class MissedReadingSnoozeTests: XCTestCase {
         }
         UserDefaults.standard.isMaster = true
         UserDefaults.standard.snoozeAllAlertsUntilDate = nil
+        UserDefaults.standard.removeObject(forKey: SystemAlarmStopLedger.defaultsKey)
         let core = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
         let types = AlertTypesAccessor(coreDataManager: core)
         let entries = AlertEntriesAccessor(coreDataManager: core).getAllEntries(forAlertKind: nil, alertTypesAccessor: types)
@@ -189,7 +190,7 @@ final class MissedReadingSnoozeTests: XCTestCase {
         missedReading.alertType.soundname = ""
         let reading = BgReading(timeStamp: Date().addingTimeInterval(-readingAge), sensor: nil, calibration: nil, rawData: 120, deviceName: nil, nsManagedObjectContext: core.mainManagedObjectContext)
         reading.calculatedValue = 120
-        return (core, AlertManager(coreDataManager: core, soundPlayer: nil, notificationCenter: center), reading)
+        return (core, AlertManager(coreDataManager: core, soundPlayer: nil, notificationCenter: center, systemAlarms: systemAlarms), reading)
     }
 
     private func missedReadingTrigger() async throws -> UNTimeIntervalNotificationTrigger {
@@ -252,6 +253,223 @@ final class MissedReadingSnoozeTests: XCTestCase {
         let pending = await self.center!.pendingNotificationRequests()
         let request = try XCTUnwrap(pending.first { $0.identifier == AlertKind.missedreading.notificationIdentifier() })
         XCTAssertEqual(request.content.interruptionLevel, .timeSensitive)
+    }
+
+    // MARK: - Alarms that ring through Silent mode
+
+    /// A manager whose alarm types use the default sound, so that system alarms may ring.
+    @MainActor private func makeRingingManager(readingAge: TimeInterval, systemAlarms: TestSystemAlarms) throws -> (CoreDataManager, AlertManager, BgReading) {
+        let (core, manager, reading) = makeManager(readingAge: readingAge, systemAlarms: systemAlarms)
+        let entry = try XCTUnwrap(alertEntry(.missedreading, core))
+        entry.alertType.soundname = nil
+        return (core, manager, reading)
+    }
+
+    private func alertEntry(_ kind: AlertKind, _ core: CoreDataManager) -> AlertEntry? {
+        AlertEntriesAccessor(coreDataManager: core).getAllEntries(forAlertKind: kind, alertTypesAccessor: AlertTypesAccessor(coreDataManager: core)).first
+    }
+
+    /// Switches the urgent low alarm on (below 50 mg/dL) and makes the latest reading urgent low.
+    private func makeUrgentLow(_ core: CoreDataManager, _ reading: BgReading) throws {
+        let entry = try XCTUnwrap(alertEntry(.verylow, core))
+        entry.isDisabled = false
+        entry.value = 50
+        entry.alertType.enabled = true
+        entry.alertType.soundname = nil
+        reading.calculatedValue = 40
+    }
+
+    private func urgentLowRequest() async throws -> UNNotificationRequest {
+        let pending = await self.center!.pendingNotificationRequests()
+        return try XCTUnwrap(pending.first { $0.identifier == AlertKind.verylow.notificationIdentifier() })
+    }
+
+    @MainActor func testMissedReadingPlansASystemAlarmForTheMomentOfItsNotification() async throws {
+        let alarms = TestSystemAlarms()
+        let (_, manager, _) = try makeRingingManager(readingAge: 0, systemAlarms: alarms)
+        defer { clearNotifications() }
+
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+
+        let planned = try XCTUnwrap(alarms.planned[.missedreading])
+        XCTAssertEqual(planned.date.timeIntervalSinceNow, 30 * 60, accuracy: 5)
+        let trigger = try await missedReadingTrigger()
+        XCTAssertEqual(trigger.timeInterval, 30 * 60)
+    }
+
+    @MainActor func testSnoozingMissedReadingsMovesTheirSystemAlarm() throws {
+        let alarms = TestSystemAlarms()
+        let (_, manager, _) = try makeRingingManager(readingAge: 35 * 60, systemAlarms: alarms)
+        defer { clearNotifications() }
+
+        manager.snooze(alertKind: .missedreading, snoozePeriodInMinutes: 120, response: nil)
+
+        let planned = try XCTUnwrap(alarms.planned[.missedreading])
+        XCTAssertEqual(planned.date.timeIntervalSinceNow, 120 * 60, accuracy: 5)
+    }
+
+    @MainActor func testSnoozeAllAndADisabledAlarmCancelTheSystemAlarm() throws {
+        let alarms = TestSystemAlarms()
+        let (core, manager, _) = try makeRingingManager(readingAge: 0, systemAlarms: alarms)
+        defer { clearNotifications() }
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+        XCTAssertNotNil(alarms.planned[.missedreading])
+
+        UserDefaults.standard.snoozeAllAlertsUntilDate = Date().addingTimeInterval(3600)
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+        XCTAssertNil(alarms.planned[.missedreading])
+
+        UserDefaults.standard.snoozeAllAlertsUntilDate = nil
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+        XCTAssertNotNil(alarms.planned[.missedreading])
+        let entry = try XCTUnwrap(alertEntry(.missedreading, core))
+        entry.isDisabled = true
+        manager.unSnooze(alertKind: .missedreading)
+        XCTAssertNil(alarms.planned[.missedreading])
+    }
+
+    @MainActor func testAnAlarmTypeWithoutSoundNeverRingsAsASystemAlarm() {
+        let alarms = TestSystemAlarms()
+        // `makeManager` leaves the alarm type without a sound.
+        let (_, manager, _) = makeManager(readingAge: 0, systemAlarms: alarms)
+        defer { clearNotifications() }
+
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+
+        XCTAssertNil(alarms.planned[.missedreading])
+    }
+
+    @MainActor func testUrgentLowRingsAsASystemAlarmAndItsNotificationStaysSilent() async throws {
+        let alarms = TestSystemAlarms()
+        let (core, manager, reading) = try makeRingingManager(readingAge: 0, systemAlarms: alarms)
+        defer { clearNotifications() }
+        try makeUrgentLow(core, reading)
+
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+
+        XCTAssertEqual(alarms.planned[.verylow]?.date.timeIntervalSinceNow ?? -100, 0, accuracy: 5)
+        let request = try await urgentLowRequest()
+        XCTAssertNil(request.content.sound)
+    }
+
+    @MainActor func testUrgentLowSoundsAsAlwaysWhileSystemAlarmsAreOff() async throws {
+        let alarms = TestSystemAlarms(allowed: [])
+        let (core, manager, reading) = try makeRingingManager(readingAge: 0, systemAlarms: alarms)
+        defer { clearNotifications() }
+        try makeUrgentLow(core, reading)
+
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+
+        XCTAssertNil(alarms.planned[.verylow])
+        let request = try await urgentLowRequest()
+        XCTAssertNotNil(request.content.sound)
+    }
+
+    @MainActor func testUrgentLowSoundsAsAlwaysWhenIOSRefusesTheSystemAlarm() async throws {
+        let alarms = TestSystemAlarms()
+        alarms.refuses = true
+        let (core, manager, reading) = try makeRingingManager(readingAge: 0, systemAlarms: alarms)
+        defer { clearNotifications() }
+        try makeUrgentLow(core, reading)
+
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+
+        let request = try await urgentLowRequest()
+        XCTAssertNotNil(request.content.sound)
+    }
+
+    @MainActor func testARingingUrgentLowIsNotPlannedAgain() throws {
+        let alarms = TestSystemAlarms()
+        let (core, manager, reading) = try makeRingingManager(readingAge: 0, systemAlarms: alarms)
+        defer { clearNotifications() }
+        try makeUrgentLow(core, reading)
+        alarms.ringing = [.verylow]
+
+        _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 60)
+
+        XCTAssertFalse(alarms.schedules.contains(.verylow))
+        XCTAssertFalse(alarms.cancels.contains(.verylow))
+    }
+
+    @MainActor func testClosingTheSnoozeScreenSilencesARingingSystemAlarm() throws {
+        let alarms = TestSystemAlarms()
+        let (_, manager, _) = try makeRingingManager(readingAge: 35 * 60, systemAlarms: alarms)
+        defer { clearNotifications() }
+        alarms.ringing = [.verylow, .missedreading]
+
+        manager.createPickerViewData(forAlertKind: .verylow, content: nil, actionHandler: nil, cancelHandler: nil).cancelHandler?()
+        XCTAssertTrue(alarms.cancels.contains(.verylow))
+
+        // Missed readings are planned again one alarm delay ahead, in case none comes back.
+        manager.createPickerViewData(forAlertKind: .missedreading, content: nil, actionHandler: nil, cancelHandler: nil).cancelHandler?()
+        let planned = try XCTUnwrap(alarms.planned[.missedreading])
+        XCTAssertEqual(planned.date.timeIntervalSinceNow, 30 * 60, accuracy: 5)
+        XCTAssertFalse(alarms.isRinging(.missedreading))
+    }
+
+    @MainActor func testStopOnASystemAlarmSnoozesTheAlarm() async throws {
+        let alarms = TestSystemAlarms()
+        let (_, manager, _) = try makeRingingManager(readingAge: 35 * 60, systemAlarms: alarms)
+        defer { clearNotifications() }
+
+        // The default alarm type snoozes 60 minutes; values from tools/system_alarm_reference.py.
+        SystemAlarmStopLedger.record(.verylow, at: Date())
+        SystemAlarmStopLedger.record(.missedreading, at: Date())
+        manager.applySystemAlarmStops()
+
+        XCTAssertEqual(manager.getSnoozeParameters(alertKind: .verylow).snoozePeriodInMinutes, 15)
+        XCTAssertEqual(manager.getSnoozeParameters(alertKind: .missedreading).snoozePeriodInMinutes, 60)
+        let trigger = try await missedReadingTrigger()
+        XCTAssertEqual(trigger.timeInterval, 60 * 60, accuracy: 5)
+        XCTAssertEqual(try XCTUnwrap(alarms.planned[.missedreading]).date.timeIntervalSinceNow, 60 * 60, accuracy: 5)
+    }
+
+    @MainActor func testStopKeepsALongerSnoozeAndAnOldStopChangesNothing() throws {
+        let alarms = TestSystemAlarms()
+        let (_, manager, _) = try makeRingingManager(readingAge: 35 * 60, systemAlarms: alarms)
+        defer { clearNotifications() }
+        manager.snooze(alertKind: .missedreading, snoozePeriodInMinutes: 120, response: nil)
+
+        SystemAlarmStopLedger.record(.missedreading, at: Date())
+        SystemAlarmStopLedger.record(.verylow, at: Date().addingTimeInterval(-20 * 60))
+        manager.applySystemAlarmStops()
+
+        XCTAssertEqual(manager.getSnoozeParameters(alertKind: .missedreading).snoozePeriodInMinutes, 120)
+        XCTAssertFalse(manager.getSnoozeParameters(alertKind: .verylow).getSnoozeValue().isSnoozed)
+    }
+}
+
+/// Records what would ring as a system alarm.
+final class TestSystemAlarms: SystemAlarmScheduling {
+    var allowed: Set<AlertKind>
+    var ringing = Set<AlertKind>()
+    var refuses = false
+    private(set) var planned = [AlertKind: (date: Date, soundFileName: String?)]()
+    private(set) var schedules = [AlertKind]()
+    private(set) var cancels = [AlertKind]()
+
+    init(allowed: Set<AlertKind> = Set(SystemAlarmPolicy.kinds)) {
+        self.allowed = allowed
+    }
+
+    func canRing(_ kind: AlertKind) -> Bool { allowed.contains(kind) }
+
+    func isRinging(_ kind: AlertKind) -> Bool { ringing.contains(kind) }
+
+    func schedule(_ kind: AlertKind, at date: Date, title: String, soundFileName: String?, onFailure: (() -> Void)?) {
+        if refuses {
+            onFailure?()
+            return
+        }
+        ringing.remove(kind)
+        schedules.append(kind)
+        planned[kind] = (date: date, soundFileName: soundFileName)
+    }
+
+    func cancel(_ kind: AlertKind) {
+        ringing.remove(kind)
+        cancels.append(kind)
+        planned[kind] = nil
     }
 }
 
@@ -494,10 +712,100 @@ final class AlarmReliabilityTests: XCTestCase {
         XCTAssertEqual(summary.attention, 3)
     }
 
+    func testSilentModeIsNotMentionedBeforeIOS26() {
+        var inputs = AlarmReliabilityInputs()
+        XCTAssertNil(item(.silentMode, inputs))
+        inputs.wantsSystemAlarms = true
+        XCTAssertNil(item(.silentMode, inputs))
+    }
+
+    func testSilentModeFindingFollowsTheChoiceAndThePermission() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.systemAlarmAuthorization = .notDetermined
+        XCTAssertEqual(item(.silentMode, inputs)?.status, .info)
+        XCTAssertNil(item(.silentMode, inputs)?.action)
+
+        inputs.wantsSystemAlarms = true
+        XCTAssertEqual(item(.silentMode, inputs)?.status, .warning)
+        XCTAssertEqual(item(.silentMode, inputs)?.action, .requestSystemAlarmPermission)
+        inputs.systemAlarmAuthorization = .denied
+        XCTAssertEqual(item(.silentMode, inputs)?.status, .critical)
+        XCTAssertEqual(item(.silentMode, inputs)?.action, .openAppSettings)
+        inputs.systemAlarmAuthorization = .authorized
+        XCTAssertEqual(item(.silentMode, inputs)?.status, .ready)
+    }
+
     func testCacheKeepsTheLastSummary() {
         let cache = AlarmReliabilityCache()
         XCTAssertNil(cache.lastSummary)
         cache.lastSummary = AlarmReliabilitySummary(critical: 1, warning: 0, info: 2)
         XCTAssertEqual(cache.lastSummary?.attention, 1)
+    }
+}
+
+// MARK: - Alarms that ring through Silent mode: the rules
+
+/// Numbers from tools/system_alarm_reference.py.
+final class SystemAlarmPolicyTests: XCTestCase {
+    private var suite = ""
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        suite = "SystemAlarmPolicyTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suite)
+        super.tearDown()
+    }
+
+    func testOnlyUrgentLowAndMissedReadingsCanBeSwitchedOnAndBothStartOff() {
+        XCTAssertEqual(SystemAlarmPolicy.kinds, [.verylow, .missedreading])
+        for kind in AlertKind.allCases {
+            XCTAssertFalse(SystemAlarmPolicy.isEnabled(kind, defaults: defaults), "kind \(kind.rawValue)")
+            SystemAlarmPolicy.setEnabled(true, for: kind, defaults: defaults)
+            XCTAssertEqual(SystemAlarmPolicy.isEnabled(kind, defaults: defaults), SystemAlarmPolicy.kinds.contains(kind), "kind \(kind.rawValue)")
+        }
+    }
+
+    func testOnlyCafFilesAreAskedFor() {
+        XCTAssertNil(SystemAlarmPolicy.soundFileName(nil))
+        XCTAssertNil(SystemAlarmPolicy.soundFileName(""))
+        XCTAssertNil(SystemAlarmPolicy.soundFileName("xdripalert.aif"))
+        XCTAssertEqual(SystemAlarmPolicy.soundFileName("Alarm_Buzzer.caf"), "Alarm_Buzzer.caf")
+    }
+
+    func testAPlannedAlarmStaysOnlyWhenItIsWantedLessThanAMinuteLater() {
+        let planned = Date(timeIntervalSince1970: 1_800_000_000)
+        let expected: [(TimeInterval, Bool)] = [(-1, false), (0, true), (59, true), (60, false), (61, false)]
+        for (difference, keeps) in expected {
+            XCTAssertEqual(SystemAlarmPolicy.keepsPlannedAlarm(at: planned, wanted: planned.addingTimeInterval(difference)), keeps, "\(difference)")
+        }
+    }
+
+    func testSnoozeAfterStop() {
+        let expected: [(AlertKind, Int, Int)] = [
+            (.verylow, 0, 15), (.verylow, 3, 3), (.verylow, 10, 10), (.verylow, 60, 15),
+            (.missedreading, 0, 5), (.missedreading, 3, 5), (.missedreading, 10, 10), (.missedreading, 60, 60)
+        ]
+        for (kind, typeSnooze, minutes) in expected {
+            XCTAssertEqual(SystemAlarmPolicy.snoozeMinutesAfterStop(kind: kind, alarmTypeSnoozeMinutes: typeSnooze), minutes, "kind \(kind.rawValue), \(typeSnooze)")
+        }
+    }
+
+    func testStopsAreTakenOnceAndTheLatestOneCounts() {
+        XCTAssertTrue(SystemAlarmStopLedger.takeAll(defaults: defaults).isEmpty)
+        let first = Date(timeIntervalSince1970: 1_800_000_000)
+        SystemAlarmStopLedger.record(.missedreading, at: first, defaults: defaults)
+        SystemAlarmStopLedger.record(.verylow, at: first, defaults: defaults)
+        SystemAlarmStopLedger.record(.verylow, at: first.addingTimeInterval(30), defaults: defaults)
+
+        let stops = SystemAlarmStopLedger.takeAll(defaults: defaults)
+
+        XCTAssertEqual(stops.map { $0.kind }, [.verylow, .missedreading])
+        XCTAssertEqual(stops.map { $0.date }, [first.addingTimeInterval(30), first])
+        XCTAssertTrue(SystemAlarmStopLedger.takeAll(defaults: defaults).isEmpty)
     }
 }

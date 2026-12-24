@@ -242,3 +242,8 @@
 "This sensor is not a supported Libre 2 or Libre 2 Plus." = "This sensor is not a supported Libre 2 or Libre 2 Plus.";
 "United States" = "United States";
 "Variant reported in Russia" = "Variant reported in Russia";
+
+/* System alarm (AlarmKit) */
+"Stop alarm" = "Stop alarm";
+"Alarm kind" = "Alarm kind";
+"Stop" = "Stop";

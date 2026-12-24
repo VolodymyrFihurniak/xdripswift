@@ -1,3 +1,7 @@
+#if canImport(AlarmKit)
+import ActivityKit
+import AlarmKit
+#endif
 import AudioToolbox
 import Foundation
 import CoreData
@@ -13,6 +17,18 @@ protocol AlertNotificationScheduling: AnyObject {
 }
 
 extension UNUserNotificationCenter: AlertNotificationScheduling {}
+
+/// The system alarms behind the alarms that ring through Silent mode (see `SystemAlarmPolicy`) and their tests.
+protocol SystemAlarmScheduling: AnyObject {
+    /// Switched on by the person and allowed by iOS.
+    func canRing(_ kind: AlertKind) -> Bool
+    /// The system alarm of this kind is ringing now.
+    func isRinging(_ kind: AlertKind) -> Bool
+    /// Plans the system alarm of this kind, replacing the one planned before. `onFailure` runs when iOS refuses it.
+    func schedule(_ kind: AlertKind, at date: Date, title: String, soundFileName: String?, onFailure: (() -> Void)?)
+    /// Silences and removes the system alarm of this kind.
+    func cancel(_ kind: AlertKind)
+}
 
 /// has a function to check if an alert needs to be raised, and also raised the alert notification if needed.
 ///
@@ -84,6 +100,10 @@ public class AlertManager: NSObject {
     /// permanent reference to notificationcenter
     private let uNUserNotificationCenter: AlertNotificationScheduling
 
+    /// System alarms for the alarms that ring through Silent mode
+    private let systemAlarms: SystemAlarmScheduling
+    private var systemAlarmStopObserver: NSObjectProtocol?
+
     /// Last immediate Not Looping notification created during this app run.
     /// This throttles repeats without marking the alert as user-snoozed.
     private var notLoopingLastNotificationDate: Date?
@@ -96,7 +116,7 @@ public class AlertManager: NSObject {
     
     // MARK: - initializer
     
-    init(coreDataManager: CoreDataManager, soundPlayer: SoundPlayer?, notificationCenter: AlertNotificationScheduling = UNUserNotificationCenter.current()) {
+    init(coreDataManager: CoreDataManager, soundPlayer: SoundPlayer?, notificationCenter: AlertNotificationScheduling = UNUserNotificationCenter.current(), systemAlarms: SystemAlarmScheduling = AlarmKitCenter.shared) {
         // initialize properties
         self.bgReadingsAccessor = BgReadingsAccessor(coreDataManager: coreDataManager)
         self.alertTypesAccessor = AlertTypesAccessor(coreDataManager: coreDataManager)
@@ -106,6 +126,7 @@ public class AlertManager: NSObject {
         self.blePeripheralAccessor = BLEPeripheralAccessor(coreDataManager: coreDataManager)
         self.soundPlayer = soundPlayer
         self.uNUserNotificationCenter = notificationCenter
+        self.systemAlarms = systemAlarms
         self.coreDataManager = coreDataManager
         
         // call super.init
@@ -123,6 +144,8 @@ public class AlertManager: NSObject {
         // Opening the app acknowledges any sound still playing.
         ApplicationManager.shared.addClosureToRunWhenAppWillEnterForeground(key: applicationManagerKeyStopPlayingSound, closure: { [weak self] in
             self?.stopAlarmSound()
+            self?.applySystemAlarmStops()
+            SystemAlarmPolicy.kinds.forEach { self?.answerRingingSystemAlarm($0) }
             // Alarm escalation: someone opened the app, so no alarm is waiting for an answer. The place of the phone
             // is looked up now, while the app is open, for a message that has to be sent later in the background.
             AlarmEscalationStore.shared.acknowledge(kinds: nil)
@@ -145,6 +168,12 @@ public class AlertManager: NSObject {
         
         // add observer for changes in UserDefaults
         addObservers()
+
+        // Stop was tapped on a system alarm, maybe while the app was not running.
+        systemAlarmStopObserver = NotificationCenter.default.addObserver(forName: .systemAlarmStopped, object: nil, queue: .main) { [weak self] _ in
+            self?.applySystemAlarmStops()
+        }
+        applySystemAlarmStops()
     }
     
     // MARK: - public functions
@@ -155,6 +184,7 @@ public class AlertManager: NSObject {
     /// - returns:
     ///     - if true then an immediate notification is created (immediate being not a future planned, like missed reading), which contains the bg reading in the text - so there's no need to create an additional notificationwith the text in it
     public func checkAlerts(maxAgeOfLastBgReadingInSeconds: Double) -> Bool {
+        applySystemAlarmStops()
         // Keep the repeating alarm available for snoozing from its notification.
         validateRepeatingAlarm()
         uNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers: alertNotificationIdentifers.filter { $0 != protectedAlarmNotificationIdentifier })
@@ -164,6 +194,7 @@ public class AlertManager: NSObject {
         if let snoozeAllAlertsUntilDate = UserDefaults.standard.snoozeAllAlertsUntilDate, snoozeAllAlertsUntilDate > Date() {
             // Snooze All still cancels pending alerts, even when the latest reading is stale.
             removePendingAlertsPreservingPlayback()
+            cancelSystemAlarms()
             trace("in checkAlerts, skipping as Snooze All is enabled for the next %{public}@", log: log, category: ConstantsLog.categoryAlertManager, type: .info, snoozeAllAlertsUntilDate.daysAndHoursRemaining())
         }
         
@@ -243,7 +274,9 @@ public class AlertManager: NSObject {
                 }
                     
                 // the missed reading alert will be a future planned alert
-                _ = checkAlertAndFireHelper(.missedreading)
+                if !checkAlertAndFireHelper(.missedreading) {
+                    systemAlarms.cancel(.missedreading)
+                }
 
                 // Alarm escalation: sends the message of an alarm that has gone unanswered for too long
                 evaluateAlarmEscalation(latestValueMgDl: lastBgReading.finalValue)
@@ -462,6 +495,7 @@ public class AlertManager: NSObject {
             if response.notification.request.identifier == alertKind.notificationIdentifier() {
                 // user clicked an alert notification, time to stop playing if play
                 stopAlarmSound(alertKind: alertKind, content: response.notification.request.content)
+                answerRingingSystemAlarm(alertKind)
                 
                 switch response.actionIdentifier {
                 case snoozeActionIdentifier:
@@ -635,6 +669,7 @@ public class AlertManager: NSObject {
                                       snoozePeriod.description
                                   )
                                   self.getSnoozeParameters(alertKind: alertKind).snooze(snoozePeriodInMinutes: snoozePeriod)
+                                  if alertKind == .verylow { self.systemAlarms.cancel(alertKind) }
             
                                   // Alarm escalation: the person answered the alarm
                                   AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
@@ -664,6 +699,8 @@ public class AlertManager: NSObject {
             
                                   // if sound is currently playing then stop it
                                   self.stopAlarmSound(alertKind: alertKind, cycleID: pickerCycleID)
+            
+                                  self.answerRingingSystemAlarm(alertKind)
             
                                   // Alarm escalation: the person saw the alarm and closed the picker
                                   AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
@@ -702,6 +739,7 @@ public class AlertManager: NSObject {
         // Missed reading alerts also need this state when a new reading rebuilds their notification.
         getSnoozeParameters(alertKind: alertKind).snooze(snoozePeriodInMinutes: snoozePeriodInMinutes)
         coreDataManager.saveChanges()
+        if alertKind == .verylow { systemAlarms.cancel(alertKind) }
 
         // Alarm escalation: only a snooze the person chose answers an alarm, not an automatic pre-snooze
         if response != nil {
@@ -749,6 +787,7 @@ public class AlertManager: NSObject {
                 case UserDefaults.Key.snoozeAllAlertsUntilDate:
                     if let until = UserDefaults.standard.snoozeAllAlertsUntilDate, until > Date() {
                         stopAlarmSound()
+                        cancelSystemAlarms()
                         // Alarm escalation: snoozing every alarm is an answer
                         AlarmEscalationStore.shared.acknowledge(kinds: nil)
                     }
@@ -847,6 +886,68 @@ public class AlertManager: NSObject {
         }
     }
 
+    // MARK: - system alarms
+
+    /// Stop was tapped on a system alarm: it answers the alarm and snoozes it (`SystemAlarmPolicy`).
+    func applySystemAlarmStops(now: Date = Date()) {
+        for stop in SystemAlarmStopLedger.takeAll() {
+            let kind = stop.kind
+            stopAlarmSound(alertKind: kind)
+            uNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers: [kind.notificationIdentifier()])
+            AlarmEscalationStore.shared.acknowledge(alertKind: kind)
+
+            let (entry, _) = alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: kind, forWhen: now, alertTypesAccessor: alertTypesAccessor)
+            let minutes = SystemAlarmPolicy.snoozeMinutesAfterStop(kind: kind, alarmTypeSnoozeMinutes: Int(entry.alertType.snoozeperiod))
+                - Int(now.timeIntervalSince(stop.date) / 60)
+            let parameters = getSnoozeParameters(alertKind: kind)
+            // A longer snooze the person chose stays.
+            guard minutes > 0, minutes * 60 > (parameters.getSnoozeValue().remainingSeconds ?? 0) else { continue }
+            trace("in applySystemAlarmStops, snoozing alert %{public}@ for %{public}@ minutes", log: log, category: ConstantsLog.categoryAlertManager, type: .info,
+                  troubleshooting: .standard(.alert(kindRawValue: kind.rawValue, activity: .snoozed(minutes: minutes))),
+                  kind.descriptionForLogging(), minutes.description)
+            parameters.snooze(snoozePeriodInMinutes: minutes)
+            coreDataManager.saveChanges()
+            if kind == .missedreading { rescheduleMissedReadingAlert() }
+        }
+    }
+
+    /// The person answered an alarm in the app: its system alarm stops ringing. Missed readings are planned again one
+    /// alarm delay from now, in case no reading comes back.
+    private func answerRingingSystemAlarm(_ kind: AlertKind) {
+        guard SystemAlarmPolicy.kinds.contains(kind), systemAlarms.isRinging(kind) else { return }
+        guard kind == .missedreading else {
+            systemAlarms.cancel(kind)
+            return
+        }
+        let (entry, _) = alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: kind, forWhen: Date(), alertTypesAccessor: alertTypesAccessor)
+        planMissedReadingSystemAlarm(in: max(60, TimeInterval(Int(entry.value) * 60)), title: kind.alertTitle())
+    }
+
+    /// The system alarm for missed readings, at the same moment as the notification planned for it.
+    private func planMissedReadingSystemAlarm(in seconds: TimeInterval, title: String) {
+        let date = Date().addingTimeInterval(seconds)
+        let (entry, _) = alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: .missedreading, forWhen: date, alertTypesAccessor: alertTypesAccessor)
+        let soundFileName = resolvedSoundFileName(for: entry.alertType)
+        guard !entry.isDisabled, entry.alertType.enabled, soundFileName != "",
+              ExperimentalQuietWindow.delivery(for: .missedreading, at: date).allowsSound, systemAlarms.canRing(.missedreading)
+        else {
+            systemAlarms.cancel(.missedreading)
+            return
+        }
+        systemAlarms.schedule(.missedreading, at: date, title: title, soundFileName: SystemAlarmPolicy.soundFileName(soundFileName), onFailure: nil)
+    }
+
+    private func cancelSystemAlarms() {
+        SystemAlarmPolicy.kinds.forEach { systemAlarms.cancel($0) }
+    }
+
+    /// iOS refused the system alarm: rings as the app always does, replacing the silent notification.
+    private func ringWithoutSystemAlarm(alertKind: AlertKind, alertType: AlertType, entry: AlertEntry, soundFileName: String?, content: UNNotificationContent) {
+        guard let content = content.mutableCopy() as? UNMutableNotificationContent else { return }
+        presentImmediateSound(alertKind: alertKind, alertType: alertType, entry: entry, soundFileName: soundFileName, content: content)
+        uNUserNotificationCenter.add(UNNotificationRequest(identifier: alertKind.notificationIdentifier(), content: content, trigger: nil), withCompletionHandler: nil)
+    }
+
     // MARK: - private helper functions
     
     /// Checks group of alerts - Not to be used for alerts with delay (ie missedreading)
@@ -880,9 +981,11 @@ public class AlertManager: NSObject {
 
         // Ignore sensor and age so pre-snooze and unsnooze also work while readings are missing.
         let latestBgReadings = bgReadingsAccessor.getLatestBgReadings(limit: 1, howOld: nil, forSensor: nil, ignoreRawData: true, ignoreCalculatedValue: false)
+        var planned = false
         if let lastBgReading = latestBgReadings.first {
-            _ = checkAlertAndFire(alertKind: .missedreading, lastBgReading: lastBgReading, lastButOneBgReading: nil, lastCalibration: nil, transmitterBatteryInfo: nil)
+            planned = checkAlertAndFire(alertKind: .missedreading, lastBgReading: lastBgReading, lastButOneBgReading: nil, lastCalibration: nil, transmitterBatteryInfo: nil)
         }
+        if !planned { systemAlarms.cancel(.missedreading) }
     }
 
     /// will
@@ -900,6 +1003,8 @@ public class AlertManager: NSObject {
         // remove any planned missed reading alerts
         uNUserNotificationCenter.removePendingNotificationRequests(withIdentifiers: [AlertKind.missedreading.notificationIdentifier()])
         
+        planMissedReadingSystemAlarm(in: TimeInterval(snoozePeriodInMinutes * 60), title: content.title)
+
         // replan missed reading alert, repeating with delay of snoozePeriodInMinutes
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(Double(snoozePeriodInMinutes) * 60.0), repeats: true)
         
@@ -1037,6 +1142,7 @@ public class AlertManager: NSObject {
         if currentAlertEntry.isDisabled {
             trace("in checkAlertAndFire, alert '%{public}@' is disabled", log: log, category: ConstantsLog.categoryAlertManager, type: .info, alertKind.descriptionForLogging())
             AlarmEscalationStore.shared.noteConditionEnded(kind: alertKind)
+            if SystemAlarmPolicy.kinds.contains(alertKind) { systemAlarms.cancel(alertKind) }
             return false
         }
         
@@ -1357,10 +1463,18 @@ public class AlertManager: NSObject {
             
             // Experimental quiet window: only sound (and vibration) go; the alert itself is raised.
             let quietDelivery = ExperimentalQuietWindow.delivery(for: alertKind, at: Date().addingTimeInterval(TimeInterval(delayInSecondsToUse)))
+            // A system alarm rings through the silent switch and a Focus (iOS 26, switched on in Reliability check). An alarm
+            // type without sound and the quiet window silence it like any other sound.
+            let ringsSystemAlarm = SystemAlarmPolicy.kinds.contains(alertKind) && quietDelivery.allowsSound && soundToSet != ""
+                && systemAlarms.canRing(alertKind)
             if !quietDelivery.allowsSound {
                 content.sound = nil
                 trace("alert '%{public}@' raised without sound: quiet window", log: log, category: ConstantsLog.categoryAlertManager,
                       type: .info, alertKind.descriptionForLogging())
+            } else if ringsSystemAlarm, delayInSecondsToUse == 0 {
+                // The system alarm is the sound: what the app itself was playing stops and the notification stays silent.
+                stopAlarmSound()
+                content.sound = nil
             } else if delayInSecondsToUse == 0 {
                 presentImmediateSound(alertKind: alertKind, alertType: applicableAlertType, entry: currentAlertEntry, soundFileName: soundToSet, content: content)
             } else if let soundToSet {
@@ -1401,6 +1515,20 @@ public class AlertManager: NSObject {
                 }
             }
             
+            if ringsSystemAlarm {
+                if delayInSecondsToUse > 0 {
+                    // The notification keeps its sound, in case iOS does not ring the system alarm.
+                    systemAlarms.schedule(alertKind, at: Date().addingTimeInterval(TimeInterval(delayInSecondsToUse)), title: content.title,
+                                          soundFileName: SystemAlarmPolicy.soundFileName(soundToSet), onFailure: nil)
+                } else if !systemAlarms.isRinging(alertKind) {
+                    systemAlarms.schedule(alertKind, at: Date(), title: content.title, soundFileName: SystemAlarmPolicy.soundFileName(soundToSet)) { [weak self] in
+                        self?.ringWithoutSystemAlarm(alertKind: alertKind, alertType: applicableAlertType, entry: currentAlertEntry, soundFileName: soundToSet, content: content)
+                    }
+                }
+            } else if SystemAlarmPolicy.kinds.contains(alertKind) {
+                systemAlarms.cancel(alertKind)
+            }
+
             // snooze default period, to avoid that alert goes off every minute for Libre 2, except if it's a delayed alert (for delayed alerts it looks a bit risky to me)
             if delayInSecondsToUse == 0, alertKind != .notlooping {
                 trace("in checkAlert, snoozing alert '%{public}@' for %{public}@ minutes", log: log, category: ConstantsLog.categoryAlertManager, type: .info, alertKind.descriptionForLogging(), ConstantsAlerts.defaultDelayBetweenAlertsOfSameKindInMinutes.description)
@@ -1530,6 +1658,7 @@ public class AlertManager: NSObject {
 
     deinit {
         if let alarmConfigurationObserver { NotificationCenter.default.removeObserver(alarmConfigurationObserver) }
+        if let systemAlarmStopObserver { NotificationCenter.default.removeObserver(systemAlarmStopObserver) }
         ApplicationManager.shared.removeClosureToRunWhenAppWillEnterForeground(key: applicationManagerKeyStopPlayingSound)
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.snoozeAllAlertsUntilDate.rawValue)
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.missedReadingAlertChanged.rawValue)
@@ -1540,3 +1669,185 @@ public class AlertManager: NSObject {
 }
 
 extension AlertManager: SensorHealthOneOffAlarmRaising {}
+
+// MARK: - System alarms
+
+/// The system alarms of iOS 26 (AlarmKit): at most one per alarm kind, replaced when it is planned again. Calls run one
+/// after another, so a cancel never overtakes the schedule it cancels. Before iOS 26 nothing happens.
+final class AlarmKitCenter: SystemAlarmScheduling {
+    static let shared = AlarmKitCenter()
+
+    /// What is planned for a kind, kept so that it can be replaced and cancelled after the app was relaunched.
+    private struct PlannedAlarm: Codable {
+        let id: UUID
+        let date: Date
+        let soundFileName: String?
+    }
+
+    static let defaultsKey = "systemAlarmIds"
+
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+    private var tail: Task<Void, Never>?
+    private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryAlertManager)
+
+    private init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    static var authorization: SystemAlarmAuthorization {
+#if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            switch AlarmManager.shared.authorizationState {
+            case .authorized: return .authorized
+            case .denied: return .denied
+            case .notDetermined: return .notDetermined
+            @unknown default: return .notDetermined
+            }
+        }
+#endif
+        return .unsupported
+    }
+
+    /// Shows the system question, the first time only.
+    static func requestAuthorization() async {
+#if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            _ = try? await AlarmManager.shared.requestAuthorization()
+        }
+#endif
+    }
+
+    func canRing(_ kind: AlertKind) -> Bool {
+        SystemAlarmPolicy.isEnabled(kind, defaults: defaults) && Self.authorization == .authorized
+    }
+
+    func isRinging(_ kind: AlertKind) -> Bool {
+#if canImport(AlarmKit)
+        if #available(iOS 26.0, *), let planned = plannedAlarm(kind) {
+            return (try? AlarmManager.shared.alarms)?.contains { $0.id == planned.id && $0.state == .alerting } ?? false
+        }
+#endif
+        return false
+    }
+
+    func schedule(_ kind: AlertKind, at date: Date, title: String, soundFileName: String?, onFailure: (() -> Void)?) {
+#if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            enqueue { [self] in
+                let existing = plannedAlarm(kind)
+                if let existing, existing.soundFileName == soundFileName,
+                   SystemAlarmPolicy.keepsPlannedAlarm(at: existing.date, wanted: date),
+                   (try? AlarmManager.shared.alarms)?.contains(where: { $0.id == existing.id && $0.state == .scheduled }) == true {
+                    return
+                }
+                // A fixed schedule must lie ahead: an alarm that is due at once rings two seconds later.
+                let alarm = PlannedAlarm(id: UUID(), date: max(date, Date().addingTimeInterval(2)), soundFileName: soundFileName)
+                do {
+                    _ = try await AlarmManager.shared.schedule(id: alarm.id, configuration: configuration(at: alarm.date, title: title, soundFileName: soundFileName, stopKind: kind))
+                    // The new alarm is in place before the old one goes, so there is never a gap without one.
+                    store(alarm, for: kind)
+                    if let existing { remove(existing.id) }
+                    trace("planned system alarm '%{public}@' for %{public}@", log: log, category: ConstantsLog.categoryAlertManager, type: .info,
+                          kind.descriptionForLogging(), alarm.date.description)
+                } catch {
+                    // The old one must not stay: it may be due although readings have come back since.
+                    store(nil, for: kind)
+                    if let existing { remove(existing.id) }
+                    trace("unable to plan system alarm '%{public}@': %{public}@", log: log, category: ConstantsLog.categoryAlertManager, type: .error,
+                          kind.descriptionForLogging(), error.localizedDescription)
+                    onFailure?()
+                }
+            }
+            return
+        }
+#endif
+        onFailure?()
+    }
+
+    func cancel(_ kind: AlertKind) {
+#if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            enqueue { [self] in
+                guard let existing = plannedAlarm(kind) else { return }
+                store(nil, for: kind)
+                remove(existing.id)
+            }
+        }
+#endif
+    }
+
+    /// An alarm a few seconds ahead with no alarm behind it, to try the sound from the settings screen.
+    func scheduleTest(after seconds: TimeInterval, title: String) {
+#if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            enqueue { [self] in
+                do {
+                    _ = try await AlarmManager.shared.schedule(id: UUID(), configuration: configuration(at: Date().addingTimeInterval(seconds), title: title, soundFileName: nil, stopKind: nil))
+                } catch {
+                    trace("unable to plan the test system alarm: %{public}@", log: log, category: ConstantsLog.categoryAlertManager, type: .error, error.localizedDescription)
+                }
+            }
+        }
+#endif
+    }
+
+    private func enqueue(_ work: @escaping @MainActor () async -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        let previous = tail
+        tail = Task { @MainActor in
+            await previous?.value
+            await work()
+        }
+    }
+
+    private func allPlanned() -> [String: PlannedAlarm] {
+        defaults.data(forKey: Self.defaultsKey).flatMap { try? JSONDecoder().decode([String: PlannedAlarm].self, from: $0) } ?? [:]
+    }
+
+    private func plannedAlarm(_ kind: AlertKind) -> PlannedAlarm? {
+        allPlanned()[String(kind.rawValue)]
+    }
+
+    private func store(_ alarm: PlannedAlarm?, for kind: AlertKind) {
+        var all = allPlanned()
+        all[String(kind.rawValue)] = alarm
+        defaults.set(try? JSONEncoder().encode(all), forKey: Self.defaultsKey)
+    }
+
+#if canImport(AlarmKit)
+    @available(iOS 26.0, *)
+    private func remove(_ id: UUID) {
+        // Stop silences an alarm that is ringing, cancel removes one that is still planned.
+        if (try? AlarmManager.shared.alarms)?.contains(where: { $0.id == id && $0.state == .alerting }) == true {
+            try? AlarmManager.shared.stop(id: id)
+        }
+        try? AlarmManager.shared.cancel(id: id)
+    }
+
+    @available(iOS 26.0, *)
+    private func configuration(at date: Date, title: String, soundFileName: String?, stopKind: AlertKind?) -> AlarmManager.AlarmConfiguration<XDripAlarmMetadata> {
+        let titleResource = LocalizedStringResource("\(title)")
+        let alert: AlarmPresentation.Alert
+        if #available(iOS 26.1, *) {
+            alert = AlarmPresentation.Alert(title: titleResource)
+        } else {
+            alert = AlarmPresentation.Alert(title: titleResource, stopButton: AlarmButton(text: "Stop", textColor: .white, systemImageName: "stop.fill"))
+        }
+        let attributes = AlarmAttributes<XDripAlarmMetadata>(presentation: AlarmPresentation(alert: alert), metadata: nil, tintColor: .red)
+        var sound = AlertConfiguration.AlertSound.default
+        // iOS 26.0 is reported to play no custom alarm sound.
+        if #available(iOS 26.1, *), let soundFileName {
+            sound = .named(soundFileName)
+        }
+        return .alarm(schedule: .fixed(date), attributes: attributes, stopIntent: stopKind.map { StopSystemAlarmIntent(kind: $0) }, sound: sound)
+    }
+#endif
+}
+
+#if canImport(AlarmKit)
+/// AlarmKit wants a metadata type; the app has nothing to add to an alarm.
+@available(iOS 26.0, *)
+struct XDripAlarmMetadata: AlarmMetadata {}
+#endif

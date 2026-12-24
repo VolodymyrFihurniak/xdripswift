@@ -849,6 +849,8 @@ enum AlarmReliabilityProbe {
         inputs.usesBluetoothSensor = bluetooth.usesBluetoothSensor
         inputs.bluetoothPoweredOff = bluetooth.poweredOff
         inputs.interruptionPolicy = AlarmInterruptionPolicy.current
+        inputs.systemAlarmAuthorization = AlarmKitCenter.authorization
+        inputs.wantsSystemAlarms = SystemAlarmPolicy.kinds.contains { SystemAlarmPolicy.isEnabled($0) }
         inputs.snoozeAllUntil = UserDefaults.standard.snoozeAllAlertsUntilDate
         inputs.now = Date()
         return inputs
@@ -876,12 +878,16 @@ final class AlarmReliabilityViewModel: ObservableObject {
     @Published private(set) var items: [AlarmReliabilityItem] = []
     @Published private(set) var loaded = false
     @Published private(set) var policy = AlarmInterruptionPolicy.current
+    /// Unsupported before iOS 26, which hides the section.
+    @Published private(set) var systemAlarmAuthorization = SystemAlarmAuthorization.unsupported
+    @Published private(set) var systemAlarmKinds = Set(SystemAlarmPolicy.kinds.filter { SystemAlarmPolicy.isEnabled($0) })
     private var inputs = AlarmReliabilityInputs()
 
     @MainActor func refresh() async {
         let result = await AlarmReliabilityProbe.refresh()
         inputs = result.inputs
         policy = result.inputs.interruptionPolicy
+        systemAlarmAuthorization = result.inputs.systemAlarmAuthorization
         items = AlarmReliabilityEvaluator.sortedBySeverity(result.items)
         loaded = true
     }
@@ -896,11 +902,42 @@ final class AlarmReliabilityViewModel: ObservableObject {
         items = AlarmReliabilityEvaluator.sortedBySeverity(fresh)
     }
 
+    /// Switches an alarm that rings through Silent mode, asking for the permission the first time.
+    @MainActor func setSystemAlarm(_ kind: AlertKind, enabled: Bool) {
+        SystemAlarmPolicy.setEnabled(enabled, for: kind)
+        if enabled {
+            systemAlarmKinds.insert(kind)
+        } else {
+            systemAlarmKinds.remove(kind)
+            AlarmKitCenter.shared.cancel(kind)
+        }
+        Task { @MainActor in
+            if enabled { await AlarmKitCenter.requestAuthorization() }
+            await self.applySystemAlarms()
+        }
+    }
+
+    /// Plans the missed reading alarm again with the new choice (`AlertManager` observes the flag); an urgent low rings
+    /// with the next reading that raises it.
+    @MainActor private func applySystemAlarms() async {
+        UserDefaults.standard.missedReadingAlertChanged = true
+        await refresh()
+    }
+
+    @MainActor func testSystemAlarm() {
+        AlarmKitCenter.shared.scheduleTest(after: 15, title: AlarmReliabilityTexts.text("silent.testTitle", "Test alarm"))
+    }
+
     @MainActor func perform(_ action: AlarmReliabilityAction) {
         switch action {
         case .requestNotificationPermission:
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
                 Task { @MainActor in await self.refresh() }
+            }
+        case .requestSystemAlarmPermission:
+            Task { @MainActor in
+                await AlarmKitCenter.requestAuthorization()
+                await self.applySystemAlarms()
             }
         case .openNotificationSettings:
             open(UIApplication.openNotificationSettingsURLString)
@@ -942,6 +979,18 @@ struct AlarmReliabilityView: View {
             if !readyItems.isEmpty {
                 Section(header: Text(AlarmReliabilityTexts.text("section.ready", "In order"))) {
                     ForEach(readyItems) { item in itemRow(item) }
+                }
+            }
+            if model.systemAlarmAuthorization != .unsupported {
+                Section(header: Text(AlarmReliabilityTexts.text("silent.header", "Ring through Silent mode")),
+                        footer: Text(AlarmReliabilityTexts.text("silent.footer", "These ring like a Clock alarm, even in Silent mode or during a Focus."))) {
+                    ForEach(SystemAlarmPolicy.kinds, id: \.rawValue) { kind in
+                        Toggle(kind.alertTitle(), isOn: Binding(get: { model.systemAlarmKinds.contains(kind) },
+                                                              set: { model.setSystemAlarm(kind, enabled: $0) }))
+                    }
+                    if model.systemAlarmAuthorization == .authorized {
+                        Button(AlarmReliabilityTexts.text("silent.test", "Test in 15 seconds")) { model.testSystemAlarm() }
+                    }
                 }
             }
             Section(header: Text(AlarmReliabilityTexts.text("priority.header", "Alarm priority")),
@@ -1053,7 +1102,7 @@ struct AlarmReliabilityView: View {
 
     private func actionTitle(_ action: AlarmReliabilityAction) -> String {
         switch action {
-        case .requestNotificationPermission: return AlarmReliabilityTexts.text("action.allow", "Allow")
+        case .requestNotificationPermission, .requestSystemAlarmPermission: return AlarmReliabilityTexts.text("action.allow", "Allow")
         case .openNotificationSettings, .openAppSettings: return AlarmReliabilityTexts.text("action.openSettings", "Open Settings")
         }
     }

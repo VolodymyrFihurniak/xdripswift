@@ -1652,6 +1652,92 @@ extension UNNotificationSetting {
     }
 }
 
+// MARK: - Alarms that ring through Silent mode
+
+/// Which alarms may also ring as an iOS system alarm (AlarmKit, iOS 26 and later), which the silent switch and a Focus
+/// do not mute: the urgent low, and the missed readings alarm, which is planned ahead and so still rings when the app is
+/// no longer running. Switched on in Settings > Alerts and notifications > Reliability check, off until the person does.
+/// `AlertManager` decides when to ring and `AlarmKitCenter` talks to iOS.
+enum SystemAlarmPolicy {
+    /// The alarms that can ring this way, in the order of the screen.
+    static let kinds: [AlertKind] = [.verylow, .missedreading]
+
+    static func defaultsKey(_ kind: AlertKind) -> String? {
+        switch kind {
+        case .verylow: return "systemAlarmUrgentLow"
+        case .missedreading: return "systemAlarmMissedReading"
+        default: return nil
+        }
+    }
+
+    static func isEnabled(_ kind: AlertKind, defaults: UserDefaults = .standard) -> Bool {
+        defaultsKey(kind).map { defaults.bool(forKey: $0) } ?? false
+    }
+
+    static func setEnabled(_ enabled: Bool, for kind: AlertKind, defaults: UserDefaults = .standard) {
+        guard let key = defaultsKey(kind) else { return }
+        defaults.set(enabled, forKey: key)
+    }
+
+    /// The sound iOS is asked to play for an alarm type's sound file: one of the app's .caf files, else nil for the
+    /// system's alarm sound (AlarmKit is reported not to play .aif files).
+    static func soundFileName(_ fileName: String?) -> String? {
+        guard let fileName, fileName.hasSuffix(".caf") else { return nil }
+        return fileName
+    }
+
+    /// A planned alarm stays when it is now wanted only a little later (under a minute), which spares iOS a new alarm at
+    /// every check of the same reading. An earlier time always replaces it.
+    static func keepsPlannedAlarm(at planned: Date, wanted: Date) -> Bool {
+        let difference = wanted.timeIntervalSince(planned)
+        return difference >= 0 && difference < 60
+    }
+
+    /// Minutes an alarm stays quiet after Stop was tapped on the system alarm. An urgent low rings again soon if glucose
+    /// is still very low (15 minutes at most, the time a treated low needs); missed readings follow the alarm type's snooze.
+    static func snoozeMinutesAfterStop(kind: AlertKind, alarmTypeSnoozeMinutes: Int) -> Int {
+        if kind == .verylow {
+            return alarmTypeSnoozeMinutes > 0 ? min(alarmTypeSnoozeMinutes, 15) : 15
+        }
+        return max(alarmTypeSnoozeMinutes, 5)
+    }
+}
+
+/// What iOS lets the app do with system alarms.
+enum SystemAlarmAuthorization {
+    /// Before iOS 26 there are none.
+    case unsupported
+    case notDetermined
+    case denied
+    case authorized
+}
+
+/// Stop taps on system alarms. The App Intent behind the button can run before the app has set itself up, so it only
+/// writes them down; `AlertManager` applies them at once when it is running, else at its next check.
+enum SystemAlarmStopLedger {
+    static let defaultsKey = "systemAlarmStops"
+
+    static func record(_ kind: AlertKind, at date: Date, defaults: UserDefaults = .standard) {
+        var stops = defaults.dictionary(forKey: defaultsKey) as? [String: Double] ?? [:]
+        stops[String(kind.rawValue)] = date.timeIntervalSince1970
+        defaults.set(stops, forKey: defaultsKey)
+    }
+
+    /// The stops not yet applied, in the order of the alarms, and forgets them.
+    static func takeAll(defaults: UserDefaults = .standard) -> [(kind: AlertKind, date: Date)] {
+        guard let stops = defaults.dictionary(forKey: defaultsKey) as? [String: Double], !stops.isEmpty else { return [] }
+        defaults.removeObject(forKey: defaultsKey)
+        return SystemAlarmPolicy.kinds.compactMap { kind in
+            stops[String(kind.rawValue)].map { (kind: kind, date: Date(timeIntervalSince1970: $0)) }
+        }
+    }
+}
+
+extension Notification.Name {
+    /// Stop was tapped on a system alarm (see `SystemAlarmStopLedger`).
+    static let systemAlarmStopped = Notification.Name("systemAlarmStopped")
+}
+
 // MARK: - Reliability check
 
 /// Wording of the reliability check. Table SettingsViews, keys `reliability.*`.
@@ -1686,6 +1772,7 @@ enum AlarmReliabilityItemID: String, CaseIterable {
     case sound
     case timeSensitive
     case scheduledSummary
+    case silentMode
     case focus
     case bluetoothPermission
     case bluetoothPower
@@ -1697,6 +1784,7 @@ enum AlarmReliabilityItemID: String, CaseIterable {
 /// What the button of a finding does.
 enum AlarmReliabilityAction: Equatable {
     case requestNotificationPermission
+    case requestSystemAlarmPermission
     case openNotificationSettings
     case openAppSettings
 }
@@ -1736,6 +1824,9 @@ struct AlarmReliabilityInputs: Equatable {
     /// The phone's Bluetooth is switched off. False while Core Bluetooth has not reported yet.
     var bluetoothPoweredOff = false
     var interruptionPolicy: AlarmInterruptionPolicy = .important
+    var systemAlarmAuthorization: SystemAlarmAuthorization = .unsupported
+    /// The person switched on at least one alarm that rings through Silent mode.
+    var wantsSystemAlarms = false
     /// Until when "Snooze all" holds every alarm, when it does.
     var snoozeAllUntil: Date?
     var now = Date()
@@ -1753,6 +1844,7 @@ enum AlarmReliabilityEvaluator {
         case .sound: return AlarmReliabilityTexts.text("sound.title", "Notification sound")
         case .timeSensitive: return AlarmReliabilityTexts.text("timeSensitive.title", "Time-sensitive alarms")
         case .scheduledSummary: return AlarmReliabilityTexts.text("scheduledSummary.title", "Notification summary")
+        case .silentMode: return AlarmReliabilityTexts.text("silentMode.title", "Silent mode")
         case .focus: return AlarmReliabilityTexts.text("focus.title", "Focus and Do Not Disturb")
         case .bluetoothPermission: return AlarmReliabilityTexts.text("bluetoothPermission.title", "Bluetooth permission")
         case .bluetoothPower: return AlarmReliabilityTexts.text("bluetoothPower.title", "Bluetooth")
@@ -1825,6 +1917,20 @@ enum AlarmReliabilityEvaluator {
                     add(.scheduledSummary, .warning, "holdsBack", "The app's notifications are delivered in your scheduled summary, so an alarm that is not time-sensitive can arrive hours late. Turn Scheduled Summary off for the app in Settings, or choose All alarms under Alarm priority.", action: .openNotificationSettings)
                 }
             }
+        }
+
+        // System alarms do not depend on the notification permission, so they are judged on their own.
+        switch inputs.systemAlarmAuthorization {
+        case .unsupported:
+            break
+        case _ where !inputs.wantsSystemAlarms:
+            add(.silentMode, .info, "off", "The silent switch can mute an alarm. Under Ring through Silent mode below, urgent low and missed readings can ring like a Clock alarm instead.")
+        case .authorized:
+            add(.silentMode, .ready, "ready", "The alarms chosen below ring like a Clock alarm, even in Silent mode.")
+        case .denied:
+            add(.silentMode, .critical, "denied", "Alarms are not allowed for the app, so nothing rings through Silent mode. Switch Alarms on for the app in Settings.", action: .openAppSettings)
+        case .notDetermined:
+            add(.silentMode, .warning, "notDetermined", "iOS has not asked whether the app may set alarms. Tap Allow to be asked.", action: .requestSystemAlarmPermission)
         }
 
         // iOS has no way to read the Focus that is on
