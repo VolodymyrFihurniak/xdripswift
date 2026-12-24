@@ -6,9 +6,12 @@
 //  Copyright © 2026 Johan Degraeve. All rights reserved.
 //
 
+import CoreBluetooth
 import CoreData
 import os
 import SwiftUI
+import UIKit
+import UserNotifications
 
 /// One visible alarm section backed by the persisted entries for a single AlertKind.
 /// Keeping the kind with its rows avoids translating filtered UI positions back into enum raw values.
@@ -806,4 +809,315 @@ struct AlertEntryEditorView: View {
             )
         }
     }
+}
+
+// MARK: - Reliability check
+
+/// Reads the settings the reliability check judges and keeps the summary for the row in Alerts and notifications
+/// (`AlarmReliabilityEvaluator` holds the rules). It runs when the screen opens and every time the app becomes active.
+@MainActor
+enum AlarmReliabilityProbe {
+    /// Whether this phone reads a Bluetooth sensor itself, and whether its Bluetooth is off. The root coordinator sets it.
+    static var bluetoothStatusProvider: @MainActor () -> (usesBluetoothSensor: Bool, poweredOff: Bool) = { (false, false) }
+
+    private static var observer: NSObjectProtocol?
+    private static var lastTracedSignature: String?
+    private static let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryAlertManager)
+
+    /// Checks now, and again every time the app becomes active.
+    static func start() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in await AlarmReliabilityProbe.refresh() }
+        }
+        Task { @MainActor in await AlarmReliabilityProbe.refresh() }
+    }
+
+    static func collectInputs() async -> AlarmReliabilityInputs {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        let bluetooth = bluetoothStatusProvider()
+        var inputs = AlarmReliabilityInputs()
+        inputs.authorization = settings.authorizationStatus
+        inputs.alert = settings.alertSetting
+        inputs.lockScreen = settings.lockScreenSetting
+        inputs.sound = settings.soundSetting
+        inputs.timeSensitive = settings.timeSensitiveSetting
+        inputs.scheduledDelivery = settings.scheduledDeliverySetting
+        inputs.backgroundRefresh = UIApplication.shared.backgroundRefreshStatus
+        inputs.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        inputs.bluetoothAuthorization = CBCentralManager.authorization
+        inputs.usesBluetoothSensor = bluetooth.usesBluetoothSensor
+        inputs.bluetoothPoweredOff = bluetooth.poweredOff
+        inputs.interruptionPolicy = AlarmInterruptionPolicy.current
+        inputs.snoozeAllUntil = UserDefaults.standard.snoozeAllAlertsUntilDate
+        inputs.now = Date()
+        return inputs
+    }
+
+    @discardableResult
+    static func refresh() async -> (inputs: AlarmReliabilityInputs, items: [AlarmReliabilityItem]) {
+        let inputs = await collectInputs()
+        let items = AlarmReliabilityEvaluator.items(inputs)
+        publish(items)
+        return (inputs, items)
+    }
+
+    /// Keeps the summary for the settings row and puts a change of the findings that need attention into the trace file.
+    static func publish(_ items: [AlarmReliabilityItem]) {
+        AlarmReliabilityCache.shared.lastSummary = AlarmReliabilityEvaluator.summary(of: items)
+        let signature = items.filter { $0.needsAttention }.map { $0.id.rawValue + ":" + String($0.status.rawValue) }.joined(separator: ",")
+        guard signature != lastTracedSignature else { return }
+        lastTracedSignature = signature
+        trace("in AlarmReliabilityProbe, findings that need attention: %{public}@", log: log, category: ConstantsLog.categoryAlertManager, type: .info, signature.isEmpty ? "none" : signature)
+    }
+}
+
+final class AlarmReliabilityViewModel: ObservableObject {
+    @Published private(set) var items: [AlarmReliabilityItem] = []
+    @Published private(set) var loaded = false
+    @Published private(set) var policy = AlarmInterruptionPolicy.current
+    private var inputs = AlarmReliabilityInputs()
+
+    @MainActor func refresh() async {
+        let result = await AlarmReliabilityProbe.refresh()
+        inputs = result.inputs
+        policy = result.inputs.interruptionPolicy
+        items = AlarmReliabilityEvaluator.sortedBySeverity(result.items)
+        loaded = true
+    }
+
+    /// Stores the choice and judges the settings already read again, so the screen answers at once.
+    @MainActor func choose(_ newPolicy: AlarmInterruptionPolicy) {
+        AlarmInterruptionPolicy.current = newPolicy
+        policy = newPolicy
+        inputs.interruptionPolicy = newPolicy
+        let fresh = AlarmReliabilityEvaluator.items(inputs)
+        AlarmReliabilityProbe.publish(fresh)
+        items = AlarmReliabilityEvaluator.sortedBySeverity(fresh)
+    }
+
+    @MainActor func perform(_ action: AlarmReliabilityAction) {
+        switch action {
+        case .requestNotificationPermission:
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
+                Task { @MainActor in await self.refresh() }
+            }
+        case .openNotificationSettings:
+            open(UIApplication.openNotificationSettingsURLString)
+        case .openAppSettings:
+            open(UIApplication.openSettingsURLString)
+        }
+    }
+
+    @MainActor private func open(_ address: String) {
+        guard let url = URL(string: address) else { return }
+        UIApplication.shared.open(url)
+    }
+}
+
+/// Settings > Alerts and notifications > Reliability check: what iOS lets an alarm do, and what to change when it
+/// would not reach the person (JugglucoNG `CgmReadiness`), and how far the alarms may break through a Focus.
+struct AlarmReliabilityView: View {
+    @StateObject private var model = AlarmReliabilityViewModel()
+
+    private var attentionItems: [AlarmReliabilityItem] { model.items.filter { $0.needsAttention } }
+    private var tipItems: [AlarmReliabilityItem] { model.items.filter { $0.status == .info } }
+    private var readyItems: [AlarmReliabilityItem] { model.items.filter { $0.status == .ready } }
+
+    var body: some View {
+        Form {
+            Section {
+                hero
+            }
+            if !attentionItems.isEmpty {
+                Section(header: Text(AlarmReliabilityTexts.text("section.attention", "Needs attention"))) {
+                    ForEach(attentionItems) { item in itemRow(item) }
+                }
+            }
+            if !tipItems.isEmpty {
+                Section(header: Text(AlarmReliabilityTexts.text("section.tips", "Good to know"))) {
+                    ForEach(tipItems) { item in itemRow(item) }
+                }
+            }
+            if !readyItems.isEmpty {
+                Section(header: Text(AlarmReliabilityTexts.text("section.ready", "In order"))) {
+                    ForEach(readyItems) { item in itemRow(item) }
+                }
+            }
+            Section(header: Text(AlarmReliabilityTexts.text("priority.header", "Alarm priority")),
+                    footer: Text(AlarmReliabilityTexts.text("priority.footer", "Time-sensitive alarms break through a Focus and the notification summary, so a low at night reaches you. This is not a Critical Alert: you can still switch Time Sensitive Notifications off for the app in the system settings, and this screen shows when you have. Lows and urgent alarms means a low, urgent low, urgent high, fast drop, predicted low, missed readings and a failed sensor."))) {
+                Picker(AlarmReliabilityTexts.text("priority.title", "Break through a Focus"), selection: Binding(get: { model.policy }, set: { model.choose($0) })) {
+                    ForEach(AlarmInterruptionPolicy.allCases, id: \.self) { policy in
+                        Text(AlarmReliabilityTexts.priorityName(policy)).tag(policy)
+                    }
+                }
+            }
+        }
+        .navigationTitle(AlarmReliabilityTexts.text("title", "Reliability check"))
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    Task { await model.refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel(AlarmReliabilityTexts.text("refresh", "Check again"))
+            }
+        }
+        .task { await model.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.refresh() }
+        }
+    }
+
+    private var hero: some View {
+        let attention = attentionItems.count
+        return HStack(alignment: .top, spacing: 12) {
+            if !model.loaded {
+                ProgressView()
+                    .frame(width: 28)
+            } else {
+                Image(systemName: attention == 0 ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                    .font(.title2)
+                    .foregroundStyle(attention == 0 ? ConstantsAppColors.normal : ConstantsAppColors.caution)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(!model.loaded
+                     ? AlarmReliabilityTexts.text("hero.checking", "Checking")
+                     : (attention == 0
+                        ? AlarmReliabilityTexts.text("hero.ready", "Alarms should reach you")
+                        : AlarmReliabilityTexts.text("hero.attention", "Something may keep alarms from reaching you")))
+                    .font(.headline)
+                if model.loaded {
+                    Text(attention == 0
+                         ? AlarmReliabilityTexts.text("hero.readyDetail", "Everything the app can check is in order. iOS does not tell it which Focus is on, so read the note about Focus below.")
+                         : AlarmReliabilityTexts.text("hero.attentionDetail", "Fix the items under Needs attention, then come back: this screen checks again when you return to the app."))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func itemRow(_ item: AlarmReliabilityItem) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol(for: item.status))
+                .font(.title3)
+                .foregroundStyle(color(for: item.status))
+                .frame(width: 28)
+                .accessibilityLabel(statusName(item.status))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title)
+                    .font(.headline)
+                Text(item.detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if let action = item.action {
+                    Button(actionTitle(action)) { model.perform(action) }
+                        .buttonStyle(.borderless)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func symbol(for status: AlarmReliabilityStatus) -> String {
+        switch status {
+        case .ready: return "checkmark.circle.fill"
+        case .info: return "info.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .critical: return "xmark.octagon.fill"
+        }
+    }
+
+    private func color(for status: AlarmReliabilityStatus) -> Color {
+        switch status {
+        case .ready: return ConstantsAppColors.normal
+        case .info: return ConstantsAppColors.accent
+        case .warning: return ConstantsAppColors.caution
+        case .critical: return ConstantsAppColors.urgent
+        }
+    }
+
+    private func statusName(_ status: AlarmReliabilityStatus) -> String {
+        switch status {
+        case .ready: return AlarmReliabilityTexts.text("status.ready", "In order")
+        case .info: return AlarmReliabilityTexts.text("status.info", "Good to know")
+        case .warning: return AlarmReliabilityTexts.text("status.warning", "Warning")
+        case .critical: return AlarmReliabilityTexts.text("status.critical", "Problem")
+        }
+    }
+
+    private func actionTitle(_ action: AlarmReliabilityAction) -> String {
+        switch action {
+        case .requestNotificationPermission: return AlarmReliabilityTexts.text("action.allow", "Allow")
+        case .openNotificationSettings, .openAppSettings: return AlarmReliabilityTexts.text("action.openSettings", "Open Settings")
+        }
+    }
+}
+
+/// The row of Alerts and notifications that opens the reliability check.
+struct AlarmReliabilitySettingsProvider: SettingsNativeSectionProvider {
+    static var screen: SettingsScreen {
+        SettingsScreen(title: AlarmReliabilityTexts.text("title", "Reliability check"),
+                       introduction: { AlarmReliabilityTexts.text("introduction", "Checks the iOS settings that decide whether an alarm reaches you: notifications, Focus, the notification summary, Bluetooth and background activity.") },
+                       providers: { [AlarmReliabilitySettingsProvider()] })
+    }
+
+    /// Shown on the Alerts and notifications row: how many findings need attention, from the last check.
+    static func summary() -> String? {
+        guard let summary = AlarmReliabilityCache.shared.lastSummary, summary.attention > 0 else { return nil }
+        return String(summary.attention)
+    }
+
+    /// The dot beside it: red for a problem, orange for a warning, green when the last check found nothing.
+    static func indicator() -> SettingsIndicator? {
+        guard let summary = AlarmReliabilityCache.shared.lastSummary else { return nil }
+        if summary.critical > 0 { return SettingsIndicator(color: ConstantsAppColors.urgent) }
+        if summary.warning > 0 { return SettingsIndicator(color: ConstantsAppColors.caution) }
+        return SettingsIndicator(color: ConstantsAppColors.normal)
+    }
+
+    private static func rowValue() -> String {
+        guard let summary = AlarmReliabilityCache.shared.lastSummary else { return "" }
+        return summary.attention == 0 ? AlarmReliabilityTexts.text("ok", "OK") : String(summary.attention)
+    }
+
+    func sectionTitle() -> String? { nil }
+
+    func sectionFooter() -> String? {
+        AlarmReliabilityTexts.text("footer", "iOS does not let an app read which Focus is on or switch a notification setting for you, so this screen only tells you what to change.")
+    }
+
+    func settingsRows(sectionID: Int) -> [SettingsRow] {
+        [
+            SettingsRow(id: "alarmReliability.check", title: AlarmReliabilityTexts.text("title", "Reliability check"), accessory: .none,
+                        control: .custom(content: {
+                            AnyView(NavigationLink {
+                                AlarmReliabilityView()
+                            } label: {
+                                LabeledContent(AlarmReliabilityTexts.text("title", "Reliability check"),
+                                               value: AlarmReliabilitySettingsProvider.rowValue())
+                            })
+                        }))
+        ]
+    }
+
+    private func row(at index: Int) -> SettingsRow? {
+        let rows = settingsRows(sectionID: 0)
+        return rows.indices.contains(index) ? rows[index] : nil
+    }
+
+    func settingsRowText(index: Int) -> String { row(at: index)?.title ?? "" }
+    func accessoryType(index: Int) -> SettingsAccessory { .none }
+    func detailedText(index: Int) -> String? { nil }
+    func numberOfRows() -> Int { settingsRows(sectionID: 0).count }
+    func onRowSelect(index: Int) -> SettingsSelectedRowAction { .nothing }
+    func isEnabled(index: Int) -> Bool { true }
+    func completeSettingsViewRefreshNeeded(index: Int) -> Bool { false }
+    func storeMessageHandler(messageHandler: @escaping ((String, String) -> Void)) {}
+    func storeRowReloadClosure(rowReloadClosure: @escaping ((Int) -> Void)) {}
 }

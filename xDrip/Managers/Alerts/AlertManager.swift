@@ -311,7 +311,7 @@ public class AlertManager: NSObject {
         let content = UNMutableNotificationContent()
         content.title = issue.title
         content.body = issue.guidance
-        content.interruptionLevel = .active
+        content.interruptionLevel = AlertKind.sensorTransmitterFailure.notificationInterruptionLevel()
         content.threadIdentifier = "sensorHealth"
         content.userInfo = [
             SensorHealthIssueManager.notificationIsTerminalUserInfoKey: true
@@ -1303,6 +1303,11 @@ public class AlertManager: NSObject {
                 ? (includesGlucose ? snoozeCategoryIdentifier : textOnlySnoozeCategoryIdentifier)
                 : dismissCategoryIdentifier
 
+            // Time-sensitive alarms break through a Focus and the notification summary (Settings > Alerts and notifications >
+            // Reliability check). Without the capability in the build iOS treats the level as active.
+            let interruptionLevel = alertKind.notificationInterruptionLevel()
+            content.interruptionLevel = interruptionLevel
+
             // The sound
             // depending on mute override off or on, the sound will either be added to the notification content, or will be played by code here respectively - except if delayInSecondsToUse > 0, in which case we must use the sound in the notification
             //
@@ -1427,7 +1432,12 @@ public class AlertManager: NSObject {
 
             // check if app is allowed to send local notification and if not write info to trace
             UNUserNotificationCenter.current().getNotificationSettings { notificationSettings in
-                
+
+                // a time-sensitive alarm only breaks through a Focus when the system setting of the app allows it
+                if interruptionLevel == .timeSensitive, notificationSettings.timeSensitiveSetting != .enabled {
+                    trace("   alarm '%{public}@' is time-sensitive but the system setting is %{public}@, scheduled summary is %{public}@", log: self.log, category: ConstantsLog.categoryAlertManager, type: .info, alertKind.descriptionForLogging(), notificationSettings.timeSensitiveSetting.traceName, notificationSettings.scheduledDeliverySetting.traceName)
+                }
+
                 switch notificationSettings.authorizationStatus {
                 case .denied:
                     trace("   notificationSettings.authorizationStatus = denied", log: self.log, category: ConstantsLog.categoryAlertManager, type: .info, troubleshooting: .standard(.alert(kindRawValue: alertKind.rawValue, activity: .notificationsDenied)))

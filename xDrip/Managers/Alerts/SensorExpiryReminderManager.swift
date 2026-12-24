@@ -224,7 +224,8 @@ final class SensorExpiryReminderManager {
             let dateText = expiry.formatted(date: .abbreviated, time: .shortened)
             content.body = String(format: kind == .sensorEndingSoon ? Texts_Alerts.sensorEndingSoonBody : Texts_Alerts.sensorExpectedExpiryBody, dateText)
             content.threadIdentifier = "sensorExpiry"
-            content.interruptionLevel = .active
+            // Follows the alarm priority setting (default: ordinary), decided when the reminder is scheduled.
+            content.interruptionLevel = kind.notificationInterruptionLevel()
             if let name = configuration.soundName {
                 if !name.isEmpty { content.sound = UNNotificationSound(named: UNNotificationSoundName(name)) }
             } else {

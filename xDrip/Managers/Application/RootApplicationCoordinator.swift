@@ -835,6 +835,13 @@ import AppIntents
         // setup the Apple Health activity importer, it does nothing unless the experimental setting is on
         healthKitActivityManager = HealthKitActivityManager(coreDataManager: coreDataManager)
         
+        // reliability check: reads the iOS settings that decide whether an alarm reaches the person, now and whenever the app becomes active
+        AlarmReliabilityProbe.bluetoothStatusProvider = { [weak self] in
+            guard UserDefaults.standard.isMaster, let transmitter = self?.bluetoothPeripheralManager?.getCGMTransmitter() as? BluetoothTransmitter else { return (false, false) }
+            return (true, transmitter.isBluetoothPoweredOff)
+        }
+        AlarmReliabilityProbe.start()
+        
         // vehicle mode: watches motion and the audio route, does nothing unless the user switched it on in Settings
         VehicleModeManager.shared.start()
         NotificationCenter.default.addObserver(self, selector: #selector(vehicleModeDidChange), name: .vehicleModeDidChange, object: nil)

@@ -408,13 +408,27 @@ enum Sibionics2CalibrationWeighting: Int, CaseIterable {
     }
 }
 
-/// Port of JugglucoNG's CalibrationMath (tk.glucodata.data.calibration).
+/// Port of JugglucoNG's CalibrationMath (tk.glucodata.data.calibration), as of its
+/// unit-invariance fixes of 24-25 November 2026 (2accdacd1, c7f921e22, 1aed93470,
+/// 4733fdadf, 52e4f659c, 5eec769df, c603f69dc).
 ///
-/// JugglucoNG stores calibrations and evaluates the fit in the user's display unit,
-/// so its distance and robustness constants were tuned for that unit. Values here
-/// arrive in mg/dL and are converted with `mgDlPerDisplayUnit` (1 for mg/dL,
-/// 18.018 for mmol/L) before the original arithmetic runs. Only fingersticks at or
-/// before the reading are used, matching JugglucoNG's default locked past history.
+/// JugglucoNG stores calibrations and evaluates the fit in the user's display unit.
+/// Its first version used absolute constants (a 0.5 distance scale, a 0.05 residual
+/// floor, an anchor snap that looked at one fingerstick), so the same fingersticks
+/// gave different values in mg/dL and mmol/L: a fingerstick 10 mg/dL (0.55 mmol/L)
+/// away pulled the value by 1 % in mg/dL and by 10 % in mmol/L. Now every distance
+/// is divided by a scale taken from the data (`referenceScale`), every floor is a
+/// fraction of the glucose value, the regression is centred, and the anchor offset
+/// is an influence-weighted mean over all fingersticks (`blendedAnchorOffset`)
+/// instead of the offset of the single nearest one, so the prediction is continuous
+/// when another fingerstick becomes the nearest.
+///
+/// Values here arrive in mg/dL and are still converted with `mgDlPerDisplayUnit`
+/// (1 for mg/dL, 18.018 for mmol/L), as JugglucoNG does, but the result no longer
+/// depends on it beyond floating point rounding (about 1e-13 mg/dL, checked in
+/// `Sibionics2ProtocolTests`). Only fingersticks at or before the reading are used,
+/// matching JugglucoNG's default locked past history. JugglucoNG also returns a
+/// confidence per algorithm; nothing here shows it, so it is not computed.
 enum Sibionics2JugglucoCalibrationMath {
     private struct Point {
         let x: Double
@@ -430,6 +444,16 @@ enum Sibionics2JugglucoCalibrationMath {
 
     private static let hour = Sibionics2Time.secondsPerHour
     private static let calibratedValueRange: ClosedRange<Double> = 0...1000
+
+    /// JugglucoNG's unit-invariance constants: the spread of the four models that counts as
+    /// disagreement, the hours after which a fingerstick has half its influence on the anchor
+    /// offset, the smallest regression spread, and the floors of the distance scale and of the
+    /// robust fit's residual scale (the last two are fractions of the glucose value).
+    private static let ensembleDispersionFraction = 0.05
+    private static let nearestTimeHours = 6.0
+    private static let fitDenominatorEpsilon = 1e-14
+    private static let scaleFloorFraction = 0.02
+    private static let robustMadFloorFraction = 0.0005
 
     /// The display-unit factor for the current xDrip setting.
     static var currentMgDlPerDisplayUnit: Double {
@@ -492,6 +516,45 @@ enum Sibionics2JugglucoCalibrationMath {
         return sorted.count.isMultiple(of: 2) ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle]
     }
 
+    /// How far fingersticks sit from the reading, in the unit of the data: the median distance,
+    /// but at least 2 % of the glucose value (JugglucoNG `referenceScale`). Dividing a distance
+    /// by it gives a number that is the same in mg/dL and mmol/L.
+    private static func referenceScale(_ points: [Point], _ target: Double) -> Double {
+        max(median(points.map { abs($0.x - target) }), abs(target) * scaleFloorFraction, 1e-9)
+    }
+
+    /// The mean of every fingerstick's offset (`y - x`), each weighted by 1 / (1 + its distance in
+    /// scale units + its distance in hours over `nearestTimeHours`) (JugglucoNG `blendedAnchorOffset`).
+    /// Replaces the offset of the single nearest fingerstick, which jumped whenever another one
+    /// became the nearest.
+    private static func blendedAnchorOffset(
+        _ points: [Point], _ target: Double, _ targetTime: TimeInterval, _ scale: Double
+    ) -> Double? {
+        guard !points.isEmpty else { return nil }
+        let influences: [Double] = points.map { (point: Point) -> Double in
+            let valueGap: Double = abs(point.x - target) / scale
+            let timeGap: Double = abs(point.time - targetTime) / (nearestTimeHours * hour)
+            return 1 / (1 + valueGap + timeGap)
+        }
+        let total = influences.reduce(0, +)
+        guard total > 1e-9 else { return nil }
+        var weightedOffsets = 0.0
+        for (point, influence) in zip(points, influences) {
+            weightedOffsets += influence * (point.y - point.x)
+        }
+        return weightedOffsets / total
+    }
+
+    /// The smallest distance to a fingerstick in scale units and in hours, which set how hard the
+    /// anchor snap pulls (JugglucoNG `points.minOf { ... }`).
+    private static func nearestDistances(
+        _ points: [Point], _ target: Double, _ targetTime: TimeInterval, _ scale: Double
+    ) -> (scaled: Double, hours: Double) {
+        let scaled = points.map { abs($0.x - target) / scale }.min() ?? 0
+        let hours = points.map { abs($0.time - targetTime) / hour }.min() ?? 0
+        return (scaled, hours)
+    }
+
     private static func temporalWeight(
         _ point: Point, _ targetTime: TimeInterval,
         pastHalfLifeHours: Double, futureHalfLifeHours: Double,
@@ -522,36 +585,38 @@ enum Sibionics2JugglucoCalibrationMath {
         _ points: [Point], _ weights: [Double], slopeRange: ClosedRange<Double>
     ) -> LinearModel? {
         guard points.count == weights.count, !points.isEmpty else { return nil }
-        var sumW = 0.0, sumWX = 0.0, sumWY = 0.0, sumWXY = 0.0, sumWX2 = 0.0
+        var sumW = 0.0, sumWX = 0.0, sumWY = 0.0
         for (point, weight) in zip(points, weights) {
             let w = max(weight, 0)
             sumW += w
             sumWX += w * point.x
             sumWY += w * point.y
-            sumWXY += w * point.x * point.y
-            sumWX2 += w * point.x * point.x
         }
         guard sumW > 1e-9 else { return nil }
-        let denominator = sumW * sumWX2 - sumWX * sumWX
-        guard abs(denominator) > 1e-9 else { return nil }
-        let slope = ((sumW * sumWXY - sumWX * sumWY) / denominator).clamped(to: slopeRange)
-        let intercept = (sumWY - slope * sumWX) / sumW
+        // Centred on the weighted means (JugglucoNG): the old sums of x * x lost the spread
+        // of fingersticks that sit close together in mmol/L, and their absolute 1e-9 limit
+        // judged the same fingersticks differently in the two units.
+        let meanX = sumWX / sumW
+        let meanY = sumWY / sumW
+        var sxx = 0.0, sxy = 0.0
+        for (point, weight) in zip(points, weights) {
+            let w = max(weight, 0)
+            let dx = point.x - meanX
+            sxx += w * dx * dx
+            sxy += w * dx * (point.y - meanY)
+        }
+        if sxx <= fitDenominatorEpsilon * sumW * meanX * meanX { return nil }
+        let slope = (sxy / sxx).clamped(to: slopeRange)
+        let intercept = meanY - slope * meanX
         guard slope.isFinite, intercept.isFinite else { return nil }
         return LinearModel(slope: slope, intercept: intercept)
     }
 
-    /// The point closest in value plus hours, used by the local anchor snap.
-    private static func nearestByValueAndTime(_ points: [Point], _ target: Double, _ targetTime: TimeInterval) -> Point? {
-        points.min {
-            abs($0.x - target) + abs($0.time - targetTime) / hour < abs($1.x - target) + abs($1.time - targetTime) / hour
-        }
-    }
-
+    /// Proximity weights of the local fits: time weight times 1 / (1 + (distance / scale)^2).
     private static func localProximityWeights(
-        _ target: Double, _ targetTime: TimeInterval, _ points: [Point],
+        _ target: Double, _ targetTime: TimeInterval, _ points: [Point], scale: Double,
         pastHalfLifeHours: Double, futureHalfLifeHours: Double, _ weighting: Sibionics2CalibrationWeighting
     ) -> [Double] {
-        let scale = max(median(points.map { abs($0.x - target) }), 0.5)
         return points.map { point in
             let timeWeight = temporalWeight(point, targetTime, pastHalfLifeHours: pastHalfLifeHours,
                                             futureHalfLifeHours: futureHalfLifeHours, weighting)
@@ -577,11 +642,11 @@ enum Sibionics2JugglucoCalibrationMath {
         }
         let model = weightedLinearModel(points, weights, slopeRange: 0.65...1.35)
         let regression = model?.predict(target) ?? (target + weightedOffset(points, weights))
-        guard let nearest = nearestByValueAndTime(points, target, targetTime) else { return regression }
-        let dx = abs(nearest.x - target)
-        let dtHours = abs(nearest.time - targetTime) / hour
-        let snap = (1 / (1 + dx * 2.5)) * (1 / (1 + dtHours / 8)) * 0.25
-        let anchor = target + (nearest.y - nearest.x)
+        let scale = referenceScale(points, target)
+        guard let offset = blendedAnchorOffset(points, target, targetTime, scale) else { return regression }
+        let nearest = nearestDistances(points, target, targetTime, scale)
+        let snap = (1 / (1 + nearest.scaled * 2.5)) * (1 / (1 + nearest.hours / 8)) * 0.25
+        let anchor = target + offset
         return regression * (1 - snap) + anchor * snap
     }
 
@@ -622,10 +687,12 @@ enum Sibionics2JugglucoCalibrationMath {
             return target + weightedOffset(points, baseWeights)
         }
         var weights = baseWeights
+        // The residual floor is a fraction of the glucose value (0.05 mg/dL or mmol/L was absolute).
+        let madFloor = max(abs(target) * robustMadFloorFraction, 1e-9)
         for _ in 0..<4 {
             let residuals = points.map { $0.y - model.predict($0.x) }
-            let mad = max(median(residuals.map { abs($0) }), 0.05)
-            let scale = max(mad * 1.4826, 0.05)
+            let mad = max(median(residuals.map { abs($0) }), madFloor)
+            let scale = max(mad * 1.4826, madFloor)
             weights = baseWeights.indices.map { index in
                 let u = residuals[index] / (1.5 * scale)
                 let robustWeight = abs(u) <= 1 ? 1 : 1 / abs(u)
@@ -642,16 +709,18 @@ enum Sibionics2JugglucoCalibrationMath {
     private static func elasticTimeWeightedInterpolation(
         _ target: Double, _ targetTime: TimeInterval, _ points: [Point], _ weighting: Sibionics2CalibrationWeighting
     ) -> Double {
-        let localWeights = localProximityWeights(target, targetTime, points,
+        let scale = referenceScale(points, target)
+        let localWeights = localProximityWeights(target, targetTime, points, scale: scale,
                                                  pastHalfLifeHours: 14, futureHalfLifeHours: 5, weighting)
         let localPrediction = weightedLinearModel(points, localWeights, slopeRange: 0.55...1.45)?.predict(target)
             ?? (target + weightedOffset(points, localWeights))
         let globalPrediction = timeWeightedRobustRegression(target, targetTime, points, weighting)
         let alpha = (0.35 + 0.55 * dominance(localWeights)).clamped(to: 0.35...0.90)
         var blended = localPrediction * alpha + globalPrediction * (1 - alpha)
-        if let nearest = points.min(by: { abs($0.x - target) < abs($1.x - target) }) {
-            let snap = (1 / (1 + abs(nearest.x - target) * 3)) * 0.20
-            blended = blended * (1 - snap) + (target + nearest.y - nearest.x) * snap
+        if let offset = blendedAnchorOffset(points, target, targetTime, scale) {
+            let nearest = nearestDistances(points, target, targetTime, scale)
+            let snap = (1 / (1 + nearest.scaled * 3)) * 0.20
+            blended = blended * (1 - snap) + (target + offset) * snap
         }
         return blended
     }
@@ -666,9 +735,15 @@ enum Sibionics2JugglucoCalibrationMath {
         let elastic = elasticTimeWeightedInterpolation(target, targetTime, points, weighting)
         let predictions = [sane, xDrip, robust, elastic]
         let center = median(predictions)
-        let dispersion = max(predictions.map { abs($0 - center) }.reduce(0, +) / Double(predictions.count), 0.01)
-        let harmony = (1 / (1 + dispersion)).clamped(to: 0.20...1.00)
-        let localDominance = dominance(localProximityWeights(target, targetTime, points,
+        // The spread of the four predictions is judged against the prediction itself: an absolute
+        // 1 (mg/dL or mmol/L) meant "far apart" in mmol/L and "the same" in mg/dL.
+        let dispersion = predictions.map { abs($0 - center) }.reduce(0, +) / Double(predictions.count)
+        let relativeDispersion = center.isFinite && center != 0
+            ? max(dispersion / abs(center), 1e-6)
+            : 1.0
+        let harmony = (1 / (1 + relativeDispersion / ensembleDispersionFraction)).clamped(to: 0.20...1.00)
+        let scale = referenceScale(points, target)
+        let localDominance = dominance(localProximityWeights(target, targetTime, points, scale: scale,
                                                              pastHalfLifeHours: 12, futureHalfLifeHours: 4, weighting))
         var wSane = 0.20, wXDrip = 0.15, wRobust = 0.30
         var wElastic = 0.35 + 0.20 * localDominance
@@ -680,11 +755,10 @@ enum Sibionics2JugglucoCalibrationMath {
         }
         var blended = (sane * wSane + xDrip * wXDrip + robust * wRobust + elastic * wElastic)
             / (wSane + wXDrip + wRobust + wElastic)
-        if let nearest = nearestByValueAndTime(points, target, targetTime) {
-            let dx = abs(nearest.x - target)
-            let dtHours = abs(nearest.time - targetTime) / hour
-            let snap = (1 / (1 + dx * 2)) * (1 / (1 + dtHours / 6)) * 0.35
-            blended = blended * (1 - snap) + (target + nearest.y - nearest.x) * snap
+        if let offset = blendedAnchorOffset(points, target, targetTime, scale) {
+            let nearest = nearestDistances(points, target, targetTime, scale)
+            let snap = (1 / (1 + nearest.scaled * 2)) * (1 / (1 + nearest.hours / nearestTimeHours)) * 0.35
+            blended = blended * (1 - snap) + (target + offset) * snap
         }
         return blended
     }
