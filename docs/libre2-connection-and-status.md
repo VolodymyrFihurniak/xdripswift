@@ -93,6 +93,10 @@ What changed:
   a session that cannot be created is reported as a failed scan.
 - The device screen says "NFC scan needed" while the scan runs, instead of "Connecting..." or "Scanning".
 
+Also fixed while reviewing the Libre 2 code: `maxSensorAgeInDays()` only knew the sensor type from an NFC scan of the same app run, so after a
+restart of the app the two sensor expiry reminders were cancelled and Sensor management showed no lifetime until the next scan. It now falls back to
+the stored patch info (`knownSensorType`).
+
 Not verified: how iOS behaves with an NFC session under the permission prompt; that a reconnected tag answers again after `Tag connection lost`
 (DiaBLE retries without reconnecting).
 

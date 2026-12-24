@@ -668,7 +668,8 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     }
     
     func maxSensorAgeInDays() -> Double? {
-        return libreSensorType?.maxSensorAgeInDays()
+        // the type of this run's scan, else the stored one: without it the expiry reminders are dropped after every restart of the app
+        return knownSensorType?.maxSensorAgeInDays()
     }
     
     func getCBUUID_Service() -> String {
