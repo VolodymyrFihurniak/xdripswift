@@ -1866,7 +1866,7 @@ extension StatisticsManager {
         var windowStart = from
         while windowStart < to {
             let windowEnd = min(windowStart.addingTimeInterval(7 * 24 * 60 * 60), to)
-            try autoreleasepool {
+            try autoreleasepool { () throws -> Void in
                 let readings = try csvReadings(from: windowStart, to: windowEnd)
                 guard !readings.isEmpty else { return }
 
@@ -1885,8 +1885,8 @@ extension StatisticsManager {
         let treatments = try csvTreatments(from: from, to: to)
         if !treatments.isEmpty {
             let treatmentsURL = directory.appendingPathComponent("xDrip_treatments_\(days).csv")
-            let text = GlucoseCSVBuilder.byteOrderMark + builder.treatmentHeader
-                + treatments.map { builder.line($0) }.joined()
+            let rows: String = treatments.map { builder.line($0) }.joined()
+            let text = GlucoseCSVBuilder.byteOrderMark + builder.treatmentHeader + rows
             try Data(text.utf8).write(to: treatmentsURL, options: .atomic)
             files.append(treatmentsURL)
         }
