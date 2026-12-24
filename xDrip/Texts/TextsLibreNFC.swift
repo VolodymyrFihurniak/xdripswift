@@ -101,10 +101,6 @@ class TextsLibreNFC {
         return NSLocalizedString("activationInProgress", tableName: filename, bundle: Bundle.main, value: "Scanning…", comment: "Libre sensor activation")
     }()
 
-    static let activationFooter: String = {
-        return NSLocalizedString("activationFooter", tableName: filename, bundle: Bundle.main, value: "Starts a new FreeStyle Libre 1, Libre 2 or Libre 2 Plus (EU) sensor by NFC, without the Libre app. Libre 2 sensors from the US and some other regions (Gen2) cannot be activated here; Libre 3 is started from its own setup. A sensor that is already running is left alone.", comment: "Libre sensor activation")
-    }()
-
     static let activationConfirmTitle: String = {
         return NSLocalizedString("activationConfirmTitle", tableName: filename, bundle: Bundle.main, value: "Activate the sensor?", comment: "Libre sensor activation")
     }()

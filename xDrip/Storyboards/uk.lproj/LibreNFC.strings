@@ -47,7 +47,6 @@
 "activationSectionTitle" = "Активація сенсора";
 "activationRow" = "Активувати новий сенсор";
 "activationInProgress" = "Сканування…";
-"activationFooter" = "Запускає новий сенсор FreeStyle Libre 1, Libre 2 або Libre 2 Plus (EU) через NFC без застосунку Libre. Сенсори Libre 2 зі США та деяких інших регіонів (Gen2) тут не активуються; Libre 3 запускається з власного налаштування. Сенсор, який уже працює, не змінюється.";
 "activationConfirmTitle" = "Активувати сенсор?";
 "activationConfirmMessage" = "Спершу встановіть сенсор. Активація запускає строк його роботи та 60-хвилинне прогрівання, і її не можна скасувати. Застосунок Libre не знатиме про цей сенсор.";
 "activationConfirmButton" = "Активувати";

@@ -1917,7 +1917,6 @@
 "sensorSite.lowerBack" = "Поперек";
 "sensorSite.buttocks" = "Сідниця";
 "sensorSite.other" = "Інше";
-"sensorSite.footer" = "Приватна нотатка на цьому телефоні про кожен сенсор. Вона нікуди не надсилається, а застосунок не підказує, куди ставити наступний сенсор.";
 "sensorSite.otherPlaceholder" = "Де саме?";
 "sensorSite.clear" = "Очистити";
 "sensorSite.previous" = "Попередні сенсори";
