@@ -239,6 +239,13 @@ struct SensorManagementView: View {
                             .padding(.vertical, 24)
                         }
                     }
+
+                    // Past sensors are listed with or without a transmitter.
+                    Section {
+                        NavigationLink(SensorHistoryTexts.text("title", "Sensor history")) {
+                            SensorHistoryView()
+                        }
+                    }
                 }
             }
             .ipadReadableContentWidth(860)

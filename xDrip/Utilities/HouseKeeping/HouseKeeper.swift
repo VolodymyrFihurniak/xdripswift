@@ -6,10 +6,12 @@ final class HouseKeeper {
     private static let minimumRunInterval: TimeInterval = 24 * 60 * 60
 
     private let service: DataManagementService
+    private let coreDataManager: CoreDataManager
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryHouseKeeper)
 
     init(coreDataManager: CoreDataManager) {
         service = DataManagementService(coreDataManager: coreDataManager)
+        self.coreDataManager = coreDataManager
     }
 
     /// Starts housekeeping when it is enabled and has not already been attempted in the last day.
@@ -45,6 +47,9 @@ final class HouseKeeper {
         )
 
         Task(priority: .utility) {
+            // Sensor history keeps each sensor's fingerstick comparison before the data behind it is removed.
+            _ = await SensorHistoryLoader.load(coreDataManager: coreDataManager)
+
             do {
                 let counts: (bgReadings: Int, treatments: Int, calibrations: Int)
                 do {

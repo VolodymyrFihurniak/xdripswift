@@ -1451,6 +1451,18 @@
 "sensorSite.otherPlaceholder" = "Where?";
 "sensorSite.clear" = "Clear";
 "sensorSite.previous" = "Earlier sensors";
+"sensorHistory.title" = "Sensor history";
+"sensorHistory.active" = "Active";
+"sensorHistory.empty" = "No sensors yet.";
+"sensorHistory.footer" = "Accuracy compares glucometer checks with the reading 10 minutes later.";
+"sensorHistory.started" = "Started";
+"sensorHistory.stopped" = "Stopped";
+"sensorHistory.lastReading" = "Last reading";
+"sensorHistory.worked" = "Worked for";
+"sensorHistory.algorithm" = "Algorithm";
+"sensorHistory.accuracy" = "Accuracy";
+"sensorHistory.kept" = "Includes checks whose data has since been removed.";
+"sensorHistory.noChecks" = "No glucometer checks to compare.";
 "sensorSite.title" = "Sensor site";
 
 /* Nocturne upload (Nocturne.swift, NocturneSettingsView.swift) */

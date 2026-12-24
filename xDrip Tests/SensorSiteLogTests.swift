@@ -115,3 +115,124 @@ final class SensorSiteLogTests: XCTestCase {
         XCTAssertEqual(reopened.entry(forSensorStart: start(daysAgo: 1))?.site, .lowerBack)
     }
 }
+
+/// Sensor history (bottom of SensorSiteLog.swift). Durations and accuracy numbers from `tools/sensor_history_reference.py`,
+/// a Python port of `SensorHistoryBuilder`.
+final class SensorHistoryTests: XCTestCase {
+    /// 2026-12-08 12:00 UTC.
+    private let now = Date(timeIntervalSince1970: 1_796_731_200)
+
+    private func at(_ daysAgo: Double) -> Date {
+        now.addingTimeInterval(-daysAgo * 86_400)
+    }
+
+    private func sensor(_ id: String, start: Double, end: Double? = nil, lastReading: Double? = nil) -> SensorHistorySensor {
+        SensorHistorySensor(id: id, startDate: at(start), endDate: end.map { at($0) }, lastReadingDate: lastReading.map { at($0) })
+    }
+
+    private func pair(_ daysAgo: Double, meter: Double, shown: Double) -> SensorHistoryPair {
+        SensorHistoryPair(checkDate: at(daysAgo), readingDate: at(daysAgo).addingTimeInterval(600),
+                          referenceMgDl: meter, readingMgDl: shown)
+    }
+
+    private func build(_ sensors: [SensorHistorySensor], live: [String: [SensorHistoryPair]] = [:], oldest: Double?,
+                       records: [String: SensorHistoryRecord] = [:])
+        -> (items: [SensorHistoryItem], records: [String: SensorHistoryRecord]) {
+        SensorHistoryBuilder.build(sensors: sensors, livePairs: live, oldestReadingDate: oldest.map { at($0) },
+                                   records: records, labels: [:], calibratedSensorIDs: [], now: now)
+    }
+
+    func testDurationsActiveSensorAndAStartByMistake() {
+        let fifteenMinutes = 15.0 / 1_440
+        let built = build([
+            sensor("stopped", start: 20, end: 5, lastReading: 6),
+            sensor("orphan", start: 60),
+            sensor("active", start: 3, lastReading: 0.001),
+            sensor("mistake", start: 40, end: 40 - fifteenMinutes)
+        ], oldest: 20)
+
+        XCTAssertEqual(built.items.map { $0.id }, ["active", "stopped", "orphan"])
+        XCTAssertEqual(built.items.map { $0.isActive }, [true, false, false])
+        // The stopped sensor worked until its last reading, the orphan until the next sensor was started.
+        XCTAssertEqual(built.items.map { $0.workedFor }, [3 * 86_400, 14 * 86_400, 20 * 86_400])
+        XCTAssertNil(built.items.first?.accuracy)
+    }
+
+    func testStopIsTheEndWhenNoReadingsAreStored() {
+        XCTAssertEqual(SensorHistoryBuilder.endOfUse(startDate: at(20), endDate: at(5), lastReading: nil, newerStart: at(4)), at(5))
+        XCTAssertEqual(SensorHistoryBuilder.endOfUse(startDate: at(20), endDate: at(5), lastReading: at(4), newerStart: nil), at(5))
+        XCTAssertEqual(SensorHistoryBuilder.endOfUse(startDate: at(20), endDate: nil, lastReading: nil, newerStart: nil), at(20))
+    }
+
+    func testCleanedUpChecksAreKeptAndDeletedOnesAreNot() throws {
+        let record = SensorHistoryRecord(lastReadingDate: at(26.5), pairs: [
+            pair(38, meter: 100, shown: 112),
+            pair(35, meter: 200, shown: 181),
+            // After the oldest stored reading and no longer a check: the person deleted it.
+            pair(28, meter: 100, shown: 100)
+        ])
+        let built = build([sensor("old", start: 40, end: 26, lastReading: 26.5)],
+                          live: ["old": [pair(27, meter: 150, shown: 165)]], oldest: 30, records: ["old": record])
+
+        let item = try XCTUnwrap(built.items.first)
+        let accuracy = try XCTUnwrap(item.accuracy)
+        XCTAssertEqual(item.workedFor, 13.5 * 86_400)
+        XCTAssertTrue(item.includesRemovedChecks)
+        XCTAssertEqual(accuracy.count, 3)
+        XCTAssertEqual(accuracy.mardPercent, 10.5, accuracy: 1e-9)
+        XCTAssertEqual(accuracy.meanAbsoluteDifferenceMgDl, 15.333333333333334, accuracy: 1e-9)
+        XCTAssertEqual(accuracy.meanDifferenceMgDl, 2.6666666666666665, accuracy: 1e-9)
+        XCTAssertEqual(accuracy.within15Percent, 100, accuracy: 1e-9)
+        XCTAssertEqual(built.records["old"]?.pairs.count, 3)
+    }
+
+    func testAStoredCheckReplacesTheKeptOne() throws {
+        let record = SensorHistoryRecord(lastReadingDate: nil, pairs: [pair(38, meter: 100, shown: 112)])
+        let built = build([sensor("old", start: 40, end: 26)], live: ["old": [pair(38, meter: 100, shown: 130)]],
+                          oldest: nil, records: ["old": record])
+
+        let item = try XCTUnwrap(built.items.first)
+        XCTAssertFalse(item.includesRemovedChecks)
+        XCTAssertEqual(item.accuracy?.count, 1)
+        XCTAssertEqual(try XCTUnwrap(item.accuracy).mardPercent, 30, accuracy: 1e-9)
+    }
+
+    func testLastReadingSurvivesTheCleanup() {
+        let record = SensorHistoryRecord(lastReadingDate: at(30), pairs: [])
+        let built = build([sensor("old", start: 44, end: 28)], oldest: 10, records: ["old": record])
+        XCTAssertEqual(built.items.first?.lastReadingDate, at(30))
+        XCTAssertEqual(built.items.first?.workedFor, 14 * 86_400)
+        XCTAssertEqual(built.records["old"], record)
+    }
+
+    func testCalibrationModeIsNamedOnlyForACalibratedSensor() {
+        let label = SensorAccuracyLabel(source: "Sibionics 2", glucoseModelRaw: Sibionics2GlucoseModel.stock.rawValue,
+                                        calibrationModeRaw: Sibionics2CalibrationMode.jugglucoNG.rawValue)
+        XCTAssertEqual(SensorHistoryBuilder.algorithmTitles(label: label, calibrated: false), [Sibionics2GlucoseModel.stock.title])
+        XCTAssertEqual(SensorHistoryBuilder.algorithmTitles(label: label, calibrated: true),
+                       [Sibionics2GlucoseModel.stock.title, Sibionics2CalibrationMode.jugglucoNG.title])
+        XCTAssertEqual(SensorHistoryBuilder.algorithmTitles(label: nil, calibrated: true), [])
+    }
+
+    func testRecordsAreWrittenAndReadBack() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("SensorHistoryTests-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(SensorHistoryStore(url: url).records, [:])
+
+        let records = ["a": SensorHistoryRecord(lastReadingDate: at(2), pairs: [pair(3, meter: 100, shown: 112)])]
+        let returned = SensorHistoryStore(url: url).update { _ in (7, records) }
+
+        XCTAssertEqual(returned, 7)
+        XCTAssertEqual(SensorHistoryStore(url: url).records, records)
+    }
+
+    func testDurationUsesTheTwoLargestUnits() {
+        let day = Texts_Common.dayshort
+        let hour = Texts_Common.hourshort
+        let minute = Texts_Common.minuteshort
+        XCTAssertEqual(SensorHistoryFormatting.duration(14 * 86_400 + 5 * 3_600 + 59), "14\(day) 5\(hour)")
+        XCTAssertEqual(SensorHistoryFormatting.duration(5 * 3_600 + 20 * 60), "5\(hour) 20\(minute)")
+        XCTAssertEqual(SensorHistoryFormatting.duration(40 * 60), "40\(minute)")
+        XCTAssertEqual(SensorHistoryFormatting.duration(-60), "0\(minute)")
+    }
+}
