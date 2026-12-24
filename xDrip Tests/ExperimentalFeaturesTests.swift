@@ -929,7 +929,12 @@ final class ExperimentalFeaturesTests: XCTestCase {
     // MARK: Prediction accuracy
 
     func testAccuracyScoresEachHorizonAgainstTheReadingsThatFollowed() throws {
-        let readings = (0...12).map { (date: start.addingTimeInterval(TimeInterval($0 * 5 * 60)), mgDl: 100 + Double($0) * 2) }
+        // Built term by term: the one-line closure is too slow for the type checker of Xcode 27.
+        let readings = (0...12).map { (index: Int) -> (date: Date, mgDl: Double) in
+            let seconds: TimeInterval = TimeInterval(index * 5 * 60)
+            let value: Double = 100 + Double(index) * 2
+            return (date: start.addingTimeInterval(seconds), mgDl: value)
+        }
         let forecast = RecordedForecast(origin: start, originMgDl: 100, predicted: [15: 110, 30: 120, 60: 90, 120: 100])
         let report = PredictionAccuracy.report(forecasts: [forecast], readings: readings, now: start.addingTimeInterval(60 * 60))
         let byHorizon = Dictionary(uniqueKeysWithValues: report.map { ($0.horizonMinutes, $0) })
@@ -4143,7 +4148,11 @@ final class TrendEngineTests: XCTestCase {
         spike[29] = 160
         assertEstimate(minutes(31), spike, at: 29, 102.28472711918177, 0.31519718089996746)
         assertEstimate(minutes(31), spike, at: 30, 101.76942044284391, 0.19421163047772638)
-        let fall = (0..<50).map { $0 < 20 ? 120.0 : 120.0 - Double($0 - 20 + 1) * 2 }
+        let fall: [Double] = (0..<50).map { (index: Int) -> Double in
+            if index < 20 { return 120.0 }
+            let steps: Double = Double(index - 20 + 1)
+            return 120.0 - steps * 2.0
+        }
         assertEstimate(minutes(50), fall, 61.00253250075449, -1.62488858134874)
         let patternValues = (0..<90).map { pattern($0) }
         assertEstimate(minutes(90), patternValues, 137.99827242308785, -0.1025112963091791)
@@ -4214,7 +4223,11 @@ final class TrendEngineTests: XCTestCase {
         spike[29] = 160
         XCTAssertLessThan(try XCTUnwrap(estimate(minutes(31), spike, at: 29)).mgDl, 110)
         XCTAssertEqual(try XCTUnwrap(estimate(minutes(31), spike, at: 30)).mgDl, 100, accuracy: 5)
-        let fall = (0..<50).map { $0 < 20 ? 120.0 : 120.0 - Double($0 - 20 + 1) * 2 }
+        let fall: [Double] = (0..<50).map { (index: Int) -> Double in
+            if index < 20 { return 120.0 }
+            let steps: Double = Double(index - 20 + 1)
+            return 120.0 - steps * 2.0
+        }
         let end = try XCTUnwrap(estimate(minutes(50), fall))
         XCTAssertEqual(end.mgDl, 60, accuracy: 5)
         XCTAssertLessThan(end.rateMgDlPerMin, -1.5)
