@@ -1115,3 +1115,139 @@ final class AdvancedGlucoseMetricsTests: XCTestCase {
         XCTAssertEqual(GlucoseReportPeriod.allCases.filter { $0.rawValue <= GlucoseAdvancedAnalytics.maximumComparisonDays }.map(\.rawValue), [7, 30, 60, 90])
     }
 }
+
+/// CSV export. Glucose numbers: mg/dL * 0.0555 printed with one decimal (checked in Python);
+/// 1_800_000_000 is 2027-01-15T08:00:00Z, so 10:00:00 at +02:00.
+final class GlucoseCSVExportTests: XCTestCase {
+
+    private let zone = TimeZone(secondsFromGMT: 7200)!
+    private let date = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func builder(usesMgDl: Bool, format: GlucoseCSVFormat) -> GlucoseCSVBuilder {
+        GlucoseCSVBuilder(usesMgDl: usesMgDl, format: format, timeZone: zone)
+    }
+
+    private func treatment(_ type: TreatmentType, value: Double, duration: Double = 0, notes: String? = nil,
+                           source: String? = nil) -> GlucoseCSVTreatment {
+        GlucoseCSVTreatment(date: date, type: type, value: value, durationMinutes: duration, notes: notes, source: source)
+    }
+
+    /// Fields of a row whose free text has no delimiter.
+    private func fields(_ line: String, _ delimiter: String) -> [String] {
+        // "\r\n" is one Character in Swift, so it is removed as text rather than by count.
+        line.replacingOccurrences(of: "\r\n", with: "").components(separatedBy: delimiter)
+    }
+
+    func testTheFormatFollowsTheDecimalSeparatorOfTheRegion() {
+        XCTAssertEqual(GlucoseCSVFormat.forLocale(Locale(identifier: "uk_UA")), .decimalComma)
+        XCTAssertEqual(GlucoseCSVFormat.forLocale(Locale(identifier: "en_US")), .decimalPoint)
+    }
+
+    func testAReadingIsWrittenInTheChosenUnitWithLocalTime() {
+        let reading = GlucoseCSVReading(date: date, mgDl: 180)
+        XCTAssertEqual(builder(usesMgDl: false, format: .decimalComma).line(reading), "2027-01-15;10:00:00;10,0;+02:00\r\n")
+        XCTAssertEqual(builder(usesMgDl: false, format: .decimalPoint).line(reading), "2027-01-15,10:00:00,10.0,+02:00\r\n")
+        XCTAssertEqual(builder(usesMgDl: true, format: .decimalComma).line(reading), "2027-01-15;10:00:00;180;+02:00\r\n")
+    }
+
+    func testTreatmentValuesFollowTheirType() {
+        let csv = builder(usesMgDl: false, format: .decimalPoint)
+
+        let check = fields(csv.line(treatment(.BgCheck, value: 126, source: "xDrip4iOS")), ",")
+        XCTAssertEqual(check, ["2027-01-15", "10:00:00", TreatmentType.BgCheck.asString(), "7.0",
+                               Texts_Common.mmol, "", "", "xDrip4iOS", "+02:00"])
+
+        let insulin = fields(csv.line(treatment(.Insulin, value: 10.5)), ",")
+        XCTAssertEqual(insulin[3], "10.5")
+        XCTAssertEqual(insulin[4], TreatmentType.Insulin.unit())
+        XCTAssertEqual(insulin[5], "")
+
+        let automatic = fields(csv.line(treatment(.AutomaticBasal, value: 0.05, duration: 5)), ",")
+        XCTAssertEqual(automatic[3], "0.05")
+        XCTAssertEqual(automatic[5], "5")
+
+        XCTAssertEqual(fields(csv.line(treatment(.Carbs, value: 120)), ",")[3], "120")
+        XCTAssertEqual(fields(csv.line(treatment(.SiteChange, value: 0)), ",")[3], "")
+    }
+
+    func testDecimalCommaAppliesToDoses() {
+        let row = fields(builder(usesMgDl: true, format: .decimalComma).line(treatment(.Insulin, value: 10.5)), ";")
+        XCTAssertEqual(row[3], "10,5")
+    }
+
+    func testFreeTextIsQuotedAndNeverReadAsAFormula() {
+        let comma = builder(usesMgDl: true, format: .decimalPoint)
+        XCTAssertEqual(comma.textField("lunch"), "lunch")
+        XCTAssertEqual(comma.textField("lunch, late"), "\"lunch, late\"")
+        XCTAssertEqual(comma.textField("a \"big\" one"), "\"a \"\"big\"\" one\"")
+        XCTAssertEqual(comma.textField("two\nlines"), "\"two\nlines\"")
+        XCTAssertEqual(comma.textField("=1+1"), "'=1+1")
+        XCTAssertEqual(comma.textField("- felt low"), "'- felt low")
+
+        let semicolon = builder(usesMgDl: true, format: .decimalComma)
+        XCTAssertEqual(semicolon.textField("lunch, late"), "lunch, late")
+        XCTAssertEqual(semicolon.textField("P:20; F:15"), "\"P:20; F:15\"")
+    }
+
+    func testExportWritesBothFilesAndLeavesOutWhatTheAppHides() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let core = try CoreDataManager(testModelName: ConstantsCoreData.modelName,
+            persistentStoreURL: directory.appendingPathComponent("CSV.sqlite"))
+        defer {
+            try? core.disconnectPersistentStoresForTesting()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let context = core.mainManagedObjectContext
+        let day = 24.0 * 60 * 60
+        let from = date
+        let to = date.addingTimeInterval(15 * day)
+
+        @discardableResult func reading(_ offset: TimeInterval, _ value: Double) -> BgReading {
+            let entry = BgReading(timeStamp: from.addingTimeInterval(offset), sensor: nil, calibration: nil,
+                rawData: value, deviceName: "CSV", nsManagedObjectContext: context)
+            entry.calculatedValue = value
+            return entry
+        }
+
+        // One reading in each of the three week-long windows the export reads.
+        reading(0, 90)
+        reading(8 * day, 126)
+        reading(14 * day, 100).smoothedValue = NSNumber(value: 180)
+        // Hidden by the app or outside the days: none of these is exported.
+        reading(day, 200).isSuppressedByFiveMinuteCadence = true
+        reading(2 * day, 20)
+        reading(-60, 72)
+        reading(15 * day, 72)
+
+        _ = TreatmentEntry(date: from.addingTimeInterval(day), value: 4, treatmentType: .Insulin,
+            nightscoutEventType: nil, enteredBy: nil, nsManagedObjectContext: context)
+        let deleted = TreatmentEntry(date: from.addingTimeInterval(day), value: 30, treatmentType: .Carbs,
+            nightscoutEventType: nil, enteredBy: nil, nsManagedObjectContext: context)
+        deleted.treatmentdeleted = true
+        XCTAssertTrue(core.saveChangesSynchronously())
+
+        let manager = StatisticsManager(coreDataManager: core)
+        let csv = builder(usesMgDl: true, format: .decimalPoint)
+        let output = directory.appendingPathComponent("export", isDirectory: true)
+        let files = try await manager.exportCSV(from: from, to: to, builder: csv, directory: output)
+
+        XCTAssertEqual(files.map(\.lastPathComponent),
+            ["xDrip_glucose_2027-01-15_2027-01-30.csv", "xDrip_treatments_2027-01-15_2027-01-30.csv"])
+        guard files.count == 2 else { return }
+
+        let glucose = try String(decoding: Data(contentsOf: files[0]), as: UTF8.self)
+        XCTAssertTrue(glucose.hasPrefix(GlucoseCSVBuilder.byteOrderMark))
+        let glucoseValues = glucose.components(separatedBy: "\r\n").dropFirst().filter { !$0.isEmpty }
+            .map { $0.components(separatedBy: ",")[2] }
+        XCTAssertEqual(glucoseValues, ["90", "126", "180"])
+
+        let treatments = try String(decoding: Data(contentsOf: files[1]), as: UTF8.self)
+        let treatmentRows = treatments.components(separatedBy: "\r\n").dropFirst().filter { !$0.isEmpty }
+        XCTAssertEqual(treatmentRows.count, 1)
+
+        let empty = try await manager.exportCSV(from: to.addingTimeInterval(day), to: to.addingTimeInterval(2 * day),
+            builder: csv, directory: output)
+        XCTAssertTrue(empty.isEmpty)
+    }
+}

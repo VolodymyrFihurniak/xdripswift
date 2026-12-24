@@ -2466,3 +2466,171 @@ enum GlucoseAdvancedAnalytics {
         values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
     }
 }
+
+// MARK: - CSV export
+
+/// How a CSV file is written. A spreadsheet in a region with a decimal comma expects ";" between
+/// fields, so the two choices go together.
+struct GlucoseCSVFormat: Equatable {
+    let delimiter: String
+    let decimalSeparator: String
+
+    static let decimalPoint = GlucoseCSVFormat(delimiter: ",", decimalSeparator: ".")
+    static let decimalComma = GlucoseCSVFormat(delimiter: ";", decimalSeparator: ",")
+
+    static func forLocale(_ locale: Locale) -> GlucoseCSVFormat {
+        locale.decimalSeparator == "," ? .decimalComma : .decimalPoint
+    }
+}
+
+struct GlucoseCSVReading {
+    let date: Date
+    let mgDl: Double
+}
+
+struct GlucoseCSVTreatment {
+    let date: Date
+    let type: TreatmentType
+    /// As stored: mg/dL for a BG check, otherwise units, grams or minutes.
+    let value: Double
+    /// `TreatmentEntry.valueSecondary`, meaningful for basal rates only.
+    let durationMinutes: Double
+    let notes: String?
+    let source: String?
+}
+
+/// Turns readings and treatments into CSV rows for a spreadsheet or a doctor.
+/// Dates are local time, with the offset from UTC in its own column.
+struct GlucoseCSVBuilder {
+    /// Excel needs the byte order mark to read the file as UTF-8.
+    static let byteOrderMark = "\u{FEFF}"
+
+    let usesMgDl: Bool
+    let format: GlucoseCSVFormat
+    private let dayFormatter: DateFormatter
+    private let timeFormatter: DateFormatter
+    private let offsetFormatter: DateFormatter
+
+    init(usesMgDl: Bool, format: GlucoseCSVFormat, timeZone: TimeZone = .current) {
+        self.usesMgDl = usesMgDl
+        self.format = format
+
+        func formatter(_ dateFormat: String) -> DateFormatter {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = timeZone
+            formatter.dateFormat = dateFormat
+            return formatter
+        }
+
+        dayFormatter = formatter("yyyy-MM-dd")
+        timeFormatter = formatter("HH:mm:ss")
+        offsetFormatter = formatter("xxx")
+    }
+
+    func day(_ date: Date) -> String {
+        dayFormatter.string(from: date)
+    }
+
+    var glucoseHeader: String {
+        let unit = usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol
+        return row([
+            Texts_Common.csvDate,
+            Texts_Common.csvTime,
+            String(format: Texts_Common.csvGlucoseColumnFormat, unit),
+            Texts_Common.csvUTCOffset
+        ].map(textField))
+    }
+
+    var treatmentHeader: String {
+        row([
+            Texts_Common.csvDate,
+            Texts_Common.csvTime,
+            Texts_Common.csvType,
+            Texts_Common.csvValue,
+            Texts_Common.csvUnit,
+            Texts_Common.csvDuration,
+            Texts_Common.csvNotes,
+            Texts_Common.csvSource,
+            Texts_Common.csvUTCOffset
+        ].map(textField))
+    }
+
+    func line(_ reading: GlucoseCSVReading) -> String {
+        row([
+            day(reading.date),
+            timeFormatter.string(from: reading.date),
+            glucose(reading.mgDl),
+            offsetFormatter.string(from: reading.date)
+        ])
+    }
+
+    func line(_ treatment: GlucoseCSVTreatment) -> String {
+        let value: String
+        var unit = treatment.type.unit()
+        var duration = ""
+
+        switch treatment.type {
+        case .BgCheck:
+            value = glucose(treatment.value)
+            unit = usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol
+        case .SiteChange, .SensorStart, .PumpBatteryChange, .Note:
+            value = ""
+        case .Basal, .AutomaticBasal:
+            value = amount(treatment.value)
+            duration = amount(treatment.durationMinutes)
+        default:
+            value = amount(treatment.value)
+        }
+
+        return row([
+            day(treatment.date),
+            timeFormatter.string(from: treatment.date),
+            textField(treatment.type.asString()),
+            value,
+            textField(unit),
+            duration,
+            textField(treatment.notes ?? ""),
+            textField(treatment.source ?? ""),
+            offsetFormatter.string(from: treatment.date)
+        ])
+    }
+
+    /// Free text: quoted when needed, and never read by a spreadsheet as a formula.
+    func textField(_ text: String) -> String {
+        var field = text
+        if let first = field.unicodeScalars.first, "=+-@\t\r".unicodeScalars.contains(first) {
+            field = "'" + field
+        }
+
+        let needsQuotes = field.contains(where: { $0 == "\"" || $0.isNewline }) || field.contains(format.delimiter)
+        guard needsQuotes else { return field }
+
+        return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    private func glucose(_ mgDl: Double) -> String {
+        localised(mgDl.mgDlToMmolAndToString(mgDl: usesMgDl))
+    }
+
+    /// Up to three decimals without trailing zeros: 4, 10.5, 0.05.
+    private func amount(_ value: Double) -> String {
+        var text = String(format: "%.3f", value)
+        while text.hasSuffix("0") {
+            text.removeLast()
+        }
+        if text.hasSuffix(".") {
+            text.removeLast()
+        }
+        return localised(text)
+    }
+
+    private func localised(_ number: String) -> String {
+        number.replacingOccurrences(of: ".", with: format.decimalSeparator)
+    }
+
+    private func row(_ fields: [String]) -> String {
+        fields.joined(separator: format.delimiter) + "\r\n"
+    }
+}
