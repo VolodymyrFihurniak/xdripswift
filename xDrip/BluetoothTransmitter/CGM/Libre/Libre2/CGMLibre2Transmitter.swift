@@ -48,6 +48,9 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     // define libreNFC as NSObject, otherwise check on iOS14 wouuld need to be added.
     // it will be casted to LibreNFC when needed
     private var libreNFC: NSObject?
+
+    /// The NFC scan the user asked for comes before any Bluetooth work.
+    private let nfcScanGate = Libre2NFCScanGate()
     
     /// sensor type
     private var libreSensorType: LibreSensorType?
@@ -125,26 +128,14 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         
         // create libreNFC instance and start session
         if NFCTagReaderSession.readingAvailable {
-            // startScanning is getting called several times, but we must restrict launch of nfc scan to one single time, therefore check if libreNFC == nil
-            if libreNFC == nil {
-                // One explicit Libre Connect/Add request creates one NFC session. Log that user-level
-                // milestone here, where the session is actually created, rather than in the repeated
-                // Bluetooth scanning callbacks that can occur while iOS changes radio state.
-                trace(
-                    "starting Libre NFC sensor scan",
-                    log: log,
-                    category: ConstantsLog.categoryCGMLibre2,
-                    type: .info,
-                    troubleshooting: .standard(.cgm(source: .libre2, activity: .nfcScanStarted))
-                )
+            // startScanning is getting called several times, the gate lets one NFC session through
+            if nfcScanGate.requestScan() {
+                startNFCSession()
+            }
 
-                // NFC session creation must be on main thread
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    let libreNFC = LibreNFC(libreNFCDelegate: self)
-                    self.libreNFC = libreNFC
-                    libreNFC.startSession()
-                }
+            // a connect that was asked of Core Bluetooth before this request is taken back: NFC goes first
+            if nfcScanGate.holdsBluetoothBack {
+                cancelConnectionRequest()
             }
             
         } else {
@@ -166,6 +157,46 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         return .nfcScanNeeded
     }
 
+    /// Starts the NFC session for the scan the user asked for.
+    private func startNFCSession() {
+        // One explicit Libre Connect/Add request creates one NFC session. Log that user-level
+        // milestone here, where the session is actually created, rather than in the repeated
+        // Bluetooth scanning callbacks that can occur while iOS changes radio state.
+        trace(
+            "starting Libre NFC sensor scan",
+            log: log,
+            category: ConstantsLog.categoryCGMLibre2,
+            type: .info,
+            troubleshooting: .standard(.cgm(source: .libre2, activity: .nfcScanStarted))
+        )
+
+        // NFC session creation must be on main thread
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            let libreNFC = LibreNFC(libreNFCDelegate: self)
+            self.libreNFC = libreNFC
+            // without a session NFC never answers, and Bluetooth would be held back for good
+            if !libreNFC.startSession() {
+                self.nfcScanResult(.failed)
+            }
+        }
+    }
+
+    /// Core Bluetooth reports its first state after the user has answered the permission prompt of a first use. An NFC scan asked for in the meantime
+    /// starts only now: a session started under that prompt fails.
+    override func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        let startsScan = central.state != .unknown && nfcScanGate.bluetoothStateDidBecomeKnown()
+        super.centralManagerDidUpdateState(central)
+        if startsScan {
+            startNFCSession()
+        }
+    }
+
+    /// A transmitter created by the user's Connect must not connect before the NFC scan, to what may well be the sensor that was just replaced.
+    override func connectsToStoredPeripheralOnPowerOn() -> Bool {
+        return !nfcScanGate.holdsBluetoothBack
+    }
+
     /// The base class calls this where it starts over by itself: a connect attempt that timed out, a disconnect without a reconnect. It must never be
     /// `startScanning()`, which here is the user's NFC scan: after the first timeout the transmitter did nothing at all, and the device screen stayed
     /// on "Connecting..." until the user scanned again.
@@ -178,6 +209,9 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     /// scan, and that scan (no service filter) only delivers results while the app is in front. Scan and pending connect are never mixed: a scan hit
     /// on a peripheral that is already connecting would be treated by the base class as connected.
     private func connectWithoutNFC(trigger: String) -> BluetoothTransmitter.startScanningResult {
+        // the NFC scan the user asked for goes first; `startBLEScanning` connects when it has worked
+        guard !nfcScanGate.holdsBluetoothBack else { return .nfcScanNeeded }
+
         runOnCentralQueue { [weak self] in self?.lastConnectionAttemptAt = Date() }
 
         switch requestConnectionToStoredPeripheral() {
@@ -212,7 +246,7 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     /// and when the Libre 2 device screen opens; a connect that iOS has had pending for a long time is replaced by a fresh one.
     func refreshConnectionIfNeeded(reason: String) {
         runOnCentralQueue { [weak self] in
-            guard let self else { return }
+            guard let self, !self.nfcScanGate.holdsBluetoothBack else { return }
             let isConnected = self.getConnectionStatus() == .connected
             guard Libre2ConnectionRefresh.isDue(isConnected: isConnected, lastAttempt: self.lastConnectionAttemptAt, now: Date()) else { return }
             trace("Libre 2 is not connected, asking again (%{public}@)", log: self.log, category: ConstantsLog.categoryCGMLibre2, type: .info, reason)
@@ -283,6 +317,9 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     /// on the old radio link and the sensor never answers the login (JugglucoNG 3e7789f9e: 0 of
     /// 69 such reconnects logged in). Links the sensor or the radio dropped reconnect at once.
     override func reconnectAfterDisconnect(_ central: CBCentralManager) {
+        // hung up so that NFC can go first
+        guard !nfcScanGate.holdsBluetoothBack else { return }
+
         guard watchdogEndedLink else {
             super.reconnectAfterDisconnect(central)
             return
@@ -383,6 +420,7 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         super.prepareForRelease()
         // Libre2-specific transient state cleanup
         let tearDown = {
+            self.nfcScanGate.finishScan()
             self.frameAssembler.reset()
             self.tempSensorSerialNumber = nil
             self.libreNFC = nil
@@ -719,6 +757,8 @@ extension CGMLibre2Transmitter: LibreNFCDelegate {
     }
     
     func nfcScanResult(_ result: LibreNFCScanResult) {
+        nfcScanGate.finishScan()
+
         // Keep the Core NFC error and sensor payload in the developer trace. Only this closed result
         // crosses into the shareable Activity Log, so cancellation and timeout remain distinct from
         // an actual scan failure without exposing a sensor serial number or raw NFC response.
@@ -786,6 +826,53 @@ extension CGMLibre2Transmitter: LibreNFCDelegate {
 
         expectedBluetoothNameFromNFC = expectedBluetoothName
         updateExpectedDeviceName(name: expectedBluetoothName)
+    }
+}
+
+/// Keeps the NFC scan the user asked for ahead of Bluetooth. Connecting or searching while it runs showed a Bluetooth search before anything was scanned,
+/// could only reach the sensor that was being replaced, and on a first use put the Bluetooth permission prompt on top of the NFC session, which then
+/// failed. So the session starts once Core Bluetooth has reported its state (which on a first use is after the prompt), and nothing connects or scans
+/// until the session has ended. A transmitter scans once. Used from the main and the Bluetooth queue.
+final class Libre2NFCScanGate {
+    private enum Stage {
+        case idle, waitingForBluetooth, scanning, done
+    }
+
+    private let lock = NSLock()
+    private var stage = Stage.idle
+    private var bluetoothStateKnown = false
+
+    /// The user asked for a scan. True when the NFC session has to start now, false when it waits for Core Bluetooth or has been started before.
+    func requestScan() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard stage == .idle else { return false }
+        stage = bluetoothStateKnown ? .scanning : .waitingForBluetooth
+        return bluetoothStateKnown
+    }
+
+    /// Core Bluetooth has reported a state other than unknown. True when a waiting NFC session has to start now.
+    func bluetoothStateDidBecomeKnown() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        bluetoothStateKnown = true
+        guard stage == .waitingForBluetooth else { return false }
+        stage = .scanning
+        return true
+    }
+
+    /// The NFC session ended, however it ended.
+    func finishScan() {
+        lock.lock()
+        defer { lock.unlock() }
+        stage = .done
+    }
+
+    /// True from the request until the scan has ended.
+    var holdsBluetoothBack: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stage == .waitingForBluetooth || stage == .scanning
     }
 }
 

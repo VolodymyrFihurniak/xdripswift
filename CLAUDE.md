@@ -443,7 +443,10 @@ complete frame for 150 s is hung up and reconnected 5 s later (an immediate reco
 own hangup is never logged in); every link ends with a `Libre 2 link ended:` trace line
 (`Libre2LinkSummary`: reason, duration, frames, last frame age).
 
-Libre 2 connection and sensor status (`docs/libre2-connection-and-status.md`; **uncompiled, never tried on a phone or a sensor**): the base class calls `restartScanning()`
+Libre 2 connection and sensor status (`docs/libre2-connection-and-status.md`; **uncompiled, never tried on a phone or a sensor**): **a user's scan is NFC first**
+(`Libre2NFCScanGate`, end of `CGMLibre2Transmitter.swift`): a new transmitter with a stored address would otherwise connect by itself before the scan (hook
+`connectsToStoredPeripheralOnPowerOn`), and the NFC session waits for Core Bluetooth's first state (permission prompt of a first use). LibreNFC retries FRAM reads and
+enable streaming, reconnecting the tag (a single `Tag connection lost` used to fail the scan). Never touch Bluetooth for Libre 2 while the gate holds it back. The base class calls `restartScanning()`
 (default `startScanning()`) where it starts over by itself, because the Libre 2's `startScanning()` is the user's NFC scan and after a timed-out connect it left the transmitter
 idle with the screen on "Connecting..."; the Libre 2 overrides it with `connectWithoutNFC` = `requestConnectionToStoredPeripheral()` (pending connect, works in the
 background) or, for a sensor that never connected, a scan. Never mix a scan and a pending connect (a scan hit on a `.connecting` peripheral is treated as connected).

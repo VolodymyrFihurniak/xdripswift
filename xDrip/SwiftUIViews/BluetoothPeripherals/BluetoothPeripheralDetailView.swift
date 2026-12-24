@@ -282,7 +282,7 @@ private struct BluetoothPeripheralStatusBannerView: View {
                     .foregroundStyle(state.connectionStatus.tintColor)
                     .frame(width: 24)
 
-                Text(state.connectionStatus.fullStatusText)
+                Text(state.nfcScanIsRunning ? Texts_BluetoothPeripheralView.nfcScanNeeded : state.connectionStatus.fullStatusText)
                     .foregroundStyle(Color(.colorPrimary))
 
                 Spacer()

@@ -67,6 +67,35 @@ Not verified: that iOS never shows a **known** sensor (same name) under a new pe
 log as before: `stored address does not match peripheral address`). Until a build with this change is tried with a replaced sensor, the workaround is to
 remove the device and add it again, and to keep the app open for about a minute.
 
+## NFC goes first (24 Dec 2026)
+
+Owner report: on a first connection a Bluetooth search appeared before anything was scanned, then "Sensor Scan Failed", and only the next attempt
+could scan. **Never compiled or tried on a phone** (CI is the first compiler; no device test).
+
+What was wrong, from the code and the traces of 9 and 10 December:
+
+- Connect on a saved Libre 2 entry creates a new transmitter with the stored address. The base class connects to that address as soon as Core
+  Bluetooth is ready, 10 ms after the NFC session was asked for and before the NFC sheet was even up (`retrievePeripherals ... trying to connect` in
+  the trace), to what was by then the old sensor. The screen showed "Connecting..." and "Stop Scanning" although nothing had been scanned.
+- In the add flow the button read "Scanning" as soon as it was tapped, before the Libre-app notice was answered and before any scan.
+- On a first use the Bluetooth permission prompt is raised by creating the central manager, at the same moment as the NFC session (not seen in a
+  trace; a session started under a system prompt cannot work).
+- The NFC scan itself failed on the first loss of contact: connecting and reading the system info were retried, reading the memory and enabling
+  streaming were not. All 8 failed scans in the traces end with `Tag connection lost` / `Tag is not connected` in one of those two steps.
+
+What changed:
+
+- `Libre2NFCScanGate`: a user-requested scan holds Bluetooth back until the NFC session has ended. The session starts when Core Bluetooth has
+  reported its state (on a first use: after the permission prompt). Nothing connects or scans meanwhile: the power-on connect
+  (`connectsToStoredPeripheralOnPowerOn`), `connectWithoutNFC`, `refreshConnectionIfNeeded`, `reconnectAfterDisconnect`; a connect already asked for
+  is taken back (`cancelConnectionRequest`). Reconnects that no user request started (app launch, background) are not affected.
+- `LibreNFC.retryingTagRequest`: reading the memory blocks and enabling streaming are tried up to 10 times, reconnecting the tag in between, and
+  a session that cannot be created is reported as a failed scan.
+- The device screen says "NFC scan needed" while the scan runs, instead of "Connecting..." or "Scanning".
+
+Not verified: how iOS behaves with an NFC session under the permission prompt; that a reconnected tag answers again after `Tag connection lost`
+(DiaBLE retries without reconnecting).
+
 ## Sensor status (LibreLink / JugglucoNG style)
 
 Device screen > Sensor status, and the last link problem. Rules follow JugglucoNG's legacy sensor error (`SensorGlucoseData.setSensorError`,

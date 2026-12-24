@@ -326,6 +326,22 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         }
     }
 
+    /// False while a transmitter must not connect to its stored peripheral by itself when Bluetooth becomes ready (Libre 2 while the NFC scan the user
+    /// asked for has to go first).
+    func connectsToStoredPeripheralOnPowerOn() -> Bool {
+        return true
+    }
+
+    /// Takes back a connection, or a connect request that is still pending, and keeps the stored peripheral. A connection that was established reports
+    /// its end as usual, so a transmitter that must stay disconnected also has to hold back `reconnectAfterDisconnect` and `restartScanning`.
+    final func cancelConnectionRequest() {
+        runOnCentralQueueSync { () -> Void in
+            guard let peripheral = peripheral, peripheral.state != .disconnected else { return }
+            cancelConnectionTimer()
+            centralManager?.cancelPeripheralConnection(peripheral)
+        }
+    }
+
     /// Where this base class has to start over by itself after a connect attempt ended without a connection (the `connect()` fallback,
     /// a connect attempt that timed out, a disconnect that is not followed by a reconnect). Defaults to `startScanning()`. A transmitter
     /// whose `startScanning()` is something else, because it is the user's request (Libre 2 starts an NFC scan), overrides this, otherwise
@@ -973,7 +989,7 @@ class BluetoothTransmitter: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         }
         
         /// in case status changed to powered on and if device address known then try  to retrieveperipherals
-        if central.state == .poweredOn {
+        if central.state == .poweredOn, connectsToStoredPeripheralOnPowerOn() {
             if (deviceAddress != nil) {
                 
                 /// try to connect to device to which connection was successfully done previously, this attempt is done by callling retrievePeripherals(central)

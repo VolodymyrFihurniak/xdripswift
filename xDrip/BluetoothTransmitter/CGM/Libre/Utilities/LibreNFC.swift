@@ -115,21 +115,29 @@ class LibreNFC: NSObject, NFCTagReaderSessionDelegate {
     
     // MARK: - public functions
     
-    public func startSession() {
+    /// False when no NFC session could be started; the delegate then never hears a scan result.
+    @discardableResult
+    public func startSession() -> Bool {
         guard NFCTagReaderSession.readingAvailable else {
             xdrip.trace("NFC: NFC is not available@", log: self.log, category: ConstantsLog.categoryLibreNFC, type: .info)
             
-            return
+            return false
         }
         
-        if let tagSession = NFCTagReaderSession(pollingOption: [.iso15693], delegate: self, queue: .main) {
-            // make sure the this is (re)set to false before we start scanning
-            self.nfcScanSuccessful = false
-            
-            tagSession.alertMessage = TextsLibreNFC.holdTopOfIphoneNearSensor
-            
-            tagSession.begin()
+        guard let tagSession = NFCTagReaderSession(pollingOption: [.iso15693], delegate: self, queue: .main) else {
+            xdrip.trace("NFC: the NFC session could not be created", log: self.log, category: ConstantsLog.categoryLibreNFC, type: .error)
+
+            return false
         }
+
+        // make sure the this is (re)set to false before we start scanning
+        self.nfcScanSuccessful = false
+        
+        tagSession.alertMessage = TextsLibreNFC.holdTopOfIphoneNearSensor
+        
+        tagSession.begin()
+
+        return true
     }
     
     // MARK: - NFCTagReaderSessionDelegate functions
@@ -296,16 +304,15 @@ class LibreNFC: NSObject, NFCTagReaderSessionDelegate {
                 let start = UInt8(i * requestBlocks)
                 let end = UInt8(i * requestBlocks + (i == requests - 1 ? (remainder == 0 ? requestBlocks : remainder) : requestBlocks) - (requestBlocks > 1 ? 1 : 0))
                 do {
-                    let blocks = try await readMultipleBlocksAsync(tag: tag, blockRange: NSRange(start ... end))
+                    let blocks = try await self.retryingTagRequest("reading blocks #\(start) - #\(end)", session: session, tag: firstTag) {
+                        try await readMultipleBlocksAsync(tag: tag, blockRange: NSRange(start ... end))
+                    }
                     for j in 0 ..< blocks.count {
                         dataArray[i * requestBlocks + j] = blocks[j]
                     }
                 } catch {
-                    let debugInfo = "NFC: error while reading multiple blocks (#\(i * requestBlocks) - #\(i * requestBlocks + (i == requests - 1 ? (remainder == 0 ? requestBlocks : remainder) : requestBlocks) - (requestBlocks > 1 ? 1 : 0))): " + error.localizedDescription
-                    xdrip.trace("%{public}@", log: self.log, category: ConstantsLog.categoryLibreNFC, type: .info, debugInfo)
-
                     session.invalidate(errorMessage: TextsLibreNFC.nfcErrorMessageScanFailed)
-                    if i != requests - 1 { return }
+                    return
                 }
             }
 
@@ -350,7 +357,10 @@ class LibreNFC: NSObject, NFCTagReaderSessionDelegate {
             xdrip.trace("%{public}@", log: self.log, category: ConstantsLog.categoryLibreNFC, type: .info, info)
 
             do {
-                let response = try await customCommandAsync(tag: tag, code: Int(cmd.code), params: cmd.parameters)
+                // the command can be sent again: it enables streaming with the same unlock code however often it arrives
+                let response = try await self.retryingTagRequest(subCmd.description, session: session, tag: firstTag) {
+                    try await customCommandAsync(tag: tag, code: Int(cmd.code), params: cmd.parameters)
+                }
                 let respLog = "NFC: '" + subCmd.description + " command response " + response.count.description + " bytes : 0x" + response.hexEncodedString() + ", error: nil"
                 xdrip.trace("%{public}@", log: self.log, category: ConstantsLog.categoryLibreNFC, type: .info, respLog)
 
@@ -378,6 +388,32 @@ class LibreNFC: NSObject, NFCTagReaderSessionDelegate {
     }
     
     // MARK: - helper functions
+
+    /// Runs a tag request again while the link to the tag keeps dropping ("Tag connection lost", then "Tag is not connected"), as the connect and system
+    /// info requests already do. Reading the memory and enabling Bluetooth had one attempt each, so one short loss of contact failed the whole scan
+    /// (DiaBLE, where this comes from, retries the reads too). The tag is connected again before each new attempt.
+    @MainActor
+    private func retryingTagRequest<T>(_ name: String, session: NFCTagReaderSession, tag: NFCTag, _ request: () async throws -> T) async throws -> T {
+        let retries = ConstantsLibre.retryAttemptsForLibre2NFCScans
+        var retry = 0
+
+        while true {
+            do {
+                return try await request()
+            } catch {
+                xdrip.trace("NFC:     - error while %{public}@: %{public}@", log: self.log, category: ConstantsLog.categoryLibreNFC, type: .info, name, error.localizedDescription)
+
+                // a session that has ended (cancelled, timed out) cannot be used again
+                guard retry < retries, session.isReady else { throw error }
+
+                retry += 1
+                session.alertMessage = TextsLibreNFC.nfcErrorMessageScanErrorRetrying + retry.description + "/" + retries.description
+                self.scanRepeatHapticFeedback()
+                try await Task.sleep(nanoseconds: 200000000)
+                try? await session.connect(to: tag)
+            }
+        }
+    }
 
     func readRaw(_ address: UInt16, _ bytes: Int, buffer: Data = Data(), tag: NFCISO15693Tag, handler: @escaping (UInt16, Data, Error?) -> Void) {
         let tagWrapper = NFCISO15693TagWrapper(tag)

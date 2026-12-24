@@ -512,3 +512,52 @@ final class Libre2SensorIdentityTests: XCTestCase {
         XCTAssertFalse(belongsToAnother(stored: "E0315D7E3586", scanned: "", mac: false))
     }
 }
+
+final class Libre2NFCScanGateTests: XCTestCase {
+    func testScanWaitsForBluetoothStateAndHoldsBluetoothBack() {
+        let gate = Libre2NFCScanGate()
+
+        // a new transmitter: the permission prompt of a first use may still be open, so NFC does not start yet
+        XCTAssertFalse(gate.requestScan())
+        XCTAssertTrue(gate.holdsBluetoothBack)
+
+        XCTAssertTrue(gate.bluetoothStateDidBecomeKnown())
+        XCTAssertTrue(gate.holdsBluetoothBack)
+
+        gate.finishScan()
+        XCTAssertFalse(gate.holdsBluetoothBack)
+    }
+
+    func testScanStartsAtOnceWhenBluetoothStateIsKnown() {
+        let gate = Libre2NFCScanGate()
+
+        XCTAssertFalse(gate.bluetoothStateDidBecomeKnown())
+        XCTAssertFalse(gate.holdsBluetoothBack)
+
+        XCTAssertTrue(gate.requestScan())
+        XCTAssertTrue(gate.holdsBluetoothBack)
+    }
+
+    func testOneNFCSessionPerTransmitter() {
+        let gate = Libre2NFCScanGate()
+
+        XCTAssertFalse(gate.requestScan())
+        XCTAssertFalse(gate.requestScan())
+        XCTAssertTrue(gate.bluetoothStateDidBecomeKnown())
+        XCTAssertFalse(gate.requestScan())
+        XCTAssertFalse(gate.bluetoothStateDidBecomeKnown())
+
+        gate.finishScan()
+        XCTAssertFalse(gate.requestScan())
+        XCTAssertFalse(gate.bluetoothStateDidBecomeKnown())
+        XCTAssertFalse(gate.holdsBluetoothBack)
+    }
+
+    func testReconnectWithoutAScanIsNeverHeldBack() {
+        let gate = Libre2NFCScanGate()
+
+        XCTAssertFalse(gate.bluetoothStateDidBecomeKnown())
+        XCTAssertFalse(gate.bluetoothStateDidBecomeKnown())
+        XCTAssertFalse(gate.holdsBluetoothBack)
+    }
+}
