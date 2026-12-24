@@ -30,3 +30,22 @@ xDrip+ runs a timer: when a reminder is due it alerts, then alerts again every 1
 
 Never compiled (CI is the first compiler), the notification actions, the quiet-night and pause rules and the follow-up chain were never tried on a phone, and `DateComponentsFormatter` wording for weeks was not checked on a device. Test expectations come from `tools/custom_reminders_reference.py` (UTC).
 Not ported: per-reminder custom sounds (`sound_uri`: iOS notification sounds must be bundled with the app), the rule that silences the alert during a phone call, and the Android notification channel.
+
+## Morning summary of the night
+
+Settings → Alerts and notifications → Reminders → Morning summary of the night. Off by default. A fork feature (xDrip+ and JugglucoNG have nothing like it here); **uncompiled, never tried on a phone**.
+
+You choose when the night starts (23:00) and when the summary arrives (07:00, which is also the end of the night). The notification has no sound and reads like this:
+
+> In range 90% · average 6.0 mmol/L
+> Lowest 3.3 at 00:00 · highest 11.7 at 02:20
+> Lows below 3.9: 2
+> No readings for 1h
+
+- "In range" uses the range chosen for Statistics (70-180, 70-140 or your own) and is rounded as on Home.
+- A low is an episode below the low end of that range; readings at most 15 minutes apart are one episode.
+- "No readings for" appears when the gaps longer than 15 minutes add up to 30 minutes or more; "Readings until HH:MM" when they stopped more than 30 minutes before the send time.
+- With less than an hour of readings there is no summary.
+
+iOS cannot run code at a set time in a suspended app, so `MorningSummaryScheduler` schedules the notification in advance and replaces it at every new reading of the night (`MorningSummaryPlanner` holds the pure rules, both at the end of `CustomReminders.swift`). It therefore arrives even when readings stop. It only knows what the app has seen: a follower without background keep-alive updates it when the app is open, and nothing is scheduled if the app did not run during the night. Test expectations come from `tools/morning_summary_reference.py`.
+

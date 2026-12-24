@@ -636,6 +636,11 @@ and `xDrip/SwiftUIViews/Settings/CustomRemindersView.swift`. iOS has no timer fo
 (iOS keeps 64 per app). Weekdays/weekends (stored but unused in xDrip+) are implemented as day skipping. "Mark on chart" queues a `.Note` treatment "Reminder: title" written the next time the app runs. Python port for the test numbers:
 `tools/custom_reminders_reference.py` (UTC, now = 1796731200).
 
+Morning summary of the night (fork feature, `docs/custom-reminders.md`, second row of Reminders; off by default; **uncompiled, never tried on a phone**): `MorningSummaryPlanner` (pure: night window, figures, text) and
+`@MainActor MorningSummaryScheduler` at the end of `CustomReminders.swift`, `MorningSummaryView` in `CustomRemindersView.swift`, settings JSON in UserDefaults `morningSummarySettings` (backed up). The silent notification
+`morningSummary.night` is scheduled for the send time and replaced at every new reading (both paths in `RootApplicationCoordinator`), never by a timer, so it also arrives when readings stop. Range = the Statistics TIR type, at least 1 h of
+readings. Test numbers: `tools/morning_summary_reference.py` (`MorningSummaryTests` at the end of `CustomRemindersTests.swift`).
+
 Treatment dictation (`docs/treatment-dictation.md`, Treatments tab microphone button + `LogTreatmentFromTextIntent` in AppShortcuts.swift; **uncompiled, never tried with dictation or Siri**):
 `xDrip/SwiftUIViews/Treatments/TreatmentDictation.swift`. One sentence ("30 g carbs and 4 units insulin at 14:30", English and Ukrainian) → carbs / insulin / exercise / glucose check / note entries. Uses the keyboard's own dictation (no speech permission).
 The parser never guesses: a number without a unit or keyword goes to `unrecognised` and blocks saving (sheet and intent); every entry is checked against the editor's limits (`TreatmentDictationValidator`, carbs/insulin reuse `QuickTreatmentLog` ranges).
