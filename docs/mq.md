@@ -19,7 +19,7 @@ values without checking.
 
 ## Where
 
-Bluetooth → **+** → CGM → **MQ**. A notice explains the preparation, then **Scan** lists every
+Devices → **+** → CGM → **MQ**. A notice explains the preparation, then **Scan** lists every
 advertisement whose name starts with `Glutec`, `MQ` or `RU-` (any case), or that offers the Nordic UART service, and connects to the one
 you tap. Scanning runs in the
 foreground only; once a transmitter is known the app reconnects to its address. The device screen

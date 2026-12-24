@@ -16,7 +16,7 @@ without checking.
 
 ## Where
 
-Bluetooth → **+** → CGM → **CareSens Air**. A notice explains the preparation, then **Scan** lists every
+Devices → **+** → CGM → **CareSensAir**. A notice explains the preparation, then **Scan** lists every
 advertisement whose name starts with `CSAir ` (followed by the last four characters of the transmitter's
 serial) and connects to the one you tap. Scanning runs in the foreground only; once a transmitter is known
 the app reconnects to its address. The device screen shows the Bluetooth name, serial, firmware, sensor id,

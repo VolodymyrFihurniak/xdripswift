@@ -27,6 +27,14 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   `SwiftUIViews/Sensor/SensorCodeScannerView.swift`) avoids that.
 - Localised strings: update `Texts*.swift` defaults **and** `en.lproj` / `uk.lproj` `.strings`.
 
+## User guide
+
+`docs/user-guide/` is the documentation for the person using the app (install, sensors, features). Every new
+sensor or user-facing feature gets a section or a table row there, with menu paths as the app shows them.
+The `##` headings of `sensors.md` are the anchors the sensor screens' help buttons open
+(`OnlineHelpTopic.fragment` in `Utilities/OnlineHelp.swift`): renaming one breaks the link. The links point
+at `master`, so a new section opens only after it is merged.
+
 ## Upstream sync
 
 - `git remote add upstream https://github.com/JohanDegraeve/xdripswift.git`, merge `upstream/master`.

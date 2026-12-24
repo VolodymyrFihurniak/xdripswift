@@ -9,6 +9,15 @@ xDrip4iOS is not related to the xDrip+ project for Android.
 > [!IMPORTANT]
 > xDrip4iOS is experimental software. It is not a regulated medical device and is not approved for making treatment decisions. Never rely on it as the only source of glucose information. Use it at your own risk and confirm readings with approved equipment when necessary.
 
+## About this fork
+
+This repository is a fork of [JohanDegraeve/xdripswift](https://github.com/JohanDegraeve/xdripswift). On top of everything below it adds:
+
+- **More CGM sensors** in Master mode: Sibionics 1, Sibionics 2 and GS3, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and Accu-Chek SmartGuide. Apart from Sibionics, none of them has been tried on a real sensor.
+- **More features**, such as Tidepool, Nocturne, Telegram and InfluxDB output, alarm escalation, vehicle mode, reminders, treatment dictation, more meters and pens, and extra statistics.
+
+The online documentation linked on this page is upstream's and does not cover these. Start with the **[user guide for this fork](docs/user-guide/README.md)**: [install and update](docs/user-guide/install.md), [sensors](docs/user-guide/sensors.md) and [features](docs/user-guide/features.md).
+
 ## Current capabilities
 
 ### Glucose data sources

@@ -12,7 +12,7 @@ Expect to find problems; the troubleshooting log (source "iCan") is the first pl
 
 ## Where
 
-Bluetooth → **+** → CGM → **iCan**. A notice explains the preparation, then **Scan** lists every
+Devices → **+** → CGM → **iCan**. A notice explains the preparation, then **Scan** lists every
 sensor whose name looks like an iCan sensor (`iCGM-…`, `Sinocare …`, `LT…`, or the
 `P#########XXX` / `LT######XX` serial forms), each with its signal strength, and connects to the one
 you tap. Scanning runs in the foreground only. The device

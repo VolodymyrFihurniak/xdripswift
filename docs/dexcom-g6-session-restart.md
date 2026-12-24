@@ -21,7 +21,7 @@ is off for every transmitter until you turn it on.
 
 ## Where
 
-Bluetooth → the Dexcom G6 transmitter → **Session restart**. Only for a G6 (transmitter id not
+Devices → the Dexcom G6 transmitter → **Session restart**. Only for a G6 (transmitter id not
 starting with 4, firmware read from the transmitter). Not in co-existence mode (the commands must be
 sent by this app).
 

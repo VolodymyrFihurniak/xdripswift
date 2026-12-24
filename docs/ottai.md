@@ -19,7 +19,7 @@ whether this reproduces the vendor's own numbers has never been compared with a 
 
 ## Where
 
-Bluetooth → **+** → CGM → **Ottai**. The add screen has a **Sensor material** section: import the
+Devices → **+** → CGM → **Ottai**. The add screen has a **Sensor material** section: import the
 material first (see below), then tap **Scan**. A notice explains the preparation. Scanning runs in the
 foreground only and lists every advertisement whose name contains `ottai` (any case) and which has not
 been rejected before; it connects to the one you tap. Once a sensor is known the app reconnects to its address.

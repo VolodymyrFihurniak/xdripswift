@@ -12,7 +12,7 @@ the behaviour of a transmitter or of iOS. Expect to find problems; the troublesh
 
 ## Where
 
-Bluetooth → **+** → CGM → **Anytime**. A notice explains the preparation, then **Scan** lists
+Devices → **+** → CGM → **Anytime**. A notice explains the preparation, then **Scan** lists
 every advertisement whose name belongs to a supported family and connects to the one you tap. Scanning runs in the foreground
 only; once a transmitter is known the app reconnects to its address. The device screen shows the
 family, Bluetooth name, transmitter version, whether it is bound to this phone, the sensor code (when

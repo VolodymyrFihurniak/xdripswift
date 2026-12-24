@@ -60,7 +60,28 @@ final class OnlineHelpTests: XCTestCase {
             (.medtrumEasyViewFollower, "connect/medtrumEasyView/")
         ]
 
-        XCTAssertEqual(expectations.count, OnlineHelpTopic.allCases.count)
+        // The fork's sensors are described in its repository, one heading per sensor.
+        let forkExpectations: [(OnlineHelpTopic, String)] = [
+            (.sibionics, "sibionics"),
+            (.iCan, "ican"),
+            (.aiDex, "aidex"),
+            (.anytime, "anytime"),
+            (.mq, "mq"),
+            (.ottai, "ottai"),
+            (.careSensAir, "caresens-air"),
+            (.smartGuide, "smartguide")
+        ]
+
+        XCTAssertEqual(expectations.count + forkExpectations.count, OnlineHelpTopic.allCases.count)
+
+        for (topic, anchor) in forkExpectations {
+            let url = OnlineHelp.url(for: topic, languageIdentifier: "uk", translate: true)
+            XCTAssertEqual(
+                url?.absoluteString,
+                "https://github.com/VolodymyrFihurniak/xdripswift/blob/master/docs/user-guide/sensors.md#" + anchor,
+                "Unexpected URL for \(topic)"
+            )
+        }
 
         for (topic, expectedSuffix) in expectations {
             let url = OnlineHelp.url(for: topic, languageIdentifier: "en", translate: true)
@@ -163,7 +184,15 @@ final class OnlineHelpTests: XCTestCase {
         XCTAssertEqual(BluetoothPeripheralType.DexcomG7HeartBeatType.onlineHelpTopic, .followerHeartbeat)
         XCTAssertEqual(BluetoothPeripheralType.OmniPodHeartBeatType.onlineHelpTopic, .followerHeartbeat)
         XCTAssertEqual(BluetoothPeripheralType.MedtrumTouchCareNanoType.onlineHelpTopic, .medtrumNano)
-        XCTAssertEqual(BluetoothPeripheralType.Sibionics2Type.onlineHelpTopic, .addDirectCGM)
+        XCTAssertEqual(BluetoothPeripheralType.Sibionics1Type.onlineHelpTopic, .sibionics)
+        XCTAssertEqual(BluetoothPeripheralType.Sibionics2Type.onlineHelpTopic, .sibionics)
+        XCTAssertEqual(BluetoothPeripheralType.iCanType.onlineHelpTopic, .iCan)
+        XCTAssertEqual(BluetoothPeripheralType.aiDexType.onlineHelpTopic, .aiDex)
+        XCTAssertEqual(BluetoothPeripheralType.anytimeType.onlineHelpTopic, .anytime)
+        XCTAssertEqual(BluetoothPeripheralType.mqType.onlineHelpTopic, .mq)
+        XCTAssertEqual(BluetoothPeripheralType.ottaiType.onlineHelpTopic, .ottai)
+        XCTAssertEqual(BluetoothPeripheralType.careSensAirType.onlineHelpTopic, .careSensAir)
+        XCTAssertEqual(BluetoothPeripheralType.smartGuideType.onlineHelpTopic, .smartGuide)
     }
 
     func testBluetoothPeripheralCategoriesHaveExactTopics() {
