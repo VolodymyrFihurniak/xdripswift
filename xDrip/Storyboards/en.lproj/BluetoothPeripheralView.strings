@@ -626,3 +626,15 @@
 "libre2.info.scanSensor" = "The data from the sensor can no longer be decoded with the key this app holds, for example after another app scanned the sensor. Scan the sensor with the phone again.";
 "libre2.info.noSignal" = "No data has arrived from the sensor for 10 minutes. The connection status above says what the app is doing. It keeps trying to connect, also in the background.";
 "libre2.info.ended" = "The sensor has reached the end of its wear time. Start a new sensor.";
+
+/* Generic heartbeat setup */
+"addHeartbeat" = "Add Heartbeat";
+"nearbyDevices" = "Nearby Devices";
+"nearbyLibreDevices" = "Libre devices";
+"nearbyOtherDevices" = "Other devices";
+"filterNearbyDevices" = "Filter by device name";
+"noMatchingNearbyDevices" = "No matching devices";
+"manualDeviceEntry" = "Manual Entry";
+"heartbeatPreparation" = "Force-close the source app before connecting. You can reopen it once connected.";
+"heartbeatManualPlaceholder" = "Name shown in Bluetooth settings";
+"connectToNearbyDevice" = "Connect to %@?";

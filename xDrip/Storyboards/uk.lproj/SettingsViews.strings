@@ -616,6 +616,7 @@
 "settingsviews_backupEarliestData" = "Найдавніші дані";
 "settingsviews_backupSettingsAndAlerts" = "Налаштування та сповіщення";
 "settingsviews_backupAccountDetails" = "Реквізити облікового запису";
+"settingsviews_backupLibreCredentialURLs" = "URL-адреси для завантаження облікових даних Libre";
 "settingsviews_backupIncluded" = "В комплекті";
 "settingsviews_backupNotIncluded" = "Не включено";
 "settingsviews_backupNotEnabled" = "Не включено";
@@ -2070,3 +2071,4 @@
 "reliability.introduction" = "Перевіряє налаштування iOS, від яких залежить, чи дійде до вас оповіщення: сповіщення, Фокусування, зведення сповіщень, Bluetooth і фонова активність.";
 "reliability.ok" = "OK";
 "reliability.footer" = "iOS не дозволяє програмі ні читати, яке Фокусування увімкнене, ні змінювати налаштування сповіщень замість вас, тож цей екран лише підказує, що змінити.";
+"settingsviews_cleanDataCalibrationsDeleted" = "Калібрування видалено";

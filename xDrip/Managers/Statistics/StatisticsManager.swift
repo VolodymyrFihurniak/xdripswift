@@ -1352,7 +1352,9 @@ public final class StatisticsManager: @unchecked Sendable {
                     NSPredicate(format: "treatmentdeleted == NO"),
                     NSPredicate(format: "treatmentdeleted == nil")
                 ]),
-                NSPredicate(format: "value > 0")
+                NSPredicate(format: "value > 0"),
+                // A qualified meter reading (HI, LO) is not a glucose value.
+                NSPredicate(format: "meterReadingQualifier == nil")
             ])
             request.returnsObjectsAsFaults = false
             request.includesPropertyValues = true

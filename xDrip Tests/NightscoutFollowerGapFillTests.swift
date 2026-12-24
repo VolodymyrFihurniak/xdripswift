@@ -13,6 +13,34 @@ final class NightscoutFollowerGapFillTests: XCTestCase {
     private let site = "https://example.com"
     private let auditEnd = Date(timeIntervalSince1970: 2_000_000_000)
 
+    @MainActor
+    func testFollowerDownloadUsesLatestCalculatedReadingIncludingSuppressedReadings() {
+        let core = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let accessor = BgReadingsAccessor(coreDataManager: core)
+        let cutoff = auditEnd.addingTimeInterval(-24 * 3600)
+
+        func insert(_ date: Date, value: Double, suppressed: Bool = false) {
+            let reading = BgReading(timeStamp: date, sensor: nil, calibration: nil, rawData: 0,
+                deviceName: "Nightscout", nsManagedObjectContext: core.mainManagedObjectContext)
+            reading.calculatedValue = value
+            reading.isSuppressedByFiveMinuteCadence = suppressed
+        }
+
+        XCTAssertNil(accessor.latestCalculatedReadingTimestamp(after: cutoff))
+        insert(cutoff, value: 100)
+        insert(auditEnd, value: 0)
+        XCTAssertNil(accessor.latestCalculatedReadingTimestamp(after: cutoff))
+
+        let previous = auditEnd.addingTimeInterval(-300)
+        insert(previous, value: 105)
+        XCTAssertTrue(core.saveChangesSynchronously())
+        XCTAssertEqual(accessor.latestCalculatedReadingTimestamp(after: cutoff), previous)
+
+        let latest = auditEnd.addingTimeInterval(-60)
+        insert(latest, value: 110, suppressed: true)
+        XCTAssertEqual(accessor.latestCalculatedReadingTimestamp(after: cutoff), latest)
+    }
+
     func testInitialAuditCoversExactlySeventyTwoHours() {
         let window = NightscoutFollowerGapFillService.auditWindow(
             endingAt: auditEnd,
@@ -857,8 +885,12 @@ final class NightscoutBackfillTests: XCTestCase {
         let note = stored("n1-note", minutes: 20, .Note, eventType: "Note")
         let deleted = stored("d1-carbs", minutes: 25, .Carbs)
         deleted.treatmentdeleted = true
+        // ketone and out of range meter readings stay on this phone, as in the regular upload
+        let ketones = TreatmentEntry(date: base, value: 1.2, treatmentType: .Ketones, nightscoutEventType: nil, enteredBy: nil, nsManagedObjectContext: context)
+        let meterHigh = TreatmentEntry(date: base, value: 600, treatmentType: .BgCheck, nightscoutEventType: nil, enteredBy: nil, nsManagedObjectContext: context)
+        meterHigh.meterReadingQualifier = "HI"
 
-        let plan = NightscoutBackfill.treatmentPlan([note, deleted, mealCarbs, downloaded, fresh, mealInsulin])
+        let plan = NightscoutBackfill.treatmentPlan([note, deleted, mealCarbs, downloaded, fresh, mealInsulin, ketones, meterHigh])
         XCTAssertEqual(plan.create.count, 1)
         XCTAssertTrue(plan.create.first === fresh)
         XCTAssertEqual(plan.update.map { NightscoutBackfill.remoteIdentifier(of: $0) }, ["r1", "n1"])

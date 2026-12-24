@@ -192,6 +192,8 @@ enum CGMTransmitterType:String, CaseIterable {
     
     /// Libre2
     case Libre2 = "Libre2"
+    // Keep this value for saved transmitter settings and stored glucose source checks.
+    case Libre2Gen2 = "Libre 2/2+ Gen 2"
     case Libre3 = "Libre3"
 
     /// Medtrum TouchCare Nano Pump with integrated CGM data relayed via the pump BLE session.
@@ -222,11 +224,11 @@ enum CGMTransmitterType:String, CaseIterable {
     /// Accu-Chek SmartGuide CGM. Keep this raw value stable because it is persisted in UserDefaults.
     case smartGuide = "SmartGuide"
 
-    /// Direct Medtrum Nano glucose is already consumed by the connected pump and must not be
-    /// exported as an independent CGM source to another OS-AID system.
+    /// The Medtrum pump already uses its own glucose readings. Libre 2 Gen 2
+    /// readings are available in xDrip and are excluded from OS-AID sharing.
     var osAidSharingPolicy: OSAidSharingPolicy {
         switch self {
-        case .medtrumTouchCareNano:
+        case .medtrumTouchCareNano, .Libre2Gen2:
             return .blocked
         default:
             return .allowed
@@ -241,7 +243,7 @@ enum CGMTransmitterType:String, CaseIterable {
         case .dexcom, .dexcomG7:
             return .Dexcom
             
-        case .miaomiao, .Bubble, .Libre2, .Libre3:
+        case .miaomiao, .Bubble, .Libre2, .Libre2Gen2, .Libre3:
             return .Libre
 
         case .medtrumTouchCareNano:
@@ -292,7 +294,7 @@ enum CGMTransmitterType:String, CaseIterable {
         case .miaomiao, .Bubble:
             return true
             
-        case .Libre2, .Libre3:
+        case .Libre2, .Libre2Gen2, .Libre3:
             return true
             
         case .dexcomG7:
@@ -351,7 +353,7 @@ enum CGMTransmitterType:String, CaseIterable {
         case .miaomiao, .Bubble, .Libre2:
             return true
             
-        case .dexcomG7, .Libre3:
+        case .dexcomG7, .Libre2Gen2, .Libre3:
             return false
 
         case .medtrumTouchCareNano:
@@ -405,7 +407,7 @@ enum CGMTransmitterType:String, CaseIterable {
         case .Bubble:
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelBubble
             
-        case .Libre2, .Libre3:
+        case .Libre2, .Libre2Gen2, .Libre3:
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
             
         case .dexcomG7:
@@ -455,7 +457,7 @@ enum CGMTransmitterType:String, CaseIterable {
         case .miaomiao, .Bubble:
             return "%"
             
-        case .Libre3:
+        case .Libre2Gen2, .Libre3:
             return ""
         case .Libre2:
             return "%"
@@ -493,6 +495,10 @@ enum CGMTransmitterType:String, CaseIterable {
         }
     }
     
+    var displayName: String {
+        self == .Libre2Gen2 ? "Libre 2/2 Plus Gen 2" : rawValue
+    }
+
     func detailedDescription() -> String {
         detailedDescription(transmitterID: UserDefaults.standard.activeSensorTransmitterId)
     }
@@ -554,6 +560,8 @@ enum CGMTransmitterType:String, CaseIterable {
         case .medtrumTouchCareNano:
             return "Medtrum Nano Pump CGM"
 
+        // These drivers only run on the phone; their constants are not compiled into the Watch app.
+        #if os(iOS)
         case .mq:
             return MQConstants.defaultDisplayName
 
@@ -565,9 +573,10 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .smartGuide:
             return SmartGuideConstants.displayName
+        #endif
             
         default:
-            return self.rawValue
+            return displayName
             
         }
         

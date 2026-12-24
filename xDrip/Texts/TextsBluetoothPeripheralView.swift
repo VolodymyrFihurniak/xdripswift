@@ -101,6 +101,8 @@ class Texts_BluetoothPeripheralView {
     static let sibionics2ResetReminderPostpone = NSLocalizedString("sibionics2.resetReminderPostpone", tableName: filename, bundle: .main, value: "Postpone 2 hours", comment: "Action of the Sibionics 2 reset reminder notification")
     static let sibionics2ResetConfirmTitle = NSLocalizedString("sibionics2.resetConfirmTitle", tableName: filename, bundle: .main, value: "Reset sensor?", comment: "Confirmation title before resetting a Sibionics sensor")
     static let sibionics2ResetConfirmMessage = NSLocalizedString("sibionics2.resetConfirmMessage", tableName: filename, bundle: .main, value: "This sends a reset command to the sensor. Continue only if you intend to start a new sensor session.", comment: "Confirmation message before resetting Sibionics 2")
+    static let notConnected = NSLocalizedString("notConnected", tableName: filename, bundle: .main, value: "Not Connected", comment: "Sensor start time when none has been received")
+
     static let bluetoothAccessNotEnabled = NSLocalizedString("bluetoothAccessNotEnabled", tableName: filename, bundle: .main, value: "Bluetooth access is not enabled", comment: "Status banner when Bluetooth permission is denied or restricted")
     static let bluetoothAccessInstructions = NSLocalizedString("bluetoothAccessInstructions", tableName: filename, bundle: .main, value: "To connect, open Settings → Privacy & Security → Bluetooth and allow access for %@.", comment: "Bluetooth permission instructions. %@ is the installed app name")
     static let bluetoothAccessRestrictedInstructions = NSLocalizedString("bluetoothAccessRestrictedInstructions", tableName: filename, bundle: .main, value: "Device restrictions prevent Bluetooth access. Check Screen Time or contact your device administrator to enable access.", comment: "Instructions when device restrictions block Bluetooth permission")
@@ -111,6 +113,20 @@ class Texts_BluetoothPeripheralView {
     static let signalStrengthWeak = NSLocalizedString("signalStrengthWeak", tableName: filename, bundle: .main, value: "Weak", comment: "Weak reception end of RSSI gauge")
     static let signalStrengthStrong = NSLocalizedString("signalStrengthStrong", tableName: filename, bundle: .main, value: "Strong", comment: "Strong reception end of RSSI gauge")
     static let signalStrengthChartExplanation = NSLocalizedString("signalStrengthChartExplanation", tableName: filename, bundle: .main, value: "Live signal over the last two minutes. New measurements arrive about every second while connected.", comment: "Live RSSI chart timing and gaps")
+
+    static let addHeartbeat = NSLocalizedString("addHeartbeat", tableName: filename, bundle: .main, value: "Add Heartbeat", comment: "Title of the generic heartbeat setup screen")
+    static let nearbyDevices = NSLocalizedString("nearbyDevices", tableName: filename, bundle: .main, value: "Nearby Devices", comment: "Tab for picking a nearby Bluetooth device")
+    static let nearbyLibreDevices = NSLocalizedString("nearbyLibreDevices", tableName: filename, bundle: .main, value: "Libre devices", comment: "Group of nearby Libre devices")
+    static let nearbyOtherDevices = NSLocalizedString("nearbyOtherDevices", tableName: filename, bundle: .main, value: "Other devices", comment: "Group of other nearby Bluetooth devices")
+    static let filterNearbyDevices = NSLocalizedString("filterNearbyDevices", tableName: filename, bundle: .main, value: "Filter by device name", comment: "Filter field for nearby heartbeat devices")
+    static let noMatchingNearbyDevices = NSLocalizedString("noMatchingNearbyDevices", tableName: filename, bundle: .main, value: "No matching devices", comment: "Empty result when a nearby device name filter is applied")
+    static let manualDeviceEntry = NSLocalizedString("manualDeviceEntry", tableName: filename, bundle: .main, value: "Manual Entry", comment: "Tab for entering a Bluetooth device name")
+    static let heartbeatPreparation = NSLocalizedString("heartbeatPreparation", tableName: filename, bundle: .main, value: "Force-close the source app before connecting. You can reopen it once connected.", comment: "Preparation for connecting a generic heartbeat device")
+    static let heartbeatManualPlaceholder = NSLocalizedString("heartbeatManualPlaceholder", tableName: filename, bundle: .main, value: "Name shown in Bluetooth settings", comment: "Placeholder for manual heartbeat device name entry")
+
+    static func connectToNearbyDevice(named name: String) -> String {
+        String(format: NSLocalizedString("connectToNearbyDevice", tableName: filename, bundle: .main, value: "Connect to %@?", comment: "Heartbeat picker confirmation. %@ is the Bluetooth device name."), name)
+    }
     
     static let address: String = {
         return NSLocalizedString("address", tableName: filename, bundle: Bundle.main, value: "Address:", comment: "when M5Stack is shown, title of the cell with the address")

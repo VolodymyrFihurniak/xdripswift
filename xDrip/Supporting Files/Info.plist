@@ -75,12 +75,12 @@
 	<true/>
 	<key>MainAppBundleIdentifier</key>
 	<string>$(MAIN_APP_BUNDLE_IDENTIFIER)</string>
-	<key>NFCReaderUsageDescription</key>
-	<string>xDrip4iO5 uses NFC to scan Libre sensors, insulin pens and GlucoMen meters.</string>
 	<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
 	<array>
 		<string>D2760000850101</string>
 	</array>
+	<key>NFCReaderUsageDescription</key>
+	<string>xDrip4iO5 uses NFC to scan Libre sensors, NovoPen and other insulin pens, and GlucoMen meters.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -97,7 +97,7 @@
 	<key>NSCalendarsUsageDescription</key>
 	<string>To create events with BG reading values, so that they can be viewed on Apple Watch and CarPlay</string>
 	<key>NSCameraUsageDescription</key>
-	<string>xDrip4iOS uses the camera to scan sensor labels and food barcodes.</string>
+	<string>xDrip4iOS uses the camera to scan sensor and glucose meter labels and food barcodes, and to photograph meals when you estimate carbs from a photo.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>To update the contact photo with an image showing the current BG values</string>
 	<key>NSHealthShareUsageDescription</key>

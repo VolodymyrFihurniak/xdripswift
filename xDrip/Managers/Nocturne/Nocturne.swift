@@ -1406,7 +1406,8 @@ enum NocturneDeviceFlow {
         let entries = treatmentEntryAccessor.getTreatments(fromDate: from, toDate: nil, on: context)
         var result: [NocturneTreatmentSample] = []
         for entry in entries {
-            guard !entry.treatmentdeleted, !entry.isDeleted, !entry.objectID.isTemporaryID,
+            // A qualified meter reading (HI, LO) is not a glucose value.
+            guard !entry.treatmentdeleted, !entry.isDeleted, !entry.objectID.isTemporaryID, entry.meterReadingQualifier == nil,
                   let kind = NocturneTreatmentRouter.kind(for: entry.treatmentType, enteredBy: entry.enteredBy) else { continue }
             result.append(NocturneTreatmentSample(
                 id: NocturneOrigin.treatmentId(objectURI: entry.objectID.uriRepresentation().absoluteString),

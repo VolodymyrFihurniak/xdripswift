@@ -37,7 +37,8 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   model). The current model is the latest upstream model **plus** the fork entities (`Sibionics2`
   with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, `CareSensAir`, `SmartGuide`, each with a
   `blePeripheral` relationship) and the optional cascade relationships on `BLEPeripheral`. It is
-  currently `xdrip v46 SmartGuide` = `xdrip v45 CareSensAir` (= `xdrip v44 Upstream39`, upstream v39 + those additions, + the `CareSensAir` entity) + the `SmartGuide` entity (if a parallel branch also added a version, renumber one and merge the
+  currently `xdrip v47 Upstream46` = upstream `v46` + those additions, made for the 7.4.0 merge (the previous fork model,
+  `xdrip v46 SmartGuide`, was upstream `v39` + the additions; if a parallel branch also added a version, renumber one and merge the
   `XCVersionGroup`). When upstream adds a version,
   create a new fork version = upstream latest + those additions (apply upstream's last diff to the
   fork's current contents), set it current in `.xccurrentversion` and in the pbxproj `XCVersionGroup`
@@ -52,6 +53,19 @@ that broke the CI before. Before every commit: `python3 tools/check_swift.py` an
   without the break each sensor is listed twice and two transmitters fight over one link). Also grep
   `switch` over every enum upstream extended (`LibreSensorType`: the fork's `LibreSensorActivation.plan`
   lists its cases exhaustively and broke the build when upstream added `libre284`).
+- Since 7.4.0 (`aa459e4`): upstream's NovoPen reader (`Managers/NovoPen`, Treatments tab, pens registered) and the
+  fork's JugglucoNG pen reader (`Therapy/InsulinPenReader.swift`, Experimental features) both stay; a pen read with
+  both can be imported twice. A new Libre 2 is started by upstream's NFC setup, the fork's explicit start row stays.
+  Upstream moved CI to Xcode 27.1; the fork stays on `macos-26` + Xcode 26.2 (Kotlin 2.4.10 of `Sibionics2Core`
+  supports Xcode up to 26.4), so upstream code must compile there. Tests are ad-hoc signed
+  (`CODE_SIGN_IDENTITY=-`), as upstream does.
+- `meterReadingQualifier` (CareSens Dual HI/LO) and `.Ketones` treatments are local only
+  (`TreatmentEntry.canSyncWithNightscout`). Every fork uploader or statistic that reads glucose checks must leave
+  qualified readings out (backfill, Nocturne, Tidepool, sensor accuracy do).
+- Upstream's `InfoPlist.strings` group in `Storyboards` lists every language, `en` and `uk` included: never add a
+  second group for the same files.
+- Widely shared files are compiled into the Watch app since 7.4.0 (direct Libre): code in them that names a
+  phone-only type or constant needs `#if os(iOS)`.
 
 ## Sibionics architecture (`xDrip/BluetoothTransmitter/CGM/Sibionics2/`)
 

@@ -19,7 +19,7 @@ import OSLog
     static let maximumBasalInjectionUnits: Double = 150
 
     /// Basal injections follow bolus so both insulins sit together in the type list.
-    static let supportedTreatmentTypes: [TreatmentType] = [.Insulin, .BasalInjection, .Carbs, .BgCheck, .Exercise, .Note]
+    static let supportedTreatmentTypes: [TreatmentType] = [.Insulin, .BasalInjection, .Carbs, .BgCheck, .Exercise, .Ketones, .Note]
 
     // MARK: - @Published properties
 
@@ -87,6 +87,10 @@ import OSLog
         if let treatmentToEdit = treatmentToEdit {
             if treatmentToEdit.treatmentType == .Note {
                 self.enteredValue = ""
+            } else if let qualifier = treatmentToEdit.meterReadingQualifier {
+                self.enteredValue = qualifier
+            } else if treatmentToEdit.treatmentType == .Ketones {
+                self.enteredValue = treatmentToEdit.value.formatted(.number.precision(.fractionLength(1)).grouping(.never))
             } else if treatmentToEdit.treatmentType == .BgCheck {
                 self.enteredValue = treatmentToEdit.value.mgDlToMmolAndToString(
                     mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl
@@ -168,8 +172,10 @@ import OSLog
     }
 
     /// Experimental insulin support lets a bolus name its insulin and a basal injection pick one.
+    /// A dose read from a pen already shows its insulin in the description field.
     var showsExperimentalInsulinChoice: Bool {
-        UserDefaults.standard.experimentalInsulinsEnabled && (selectedType == .Insulin || selectedType == .BasalInjection)
+        UserDefaults.standard.experimentalInsulinsEnabled
+            && ((selectedType == .Insulin && !showsInsulinDescriptionEditor) || selectedType == .BasalInjection)
     }
 
     /// Protein and fat for the forecast's late rise (Experimental > Glucose prediction > Protein and fat).
@@ -182,9 +188,11 @@ import OSLog
         UserDefaults.standard.experimentalPredictionEnabled && selectedType == .Exercise
     }
 
-    /// BG checks are measurements and retain their existing no-future rule.
+    var isMeterReading: Bool { originalTreatment?.meterReadingIdentifier != nil }
+
+    /// Measurements cannot be entered in advance.
     var latestSelectableDate: Date {
-        Date().addingTimeInterval(selectedType == .BgCheck ? 0 : Self.maximumFutureTreatmentInterval)
+        Date().addingTimeInterval((selectedType == .BgCheck || selectedType == .Ketones) ? 0 : Self.maximumFutureTreatmentInterval)
     }
 
     var navigationTitle: String {
@@ -199,11 +207,20 @@ import OSLog
         selectedType != .Note
     }
 
+    var showsInsulinDescriptionEditor: Bool {
+        if selectedType == .BasalInjection { return true }
+        guard selectedType == .Insulin, let originalTreatment, originalTreatment.treatmentType == .Insulin else { return false }
+        return originalTreatment.penDoseIdentifier != nil || originalTreatment.enteredBy == NovoPenDoseImporter.enteredBy
+    }
+
     var showsNotesEditor: Bool {
-        selectedType == .Note
+        selectedType == .Note || selectedType == .Ketones
     }
 
     var valuePlaceholder: String {
+        if selectedType == .Ketones {
+            return Double(0).formatted(.number.precision(.fractionLength(1)))
+        }
         if selectedType == .BgCheck {
             return Double(0).mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
         }
@@ -216,7 +233,7 @@ import OSLog
             return normalizedNotesValue() == nil && !enteredNotesValue.isEmpty ? Texts_TreatmentsView.invalidNoteMessage : nil
         }
 
-        if let value = normalizedValue(), value > 0 {
+        if isMeterReading || normalizedValue() != nil {
             return nil
         }
 
@@ -246,6 +263,7 @@ import OSLog
     // MARK: - public functions
 
     func validateSelectedDateIfNeeded() {
+        guard !isMeterReading else { return }
         let latestDate = latestSelectableDate
         guard selectedDate > latestDate else { return }
 
@@ -270,11 +288,13 @@ import OSLog
         guard selectedType != .BasalInjection || normalizedInsulinDescription() != nil else { return false }
 
         let normalizedNotesValue = normalizedNotesValue()
-        let storedNotesValue = storedNotes()
+        let storedNotesValue = notesForSave()
         let storedNightscoutEventType = selectedType == .Note || selectedType == .BasalInjection ? ConstantsNightscout.noteEventType : nil
         let storedValue: Double
 
-        if selectedType == .Note {
+        if let originalTreatment, isMeterReading {
+            storedValue = originalTreatment.value
+        } else if selectedType == .Note {
             guard normalizedNotesValue != nil else {
                 alertMessage = TreatmentEditorAlertMessage(
                     title: Texts_Common.warning,
@@ -285,7 +305,7 @@ import OSLog
 
             storedValue = 0
         } else {
-            guard let value = normalizedValue(), value > 0 else {
+            guard let value = normalizedValue() else {
                 alertMessage = TreatmentEditorAlertMessage(
                     title: Texts_Common.warning,
                     message: invalidNumericValueMessage
@@ -433,6 +453,11 @@ import OSLog
 
     private func normalizedValue() -> Double? {
         guard let value = enteredValue.toDouble(), value.isFinite else { return nil }
+        if selectedType == .Ketones {
+            guard value >= 0, value <= Double.greatestFiniteMagnitude / 10 else { return nil }
+            return (value * 10).rounded() / 10
+        }
+        guard value > 0 else { return nil }
         if selectedType == .BgCheck {
             // Validate against the allowable BG range as per app constants.
             let valueInMgDl = value.mmolToMgdl(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
@@ -443,6 +468,26 @@ import OSLog
         if selectedType == .BasalInjection,
            !BasalInjectionPayload.isValidUnits(value) || value > Self.maximumBasalInjectionUnits { return nil }
         return value
+    }
+
+    /// What the treatment keeps in its notes. The experimental inputs have no field of their own.
+    private func notesForSave() -> String? {
+        if showsInsulinDescriptionEditor { return normalizedInsulinDescription() }
+        if showsNotesEditor { return normalizedNotesValue() }
+        if isMeterReading { return originalTreatment?.notes }
+        switch selectedType {
+        case .Insulin where UserDefaults.standard.experimentalInsulinsEnabled:
+            return selectedBolusInsulin?.shortName
+        case .Carbs where UserDefaults.standard.experimentalPredictionMacrosEnabled:
+            return ExperimentalTreatment.macrosNotes(protein: ExperimentalSettingsViewModel.parse(enteredProtein),
+                                                     fat: ExperimentalSettingsViewModel.parse(enteredFat))
+        case .Exercise where UserDefaults.standard.experimentalPredictionEnabled:
+            return selectedIntensity.map { "intensity:" + $0.rawValue }
+        case .Insulin where originalTreatment?.treatmentType == .Insulin:
+            return originalTreatment?.notes
+        default:
+            return nil
+        }
     }
 
     private func normalizedInsulinDescription() -> String? {
@@ -469,6 +514,7 @@ import OSLog
     }
 
     private var currentInputIsValid: Bool {
+        if isMeterReading { return true }
         guard selectedDate <= latestSelectableDate else { return false }
 
         if selectedType == .BasalInjection, normalizedInsulinDescription() == nil {
@@ -479,11 +525,7 @@ import OSLog
             return normalizedNotesValue() != nil
         }
 
-        guard let value = normalizedValue() else {
-            return false
-        }
-
-        return value > 0
+        return normalizedValue() != nil
     }
 
     private var treatmentHasChanges: Bool {
@@ -496,28 +538,16 @@ import OSLog
 
     /// The notes saved with the treatment: a basal injection's insulin description, a note's text,
     /// and with experimental insulin support a bolus's chosen insulin.
-    private func storedNotes() -> String? {
-        switch selectedType {
-        case .BasalInjection: return normalizedInsulinDescription()
-        case .Note: return normalizedNotesValue()
-        case .Insulin where UserDefaults.standard.experimentalInsulinsEnabled: return selectedBolusInsulin?.shortName
-        case .Carbs where UserDefaults.standard.experimentalPredictionMacrosEnabled:
-            return ExperimentalTreatment.macrosNotes(protein: ExperimentalSettingsViewModel.parse(enteredProtein),
-                                                     fat: ExperimentalSettingsViewModel.parse(enteredFat))
-        case .Exercise where UserDefaults.standard.experimentalPredictionEnabled:
-            return selectedIntensity.map { "intensity:" + $0.rawValue }
-        default: return nil
-        }
-    }
-
     private func currentStoredState() -> TreatmentEditorInitialState? {
-        let storedNotesValue = storedNotes()
+        let storedNotesValue = notesForSave()
         let storedValue: Double
 
-        if selectedType == .Note {
+        if let originalTreatment, isMeterReading {
+            storedValue = originalTreatment.value
+        } else if selectedType == .Note {
             storedValue = 0
         } else {
-            guard let value = normalizedValue(), value > 0 else {
+            guard let value = normalizedValue() else {
                 return nil
             }
 
@@ -545,6 +575,7 @@ import OSLog
     }
 
     private func setNightscoutSyncRequiredToTrue() {
+        guard selectedType != .Ketones, originalTreatment?.meterReadingQualifier == nil else { return }
         let latestSyncRequestDate = UserDefaults.standard.timeStampLatestNightscoutSyncRequest ?? Date.distantPast
 
         if latestSyncRequestDate.timeIntervalSinceNow <

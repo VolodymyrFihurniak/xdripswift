@@ -4,6 +4,7 @@ import os
 
 #if canImport(CoreNFC)
 import CoreNFC
+#endif
 
 @objcMembers
 class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
@@ -45,10 +46,11 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     /// temp storage of libreSensorSerialNumber, value will be stored after NFC scanning, but possible there's no transmitter created yet (if this is a first scan for a new transmitter), so we can't store the serial number yet in coredata. As soon as transmitter is connected,  and if tempSensorSerialNumber is not nil, it will be sent to the delegate
     private var tempSensorSerialNumber: LibreSensorSerialNumber?
     
-    // define libreNFC as NSObject, otherwise check on iOS14 wouuld need to be added.
-    // it will be casted to LibreNFC when needed
-    private var libreNFC: NSObject?
+    #if os(iOS)
+    // Core NFC delivers its scan results on main, where this scan is created and cleared.
+    private var libreNFC: LibreNFC?
     
+    #endif
     /// sensor type
     private var libreSensorType: LibreSensorType?
 
@@ -76,6 +78,35 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
 
     /// When this transmitter last asked iOS to connect without the user's NFC scan. Central queue only.
     private var lastConnectionAttemptAt: Date?
+
+    // A new device resolves its protocol at NFC pairing. A saved device starts
+    // with its known protocol even if its old record lacks patch metadata.
+    private let savedUsesGen2: Bool?
+    private var identification: Libre2SensorIdentification?
+    private var legacyStreamingEnabled = false
+    private var pendingLegacySensorStart: (serial: String, date: Date?)?
+
+    var detectedSensor: Libre2SensorIdentification? { runOnCentralQueueSync { identification } }
+    var usesGen2: Bool { runOnCentralQueueSync { identification?.usesGen2 ?? savedUsesGen2 ?? false } }
+
+    #if os(iOS)
+    // The Bluetooth queue owns the pairing and all state for the current connection.
+    private var gen2Pairing: Libre2Gen2Pairing?
+    private var gen2Connection: Libre2Gen2Connection?
+    private var gen2AuthenticationCharacteristic: CBCharacteristic?
+    private var gen2GlucoseCharacteristic: CBCharacteristic?
+    private var gen2LastMinute: Int?
+    private var gen2NeedsSensorRecord = false
+    private var gen2ReportedExpiry = false
+    private var gen2ReportedConnection = false
+    private var gen2ConnectionAttempt: UUID?
+    private var gen2CredentialTask: Task<Void, Never>?
+    private var gen2WaitingForCredentials = false
+    #endif
+    private var isReleased = false
+
+    // Main can discard callbacks already queued when the transmitter is removed.
+    private var acceptsCallbacks = true
     
     // MARK: - Initialization
 
@@ -87,15 +118,41 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     ///     - sensorSerialNumber : optional, sensor serial number, should be set if already known from previous session
     ///     - cGMTransmitterDelegate : a CGMTransmitterDelegate
     ///     - webOOPEnabled : enabled or not, if nil then default false
-    init(address: String?, name: String?, bluetoothTransmitterDelegate: BluetoothTransmitterDelegate, cGMLibre2TransmitterDelegate: CGMLibre2TransmitterDelegate, sensorSerialNumber: String?, cGMTransmitterDelegate: CGMTransmitterDelegate, nonFixedSlopeEnabled: Bool?, webOOPEnabled: Bool?) {
+    init(address: String?, name: String?, bluetoothTransmitterDelegate: BluetoothTransmitterDelegate, cGMLibre2TransmitterDelegate: CGMLibre2TransmitterDelegate, sensorSerialNumber: String?, cGMTransmitterDelegate: CGMTransmitterDelegate, nonFixedSlopeEnabled: Bool?, webOOPEnabled: Bool?, usesGen2: Bool? = nil, patchInfo: Data? = nil, restorationIdentifier: String? = nil) {
+        savedUsesGen2 = usesGen2
+        #if os(iOS)
+        if usesGen2 == true, let sensorSerialNumber {
+            gen2Pairing = try? Libre2Gen2PairingStore.load(serial: sensorSerialNumber)
+            gen2LastMinute = UserDefaults.standard.object(forKey: Self.gen2MinuteKey(sensorSerialNumber)) as? Int
+            gen2NeedsSensorRecord = true
+        }
+        let savedPatch = gen2Pairing?.patchInfo ?? patchInfo
+        #else
+        let savedPatch = patchInfo
+        #endif
+        if let patch = savedPatch,
+           let detected = Libre2SensorIdentification(patchInfo: patch), detected.usesGen2 == usesGen2 {
+            identification = detected
+            if !detected.usesGen2 {
+                libreSensorType = detected.legacyRadioType
+            }
+        }
         // assign addressname and name or expected devicename
         // (actually this now isn't really necessary as for new devices, sensorSerialNumber will be nil and we'll update the superclass expectedName anyway after the NFC scan via the delegate)
         var newAddressAndName = BluetoothTransmitter.DeviceAddressAndName.notYetConnected(expectedName: "ABBOTT" + (sensorSerialNumber ?? ""))
         
-        if let address = address {
-            newAddressAndName = BluetoothTransmitter.DeviceAddressAndName.alreadyConnectedBefore(address: address, name: "ABBOTT" + (sensorSerialNumber ?? ""))
+        #if os(iOS)
+        if let address, usesGen2 != true || gen2Pairing != nil {
+            let deviceName = usesGen2 == true ? (name ?? gen2Pairing?.addressName ?? "") : "ABBOTT" + (sensorSerialNumber ?? "")
+            newAddressAndName = BluetoothTransmitter.DeviceAddressAndName.alreadyConnectedBefore(address: address, name: deviceName)
         }
         
+        #else
+        if let address {
+            newAddressAndName = .alreadyConnectedBefore(address: address, name: "ABBOTT" + (sensorSerialNumber ?? ""))
+        }
+        #endif
+
         // initialize sensorSerialNumber
         self.sensorSerialNumber = sensorSerialNumber
 
@@ -114,37 +171,77 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         // initialize webOOPEnabled
         self.webOOPEnabled = webOOPEnabled ?? false
 
-        super.init(addressAndName: newAddressAndName, CBUUID_Advertisement: nil, servicesCBUUIDs: [CBUUID(string: CBUUID_Service_Libre2)], CBUUID_ReceiveCharacteristic: CBUUID_ReceiveCharacteristic_Libre2, CBUUID_WriteCharacteristic: CBUUID_WriteCharacteristic_Libre2, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate)
+        super.init(addressAndName: newAddressAndName, CBUUID_Advertisement: nil, servicesCBUUIDs: [CBUUID(string: CBUUID_Service_Libre2)], CBUUID_ReceiveCharacteristic: CBUUID_ReceiveCharacteristic_Libre2, CBUUID_WriteCharacteristic: CBUUID_WriteCharacteristic_Libre2, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate, restorationIdentifier: restorationIdentifier)
+    }
+
+    #if os(iOS)
+    @nonobjc func prepareForBLEConnection(pairing: Libre2NFCSetupPairing) {
+        switch pairing {
+        case .gen2(let gen2Pairing):
+            received(gen2Pairing: gen2Pairing)
+        case .legacy(let uid, let patchInfo, let decryptedFRAM, let serial, let macAddress, let sensorStartDate):
+            receiveLegacyPairing(sensorUID: uid, patchInfo: patchInfo, fram: decryptedFRAM,
+                                 fromSetup: true, sensorStartDate: sensorStartDate)
+            nfcScanExpectedDevice(serialNumber: serial, macAddress: macAddress)
+            runOnCentralQueue {
+                guard !self.isReleased else { return }
+                self.legacyStreamingEnabled = true
+                // The caller connects next: a pending connect to the replaced sensor would never end, so drop its identity first.
+                if self.storedIdentityBelongsToAnotherSensor() {
+                    trace("Libre 2 setup: stored sensor %{public}@ is not the scanned sensor, dropping its Bluetooth identity", log: self.log, category: ConstantsLog.categoryCGMLibre2, type: .info, self.storedBluetoothName ?? "unknown")
+                    self.storedBluetoothName = nil
+                    self.disconnectAndForget()
+                }
+            }
+        }
+    }
+
+    override func advertisementServiceUUID() -> String? {
+        usesGen2 ? CBUUID_Service_Libre2 : nil
     }
     
+    #endif
     // MARK: - overriden  BluetoothTransmitter functions
     
     override func startScanning() -> BluetoothTransmitter.startScanningResult {
-        // For Libre 2, a user-requested scan starts with NFC because the NFC read enables
-        // Bluetooth streaming and refreshes the unlock state before BLE reconnects.
-        
-        // create libreNFC instance and start session
+        return runOnCentralQueueSync {
+            guard !isReleased else { return .unknown }
+            #if os(iOS)
+            return gen2Pairing != nil || legacyStreamingEnabled ? super.startScanning() : startNFCScan()
+            #else
+            return .nfcScanNeeded
+            #endif
+        }
+    }
+
+    #if os(iOS)
+    /// A Bluetooth state change can resume discovery after NFC has finished.
+    func resumeBluetoothScanning() -> BluetoothTransmitter.startScanningResult? {
+        runOnCentralQueueSync {
+            guard !isReleased, gen2Pairing != nil || legacyStreamingEnabled else { return nil }
+            return super.startScanning()
+        }
+    }
+
+    private func startNFCScan() -> BluetoothTransmitter.startScanningResult {
         if NFCTagReaderSession.readingAvailable {
-            // startScanning is getting called several times, but we must restrict launch of nfc scan to one single time, therefore check if libreNFC == nil
-            if libreNFC == nil {
-                // One explicit Libre Connect/Add request creates one NFC session. Log that user-level
-                // milestone here, where the session is actually created, rather than in the repeated
-                // Bluetooth scanning callbacks that can occur while iOS changes radio state.
+            DispatchQueue.main.async { [weak self] in
+                // Rapid requests share the active Core NFC session on main.
+                guard let self, self.libreNFC == nil, self.acceptsCallbacks else { return }
+                let expectedSensor = self.runOnCentralQueueSync {
+                    (self.identification?.usesGen2 ?? self.savedUsesGen2, self.sensorSerialNumber)
+                }
                 trace(
                     "starting Libre NFC sensor scan",
-                    log: log,
+                    log: self.log,
                     category: ConstantsLog.categoryCGMLibre2,
                     type: .info,
-                    troubleshooting: .standard(.cgm(source: .libre2, activity: .nfcScanStarted))
+                    troubleshooting: .standard(.cgm(source: self.usesGen2 ? .libre2Gen2 : .libre2, activity: .nfcScanStarted))
                 )
-
-                // NFC session creation must be on main thread
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    let libreNFC = LibreNFC(libreNFCDelegate: self)
-                    self.libreNFC = libreNFC
-                    libreNFC.startSession()
-                }
+                let scan = LibreNFC(libreNFCDelegate: self, expectedUsesGen2: expectedSensor.0,
+                                    expectedSerial: expectedSensor.1)
+                self.libreNFC = scan
+                scan.startSession()
             }
             
         } else {
@@ -153,7 +250,7 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
                 log: log,
                 category: ConstantsLog.categoryCGMLibre2,
                 type: .error,
-                troubleshooting: .standard(.cgm(source: .libre2, activity: .nfcUnavailable))
+                troubleshooting: .standard(.cgm(source: usesGen2 ? .libre2Gen2 : .libre2, activity: .nfcUnavailable))
             )
 
             // delegate may touch UI/Core Data → ensure main thread
@@ -166,10 +263,15 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         return .nfcScanNeeded
     }
 
+    #endif
+
+    #if os(iOS)
     /// The base class calls this where it starts over by itself: a connect attempt that timed out, a disconnect without a reconnect. It must never be
     /// `startScanning()`, which here is the user's NFC scan: after the first timeout the transmitter did nothing at all, and the device screen stayed
     /// on "Connecting..." until the user scanned again.
     override func restartScanning() -> BluetoothTransmitter.startScanningResult {
+        // Gen 2 restarts as upstream does it: its saved pairing lets the base class scan and reconnect.
+        if usesGen2, let result = resumeBluetoothScanning() { return result }
         return connectWithoutNFC(trigger: "restart")
     }
 
@@ -178,6 +280,7 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     /// scan, and that scan (no service filter) only delivers results while the app is in front. Scan and pending connect are never mixed: a scan hit
     /// on a peripheral that is already connecting would be treated by the base class as connected.
     private func connectWithoutNFC(trigger: String) -> BluetoothTransmitter.startScanningResult {
+        guard !runOnCentralQueueSync({ isReleased }) else { return .unknown }
         runOnCentralQueue { [weak self] in self?.lastConnectionAttemptAt = Date() }
 
         switch requestConnectionToStoredPeripheral() {
@@ -208,40 +311,88 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         _ = super.startScanning()
     }
 
+    /// Whether the entry's stored Bluetooth identity is that of another sensor than the one just scanned by NFC. Sensors that need
+    /// the full legacy CRC advertise either the MAC-derived name or "ABBOTT" + serial (`matchesExpectedAdvertisement`), so both are theirs.
+    /// Central queue only.
+    private func storedIdentityBelongsToAnotherSensor() -> Bool {
+        guard libreSensorType != nil else { return false }
+        if identification?.needsFullLegacyCRC == true,
+           let serial = tempSensorSerialNumber?.serialNumber ?? sensorSerialNumber,
+           storedBluetoothName?.caseInsensitiveCompare("ABBOTT" + serial) == .orderedSame {
+            return false
+        }
+        return Libre2SensorIdentity.storedPeripheralBelongsToAnotherSensor(
+            storedName: storedBluetoothName,
+            scannedName: expectedBluetoothNameFromNFC,
+            usesMacAddressAsBluetoothName: usesLegacyMACAdvertisement
+        )
+    }
+
+    /// NFC has just enabled streaming for a legacy sensor: the decision is taken on the central queue, which owns the stored identity.
+    private func connectAfterNFCScan() {
+        if storedIdentityBelongsToAnotherSensor() {
+            lookForReplacementSensor()
+        } else {
+            // A known sensor is reached with a pending connect (kept in the background), only a new one by scanning.
+            _ = connectWithoutNFC(trigger: "after NFC scan")
+        }
+    }
+
     /// Asks again for a connection when the sensor is not connected and the last attempt is a minute old. Called when the app comes to the foreground
     /// and when the Libre 2 device screen opens; a connect that iOS has had pending for a long time is replaced by a fresh one.
     func refreshConnectionIfNeeded(reason: String) {
         runOnCentralQueue { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isReleased, !self.gen2WaitingForCredentials else { return }
             let isConnected = self.getConnectionStatus() == .connected
             guard Libre2ConnectionRefresh.isDue(isConnected: isConnected, lastAttempt: self.lastConnectionAttemptAt, now: Date()) else { return }
             trace("Libre 2 is not connected, asking again (%{public}@)", log: self.log, category: ConstantsLog.categoryCGMLibre2, type: .info, reason)
             _ = self.connectWithoutNFC(trigger: reason)
         }
     }
+    #endif
 
     override func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard !isReleased else { return }
+        #if os(iOS)
+        if usesGen2 {
+            cancelConnectionTimer()
+            let attempt = UUID()
+            gen2ConnectionAttempt = attempt
+            runOnCentralQueue(after: 12) { [weak self] in
+                guard let self, self.gen2ConnectionAttempt == attempt, !self.gen2ReportedConnection else { return }
+                trace("Libre 2 Gen 2 Bluetooth setup timed out", log: self.log, category: ConstantsLog.categoryCGMLibre2, type: .error)
+                self.disconnect()
+            }
+            peripheral.discoverServices([CBUUID(string: CBUUID_Service_Libre2)])
+            return
+        }
+        #endif
         super.centralManager(central, didConnect: peripheral)
 
         // the base class has just taken the name the sensor advertises: from now on this is the sensor the entry is bound to
         storedBluetoothName = deviceName
 
+        #if os(iOS)
+        // The watch manages its own link (DirectWatchLibre2Radio), so the watchdog is phone only.
         linkConnectedAt = Date()
         linkFrameCount = 0
         linkLastFrameAt = nil
         watchdogEndedLink = false
         // Armed on connect, so it also bounds a login that stalls on a connected link.
         armStreamWatchdog()
+        #endif
         
         if let sensorSerialNumber = tempSensorSerialNumber {
             // we need to send the sensorSerialNumber here. Possibly this is a new transmitter being scanned for, in which case the call to cGMLibre2TransmitterDelegate?.received(sensorSerialNumber: ..) in NFCTagReaderSessionDelegate functions wouldn't have stored the status in coredata, because it' doesn't find the transmitter, so let's store it again, at each connect, if not nil
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
+                guard let self, self.acceptsCallbacks else { return }
                 self.cGMLibre2TransmitterDelegate?.received(serialNumber: sensorSerialNumber.serialNumber, from: self)
             }
             
             // set to nil so we don't send it again to the delegate when there's a new connect
             tempSensorSerialNumber = nil
+            let pendingStart = pendingLegacySensorStart
+            pendingLegacySensorStart = nil
             
             // Validate using the identity advertised by this sensor generation. Older Libre 2
             // sensors include their serial number in the Bluetooth name, while 7F sensors use
@@ -250,17 +401,22 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
                 DispatchQueue.main.async { [weak self] in
                     self?.bluetoothTransmitterDelegate?.error(message: TextsLibreNFC.connectedLibre2DoesNotMatchScannedLibre2)
                 }
-                
-            } else {
-                // user should be informed not to scan with the Libre app
+            } else if let pendingStart, pendingStart.serial == sensorSerialNumber.serialNumber {
+                // The device manager adopts the transmitter before publishing the session on Home.
                 DispatchQueue.main.async { [weak self] in
-                    self?.bluetoothTransmitterDelegate?.error(message: TextsLibreNFC.donotusethelibrelinkapp)
+                    guard let self, self.acceptsCallbacks else { return }
+                    self.cgmTransmitterDelegate?.newSensorDetected(sensorStartDate: pendingStart.date)
                 }
             }
         }
     }
 
     override func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        guard !isReleased else { return }
+        #if os(iOS)
+        if usesGen2 {
+            resetGen2Connection()
+        }
         streamWatchdogGeneration += 1
         if let connectedAt = linkConnectedAt {
             let summary = Libre2LinkSummary(
@@ -274,15 +430,28 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
             }
         }
         linkConnectedAt = nil
+        #endif
         // The base class reconnects inside this call; `reconnectAfterDisconnect` still sees the flag.
         super.centralManager(central, didDisconnectPeripheral: peripheral, error: error)
         watchdogEndedLink = false
     }
 
-    /// After this app hangs up a link, wait before connecting again: an immediate reconnect lands
-    /// on the old radio link and the sensor never answers the login (JugglucoNG 3e7789f9e: 0 of
-    /// 69 such reconnects logged in). Links the sensor or the radio dropped reconnect at once.
+    /// Two cases wait before connecting again, every other link reconnects at once.
+    /// - Gen 2 waiting for its credential download: an offline phone can reject the download immediately.
+    /// - A link this app hung up (the stream watchdog): an immediate reconnect lands on the old radio link and the
+    ///   sensor never answers the login (JugglucoNG 3e7789f9e: 0 of 69 such reconnects logged in).
     override func reconnectAfterDisconnect(_ central: CBCentralManager) {
+        #if os(iOS)
+        if gen2WaitingForCredentials {
+            // Give the download time before reconnecting.
+            runOnCentralQueue(after: 30) { [weak self, weak central] in
+                guard let self, let central, !self.isReleased, self.gen2WaitingForCredentials,
+                      self.gen2ConnectionAttempt == nil, self.getConnectionStatus() == .disconnected else { return }
+                self.reconnectWithBaseBehaviour(central)
+            }
+            return
+        }
+        #endif
         guard watchdogEndedLink else {
             super.reconnectAfterDisconnect(central)
             return
@@ -315,6 +484,15 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     override func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard !isReleased else { return }
+        #if os(iOS)
+        if usesGen2 {
+            if error == nil, let value = characteristic.value {
+                receiveGen2(value, peripheral: peripheral, characteristic: characteristic)
+            }
+            return
+        }
+        #endif
         super.peripheral(peripheral, didUpdateValueFor: characteristic, error: error)
         
         // there should be already stored a value for libreSensorUID in the userdefaults at this moment, otherwise processing is not possible
@@ -333,6 +511,49 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     }
     
     override func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard !isReleased else { return }
+        #if os(iOS)
+        if usesGen2 {
+            guard service.uuid == CBUUID(string: CBUUID_Service_Libre2), let attempt = gen2ConnectionAttempt,
+                  gen2Connection == nil, gen2CredentialTask == nil else { return }
+            guard error == nil, let pairing = gen2Pairing,
+                  let authentication = service.characteristics?.first(where: { $0.uuid == CBUUID(string: CBUUID_WriteCharacteristic_Libre2) }),
+                  let glucose = service.characteristics?.first(where: { $0.uuid == CBUUID(string: CBUUID_ReceiveCharacteristic_Libre2) }) else {
+                trace("Libre 2 Gen 2 pairing data or Bluetooth characteristics unavailable", log: log, category: ConstantsLog.categoryCGMLibre2, type: .error)
+                disconnect()
+                return
+            }
+            // An existing pairing from an older build can fetch the roots without scanning the sensor again.
+            gen2WaitingForCredentials = true
+            gen2CredentialTask = Task { [weak self] in
+                let result: Result<Libre2Gen2RootKeys, Error>
+                do {
+                    result = .success(try await Libre2Gen2CredentialStore.shared.ensureAvailable(for: .bluetooth))
+                } catch {
+                    result = .failure(error)
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.runOnCentralQueue {
+                    guard !self.isReleased, self.gen2ConnectionAttempt == attempt, peripheral.state == .connected else { return }
+                    self.gen2CredentialTask = nil
+                    do {
+                        guard let credential = try result.get().credential(rootSlot: pairing.rootSlot) else {
+                            throw Libre2Gen2PairingError.unsupportedCredentials
+                        }
+                        self.gen2Connection = try Libre2Gen2Connection(pairing: pairing, credential: credential)
+                        self.gen2WaitingForCredentials = false
+                        self.gen2AuthenticationCharacteristic = authentication
+                        self.gen2GlucoseCharacteristic = glucose
+                        peripheral.setNotifyValue(true, for: authentication)
+                    } catch {
+                        trace("Libre 2 Gen 2 credentials unavailable or invalid", log: self.log, category: ConstantsLog.categoryCGMLibre2, type: .error)
+                        self.disconnect()
+                    }
+                }
+            }
+            return
+        }
+        #endif
         super.peripheral(peripheral, didDiscoverCharacteristicsFor: service, error: error)
 
         guard
@@ -362,15 +583,23 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
 
-        UserDefaults.standard.libreActiveSensorUnlockCount += 1
+        let defaults = UserDefaults.standard
+        let current = defaults.libreActiveSensorUnlockCount
+        guard current < UInt16.max, UInt32(current) + 1 <= UInt32.max - defaults.libreActiveSensorUnlockCode,
+              reserveNextUnlockCounter(current + 1) else {
+            disconnect()
+            return
+        }
 
+        #if os(iOS)
         trace("sensorid as data =  %{public}@, patchinfo = %{public}@, unlockcode = %{public}@, unlockcount = %{public}@", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info, libreSensorUID.hexEncodedString(), librePatchInfo.hexEncodedString(), UserDefaults.standard.libreActiveSensorUnlockCode.description, UserDefaults.standard.libreActiveSensorUnlockCount.description)
         
+        #endif
         let unLockPayLoad = Data(Libre2BLEUtilities.streamingUnlockPayload(sensorUID: libreSensorUID, info: librePatchInfo, enableTime: UserDefaults.standard.libreActiveSensorUnlockCode, unlockCount: UserDefaults.standard.libreActiveSensorUnlockCount))
 
         // Queue the unlock directly after the notification subscription. Waiting for CoreBluetooth's
         // notification-state callback can delay it long enough for Libre 2 to disconnect.
-        trace("in peripheral didDiscoverCharacteristicsFor, writing streaming unlock payload: %{public}@", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info, unLockPayLoad.hexEncodedString())
+        trace("in peripheral didDiscoverCharacteristicsFor, writing streaming unlock", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info)
             
         // user may have chosen to run xDrip4iOS in parallel with other apps, in this case suppress sending unlockpayload
         if !UserDefaults.standard.suppressUnLockPayLoad {
@@ -378,21 +607,186 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         }
     }
     
+    func reserveNextUnlockCounter(_ counter: UInt16) -> Bool {
+        UserDefaults.standard.libreActiveSensorUnlockCount = counter
+        return true
+    }
+
+
+    #if os(iOS)
+    override func matchesExpectedAdvertisement(_ peripheral: CBPeripheral, advertisementData: [String: Any], expectedName: String) -> Bool {
+        if usesGen2 {
+            guard let pairing = gen2Pairing else { return false }
+            return [peripheral.name, advertisementData[CBAdvertisementDataLocalNameKey] as? String]
+                .compactMap { $0 }.contains(where: pairing.matchesAdvertisement)
+        }
+        if identification?.needsFullLegacyCRC == true, let serial = tempSensorSerialNumber?.serialNumber ?? sensorSerialNumber {
+            let names = [peripheral.name, advertisementData[CBAdvertisementDataLocalNameKey] as? String].compactMap { $0 }
+            return names.contains { $0.caseInsensitiveCompare(expectedName) == .orderedSame
+                || $0.caseInsensitiveCompare("ABBOTT" + serial) == .orderedSame }
+        }
+        return super.matchesExpectedAdvertisement(peripheral, advertisementData: advertisementData, expectedName: expectedName)
+    }
+
+    // A Core Bluetooth restoration can leave notifications enabled, but the
+    // decryption session belongs to the old process. Reconnect for a fresh challenge.
+    override func shouldReconnectRestoredPeripheral() -> Bool { usesGen2 }
+
+    override func connectionDisplayName(for peripheral: CBPeripheral) -> String? {
+        super.connectionDisplayName(for: peripheral) ?? gen2Pairing?.addressName
+    }
+
+    override func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard !isReleased else { return }
+        super.peripheral(peripheral, didUpdateNotificationStateFor: characteristic, error: error)
+        guard usesGen2, characteristic === gen2AuthenticationCharacteristic || characteristic === gen2GlucoseCharacteristic else { return }
+        guard error == nil, characteristic.isNotifying else {
+            disconnect()
+            return
+        }
+        if characteristic === gen2AuthenticationCharacteristic, let request = gen2Connection?.didSubscribeToAuthentication() {
+            peripheral.writeValue(request, for: characteristic, type: .withResponse)
+        } else if characteristic === gen2GlucoseCharacteristic, let pairing = gen2Pairing, !gen2ReportedConnection {
+            // Report the connection only when the authenticated stream is subscribed.
+            // The manager then owns the transmitter before the first reading arrives.
+            gen2ReportedConnection = true
+            handleDidConnectCommon(peripheral)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.acceptsCallbacks else { return }
+                self.cGMLibre2TransmitterDelegate?.received(serialNumber: pairing.serial, from: self)
+            }
+        }
+    }
+
+    private func resetGen2Connection() {
+        gen2CredentialTask?.cancel()
+        gen2CredentialTask = nil
+        gen2Connection = nil
+        gen2AuthenticationCharacteristic = nil
+        gen2GlucoseCharacteristic = nil
+        gen2ReportedConnection = false
+        gen2ConnectionAttempt = nil
+    }
+
+    private func receiveGen2(_ data: Data, peripheral: CBPeripheral, characteristic: CBCharacteristic) {
+        guard let connection = gen2Connection, let pairing = gen2Pairing else { return }
+        let isAuthentication = characteristic === gen2AuthenticationCharacteristic
+        do {
+            let action: Libre2Gen2Connection.Action?
+            if isAuthentication {
+                action = try connection.receiveAuthentication(data)
+            } else if characteristic === gen2GlucoseCharacteristic {
+                action = try connection.receiveGlucose(data, at: frameAssemblyClock.now)
+            } else {
+                return
+            }
+            switch action {
+            case .write(let request):
+                peripheral.writeValue(request, for: characteristic, type: .withResponse)
+            case .subscribeToGlucose:
+                guard let gen2GlucoseCharacteristic else {
+                    disconnect()
+                    return
+                }
+                peripheral.setNotifyValue(true, for: gen2GlucoseCharacteristic)
+                trace("Libre 2 Gen 2 Bluetooth session authenticated: %{public}@", log: log,
+                      category: ConstantsLog.categoryCGMLibre2, type: .info,
+                      identification?.logDescription ?? "patch identification unavailable")
+            case .glucose(let payload):
+                guard gen2ReportedConnection else { return }
+                handleGen2Frame(payload, pairing: pairing, receivedAt: Date())
+            case nil:
+                break
+            }
+        } catch {
+            trace("Libre 2 Gen 2 %{public}@ rejected: %{public}@", log: log, category: ConstantsLog.categoryCGMLibre2, type: .error,
+                  isAuthentication ? "authentication" : "glucose frame", error.localizedDescription)
+            if isAuthentication { disconnect() }
+        }
+    }
+
+    private func handleGen2Frame(_ payload: Data, pairing: Libre2Gen2Pairing, receivedAt: Date) {
+        guard let frame = Libre2Gen2GlucoseFrame(data: payload) else { return }
+        if frame.age > pairing.wearMinutes {
+            if !gen2ReportedExpiry {
+                gen2ReportedExpiry = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.acceptsCallbacks else { return }
+                    self.cgmTransmitterDelegate?.sensorStopDetected()
+                }
+            }
+            return
+        }
+        let previousMinute = gen2LastMinute
+        let readings = frame.readings(calibration: pairing.calibration, wearMinutes: pairing.wearMinutes,
+                                      receivedAt: receivedAt, lastMinute: previousMinute)
+        // An invalid reading must leave the previous minute available for backfill.
+        if !readings.isEmpty { gen2LastMinute = frame.age }
+        let sensorAge = TimeInterval(minutes: Double(frame.age))
+        let firstFrame = gen2NeedsSensorRecord
+        gen2NeedsSensorRecord = false
+        let restoringReadings = firstFrame && savedUsesGen2 == true
+            && (previousMinute.map { $0 >= ConstantsLibre.libre2WarmupMinutes && $0 <= frame.age } ?? false)
+        if !readings.isEmpty {
+            trace("Libre 2 Gen 2 frame accepted at sensor minute %{public}d, %{public}d readings",
+                  log: log, category: ConstantsLog.categoryCGMLibre2, type: .info, frame.age, readings.count)
+            if let previousMinute, previousMinute >= 0, previousMinute < frame.age - 1 {
+                trace("Libre 2 Gen 2 reading gap: previous sensor minute %{public}d, resumed at %{public}d, %{public}d backfill readings decoded",
+                      log: log, category: ConstantsLog.categoryCGMLibre2, type: .info,
+                      previousMinute, frame.age, readings.count - 1)
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.acceptsCallbacks else { return }
+            if firstFrame {
+                self.cgmTransmitterDelegate?.libre2Gen2SensorDetected(
+                    serialNumber: pairing.serial, sensorStartDate: receivedAt.addingTimeInterval(-sensorAge),
+                    restoringReadings: restoringReadings, from: self
+                )
+            }
+            self.cGMLibre2TransmitterDelegate?.received(sensorTimeInMinutes: frame.age, from: self)
+            var glucose = readings
+            self.cgmTransmitterDelegate?.cgmTransmitterInfoReceived(glucoseData: &glucose, transmitterBatteryInfo: nil, sensorAge: sensorAge)
+            if !readings.isEmpty {
+                UserDefaults.standard.set(frame.age, forKey: Self.gen2MinuteKey(pairing.serial))
+            }
+        }
+    }
+
+    static let gen2MinuteKeyPrefix = "libre2gen2.lastMinute."
+
+    private static func gen2MinuteKey(_ serial: String) -> String { gen2MinuteKeyPrefix + serial }
+
+    #endif
     override func prepareForRelease() {
-        // Clear base CB delegates + unsubscribe common receiveCharacteristic synchronously on main
-        super.prepareForRelease()
-        // Libre2-specific transient state cleanup
-        let tearDown = {
+        runOnCentralQueue {
+            // End protocol work on the queue that owns it. A disconnect queued during
+            // teardown must not start another Libre session.
+            self.isReleased = true
+            self.streamWatchdogGeneration += 1
+            #if os(iOS)
+            self.resetGen2Connection()
+            #endif
             self.frameAssembler.reset()
             self.tempSensorSerialNumber = nil
-            self.libreNFC = nil
+            self.pendingLegacySensorStart = nil
             self.libreSensorType = nil
             self.expectedBluetoothNameFromNFC = nil
+        }
+        stopScanning()
+        super.prepareForRelease()
+        let tearDown = {
+            self.acceptsCallbacks = false
+            #if os(iOS)
+            self.libreNFC?.cancelSession()
+            self.libreNFC = nil
+            #endif
         }
         if Thread.isMainThread {
             tearDown()
         } else {
-            DispatchQueue.main.sync(execute: tearDown)
+            // Main can be waiting for a synchronous Bluetooth status query.
+            DispatchQueue.main.async(execute: tearDown)
         }
     }
 
@@ -401,10 +795,14 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     /// Returns nil when the connected peripheral cannot be validated. A missing identifier must
     /// not be reported as a wrong sensor because connection and payload authentication still
     /// provide their own checks.
+    private var usesLegacyMACAdvertisement: Bool {
+        libreSensorType?.usesMacAddressAsBluetoothName == true || identification?.needsFullLegacyCRC == true
+    }
+
     private func connectedDeviceMatchesScannedSensor(serialNumber: LibreSensorSerialNumber) -> Bool? {
         guard let deviceName = deviceName else { return nil }
 
-        if libreSensorType?.usesMacAddressAsBluetoothName == true {
+        if usesLegacyMACAdvertisement {
             guard let expectedBluetoothNameFromNFC = expectedBluetoothNameFromNFC else { return nil }
 
             return deviceName.caseInsensitiveCompare(expectedBluetoothNameFromNFC) == .orderedSame
@@ -467,7 +865,7 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
             // arrival date above prevents a scheduling delay here from giving the frame a later
             // timestamp, without guessing its age from the sensor-minute counter.
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
+                guard let self, self.acceptsCallbacks else { return }
 
                 self.processFrameOnMain(
                     decryptedFrame,
@@ -497,7 +895,7 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
         let libre1DerivedAlgorithmParameters: Libre1DerivedAlgorithmParameters?
         if isWebOOPEnabled() {
             guard let storedParameters = UserDefaults.standard.libre1DerivedAlgorithmParameters,
-                  storedParameters.serialNumber == sensorSerialNumber else {
+                  storedParameters.serialNumber == runOnCentralQueueSync({ sensorSerialNumber }) else {
                 trace("web oop enabled but libre1DerivedAlgorithmParameters is nil or libre1DerivedAlgorithmParameters.serialNumber != sensorSerialNumber, no further processing", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info)
                 return
             }
@@ -528,9 +926,11 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
             UserDefaults.standard.appInForeGround.description
         )
 
+        #if os(iOS)
         linkFrameCount += 1
         linkLastFrameAt = Date()
         armStreamWatchdog()
+        #endif
 
         var copy = parsedBLEData.bleGlucose
         cgmTransmitterDelegate?.cgmTransmitterInfoReceived(glucoseData: &copy, transmitterBatteryInfo: nil, sensorAge: TimeInterval(minutes: Double(parsedBLEData.sensorTimeInMinutes)))
@@ -605,32 +1005,39 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     // MARK: - CGMTransmitter protocol functions
     
     func setNonFixedSlopeEnabled(enabled: Bool) {
-        if nonFixedSlopeEnabled != enabled {
-            nonFixedSlopeEnabled = enabled
-        }
+        runOnCentralQueue { self.nonFixedSlopeEnabled = enabled }
     }
     
     /// set webOOPEnabled value
     func setWebOOPEnabled(enabled: Bool) {
-        if webOOPEnabled != enabled {
-            webOOPEnabled = enabled
-        }
+        runOnCentralQueue { self.webOOPEnabled = enabled }
     }
     
     func cgmTransmitterType() -> CGMTransmitterType {
-        return .Libre2
+        return usesGen2 ? .Libre2Gen2 : .Libre2
     }
     
     func isWebOOPEnabled() -> Bool {
-        return webOOPEnabled
+        // Existing calibration checks use this flag for already-calibrated values.
+        // Gen 2 calculates glucose locally from the sensor's factory calibration.
+        return runOnCentralQueueSync { usesGen2 || webOOPEnabled }
     }
     
     func isNonFixedSlopeEnabled() -> Bool {
-        return nonFixedSlopeEnabled
+        return runOnCentralQueueSync { nonFixedSlopeEnabled }
+    }
+
+    func sensorWarmupDurationInMinutes() -> Double? {
+        Double(ConstantsLibre.libre2WarmupMinutes)
     }
     
     func maxSensorAgeInDays() -> Double? {
-        return libreSensorType?.maxSensorAgeInDays()
+        return runOnCentralQueueSync {
+            #if os(iOS)
+            if usesGen2 { return gen2Pairing.map { Double($0.wearMinutes) / 1440 } }
+            #endif
+            return libreSensorType?.maxSensorAgeInDays()
+        }
     }
     
     func getCBUUID_Service() -> String {
@@ -642,83 +1049,70 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
     }
 }
 
-#else
-
-@objcMembers
-class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {}
-
-#endif
-
 // MARK: - LibreNFCDelegate functions
 
 extension CGMLibre2Transmitter: LibreNFCDelegate {
-    func received(fram: Data) {
-        trace("received fram :  %{public}@", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info, fram.hexEncodedString())
-        
-        // if we already know the patchinfo (which we should because normally received(sensorUID: Data, patchInfo: Data) gets called before received(fram: Data), then patchInfo should not be nil
-        // same for sensorUID
-        if let patchInfo = UserDefaults.standard.librePatchInfo, let sensorUID = UserDefaults.standard.libreSensorUID, let libreSensorType = LibreSensorType.type(patchInfo: patchInfo.hexEncodedString().uppercased()), let serialNumber = sensorSerialNumber {
-            self.libreSensorType = libreSensorType
-            
-            var framCopy = fram
-            
-            if libreSensorType.decryptIfPossibleAndNeeded(rxBuffer: &framCopy, headerLength: 0, log: log, patchInfo: patchInfo.hexEncodedString().uppercased(), uid: Array(sensorUID)) {
-                // we have all date to create libre1DerivedAlgorithmParameters
-                UserDefaults.standard.libre1DerivedAlgorithmParameters = Libre1DerivedAlgorithmParameters(bytes: framCopy, serialNumber: serialNumber, libreSensorType: libreSensorType)
-            }
+    #if os(iOS)
+    func received(gen2Pairing: Libre2Gen2Pairing) {
+        guard acceptsCallbacks else { return }
+        // Publish the pairing before the NFC delegate queues Bluetooth discovery.
+        runOnCentralQueue {
+            guard !self.isReleased else { return }
+            self.sensorSerialNumber = gen2Pairing.serial
+            self.identification = Libre2SensorIdentification(patchInfo: gen2Pairing.patchInfo)
+            self.gen2Pairing = gen2Pairing
+            self.gen2LastMinute = UserDefaults.standard.object(forKey: Self.gen2MinuteKey(gen2Pairing.serial)) as? Int
+            self.gen2NeedsSensorRecord = true
+            self.gen2ReportedExpiry = false
         }
     }
-    
-    func received(sensorUID: Data, patchInfo: Data) {
-        // store sensorUID as data in UserDefaults
-        UserDefaults.standard.libreSensorUID = sensorUID
-        
-        // store the sensorUID as tempSensorSerialNumber (as LibreSensorSerialNumber)
-        let receivedSensorSerialNumber = LibreSensorSerialNumber(withUID: sensorUID, with: LibreSensorType.type(patchInfo: patchInfo.hexEncodedString()))
-        if let receivedSensorSerialNumber = receivedSensorSerialNumber {
-            tempSensorSerialNumber = receivedSensorSerialNumber
-        }
-        
-        // sensor serial number as String
-        let receivedSensorSerialNumberAsString = receivedSensorSerialNumber?.serialNumber
-        
-        if let receivedSensorSerialNumberAsString = receivedSensorSerialNumberAsString {
-            // is it a new value ?
-            if sensorSerialNumber != receivedSensorSerialNumberAsString {
-                trace("new sensor detected :  %{public}@", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info, receivedSensorSerialNumberAsString)
-                
-                sensorSerialNumber = receivedSensorSerialNumberAsString
-                
-                // assign sensorStartDate, for this type of transmitter the sensorAge is passed in another call to cgmTransmitterDelegate
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    self.resetSensorHealth()
-                    self.cgmTransmitterDelegate?.newSensorDetected(sensorStartDate: nil)
-                    self.cGMLibre2TransmitterDelegate?.received(serialNumber: receivedSensorSerialNumberAsString, from: self)
-                }
-            }
-            
-        } else {
-            trace("could not created sensor serial number from received sensorUID, sensorUID = %{public}@", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info, sensorUID.hexEncodedString())
-        }
-        
-        trace("patchInfo received :  %{public}@", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info, patchInfo.hexEncodedString())
-        
-        UserDefaults.standard.librePatchInfo = patchInfo
+
+    #endif
+    func received(sensorUID: Data, patchInfo: Data, fram: Data) {
+        receiveLegacyPairing(sensorUID: sensorUID, patchInfo: patchInfo, fram: fram, fromSetup: false, sensorStartDate: nil)
     }
-    
-    func streamingEnabled(successful: Bool) {
-        if successful {
-            trace("received streaming enabled message from NFC with result successful, setting unlockCount to 0", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info)
-            
+
+    private func receiveLegacyPairing(sensorUID: Data, patchInfo: Data, fram: Data, fromSetup: Bool, sensorStartDate: Date?) {
+        guard acceptsCallbacks else { return }
+        runOnCentralQueue { [weak self] in
+            guard let self, !self.isReleased,
+                  let identification = Libre2SensorIdentification(patchInfo: patchInfo), !identification.usesGen2,
+                  let serial = LibreSensorSerialNumber(withUID: sensorUID, with: identification.legacyRadioType) else { return }
+
+            let sensorType = identification.legacyRadioType
+            self.identification = identification
+            self.libreSensorType = sensorType
+            self.tempSensorSerialNumber = serial
+            UserDefaults.standard.libreSensorUID = sensorUID
+            UserDefaults.standard.librePatchInfo = patchInfo
             UserDefaults.standard.libreActiveSensorUnlockCount = 0
 
-        } else {
-            trace("received streaming enabled message from NFC with result unsuccessful", log: log, category: ConstantsLog.categoryCGMLibre2, type: .info)
+            var calibrationFRAM = fram
+            if fromSetup || sensorType.decryptIfPossibleAndNeeded(rxBuffer: &calibrationFRAM, headerLength: 0, log: self.log,
+                                                     patchInfo: patchInfo.hexEncodedString(), uid: Array(sensorUID)) {
+                UserDefaults.standard.libre1DerivedAlgorithmParameters = Libre1DerivedAlgorithmParameters(
+                    bytes: calibrationFRAM, serialNumber: serial.serialNumber, libreSensorType: sensorType
+                )
+            }
+
+            guard self.sensorSerialNumber != serial.serialNumber else { return }
+            self.sensorSerialNumber = serial.serialNumber
+            DispatchQueue.main.async { [weak self] in self?.resetSensorHealth() }
+            if fromSetup {
+                self.pendingLegacySensorStart = (serial.serialNumber, sensorStartDate)
+                return
+            }
+            self.pendingLegacySensorStart = nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.acceptsCallbacks else { return }
+                self.cgmTransmitterDelegate?.newSensorDetected(sensorStartDate: nil)
+                self.cGMLibre2TransmitterDelegate?.received(serialNumber: serial.serialNumber, from: self)
+            }
         }
     }
-    
+
     func nfcScanResult(_ result: LibreNFCScanResult) {
+        guard acceptsCallbacks else { return }
         // Keep the Core NFC error and sensor payload in the developer trace. Only this closed result
         // crosses into the shareable Activity Log, so cancellation and timeout remain distinct from
         // an actual scan failure without exposing a sensor serial number or raw NFC response.
@@ -744,9 +1138,13 @@ extension CGMLibre2Transmitter: LibreNFCDelegate {
             log: log,
             category: ConstantsLog.categoryCGMLibre2,
             type: result == .succeeded ? .info : .error,
-            troubleshooting: .standard(.cgm(source: .libre2, activity: activity)),
+            troubleshooting: .standard(.cgm(source: detectedSensor?.troubleshootingSource ?? (usesGen2 ? .libre2Gen2 : .libre2), activity: activity)),
             developerResult
         )
+
+        #if os(iOS)
+        libreNFC = nil
+        #endif
 
         if result == .succeeded {
             // Avoid triggering the success observer more than once for the same scan.
@@ -761,31 +1159,28 @@ extension CGMLibre2Transmitter: LibreNFCDelegate {
     }
     
     func startBLEScanning() {
-        // NFC has just enabled streaming. The decision is taken on the central queue, which owns the stored identity.
-        runOnCentralQueue { [weak self] in
-            guard let self else { return }
-
-            if let libreSensorType = self.libreSensorType,
-               Libre2SensorIdentity.storedPeripheralBelongsToAnotherSensor(
-                   storedName: self.storedBluetoothName,
-                   scannedName: self.expectedBluetoothNameFromNFC,
-                   usesMacAddressAsBluetoothName: libreSensorType.usesMacAddressAsBluetoothName
-               ) {
-                self.lookForReplacementSensor()
-            } else {
-                // A known sensor is reached with a pending connect (kept in the background), only a new one by scanning.
-                _ = self.connectWithoutNFC(trigger: "after NFC scan")
+        guard acceptsCallbacks else { return }
+        runOnCentralQueue {
+            guard !self.isReleased else { return }
+            if !self.usesGen2 { self.legacyStreamingEnabled = true }
+            #if os(iOS)
+            if !self.usesGen2 {
+                self.connectAfterNFCScan()
+                return
             }
+            #endif
+            _ = self.startScanning()
         }
     }
 
     func nfcScanExpectedDevice(serialNumber: String, macAddress: String) {
-        let expectedBluetoothName = libreSensorType?.usesMacAddressAsBluetoothName == true
-            ? macAddress
-            : "ABBOTT" + serialNumber
-
-        expectedBluetoothNameFromNFC = expectedBluetoothName
-        updateExpectedDeviceName(name: expectedBluetoothName)
+        guard acceptsCallbacks else { return }
+        runOnCentralQueue {
+            guard !self.isReleased, !self.usesGen2 else { return }
+            let name = self.usesLegacyMACAdvertisement ? macAddress : "ABBOTT" + serialNumber
+            self.expectedBluetoothNameFromNFC = name
+            self.updateExpectedDeviceName(name: name)
+        }
     }
 }
 

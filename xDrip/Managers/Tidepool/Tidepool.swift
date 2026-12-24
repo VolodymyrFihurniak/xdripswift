@@ -1111,7 +1111,8 @@ final class TidepoolClient {
         let entries = treatmentEntryAccessor.getTreatments(fromDate: after, toDate: until, on: context)
         var result: [TidepoolTreatmentSample] = []
         for entry in entries {
-            guard !entry.treatmentdeleted, entry.date > after, !entry.objectID.isTemporaryID else { continue }
+            // A qualified meter reading (HI, LO) is not a glucose value.
+            guard !entry.treatmentdeleted, entry.date > after, !entry.objectID.isTemporaryID, entry.meterReadingQualifier == nil else { continue }
             let kind: TidepoolTreatmentSample.Kind
             switch entry.treatmentType {
             case .Insulin: kind = .insulin

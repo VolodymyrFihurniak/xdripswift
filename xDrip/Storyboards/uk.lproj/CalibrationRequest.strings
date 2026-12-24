@@ -19,3 +19,4 @@
 /* Fork: Ukrainian translation completed */
 "singlePointCalibration" = "Стандартне";
 "multiPointCalibration" = "Багатоточкове";
+"allowableBgRange" = "Введіть значення глюкози від %@ до %@ %@.";

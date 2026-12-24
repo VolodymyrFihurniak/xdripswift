@@ -175,7 +175,7 @@ struct GlucoseReportClinicalPageView: View {
                let description = UserDefaults.standard.activeSensorDescription {
                 return description
             }
-            return UserDefaults.standard.cgmTransmitterType?.rawValue ?? configuration.text(.storedCGMReadings)
+            return UserDefaults.standard.cgmTransmitterType?.displayName ?? configuration.text(.storedCGMReadings)
         }
         return UserDefaults.standard.followerDataSourceType.description
     }

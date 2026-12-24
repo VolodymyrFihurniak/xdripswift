@@ -1,3 +1,4 @@
+"common_backfilled" = "Заповнено заднім числом";
 
 /////////////////////////////////////////////////////////////////////////////////////////////
 /////   Translation needed - remove this header after translation                       /////
@@ -343,3 +344,7 @@
 "common_sharedCalendar" = "Спільний календар";
 "common_calendar" = "Календар";
 "common_disabled" = "Вимкнено";
+"next" = "Далі";
+"common_report_aidPeriodFooter" = "Для даних замкнутої петлі рекомендовано 7 днів.";
+"common_report_aidPeriod" = "Дані замкнутої петлі";
+"common_report_notIncluded" = "Не включати";

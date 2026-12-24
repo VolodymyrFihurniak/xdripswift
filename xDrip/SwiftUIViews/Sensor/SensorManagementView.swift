@@ -58,6 +58,7 @@ struct SensorManagementView: View {
                 currentBgDisplay: state.currentBgDisplay,
                 readiness: state.calibrationReadiness,
                 isMgDl: isMgDl,
+                allowableBgRange: state.allowableCalibrationBgRange,
                 onSubmitCalibration: onSubmitCalibration,
                 onCalibrationSaved: {}
             )
@@ -333,6 +334,7 @@ struct SensorManagementView: View {
                 currentBgDisplay: state.currentBgDisplay,
                 readiness: state.calibrationReadiness,
                 isMgDl: isMgDl,
+                allowableBgRange: state.allowableCalibrationBgRange,
                 onSubmitCalibration: onSubmitCalibration,
                 onCalibrationSaved: {
                     refreshView.toggle()
@@ -913,6 +915,7 @@ struct SensorManagementView: View {
                 SensorManagementEnteredBgValue(rawValue: displayEditableBgValue($0.finalValue), valueInMgDl: $0.finalValue)
             },
             calibrationReadiness: calibrationReadiness,
+            allowableCalibrationBgRange: CalibrationInput.range(for: transmitter),
             currentCalibration: currentCalibration,
             calibrationHistory: calibrationHistory
         )
@@ -1151,6 +1154,7 @@ private struct SensorManagementState {
     let noiseState: SensorNoiseState
     let currentBgDisplay: SensorManagementEnteredBgValue?
     let calibrationReadiness: CalibrationReadiness
+    let allowableCalibrationBgRange: ClosedRange<Double>
     let currentCalibration: SensorManagementCalibrationDisplay?
     let calibrationHistory: [SensorManagementCalibrationDisplay]
 }

@@ -53,7 +53,8 @@ def parse(path):
 
 
 def specifiers(value):
-    return sorted(s for s in SPECIFIER.findall(value) if s != "%%")
+    # "%1$@" takes the same argument type as "%@": a translation may number them to reorder.
+    return sorted(re.sub(r"^%\d+\$", "%", s) for s in SPECIFIER.findall(value) if s != "%%")
 
 
 def main(arguments):
