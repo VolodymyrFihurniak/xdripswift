@@ -22,6 +22,8 @@ Devices → **+** → CGM → **SmartGuide**. A notice explains the preparation,
 lists every nearby device that advertises the standard glucose service (`181F`), with its name and signal
 strength, and connects to the one you tap. (xDrip+ does the same: the sensor's name carries no fixed
 prefix.) Scanning runs in the foreground only; once a sensor is known the app reconnects to its address.
+After a failed link it waits before it asks again, at most 8 s once the sensor has delivered readings: a
+longer wait is cut off when iOS suspends the app, with nothing pending to wake it.
 The device screen shows the Bluetooth name, serial, model, manufacturer, firmware and hardware
 revision, the session start (and the one the sensor holds), the session length, the reporting period, the
 last reading, the trend and signal quality the sensor reports, its status flags, the last fingerstick sent,

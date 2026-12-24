@@ -228,7 +228,7 @@ class CGMSmartGuideTransmitter: BluetoothTransmitter, CGMTransmitter {
         guard !released else { return }
         // after a failed link the sensor gets some quiet time: 5, 10, 20, 40, then 80 seconds
         if failures > 0 {
-            let delay = SmartGuidePolicy.failureBackoff(failures: failures)
+            let delay = SmartGuidePolicy.reconnectDelay(failures: failures, hasDelivered: state.lastReadingDate != nil)
             runOnCentralQueue(after: delay) { [weak self] in
                 guard let self = self, !self.released else { return }
                 self.performReconnect(central)

@@ -312,6 +312,17 @@ enum CareSensAirPolicy {
         return 5 * Double(1 << (steps - 1))
     }
 
+    /// The longest wait before asking again for a sensor that has delivered readings.
+    static let maximumDeliveringReconnectDelay: TimeInterval = 8
+
+    /// The wait before the next connection attempt after a failed link. A delayed block only runs while the app is awake, in the background about
+    /// 10 s after a disconnect, and until it has run nothing is pending that could wake the app. So a sensor that has delivered before is asked for
+    /// again within that time. One that has not is being paired with the app in front and keeps the growing pause between pairing prompts.
+    static func reconnectDelay(failures: Int, hasDelivered: Bool) -> TimeInterval {
+        let backoff = failureBackoff(failures: failures)
+        return hasDelivered ? min(backoff, maximumDeliveringReconnectDelay) : backoff
+    }
+
     /// Where to start asking for records: the cursor minus `earlier` (a wire retry only, the session still rejects
     /// consumed sequences).
     static func requestCursor(sessionCursor: Int, earlier: Int) -> Int {

@@ -214,7 +214,7 @@ class CGMCareSensAirTransmitter: BluetoothTransmitter, CGMTransmitter {
         guard !released else { return }
         // after a failed link the transmitter gets some quiet time: 5, 10, 20, 40, then 80 seconds
         if failures > 0 {
-            let delay = CareSensAirPolicy.failureBackoff(failures: failures)
+            let delay = CareSensAirPolicy.reconnectDelay(failures: failures, hasDelivered: state.lastReadingDate != nil)
             runOnCentralQueue(after: delay) { [weak self] in
                 guard let self = self, !self.released else { return }
                 self.performReconnect(central)

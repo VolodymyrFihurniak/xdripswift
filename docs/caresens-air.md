@@ -48,6 +48,8 @@ runs the same handshake and is then dropped again:
 A record that was missed is asked for again from the last received sequence; after two attempts it is given
 up and the device screen names the missing numbers (JugglucoNG behaviour). The base class reconnects with a
 pending connection that completes at the next advertisement, so the app is woken by the sensor itself.
+After a failed link the app waits before it asks again. Once a sensor has delivered readings the wait is at
+most 8 s: a longer one is cut off when iOS suspends the app, with nothing pending to wake it.
 
 ## Glucose
 

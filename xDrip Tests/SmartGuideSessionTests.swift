@@ -217,6 +217,18 @@ final class SmartGuidePolicyTests: XCTestCase {
         XCTAssertEqual(SmartGuidePolicy.failureBackoff(failures: 1000), 80)
     }
 
+    /// A sensor that delivers is asked for again while the app is still awake after the disconnect.
+    func testADeliveringSensorIsAskedForAgainWithinEightSeconds() {
+        XCTAssertEqual(SmartGuidePolicy.reconnectDelay(failures: 1, hasDelivered: true), 5)
+        XCTAssertEqual(SmartGuidePolicy.reconnectDelay(failures: 2, hasDelivered: true), 8)
+        XCTAssertEqual(SmartGuidePolicy.reconnectDelay(failures: 1000, hasDelivered: true), 8)
+    }
+
+    func testASensorThatIsStillBeingPairedKeepsTheGrowingPause() {
+        XCTAssertEqual(SmartGuidePolicy.reconnectDelay(failures: 2, hasDelivered: false), 10)
+        XCTAssertEqual(SmartGuidePolicy.reconnectDelay(failures: 1000, hasDelivered: false), 80)
+    }
+
     func testTheSilenceTimeoutIsTwoPeriodsPlusTenMinutesAndAtLeastTwentyMinutes() {
         XCTAssertEqual(SmartGuidePolicy.silenceTimeout(periodMinutes: 5), 1200)
         XCTAssertEqual(SmartGuidePolicy.silenceTimeout(periodMinutes: 1), 1200)
