@@ -18,7 +18,7 @@ final class SmartGuideDriverTests: XCTestCase {
     func testSmartGuideIsAvailableInTheDirectCGMAddFlow() {
         XCTAssertEqual(BluetoothPeripheralType.smartGuideType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.smartGuideType.rawValue, "SmartGuide")
-        XCTAssertTrue(BluetoothPeripheralType.addFlowPreferredOrder[.CGM]?.contains(.smartGuideType) == true)
+        XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.smartGuideType) == true)
         XCTAssertEqual(BluetoothPeripheralType.smartGuideType.onlineHelpTopic, .addDirectCGM)
         XCTAssertTrue(BluetoothPeripheralType.smartGuideType.offersDiscoveryList)
     }

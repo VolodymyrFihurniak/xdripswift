@@ -36,7 +36,7 @@ final class OttaiDriverTests: XCTestCase {
     func testOttaiIsAvailableInTheDirectCGMAddFlow() {
         XCTAssertEqual(BluetoothPeripheralType.ottaiType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.ottaiType.rawValue, "Ottai")
-        XCTAssertTrue(BluetoothPeripheralType.addFlowPreferredOrder[.CGM]?.contains(.ottaiType) == true)
+        XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.ottaiType) == true)
         XCTAssertEqual(BluetoothPeripheralType.ottaiType.onlineHelpTopic, .addDirectCGM)
         XCTAssertFalse(BluetoothPeripheralType.ottaiType.usesIntermittentConnection)
     }

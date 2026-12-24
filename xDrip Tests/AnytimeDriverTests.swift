@@ -18,7 +18,7 @@ final class AnytimeDriverTests: XCTestCase {
     func testAnytimeIsAvailableInTheDirectCGMAddFlow() {
         XCTAssertEqual(BluetoothPeripheralType.anytimeType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.anytimeType.rawValue, "Anytime")
-        XCTAssertTrue(BluetoothPeripheralType.addFlowPreferredOrder[.CGM]?.contains(.anytimeType) == true)
+        XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.anytimeType) == true)
         XCTAssertEqual(BluetoothPeripheralType.anytimeType.onlineHelpTopic, .addDirectCGM)
         XCTAssertFalse(BluetoothPeripheralType.anytimeType.usesIntermittentConnection)
     }

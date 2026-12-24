@@ -65,6 +65,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild build -project xdrip.xcodeproj -scheme xdrip -configuration Release \
+            -IDEBuildingContinueBuildingAfterErrors=YES \
             -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             2>&1 | tee "$RUNNER_TEMP/device-build.log"
@@ -88,7 +89,7 @@ jobs:
           XCODE_RESULT_BUNDLE: ${{ runner.temp }}/xdrip-tests.xcresult
         run: |
           set +e
-          xcodebuild test -project xdrip.xcodeproj -scheme xdrip -destination "platform=iOS Simulator,id=$TEST_SIMULATOR_ID" -parallel-testing-enabled NO -resultBundlePath "$XCODE_RESULT_BUNDLE" CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
+          xcodebuild test -project xdrip.xcodeproj -scheme xdrip -IDEBuildingContinueBuildingAfterErrors=YES -destination "platform=iOS Simulator,id=$TEST_SIMULATOR_ID" -parallel-testing-enabled NO -resultBundlePath "$XCODE_RESULT_BUNDLE" CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
           test_status=$?
           if [ -d "$XCODE_RESULT_BUNDLE" ]; then
             failed_ids=$(xcrun xcresulttool get test-results summary --path "$XCODE_RESULT_BUNDLE" --format json 2>/dev/null | python3 -c 'import json,sys; [print(f["testIdentifierString"]) for f in json.load(sys.stdin).get("testFailures", [])]' 2>/dev/null)

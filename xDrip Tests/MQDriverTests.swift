@@ -20,7 +20,7 @@ final class MQDriverTests: XCTestCase {
     func testMQIsAvailableInTheDirectCGMAddFlow() {
         XCTAssertEqual(BluetoothPeripheralType.mqType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.mqType.rawValue, "MQ")
-        XCTAssertTrue(BluetoothPeripheralType.addFlowPreferredOrder[.CGM]?.contains(.mqType) == true)
+        XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.mqType) == true)
         XCTAssertEqual(BluetoothPeripheralType.mqType.onlineHelpTopic, .addDirectCGM)
         XCTAssertFalse(BluetoothPeripheralType.mqType.usesIntermittentConnection)
     }

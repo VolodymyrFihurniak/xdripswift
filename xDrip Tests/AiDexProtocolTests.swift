@@ -1122,7 +1122,7 @@ final class AiDexProtocolTests: XCTestCase {
 
     func testAiDexIsAvailableInTheDirectCGMAddFlow() {
         XCTAssertEqual(BluetoothPeripheralType.aiDexType.category(), .CGM)
-        XCTAssertTrue(BluetoothPeripheralType.addFlowPreferredOrder[.CGM]?.contains(.aiDexType) == true)
+        XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.aiDexType) == true)
         XCTAssertEqual(BluetoothPeripheralType.aiDexType.onlineHelpTopic, .addDirectCGM)
         XCTAssertFalse(BluetoothPeripheralType.aiDexType.usesIntermittentConnection)
     }

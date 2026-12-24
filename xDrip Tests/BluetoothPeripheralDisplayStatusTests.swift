@@ -210,7 +210,7 @@ final class BluetoothPeripheralDisplayStatusTests: XCTestCase {
     func testSibionics2IsAvailableInTheDirectCGMAddFlow() {
         XCTAssertEqual(BluetoothPeripheralType.Sibionics2Type.category(), .CGM)
         XCTAssertTrue(
-            BluetoothPeripheralType.addFlowPreferredOrder[.CGM]?.contains(.Sibionics2Type) == true
+            BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.Sibionics2Type) == true
         )
     }
 

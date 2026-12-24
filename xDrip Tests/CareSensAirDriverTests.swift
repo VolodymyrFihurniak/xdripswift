@@ -20,7 +20,7 @@ final class CareSensAirDriverTests: XCTestCase {
     func testCareSensAirIsAvailableInTheDirectCGMAddFlow() {
         XCTAssertEqual(BluetoothPeripheralType.careSensAirType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.careSensAirType.rawValue, "CareSensAir")
-        XCTAssertTrue(BluetoothPeripheralType.addFlowPreferredOrder[.CGM]?.contains(.careSensAirType) == true)
+        XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.careSensAirType) == true)
         XCTAssertEqual(BluetoothPeripheralType.careSensAirType.onlineHelpTopic, .addDirectCGM)
         XCTAssertTrue(BluetoothPeripheralType.careSensAirType.offersDiscoveryList)
     }

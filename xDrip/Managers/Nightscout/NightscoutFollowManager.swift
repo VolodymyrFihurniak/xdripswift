@@ -197,7 +197,7 @@ class NightscoutFollowManager: NSObject {
         
         // API v3 (follower setting): its own endpoint and authorization, see NightscoutFollowerV3
         if NightscoutFollowerV3.isActive {
-            downloadLatestEntriesWithApiV3(nightscoutUrl: nightscoutUrl, count: count, minimumTimeStamp: timeStampOfFirstBgReadingToDowload, requestedGapFillGeneration: requestedGapFillGeneration, mayRefreshBearerToken: true)
+            downloadLatestEntriesWithApiV3(nightscoutUrl: nightscoutUrl, count: count, minimumTimeStamp: downloadFrom, requestedGapFillGeneration: requestedGapFillGeneration, mayRefreshBearerToken: true)
             return
         }
         

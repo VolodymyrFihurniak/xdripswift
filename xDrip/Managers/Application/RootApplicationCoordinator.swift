@@ -1202,7 +1202,7 @@ import AppIntents
         sensorNoiseManager?.update(activeSensor: activeSensor)
         updateLabelsAndChart(overrideApplicationState: true)
         updateMiniChart()
-        updateStatistics(animate: false, overrideApplicationState: true)
+        updateStatistics()
     }
 
     /// Imports readings through the normal glucose path and acknowledges only saved samples.
@@ -1372,7 +1372,7 @@ import AppIntents
                     sensorNoiseManager?.update(activeSensor: activeSensor)
                     updateLabelsAndChart(overrideApplicationState: true)
                     updateMiniChart()
-                    updateStatistics(animate: false, overrideApplicationState: true)
+                    updateStatistics()
                     updateLiveActivityAndWidgets(forceRestart: false)
                     watchManager?.updateWatchApp(forceComplicationUpdate: true)
                 }
@@ -3124,7 +3124,7 @@ import AppIntents
         sensorNoiseManager?.update(activeSensor: activeSensor)
         updateLabelsAndChart(overrideApplicationState: true)
         updateMiniChart()
-        updateStatistics(animate: false, overrideApplicationState: true)
+        updateStatistics()
         updateLiveActivityAndWidgets(forceRestart: false)
         watchManager?.updateWatchApp(forceComplicationUpdate: true)
         return nil
