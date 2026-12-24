@@ -1,0 +1,137 @@
+# Sensors this fork adds
+
+For Dexcom, Libre and transmitters such as MiaoMiao or Bubble, use the
+[upstream documentation](https://xdrip4ios.readthedocs.io/en/latest/connect/cgm/).
+
+| Sensor | Name in the app | Reading every |
+| --- | --- | --- |
+| [Sibionics 1, 2, GS3](#sibionics) | Sibionics 1, Sibionics 2 | 1 min |
+| [Sinocare iCan i3, i6](#ican) | iCan | 1 or 3 min |
+| [AiDex X, LinX](#aidex) | AiDex | 1 min |
+| [Anytime (Yuwell)](#anytime) | Anytime | 3 min |
+| [MQ / Glutec](#mq) | MQ | 3 min |
+| [Ottai, Syai](#ottai) | Ottai | 1 min |
+| [CareSens Air](#caresens-air) | CareSensAir | 5 min |
+| [Accu-Chek SmartGuide](#smartguide) | SmartGuide | 5 min |
+
+Sibionics is this fork's main target. **All the other sensors above have never been tried on a real
+sensor:** their drivers build and pass their tests, but nobody has confirmed that they work. Check
+every value against a meter.
+
+## Add a sensor
+
+1. In **Settings → Data Source** choose **Master**.
+2. Close the manufacturer's app. A sensor talks to one phone at a time.
+3. Open **Devices**, tap **+**, choose **CGM** and then the sensor's name.
+4. Read the notice if one appears, then tap **Scan**.
+5. Tap your sensor in the list of nearby sensors. With several in range, hold the phone close to
+   yours and pick the strongest signal.
+
+Keep the app open while it scans and connects for the first time. Only one CGM can be connected:
+before adding another, disconnect or delete the current one.
+
+## Calibration
+
+Sibionics has its own [calibration methods](../sibionics2-troubleshooting.md#calibration-methods).
+
+For iCan, AiDex, Anytime, Ottai and CareSens Air a fingerstick entered with the calibration button
+shifts the sensor's value inside the app; nothing is written to the sensor. MQ and SmartGuide are
+different, see their sections.
+
+To calibrate, press and hold the sensor button at the top of **Home**. To remove a calibration, tap
+the sensor button, open the entry under **Calibration History** and swipe the calibration away
+(Sibionics, iCan, AiDex, Anytime, Ottai and CareSens Air).
+
+## When there are no readings
+
+- Open the sensor under **Devices** and read **Last link problem**.
+- Check that Bluetooth is on and the manufacturer's app is closed.
+- **Settings → Troubleshooting → Activity Log** shows what happened, per sensor. Include it when you
+  report a problem.
+
+## Sibionics
+
+Full guide: [Sibionics troubleshooting](../sibionics2-troubleshooting.md).
+
+- **Sibionics 2:** type the 14-character code from the sensor's QR label into **Sensor QR code**, or
+  use **Scan sensor label**. The code sets the factory sensitivity.
+- **Sibionics 1:** European and Chinese sensors are told apart automatically. Scanning the package
+  label under **Factory sensitivity** is optional.
+- **GS3:** add it as Sibionics 1 and turn on **GS3 sensor**.
+- There is no warm-up wait. Sensor life is extended automatically: Sibionics 1 to 23 days 19 hours,
+  GS3 to 15 days 12 hours. Sibionics 2 runs up to 23 days with resets (see the guide).
+- **Glucose model** chooses between the manufacturer's algorithm (**Stock**, the default) and four
+  experimental ones. Changing it recalculates the history.
+
+## iCan
+
+- **Start the sensor with the manufacturer's app first.** This app cannot start one.
+- A missed stretch is fetched afterwards, up to 24 hours back.
+- The app counts 28 days; the model's rated life is shown separately as **Rated end**.
+
+Details: [iCan](../ican.md).
+
+## AiDex
+
+- A sensor that has not been started yet is started by this app.
+- If iOS asks to pair, accept.
+- Sensors advertised as `AiDEX F-…` cannot be used: they need a key from the manufacturer's online
+  service.
+- A missed stretch is fetched afterwards, up to 24 hours back.
+
+Details: [AiDex](../aidex.md).
+
+## Anytime
+
+- Supported families: CT2, CT4 and CT5. CT2.5 and every CT3 model are refused.
+- Readings start after a warm-up of 40 to 180 minutes, depending on the family.
+- A CT4 uses a default factory slope, because there is no way to enter the code from the box, so its
+  values can be less accurate.
+- **Estimate from current after rated life** (CT5, off by default) keeps showing an estimate after the
+  sensor has stopped computing glucose. These look like normal readings. Do not dose on them.
+
+Details: [Anytime](../anytime.md).
+
+## MQ
+
+The transmitter sends an electrical current, not glucose, and this app does not use the
+manufacturer's online service that supplies the sensor's sensitivity. **No value appears until you do
+one of these:**
+
+- Calibrate with a fingerstick (works after about 25 minutes of packets; 40 to 400 mg/dL).
+- Or enter **Sensitivity** under **Algorithm inputs** and choose the **Sensitivity scale**. Values
+  appear after about an hour. A wrong scale gives values about ten times too high or low.
+
+Accuracy has never been compared with a reference. Details: [MQ](../mq.md).
+
+## Ottai
+
+- **The sensor must already be activated** with the manufacturer's app.
+- **You need the sensor material:** the keys and coefficients of your sensor, in the JSON format that
+  JugglucoNG exports. Copy it, then use **Import from clipboard** in the **Sensor material** section
+  before you scan. This app cannot obtain it for you.
+- The material stays in the phone's Keychain and is not in backups.
+- The first 10 minutes after activation are not shown.
+
+Details: [Ottai](../ottai.md).
+
+## CareSens Air
+
+- Have the 6-character PIN from the sensor box. iOS asks for it in its own pairing dialog.
+- The transmitter connects briefly every 5 minutes, so waiting a few minutes is normal.
+- Glucose is calculated in this app and can differ from the manufacturer's app.
+- If pairing keeps failing, forget the device in the iOS **Settings → Bluetooth** and add it again.
+
+Details: [CareSens Air](../caresens-air.md).
+
+## SmartGuide
+
+- Have the 6-digit PIN of the sensor. iOS asks for it in its own pairing dialog.
+- The list shows every nearby device with the standard Bluetooth glucose service, so check the name.
+- A fingerstick you enter is **written to the sensor itself** (40 to 400 mg/dL, at most an hour old).
+  The sensor decides what to do with it.
+- Readings missed while disconnected are asked for afterwards, up to 8 hours back.
+- **Write the session start time to the sensor** changes data in the sensor. Leave it off unless you
+  have a reason.
+
+Details: [SmartGuide](../smartguide.md).

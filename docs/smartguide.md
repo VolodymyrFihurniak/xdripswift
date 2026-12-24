@@ -18,7 +18,7 @@ without checking.
 
 ## Where
 
-Bluetooth → **+** → CGM → **Accu-Chek SmartGuide**. A notice explains the preparation, then **Scan**
+Devices → **+** → CGM → **SmartGuide**. A notice explains the preparation, then **Scan**
 lists every nearby device that advertises the standard glucose service (`181F`), with its name and signal
 strength, and connects to the one you tap. (xDrip+ does the same: the sensor's name carries no fixed
 prefix.) Scanning runs in the foreground only; once a sensor is known the app reconnects to its address.

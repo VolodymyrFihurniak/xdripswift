@@ -1,6 +1,6 @@
 # Nightscout API v3 for follower mode
 
-Settings → Nightscout → Connection → **Use API v3** (follower with Nightscout as the data source only; off by default,
+Settings → Sharing and Services → Nightscout → **Use API v3** (follower with Nightscout as the data source only; off by default,
 `UserDefaults.nightscoutFollowerUseApiV3`). Port of JugglucoNG `drivers/nightscout/NightscoutFollowerV3.kt`; the
 implementation is `NightscoutFollowerV3` at the end of `xDrip/Managers/Nightscout/Endpoint+Nightscout.swift`.
 
@@ -44,7 +44,7 @@ read-only into its own journal and could move them to v3; this app cannot withou
 
 ## Test Connection
 
-With the setting active, Settings → Nightscout → Test Connection exchanges the token (not from the cache) and reads the newest glucose
+With the setting active, Settings → Sharing and Services → Nightscout → Test Connection exchanges the token (not from the cache) and reads the newest glucose
 entry through v3: 200 is success, 401 "Token is not valid" (or "needs an access token" when the field is empty), 403 shows the server's
 message, 404 says the server does not answer v3.
 
