@@ -7,7 +7,9 @@ iPhone or iPad with iOS 17 or later.
 ## Before you replace an existing xDrip4iOS
 
 This fork uses the same bundle identifier as upstream xDrip4iOS (`com.<TEAMID>.xdripswift`), so a
-build made with your team ID installs over your upstream build and keeps its data.
+build made with your team ID installs over your upstream build and is meant to keep its data. That
+holds only if your upstream build is not a newer version than this fork (see
+[`xDrip/Version.xcconfig`](../../xDrip/Version.xcconfig)).
 
 - Make a backup first: **Settings → Data Management → Create Backup**.
 - The fork's database adds records for its own sensors. Upstream xDrip4iOS does not know them, so do
@@ -64,7 +66,7 @@ Apple account. It produces nothing you can install.
 ## Keep your data safe
 
 - **Settings → Data Management → Automatic daily backup** (off by default) saves settings, readings
-  and treatments, without accounts, at most once a day when you open the app. The files are in the
-  Files app under xDrip → Automatic backups.
+  and treatments, without accounts, at most once a day when you open the app. You find the files in
+  the Files app, in this app's own folder, under **Automatic backups**.
 - **Create Backup** and **Restore Backup** are on the same screen.
 - Keys imported for an Ottai sensor are never part of a backup. Keep your own copy.

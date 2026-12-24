@@ -15,7 +15,7 @@ Under **Settings → Alerts and Notifications**.
 | Higher low alarms and spoken readings while driving | **Vehicle mode** | [Vehicle mode](../vehicle-mode.md) |
 | Message someone when a glucose alarm is not answered (needs an Outbound API destination) | **Alarm escalation** | [Alarm escalation](../alarm-escalation.md) |
 | Your own recurring reminders | **Reminders** | [Reminders](../custom-reminders.md) |
-| Fewer alarms while glucose is already turning, quiet hours | **Settings → Experimental features → Alarms** | [Experimental features](../experimental-features.md#smart-alarms) |
+| Smart alarms (fewer alarms while glucose is already turning back) and a quiet window (lows still sound) | **Settings → Experimental features → Alarms** | [Experimental features](../experimental-features.md#smart-alarms), [Quiet window](../experimental-features.md#quiet-window) |
 
 ## Sharing and services
 
@@ -79,6 +79,7 @@ that only show or check more, without touching alarms or uploads.
 
 | Feature | Where | More |
 | --- | --- | --- |
-| Sensor accuracy against fingersticks | **Statistics**, CGM data | [Sensor accuracy](../sensor-accuracy.md) |
-| GRI, MAGE, MODD and other metrics, comparison with the period before | **Statistics**, CGM data | [Advanced metrics](../advanced-glucose-metrics.md) |
+| Time in ranges by time of day, recurring lows and very highs, average rise after meals, Sibionics skin temperature | **Statistics → Summary** | |
+| Sensor accuracy against fingersticks | **Statistics → Summary** | [Sensor accuracy](../sensor-accuracy.md) |
+| GRI, MAGE, MODD and other metrics, comparison with the period before | **Statistics → Summary** | [Advanced metrics](../advanced-glucose-metrics.md) |
 | A widget that changes with the glucose status | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |

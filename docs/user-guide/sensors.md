@@ -59,7 +59,9 @@ Full guide: [Sibionics troubleshooting](../sibionics2-troubleshooting.md).
   label under **Factory sensitivity** is optional.
 - **GS3:** add it as Sibionics 1 and turn on **GS3 sensor**.
 - There is no warm-up wait. Sensor life is extended automatically: Sibionics 1 to 23 days 19 hours,
-  GS3 to 15 days 12 hours. Sibionics 2 runs up to 23 days with resets (see the guide).
+  GS3 to 15 days 12 hours.
+- **Sibionics 2** runs up to 23 days with sensor resets. Four hours before day 23 the app resets the
+  sensor even when **Automatic sensor reset** is off.
 - **Glucose model** chooses between the manufacturer's algorithm (**Stock**, the default) and four
   experimental ones. Changing it recalculates the history.
 
@@ -119,6 +121,8 @@ Details: [Ottai](../ottai.md).
 
 - Have the 6-character PIN from the sensor box. iOS asks for it in its own pairing dialog.
 - The transmitter connects briefly every 5 minutes, so waiting a few minutes is normal.
+- A transmitter with firmware 1.5 or later that belongs to another app refuses this phone. The device
+  screen says so.
 - Glucose is calculated in this app and can differ from the manufacturer's app.
 - If pairing keeps failing, forget the device in the iOS **Settings → Bluetooth** and add it again.
 
