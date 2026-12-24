@@ -55,7 +55,15 @@ jobs:
           if ! xcrun simctl list runtimes available | grep -Fq "$runtime_id"; then
             xcodebuild -downloadPlatform iOS -buildVersion "$sdk_version"
           fi
-          simulator_id=$(xcrun simctl create "xDrip CI iPhone 17" "com.apple.CoreSimulator.SimDeviceType.iPhone-17" "$runtime_id")
+          # A device type that does not fit the runtime cannot be created ("Incompatible device"),
+          # so take an iPhone the runner already has for it, as upstream does.
+          simulator_id=$(xcrun simctl list devices available --json | jq -r --arg runtime "$runtime_id" \
+            '[.devices[$runtime][]? | select(.name | startswith("iPhone")) | .udid] | first // empty')
+          if [ -z "$simulator_id" ]; then
+            device_type=$(xcrun simctl list runtimes --json | jq -r --arg runtime "$runtime_id" \
+              '[.runtimes[] | select(.identifier == $runtime) | .supportedDeviceTypes[]? | select(.productFamily == "iPhone") | .identifier] | last // empty')
+            simulator_id=$(xcrun simctl create "xDrip CI iPhone" "$device_type" "$runtime_id")
+          fi
           echo "TEST_SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
 
       - name: Run xDrip tests
