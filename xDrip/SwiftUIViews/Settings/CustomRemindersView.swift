@@ -38,6 +38,15 @@ struct CustomRemindersSettingsProvider: SettingsNativeSectionProvider {
                                 LabeledContent(CustomReminderTexts.text("listRow", "Your reminders"),
                                                value: CustomRemindersSettingsProvider.summary() ?? Texts_Common.off)
                             })
+                        })),
+            SettingsRow(id: "reminders.morningSummary", title: CustomReminderTexts.text("summary.row", "Morning summary of the night"), accessory: .none,
+                        control: .custom(content: {
+                            AnyView(NavigationLink {
+                                MorningSummaryView()
+                            } label: {
+                                LabeledContent(CustomReminderTexts.text("summary.row", "Morning summary of the night"),
+                                               value: MorningSummarySettings.load().rowValue)
+                            })
                         }))
         ]
     }
@@ -56,6 +65,51 @@ struct CustomRemindersSettingsProvider: SettingsNativeSectionProvider {
     func completeSettingsViewRefreshNeeded(index: Int) -> Bool { false }
     func storeMessageHandler(messageHandler: @escaping ((String, String) -> Void)) {}
     func storeRowReloadClosure(rowReloadClosure: @escaping ((Int) -> Void)) {}
+}
+
+// MARK: - Morning summary
+
+/// The settings of the morning summary of the night (`MorningSummaryScheduler` in CustomReminders.swift).
+struct MorningSummaryView: View {
+    @State private var settings = MorningSummarySettings.load()
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(CustomReminderTexts.text("summary.enable", "Send a summary"), isOn: binding(\.enabled))
+                if settings.enabled {
+                    DatePicker(CustomReminderTexts.text("summary.nightStart", "Night starts"),
+                               selection: timeBinding(\.nightStartMinutes), displayedComponents: .hourAndMinute)
+                    DatePicker(CustomReminderTexts.text("summary.send", "Send at"),
+                               selection: timeBinding(\.sendMinutes), displayedComponents: .hourAndMinute)
+                }
+            } footer: {
+                Text(CustomReminderTexts.text("summary.footer", "A silent notification about the night, kept up to date with every reading."))
+            }
+        }
+        .navigationTitle(CustomReminderTexts.text("summary.row", "Morning summary of the night"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func binding(_ keyPath: WritableKeyPath<MorningSummarySettings, Bool>) -> Binding<Bool> {
+        Binding(get: { settings[keyPath: keyPath] }, set: { value in
+            settings[keyPath: keyPath] = value
+            save()
+        })
+    }
+
+    private func timeBinding(_ keyPath: WritableKeyPath<MorningSummarySettings, Int>) -> Binding<Date> {
+        Binding(get: { MorningSummarySettings.timeOfDay(settings[keyPath: keyPath]) }, set: { value in
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: value)
+            settings[keyPath: keyPath] = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+            save()
+        })
+    }
+
+    private func save() {
+        settings.save()
+        MorningSummaryScheduler.shared.settingsChanged()
+    }
 }
 
 // MARK: - Wording

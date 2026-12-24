@@ -364,3 +364,127 @@ final class CustomRemindersTests: XCTestCase {
         XCTAssertTrue(store.settings.quietAtNight)
     }
 }
+
+/// The morning summary of the night (`MorningSummaryPlanner` in CustomReminders.swift). Expected values come from
+/// tools/morning_summary_reference.py (a Python port), not from reading the Swift.
+final class MorningSummaryTests: XCTestCase {
+    private let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    /// 2026-12-08 23:00 to 2026-12-09 07:00 UTC.
+    private let night = MorningSummaryNight(start: Date(timeIntervalSince1970: 1_796_770_800),
+                                            send: Date(timeIntervalSince1970: 1_796_799_600))
+
+    private func reading(_ minute: Int, _ mgDl: Double) -> (date: Date, mgDl: Double) {
+        (date: night.start.addingTimeInterval(Double(minute) * 60), mgDl: mgDl)
+    }
+
+    private func summary(_ readings: [(date: Date, mgDl: Double)]) -> MorningSummary? {
+        MorningSummaryPlanner.summary(readings: readings, night: night, lowLimit: 70, highLimit: 180)
+    }
+
+    private func assertNight(_ now: TimeInterval, _ expected: (start: TimeInterval, send: TimeInterval)?,
+                             start: Int = 23 * 60, send: Int = 7 * 60, calendar: Calendar? = nil, line: UInt = #line) {
+        let settings = MorningSummarySettings(enabled: true, nightStartMinutes: start, sendMinutes: send)
+        let result = MorningSummaryPlanner.night(at: Date(timeIntervalSince1970: now), settings: settings, calendar: calendar ?? utc)
+        XCTAssertEqual(result?.start.timeIntervalSince1970, expected?.start, line: line)
+        XCTAssertEqual(result?.send.timeIntervalSince1970, expected?.send, line: line)
+    }
+
+    func testTheNightRunsFromTheStartTimeToTheSendTime() {
+        assertNight(1_796_731_200, nil)
+        assertNight(1_796_772_600, (1_796_770_800, 1_796_799_600))
+        assertNight(1_796_785_200, (1_796_770_800, 1_796_799_600))
+        // at the send time the next summary belongs to the night that starts in the evening
+        assertNight(1_796_799_600, nil)
+        // both times on the same day
+        assertNight(1_796_792_400, (1_796_778_000, 1_796_806_800), start: 60, send: 9 * 60)
+    }
+
+    func testTheNightKeepsItsClockTimesOverTheChangeToSummerTime() throws {
+        var kyiv = Calendar(identifier: .gregorian)
+        kyiv.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Kyiv"))
+        // 2027-03-28 01:00 local: the night is seven hours long
+        assertNight(1_806_188_400, (1_806_181_200, 1_806_206_400), calendar: kyiv)
+    }
+
+    func testSummaryOfANightWithAGapAndTwoLows() throws {
+        let values: [Int: Double] = [60: 60, 65: 60, 70: 60, 75: 60, 200: 210, 300: 65, 305: 65, 400: 181]
+        let minutes: [Int] = Array(stride(from: 5, through: 470, by: 5)).filter { $0 <= 120 || $0 >= 180 }
+        let readings = minutes.map { reading($0, values[$0] ?? 110) }
+        let result = try XCTUnwrap(summary(readings))
+
+        XCTAssertEqual(result.inRangePercent, 90)
+        XCTAssertEqual(result.averageMgDl, 108.56626506024097, accuracy: 1e-9)
+        XCTAssertEqual(result.lowestMgDl, 60)
+        XCTAssertEqual(result.lowestAt.timeIntervalSince(night.start), 3_600)
+        XCTAssertEqual(result.highestMgDl, 210)
+        XCTAssertEqual(result.highestAt.timeIntervalSince(night.start), 12_000)
+        XCTAssertEqual(result.lowEpisodes, 2)
+        XCTAssertEqual(result.missing, 3_600)
+        XCTAssertEqual(result.lastReading.timeIntervalSince(night.start), 28_200)
+
+        // in range and average, the extremes, the lows and the gap; the readings lasted until the end
+        let lines = MorningSummaryPlanner.body(result, night: night, lowLimit: 70, isMgDl: true).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertTrue(lines[0].contains("90"))
+        XCTAssertTrue(lines[0].contains("109"))
+        XCTAssertTrue(lines[1].contains("60"))
+        XCTAssertTrue(lines[1].contains("210"))
+        XCTAssertTrue(lines[2].contains("70"))
+    }
+
+    func testReadingsThatStopEarlyAreMentioned() throws {
+        let readings = stride(from: 5, through: 60, by: 5).map { reading($0, 100) }
+        let result = try XCTUnwrap(summary(readings))
+        XCTAssertEqual(result.lowEpisodes, 0)
+        XCTAssertEqual(result.missing, 0)
+
+        // in range and average, the extremes, no lows, and until when the readings came
+        let lines = MorningSummaryPlanner.body(result, night: night, lowLimit: 70, isMgDl: true).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 4)
+    }
+
+    func testAnHourOfReadingsIsNeeded() {
+        XCTAssertNil(summary(stride(from: 5, through: 55, by: 5).map { reading($0, 100) }))
+        XCTAssertEqual(summary(stride(from: 5, through: 60, by: 5).map { reading($0, 100) })?.lastReading.timeIntervalSince(night.start), 3_600)
+        XCTAssertNil(summary([]))
+    }
+
+    func testOnlyGapsOverFifteenMinutesCount() throws {
+        let result = try XCTUnwrap(summary([0, 15, 30, 45, 60, 76, 90].map { reading($0, 100) }))
+        XCTAssertEqual(result.missing, 960)
+    }
+
+    func testValuesOutsideTheSensorRangeAndOutsideTheNightAreLeftOut() throws {
+        var readings = [reading(-5, 50)]
+        readings.append(contentsOf: stride(from: 0, through: 60, by: 10).map { reading($0, 100) })
+        readings.append(contentsOf: [reading(65, 30), reading(70, 500), reading(540, 40)])
+        let result = try XCTUnwrap(summary(readings))
+        XCTAssertEqual(result.averageMgDl, 100)
+        XCTAssertEqual(result.lowestMgDl, 100)
+        XCTAssertEqual(result.lowEpisodes, 0)
+        XCTAssertEqual(result.lastReading.timeIntervalSince(night.start), 3_600)
+    }
+
+    func testPercentagesAreRoundedAsOnHome() throws {
+        let values: [(Int, Double)] = [(0, 60), (10, 100), (20, 200), (30, 100), (40, 100), (50, 100), (60, 100)]
+        let result = try XCTUnwrap(summary(values.map { reading($0.0, $0.1) }))
+        // 14.3 / 71.4 / 14.3 %: the largest remainder gets the missing point, so 72 and not 71
+        XCTAssertEqual(result.inRangePercent, 72)
+    }
+
+    func testSettingsAreOffUntilTheyAreSaved() throws {
+        let name = "MorningSummaryTests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        XCTAssertEqual(MorningSummarySettings.load(from: defaults), MorningSummarySettings(enabled: false, nightStartMinutes: 1_380, sendMinutes: 420))
+
+        let saved = MorningSummarySettings(enabled: true, nightStartMinutes: 1_320, sendMinutes: 450)
+        saved.save(to: defaults)
+        XCTAssertEqual(MorningSummarySettings.load(from: defaults), saved)
+    }
+}

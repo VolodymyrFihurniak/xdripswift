@@ -914,6 +914,8 @@ import AppIntents
         
         // the outbound API reads the newest reading from the same accessor
         OutboundApiManager.shared.configure(bgReadingsAccessor: bgReadingsAccessor)
+        // the morning summary reads the night's readings
+        MorningSummaryScheduler.shared.configure(bgReadingsAccessor: bgReadingsAccessor)
         // an InfluxDB destination also writes the calibrations and the meter values
         if let calibrationsAccessor = calibrationsAccessor {
             OutboundApiManager.shared.configure(calibrationsAccessor: calibrationsAccessor, managedObjectContext: coreDataManager.mainManagedObjectContext)
@@ -1552,6 +1554,9 @@ import AppIntents
                 
                 // Outbound API: Telegram bot and JSON webhook destinations, if the user set any up
                 OutboundApiManager.shared.processNewReading()
+                
+                // the pending morning summary of the night gets the newest figures
+                MorningSummaryScheduler.shared.refresh()
                 
                 // Tidepool: uploads readings and treatments, at most every 15 minutes, once the user has signed in
                 TidepoolManager.shared.processNewData()
@@ -3732,8 +3737,10 @@ extension RootApplicationCoordinator: @preconcurrency UNUserNotificationCenterDe
         } else if notification.request.identifier.hasPrefix(SensorExpiryReminderManager.notificationPrefix)
                     || notification.request.identifier.hasPrefix(Sibionics2ResetReminder.notificationPrefix) {
             completionHandler([.banner, .list, .sound])
-        } else if notification.request.identifier.hasPrefix(CustomReminderPlanner.identifierPrefix) {
-            // a custom reminder: banner with sound unless the reminder is silent; spoken when the reminder says so
+        } else if notification.request.identifier.hasPrefix(CustomReminderPlanner.identifierPrefix)
+                    || notification.request.identifier == MorningSummaryPlanner.notificationIdentifier {
+            // a custom reminder: banner with sound unless the reminder is silent; spoken when the reminder says so.
+            // The morning summary of the night has no sound, so only its banner shows.
             completionHandler(CustomReminderScheduler.presentationOptions(for: notification))
         } else if notification.request.identifier == BluetoothPeripheralManager.bluetoothOffNotificationIdentifier {
             // Bluetooth was switched off while the app is open (possibly on another screen than Home): show the banner, without sound
@@ -4052,6 +4059,9 @@ extension RootApplicationCoordinator: @preconcurrency FollowerDelegate {
                 
                 // check alerts, create notification, set app badge
                 checkAlertsCreateNotificationAndSetAppBadge()
+                
+                // the pending morning summary of the night gets the newest figures
+                MorningSummaryScheduler.shared.refresh()
                 
                 healthKitManager?.storeBgReadings()
                 

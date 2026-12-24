@@ -666,3 +666,201 @@ enum CustomReminderScheduler {
         }
     }
 }
+
+// MARK: - Morning summary of the night
+
+/// The morning summary of the night (fork feature, docs/custom-reminders.md): a silent notification with the night's
+/// time in range, average, lowest, highest and lows. iOS cannot run code at the send time in a suspended app, so the
+/// notification is scheduled in advance and replaced, with newer figures, at every new reading of the night. It is
+/// therefore delivered even when readings stop, and then says up to when they came.
+struct MorningSummarySettings: Codable, Equatable {
+    static let key = "morningSummarySettings"
+
+    var enabled = false
+    /// Minutes after midnight.
+    var nightStartMinutes = 23 * 60
+    /// Minutes after midnight: when the summary is delivered, which is also the end of the night.
+    var sendMinutes = 7 * 60
+
+    static func load(from defaults: UserDefaults = .standard) -> MorningSummarySettings {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(MorningSummarySettings.self, from: $0) } ?? MorningSummarySettings()
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        defaults.set(try? JSONEncoder().encode(self), forKey: MorningSummarySettings.key)
+    }
+
+    /// A time of day in minutes after midnight, as a date of today.
+    static func timeOfDay(_ minutes: Int) -> Date {
+        Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+    }
+
+    /// Shown on the settings row: the send time, or off.
+    var rowValue: String {
+        enabled ? MorningSummarySettings.timeOfDay(sendMinutes).formatted(date: .omitted, time: .shortened) : Texts_Common.off
+    }
+}
+
+struct MorningSummaryNight: Equatable {
+    let start: Date
+    let send: Date
+}
+
+struct MorningSummary: Equatable {
+    /// Share of readings in range, rounded as Home and Statistics round it.
+    let inRangePercent: Int
+    let averageMgDl: Double
+    let lowestMgDl: Double
+    let lowestAt: Date
+    let highestMgDl: Double
+    let highestAt: Date
+    /// Episodes below the low limit; readings at most 15 minutes apart are one episode.
+    let lowEpisodes: Int
+    /// Time without readings (gaps over 15 minutes) between the start of the night and the last reading.
+    let missing: TimeInterval
+    let lastReading: Date
+}
+
+enum MorningSummaryPlanner {
+    static let notificationIdentifier = "morningSummary.night"
+    /// A longer pause between two readings counts as a gap.
+    static let gapLimit: TimeInterval = 15 * 60
+    /// Less than this much of the night with readings is not worth a summary.
+    static let minimumCovered: TimeInterval = 3600
+    /// Gaps adding up to less than this are not mentioned.
+    static let reportedMissing: TimeInterval = 30 * 60
+    /// Readings that stop this long before the send time are mentioned.
+    static let reportedEarlyEnd: TimeInterval = 30 * 60
+    /// A pending notification this close to its time is left alone: a replacement could miss the time.
+    static let lockedBefore: TimeInterval = 60
+
+    /// The night running at `now`: from the last `nightStartMinutes` before the next send time. Nil between the send
+    /// time and the start of the next night.
+    static func night(at now: Date, settings: MorningSummarySettings, calendar: Calendar) -> MorningSummaryNight? {
+        let sendTime = DateComponents(hour: settings.sendMinutes / 60, minute: settings.sendMinutes % 60)
+        guard let send = calendar.nextDate(after: now, matching: sendTime, matchingPolicy: .nextTime) else { return nil }
+        func nightStart(onDayOf date: Date) -> Date? {
+            calendar.date(bySettingHour: settings.nightStartMinutes / 60, minute: settings.nightStartMinutes % 60, second: 0, of: date)
+        }
+        // the night starts on the day of the send time when that is earlier, otherwise the day before
+        var start = nightStart(onDayOf: send)
+        if let sameDay = start, sameDay >= send {
+            start = calendar.date(byAdding: .day, value: -1, to: send).flatMap { nightStart(onDayOf: $0) }
+        }
+        guard let start, start <= now else { return nil }
+        return MorningSummaryNight(start: start, send: send)
+    }
+
+    /// - Parameters:
+    ///   - readings: ascending.
+    static func summary(readings: [(date: Date, mgDl: Double)], night: MorningSummaryNight, lowLimit: Double, highLimit: Double) -> MorningSummary? {
+        let samples = readings.filter {
+            $0.date >= night.start && $0.date <= night.send
+                && $0.mgDl >= ConstantsGlucoseChart.absoluteMinimumChartValueInMgdl && $0.mgDl <= 450
+        }
+        guard let last = samples.last,
+              let lowest = samples.min(by: { $0.mgDl < $1.mgDl }),
+              let highest = samples.max(by: { $0.mgDl < $1.mgDl }) else { return nil }
+
+        var missing: TimeInterval = 0
+        var previous = night.start
+        for sample in samples {
+            let gap = sample.date.timeIntervalSince(previous)
+            if gap > gapLimit { missing += gap }
+            previous = sample.date
+        }
+        guard last.date.timeIntervalSince(night.start) - missing >= minimumCovered else { return nil }
+
+        let values = samples.map { $0.mgDl }
+        return MorningSummary(
+            inRangePercent: GlucoseRangeDistribution(values: values, lowLimit: lowLimit, highLimit: highLimit).wholePercentages[1],
+            averageMgDl: values.reduce(0, +) / Double(values.count),
+            lowestMgDl: lowest.mgDl, lowestAt: lowest.date,
+            highestMgDl: highest.mgDl, highestAt: highest.date,
+            lowEpisodes: GlucoseReportInsights.episodeStarts(samples, threshold: lowLimit, isBelow: true).count,
+            missing: missing, lastReading: last.date)
+    }
+
+    /// The notification text, one fact a line.
+    static func body(_ summary: MorningSummary, night: MorningSummaryNight, lowLimit: Double, isMgDl: Bool) -> String {
+        func value(_ mgDl: Double) -> String { mgDl.mgDlToMmolAndToString(mgDl: isMgDl) }
+        func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+
+        let unit = isMgDl ? Texts_Common.mgdl : Texts_Common.mmol
+        let average: String = value(summary.averageMgDl) + " " + unit
+        var lines: [String] = []
+        lines.append(String(format: CustomReminderTexts.text("summary.range", "In range %d%% · average %@"),
+                            summary.inRangePercent, average))
+        lines.append(String(format: CustomReminderTexts.text("summary.extremes", "Lowest %@ at %@ · highest %@ at %@"),
+                            value(summary.lowestMgDl), time(summary.lowestAt), value(summary.highestMgDl), time(summary.highestAt)))
+        if summary.lowEpisodes == 0 {
+            lines.append(CustomReminderTexts.text("summary.noLows", "No lows"))
+        } else {
+            lines.append(String(format: CustomReminderTexts.text("summary.lows", "Lows below %@: %d"), value(lowLimit), summary.lowEpisodes))
+        }
+        if summary.missing >= reportedMissing {
+            let formatter = DateComponentsFormatter()
+            formatter.unitsStyle = .abbreviated
+            formatter.allowedUnits = [.hour, .minute]
+            lines.append(String(format: CustomReminderTexts.text("summary.missing", "No readings for %@"),
+                                formatter.string(from: summary.missing) ?? ""))
+        }
+        if night.send.timeIntervalSince(summary.lastReading) > reportedEarlyEnd {
+            lines.append(String(format: CustomReminderTexts.text("summary.until", "Readings until %@"), time(summary.lastReading)))
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// Keeps the pending morning summary up to date. Call `refresh` at every new reading.
+@MainActor final class MorningSummaryScheduler {
+    static let shared = MorningSummaryScheduler()
+
+    private var bgReadingsAccessor: BgReadingsAccessor?
+    private static let traceLog = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryAlertManager)
+
+    func configure(bgReadingsAccessor: BgReadingsAccessor) {
+        self.bgReadingsAccessor = bgReadingsAccessor
+        refresh()
+    }
+
+    /// Call after the settings changed: drops the pending notification of the old times and plans again.
+    func settingsChanged() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [MorningSummaryPlanner.notificationIdentifier])
+        refresh()
+    }
+
+    func refresh(now: Date = Date(), calendar: Calendar = .current) {
+        let settings = MorningSummarySettings.load()
+        let center = UNUserNotificationCenter.current()
+        guard settings.enabled else {
+            center.removePendingNotificationRequests(withIdentifiers: [MorningSummaryPlanner.notificationIdentifier])
+            return
+        }
+        // between nights there is nothing to plan, and the delivered summary stays in the list
+        guard let bgReadingsAccessor,
+              let night = MorningSummaryPlanner.night(at: now, settings: settings, calendar: calendar),
+              night.send.timeIntervalSince(now) > MorningSummaryPlanner.lockedBefore else { return }
+
+        let readings = bgReadingsAccessor.getBgReadingsOldestFirst(after: night.start, through: now, limit: 5000)
+            .map { (date: $0.timeStamp, mgDl: $0.finalValue) }
+        let range = UserDefaults.standard.timeInRangeType
+        let lowLimit = range.lowerLimitInMgDl
+        guard let summary = MorningSummaryPlanner.summary(readings: readings, night: night, lowLimit: lowLimit,
+                                                          highLimit: range.higherLimitInMgDl) else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = CustomReminderTexts.text("summary.title", "Night summary")
+        content.body = MorningSummaryPlanner.body(summary, night: night, lowLimit: lowLimit,
+                                                  isMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
+        // no sound: the summary must not wake anyone
+        content.interruptionLevel = .active
+        content.threadIdentifier = "morningSummary"
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: night.send.timeIntervalSince(now), repeats: false)
+        // the same identifier replaces the notification planned at the previous reading
+        center.add(UNNotificationRequest(identifier: MorningSummaryPlanner.notificationIdentifier, content: content, trigger: trigger),
+                   withCompletionHandler: nil)
+        trace("morning summary planned in %{public}d minutes", log: Self.traceLog, category: ConstantsLog.categoryAlertManager,
+              type: .debug, Int(night.send.timeIntervalSince(now) / 60))
+    }
+}
