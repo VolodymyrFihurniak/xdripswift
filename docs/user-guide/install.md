@@ -47,7 +47,7 @@ Apple account. It produces nothing you can install.
 
 ## Build with Xcode on a Mac
 
-1. Install Xcode (the workflows use 26.2), JDK 17 and Gradle 9.5.0.
+1. Install Xcode (the workflows use 27.1), JDK 17 and Gradle 9.5.0.
 2. Build the Kotlin framework the project links to. Do this before the first build and again after
    anything in `Sibionics2Core` changes:
 
