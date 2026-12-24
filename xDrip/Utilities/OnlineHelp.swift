@@ -117,7 +117,29 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
     case careLinkFollower
     case medtrumEasyViewFollower
 
-    /// The case-sensitive documentation path relative to `/en/latest/`.
+    // Sensors this fork adds. The upstream documentation does not cover them, so their help opens
+    // the sensor guide in this repository (`docs/user-guide/sensors.md`).
+    case sibionics
+    case iCan
+    case aiDex
+    case anytime
+    case mq
+    case ottai
+    case careSensAir
+    case smartGuide
+
+    /// Whether the topic is a section of the fork's sensor guide on GitHub rather than a Read the Docs page.
+    var isForkSensorGuide: Bool {
+        switch self {
+        case .sibionics, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// The case-sensitive documentation path relative to `/en/latest/`, or, for the fork's sensor
+    /// guide, relative to the repository root.
     ///
     /// Paths deliberately end in `/` because Read the Docs serves these pages as directories.
     /// Do not include a leading slash, host, language prefix, query string, or heading fragment.
@@ -207,6 +229,8 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
             return "connect/careLink/"
         case .medtrumEasyViewFollower:
             return "connect/medtrumEasyView/"
+        case .sibionics, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide:
+            return "docs/user-guide/sensors.md"
         }
     }
 
@@ -228,6 +252,22 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
             return "percentage-of-readings-received"
         case .libre3Credentials:
             return "libre-3-credentials"
+        case .sibionics:
+            return "sibionics"
+        case .iCan:
+            return "ican"
+        case .aiDex:
+            return "aidex"
+        case .anytime:
+            return "anytime"
+        case .mq:
+            return "mq"
+        case .ottai:
+            return "ottai"
+        case .careSensAir:
+            return "caresens-air"
+        case .smartGuide:
+            return "smartguide"
         default:
             return nil
         }
@@ -251,6 +291,8 @@ enum OnlineHelp {
     private static let translatedHost = "xdrip4ios-readthedocs-io.translate.goog"
     private static let documentationBasePath = "/en/latest/"
     private static let documentationBaseLanguage = "en"
+    private static let forkGuideHost = "github.com"
+    private static let forkRepositoryBasePath = "/VolodymyrFihurniak/xdripswift/blob/master/"
 
     /// Builds the production URL using the app language and the saved translation preference.
     ///
@@ -276,6 +318,17 @@ enum OnlineHelp {
         languageIdentifier: String?,
         translate: Bool
     ) -> URL? {
+        // The fork's guide is a GitHub page and is opened directly: the translation preference
+        // covers Read the Docs only.
+        if topic.isForkSensorGuide {
+            var guide = URLComponents()
+            guide.scheme = scheme
+            guide.host = forkGuideHost
+            guide.path = forkRepositoryBasePath + topic.relativePath
+            guide.fragment = topic.fragment
+            return guide.url
+        }
+
         let languageCode = normalizedLanguageCode(from: languageIdentifier)
         let shouldTranslate = translate
             && languageCode != nil
@@ -432,8 +485,22 @@ extension BluetoothPeripheralType {
             return .followerHeartbeat
         case .MedtrumTouchCareNanoType:
             return .medtrumNano
-        case .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType:
-            return .addDirectCGM
+        case .Sibionics1Type, .Sibionics2Type:
+            return .sibionics
+        case .iCanType:
+            return .iCan
+        case .aiDexType:
+            return .aiDex
+        case .anytimeType:
+            return .anytime
+        case .mqType:
+            return .mq
+        case .ottaiType:
+            return .ottai
+        case .careSensAirType:
+            return .careSensAir
+        case .smartGuideType:
+            return .smartGuide
         }
     }
 }
