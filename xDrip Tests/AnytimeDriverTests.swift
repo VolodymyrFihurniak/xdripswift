@@ -19,7 +19,7 @@ final class AnytimeDriverTests: XCTestCase {
         XCTAssertEqual(BluetoothPeripheralType.anytimeType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.anytimeType.rawValue, "Anytime")
         XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.anytimeType) == true)
-        XCTAssertEqual(BluetoothPeripheralType.anytimeType.onlineHelpTopic, .addDirectCGM)
+        XCTAssertEqual(BluetoothPeripheralType.anytimeType.onlineHelpTopic, .anytime)
         XCTAssertFalse(BluetoothPeripheralType.anytimeType.usesIntermittentConnection)
     }
 

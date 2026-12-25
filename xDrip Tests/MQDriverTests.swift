@@ -21,7 +21,7 @@ final class MQDriverTests: XCTestCase {
         XCTAssertEqual(BluetoothPeripheralType.mqType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.mqType.rawValue, "MQ")
         XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.mqType) == true)
-        XCTAssertEqual(BluetoothPeripheralType.mqType.onlineHelpTopic, .addDirectCGM)
+        XCTAssertEqual(BluetoothPeripheralType.mqType.onlineHelpTopic, .mq)
         XCTAssertFalse(BluetoothPeripheralType.mqType.usesIntermittentConnection)
     }
 

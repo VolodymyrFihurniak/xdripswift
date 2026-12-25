@@ -21,7 +21,7 @@ final class CareSensAirDriverTests: XCTestCase {
         XCTAssertEqual(BluetoothPeripheralType.careSensAirType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.careSensAirType.rawValue, "CareSensAir")
         XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.careSensAirType) == true)
-        XCTAssertEqual(BluetoothPeripheralType.careSensAirType.onlineHelpTopic, .addDirectCGM)
+        XCTAssertEqual(BluetoothPeripheralType.careSensAirType.onlineHelpTopic, .careSensAir)
         XCTAssertTrue(BluetoothPeripheralType.careSensAirType.offersDiscoveryList)
     }
 

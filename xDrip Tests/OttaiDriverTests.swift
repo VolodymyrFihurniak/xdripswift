@@ -37,7 +37,7 @@ final class OttaiDriverTests: XCTestCase {
         XCTAssertEqual(BluetoothPeripheralType.ottaiType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.ottaiType.rawValue, "Ottai")
         XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.ottaiType) == true)
-        XCTAssertEqual(BluetoothPeripheralType.ottaiType.onlineHelpTopic, .addDirectCGM)
+        XCTAssertEqual(BluetoothPeripheralType.ottaiType.onlineHelpTopic, .ottai)
         XCTAssertFalse(BluetoothPeripheralType.ottaiType.usesIntermittentConnection)
     }
 

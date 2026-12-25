@@ -19,7 +19,7 @@ final class SmartGuideDriverTests: XCTestCase {
         XCTAssertEqual(BluetoothPeripheralType.smartGuideType.category(), .CGM)
         XCTAssertEqual(BluetoothPeripheralType.smartGuideType.rawValue, "SmartGuide")
         XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.smartGuideType) == true)
-        XCTAssertEqual(BluetoothPeripheralType.smartGuideType.onlineHelpTopic, .addDirectCGM)
+        XCTAssertEqual(BluetoothPeripheralType.smartGuideType.onlineHelpTopic, .smartGuide)
         XCTAssertTrue(BluetoothPeripheralType.smartGuideType.offersDiscoveryList)
     }
 

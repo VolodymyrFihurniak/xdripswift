@@ -1933,7 +1933,7 @@ extension StatisticsManager {
     private func csvTreatments(from: Date, to: Date) throws -> [GlucoseCSVTreatment] {
         let context = coreDataManager.privateManagedObjectContext
         let request: NSFetchRequest<TreatmentEntry> = TreatmentEntry.fetchRequest()
-        request.predicate = NSPredicate(format: "date >= %@ AND date < %@ AND treatmentdeleted == NO", from as NSDate, to as NSDate)
+        request.predicate = NSPredicate(format: "date >= %@ AND date < %@ AND (treatmentdeleted == NO OR treatmentdeleted == nil)", from as NSDate, to as NSDate)
         request.sortDescriptors = [NSSortDescriptor(key: #keyPath(TreatmentEntry.date), ascending: true)]
 
         var result: Result<[GlucoseCSVTreatment], Error> = .success([])

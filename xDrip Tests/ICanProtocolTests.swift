@@ -533,7 +533,7 @@ final class ICanProtocolTests: XCTestCase {
     func testICanIsAvailableInTheDirectCGMAddFlow() {
         XCTAssertEqual(BluetoothPeripheralType.iCanType.category(), .CGM)
         XCTAssertTrue(BluetoothPeripheralType.preferredSelectionOrder[.CGM]?.contains(.iCanType) == true)
-        XCTAssertEqual(BluetoothPeripheralType.iCanType.onlineHelpTopic, .addDirectCGM)
+        XCTAssertEqual(BluetoothPeripheralType.iCanType.onlineHelpTopic, .iCan)
         XCTAssertFalse(BluetoothPeripheralType.iCanType.usesIntermittentConnection)
     }
 
