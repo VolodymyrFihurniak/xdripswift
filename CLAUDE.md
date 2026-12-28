@@ -168,7 +168,7 @@ at `master`, so a new section opens only after it is merged.
 ## Sibionics GS3 China
 
 Its own sensor type, not the V120 driver (`docs/sibionics-gs3-china.md`; Glucy, formerly JugglucoNG, `drivers/sibionics/SibionicsGs3*` +
-`SibionicsGs1ProStoragePolicy.kt`, commit `689735cd`; **never compiled by Xcode, never tried on a sensor**):
+`SibionicsGs1ProStoragePolicy.kt`, commit `689735cd`; **builds and passes its tests in CI (2026-12-28), never tried on a sensor or a phone**):
 `xDrip/BluetoothTransmitter/CGM/SibionicsGs3/SibionicsGs3Protocol.swift` (frames `len cmd payload crc`, AES-128-OFB and RC4, builders and parsers,
 16-byte records whose glucose fields carry a second AES layer, sensor address from `2A25` or the advertisement), `SibionicsGs3Session.swift`
 (handshake with the V3 -> V3 plain -> V2 fallback, reading times and anchor, display-anchored values (the sensor gives one every 5th minute, its

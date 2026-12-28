@@ -5,7 +5,8 @@ manufacturer's app. This is **not** the international GS3 (the US one included):
 **Sibionics GS3** and runs on the protocol the app already has, see
 [Sibionics troubleshooting](sibionics2-troubleshooting.md#sibionics-gs3).
 
-**Nothing in this driver has been compiled by Xcode or tried on a real sensor.** It is a port of
+**Nothing in this driver has been tried on a real sensor or a phone.** It builds and passes its unit
+tests in CI, which is all that has been checked. It is a port of
 [Glucy](https://github.com/ctqvva/Glucy) (formerly JugglucoNG),
 `drivers/sibionics/SibionicsGs3*` and `SibionicsGs1ProStoragePolicy.kt` (GPL-3.0, commit
 `689735cd0e8fdeb8b3a85e1f2a74df9dfd6a76d8`; protocol notes in its

@@ -17,7 +17,7 @@
 //  - Timers only run while the app is awake, so a timer that fires late never drops a link.
 //  - xDrip does not rewrite stored values, so a late correction of a value already given to it is not applied there.
 //
-//  Never compiled here and never tried on a real sensor or a phone, and the protocol is only partly confirmed on sensors.
+//  Never tried on a real sensor or a phone, and the protocol is only partly confirmed on sensors.
 //
 
 import CoreBluetooth
