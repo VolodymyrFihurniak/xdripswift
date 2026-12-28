@@ -224,6 +224,9 @@ enum CGMTransmitterType:String, CaseIterable {
     /// Accu-Chek SmartGuide CGM. Keep this raw value stable because it is persisted in UserDefaults.
     case smartGuide = "SmartGuide"
 
+    /// Sibionics GS3 sold in China. Keep this raw value stable because it is persisted in UserDefaults.
+    case sibionicsGs3China = "Sibionics GS3 China"
+
     /// The Medtrum pump already uses its own glucose readings. Libre 2 Gen 2
     /// readings are available in xDrip and are excluded from OS-AID sharing.
     var osAidSharingPolicy: OSAidSharingPolicy {
@@ -272,6 +275,9 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .smartGuide:
             return .smartGuide
+
+        case .sibionicsGs3China:
+            return .sibionicsGs3China
 
         }
         
@@ -337,6 +343,10 @@ enum CGMTransmitterType:String, CaseIterable {
             // the session start is derived from the sensor's own clock (CGM Status time offset), a changed start is a new sensor
             return true
 
+        case .sibionicsGs3China:
+            // the driver announces the start it derives from the record index of the first delivery
+            return true
+
         }
     }
     
@@ -391,6 +401,10 @@ enum CGMTransmitterType:String, CaseIterable {
             // the sensor is started with the vendor app, xDrip only follows its session
             return false
 
+        case .sibionicsGs3China:
+            // the driver activates a factory new sensor itself, there is no manual start
+            return false
+
         }
     }
         
@@ -439,6 +453,9 @@ enum CGMTransmitterType:String, CaseIterable {
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
 
         case .smartGuide:
+            return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
+
+        case .sibionicsGs3China:
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
 
         }
@@ -490,6 +507,9 @@ enum CGMTransmitterType:String, CaseIterable {
             return ""
 
         case .smartGuide:
+            return ""
+
+        case .sibionicsGs3China:
             return ""
 
         }
@@ -573,6 +593,9 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .smartGuide:
             return SmartGuideConstants.displayName
+
+        case .sibionicsGs3China:
+            return SibionicsGs3Constants.displayName
         #endif
             
         default:

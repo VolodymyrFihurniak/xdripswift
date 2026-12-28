@@ -128,10 +128,14 @@ phone does not already hold.
 
 ## Sibionics GS3
 
-A GS3 is added as **Sibionics 1** with **GS3 sensor** switched on in its device settings. It then
-always uses the V120 protocol (no Chinese probe), the V115G algorithm, the Hematonix fallback code
-`YEZ1450H` when no label code is known, and the 14 days + 36 hours JugglucoNG allows a GS3. Switching
-it recalculates the sensor's history.
+The international GS3 (the US one included) is added as **Sibionics GS3** in the device list. That is
+a **Sibionics 1** with **GS3 sensor** switched on in its device settings, and the switch can also be
+changed there. It then always uses the V120 protocol (no Chinese probe), the V115G algorithm, the
+Hematonix fallback code `YEZ1450H` when no label code is known, and the 14 days + 36 hours JugglucoNG
+allows a GS3. Switching it recalculates the sensor's history.
+
+The GS3 sold in mainland China is a different sensor with its own protocol: add it as
+**Sibionics GS3 China**, see [Sibionics GS3 China](sibionics-gs3-china.md).
 
 ## Glucose model
 

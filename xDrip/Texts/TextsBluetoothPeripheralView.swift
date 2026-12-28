@@ -1132,6 +1132,66 @@ extension Texts_BluetoothPeripheralView {
     }
 }
 
+// MARK: - Sibionics GS3 China
+
+extension Texts_BluetoothPeripheralView {
+
+    static let sibionicsGs3InternationalSubtitle = NSLocalizedString("sibionicsgs3.internationalSubtitle", tableName: filename, bundle: .main, value: "International", comment: "Add device list: subtitle of the international Sibionics GS3")
+    static let sibionicsGs3ScanNoticeTitle = NSLocalizedString("sibionicsgs3.scanNoticeTitle", tableName: filename, bundle: .main, value: "Sibionics GS3 China Connection", comment: "Title of the notice shown before scanning for a Sibionics GS3 China sensor")
+    static let sibionicsGs3ScanNoticeMessage = NSLocalizedString("sibionicsgs3.scanNoticeMessage", tableName: filename, bundle: .main, value: "For the GS3 sold in China only; the international GS3 is added as Sibionics GS3.\n\nClose the manufacturer's app before connecting. A sensor that was never started is started when xDrip connects to it. Glucose is the value the sensor itself reports.", comment: "Notice shown before scanning for a Sibionics GS3 China sensor")
+    static let sibionicsGs3SectionTitle = NSLocalizedString("sibionicsgs3.sectionTitle", tableName: filename, bundle: .main, value: "Sibionics GS3 China", comment: "Heading of the device screen section of a Sibionics GS3 China sensor")
+    static let sibionicsGs3BluetoothName = NSLocalizedString("sibionicsgs3.bluetoothName", tableName: filename, bundle: .main, value: "Bluetooth name", comment: "Sibionics GS3 China device screen row")
+    static let sibionicsGs3Identity = NSLocalizedString("sibionicsgs3.identity", tableName: filename, bundle: .main, value: "Sensor address", comment: "Sibionics GS3 China device screen row: the address the sensor authenticates with")
+    static let sibionicsGs3ProtocolVersion = NSLocalizedString("sibionicsgs3.protocol", tableName: filename, bundle: .main, value: "Protocol", comment: "Sibionics GS3 China device screen row")
+    static let sibionicsGs3SensorStart = NSLocalizedString("sibionicsgs3.sensorStart", tableName: filename, bundle: .main, value: "Session start", comment: "Sibionics GS3 China device screen row")
+    static let sibionicsGs3RatedEnd = NSLocalizedString("sibionicsgs3.ratedEnd", tableName: filename, bundle: .main, value: "Rated end", comment: "Sibionics GS3 China device screen row")
+    static let sibionicsGs3LastReading = NSLocalizedString("sibionicsgs3.lastReading", tableName: filename, bundle: .main, value: "Last reading", comment: "Sibionics GS3 China device screen row")
+    static let sibionicsGs3WaitingForReading = NSLocalizedString("sibionicsgs3.waitingForReading", tableName: filename, bundle: .main, value: "Waiting for a reading", comment: "Sibionics GS3 China device screen")
+    static let sibionicsGs3Trend = NSLocalizedString("sibionicsgs3.trend", tableName: filename, bundle: .main, value: "Trend reported by the sensor", comment: "Sibionics GS3 China device screen row")
+    static let sibionicsGs3TrendFallingRapidly = NSLocalizedString("sibionicsgs3.trendFallingRapidly", tableName: filename, bundle: .main, value: "Falling quickly", comment: "Sibionics GS3 China trend")
+    static let sibionicsGs3TrendFalling = NSLocalizedString("sibionicsgs3.trendFalling", tableName: filename, bundle: .main, value: "Falling", comment: "Sibionics GS3 China trend")
+    static let sibionicsGs3TrendStable = NSLocalizedString("sibionicsgs3.trendStable", tableName: filename, bundle: .main, value: "Stable", comment: "Sibionics GS3 China trend")
+    static let sibionicsGs3TrendRising = NSLocalizedString("sibionicsgs3.trendRising", tableName: filename, bundle: .main, value: "Rising", comment: "Sibionics GS3 China trend")
+    static let sibionicsGs3TrendRisingRapidly = NSLocalizedString("sibionicsgs3.trendRisingRapidly", tableName: filename, bundle: .main, value: "Rising quickly", comment: "Sibionics GS3 China trend")
+    static let sibionicsGs3TrendNotDetermined = NSLocalizedString("sibionicsgs3.trendNotDetermined", tableName: filename, bundle: .main, value: "Not determined", comment: "Sibionics GS3 China trend")
+    static let sibionicsGs3LastLinkProblem = NSLocalizedString("sibionicsgs3.lastLinkProblem", tableName: filename, bundle: .main, value: "Last link problem", comment: "Sibionics GS3 China device screen row")
+    static let sibionicsGs3NoLinkProblem = NSLocalizedString("sibionicsgs3.noLinkProblem", tableName: filename, bundle: .main, value: "None since the last reading", comment: "Sibionics GS3 China device screen")
+    static let sibionicsGs3ProblemLinkLost = NSLocalizedString("sibionicsgs3.problemLinkLost", tableName: filename, bundle: .main, value: "Link lost", comment: "Sibionics GS3 China link problem")
+    static let sibionicsGs3ProblemTimedOut = NSLocalizedString("sibionicsgs3.problemTimedOut", tableName: filename, bundle: .main, value: "The sensor did not answer in time", comment: "Sibionics GS3 China link problem")
+    static let sibionicsGs3ProblemNotAGs3 = NSLocalizedString("sibionicsgs3.problemNotAGs3", tableName: filename, bundle: .main, value: "The device does not have the GS3 Bluetooth service", comment: "Sibionics GS3 China link problem")
+    static let sibionicsGs3ProblemIdentityUnavailable = NSLocalizedString("sibionicsgs3.problemIdentityUnavailable", tableName: filename, bundle: .main, value: "The sensor address could not be read", comment: "Sibionics GS3 China link problem")
+    static let sibionicsGs3ProblemAuthRejected = NSLocalizedString("sibionicsgs3.problemAuthRejected", tableName: filename, bundle: .main, value: "The sensor refused the authentication", comment: "Sibionics GS3 China link problem")
+    static let sibionicsGs3ProblemBoundToAnotherAccount = NSLocalizedString("sibionicsgs3.problemBoundToAnotherAccount", tableName: filename, bundle: .main, value: "The sensor is bound to another account", comment: "Sibionics GS3 China link problem")
+    static let sibionicsGs3ProblemBindRejected = NSLocalizedString("sibionicsgs3.problemBindRejected", tableName: filename, bundle: .main, value: "The sensor refused to bind", comment: "Sibionics GS3 China link problem")
+    static let sibionicsGs3ProblemNoData = NSLocalizedString("sibionicsgs3.problemNoData", tableName: filename, bundle: .main, value: "No data from the sensor for too long", comment: "Sibionics GS3 China link problem")
+    static let sibionicsGs3ProblemClockRollback = NSLocalizedString("sibionicsgs3.problemClockRollback", tableName: filename, bundle: .main, value: "The phone clock was set back; waiting until time catches up", comment: "Sibionics GS3 China link problem")
+
+    static func sibionicsGs3TrendName(_ trend: SibionicsGs3Trend) -> String {
+        switch trend {
+        case .fallingRapidly: return sibionicsGs3TrendFallingRapidly
+        case .falling: return sibionicsGs3TrendFalling
+        case .stable: return sibionicsGs3TrendStable
+        case .rising: return sibionicsGs3TrendRising
+        case .risingRapidly: return sibionicsGs3TrendRisingRapidly
+        case .notDetermined: return sibionicsGs3TrendNotDetermined
+        }
+    }
+
+    static func sibionicsGs3Problem(_ problem: SibionicsGs3LinkProblem) -> String {
+        switch problem {
+        case .linkLost: return sibionicsGs3ProblemLinkLost
+        case .timedOut: return sibionicsGs3ProblemTimedOut
+        case .notAGs3: return sibionicsGs3ProblemNotAGs3
+        case .identityUnavailable: return sibionicsGs3ProblemIdentityUnavailable
+        case .authRejected: return sibionicsGs3ProblemAuthRejected
+        case .boundToAnotherAccount: return sibionicsGs3ProblemBoundToAnotherAccount
+        case .bindRejected: return sibionicsGs3ProblemBindRejected
+        case .noData: return sibionicsGs3ProblemNoData
+        case .clockRollback: return sibionicsGs3ProblemClockRollback
+        }
+    }
+}
+
 // MARK: - Dexcom G6 preemptive session restart
 
 extension Texts_BluetoothPeripheralView {

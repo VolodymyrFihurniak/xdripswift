@@ -13,7 +13,7 @@ xDrip4iOS is not related to the xDrip+ project for Android.
 
 This repository is a fork of [JohanDegraeve/xdripswift](https://github.com/JohanDegraeve/xdripswift). On top of everything below it adds:
 
-- **More CGM sensors** in Master mode: Sibionics 1, Sibionics 2 and GS3, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and Accu-Chek SmartGuide. Apart from Sibionics, none of them has been tried on a real sensor.
+- **More CGM sensors** in Master mode: Sibionics 1, Sibionics 2, GS3 and GS3 China, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and Accu-Chek SmartGuide. Apart from Sibionics, none of them has been tried on a real sensor, and neither has the GS3 China driver.
 - **More features**, such as Tidepool, Nocturne, Telegram and InfluxDB output, alarm escalation, vehicle mode, reminders, treatment dictation, more meters and pens, and extra statistics.
 
 The online documentation linked on this page is upstream's and does not cover these. Start with the **[user guide for this fork](docs/user-guide/README.md)**: [install and update](docs/user-guide/install.md), [sensors](docs/user-guide/sensors.md) and [features](docs/user-guide/features.md).

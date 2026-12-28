@@ -13,8 +13,9 @@ build fixes after a merged PR go straight to `master`), the verification tools, 
 that broke the CI before. Before every commit: `python3 tools/check_swift.py` and
 `python3 tools/check_strings.py`.
 
-- No Swift/Xcode in cloud sessions: code cannot be compiled or tested locally. Build and tests run
+- No Xcode in cloud sessions: the app cannot be compiled or tested locally. Build and tests run
   only in GitHub Actions (`.github/workflows/build_xdrip.yml`, macOS). Say so when reporting work.
+  Pure logic files can be compiled and their XCTest classes run with Swift on Linux (`docs/development-notes.md`).
 - `Sibionics2Core` is a Kotlin Multiplatform XCFramework (vendored JugglucoNG V116A/V115G stock
   algorithms). CI builds it with `gradle -p Sibionics2Core assembleSibionics2CoreReleaseXCFramework`.
 - The Kotlin core's JVM target does build here: copy `Sibionics2Core` to the scratchpad, set
@@ -164,9 +165,24 @@ at `master`, so a new section opens only after it is merged.
   the Swift code on 200 random scenarios). The update itself recomputes no stored reading; new readings, a replay and a calibration
   change (new fingerstick, deletion) use the new maths.
 
+## Sibionics GS3 China
+
+Its own sensor type, not the V120 driver (`docs/sibionics-gs3-china.md`; Glucy, formerly JugglucoNG, `drivers/sibionics/SibionicsGs3*` +
+`SibionicsGs1ProStoragePolicy.kt`, commit `689735cd`; **never compiled by Xcode, never tried on a sensor**):
+`xDrip/BluetoothTransmitter/CGM/SibionicsGs3/SibionicsGs3Protocol.swift` (frames `len cmd payload crc`, AES-128-OFB and RC4, builders and parsers,
+16-byte records whose glucose fields carry a second AES layer, sensor address from `2A25` or the advertisement), `SibionicsGs3Session.swift`
+(handshake with the V3 -> V3 plain -> V2 fallback, reading times and anchor, display-anchored values (the sensor gives one every 5th minute, its
+correction is carried between), page processor, per-address state in UserDefaults `sibionicsgs3.deviceState.<address>`) and
+`CGMSibionicsGs3Transmitter.swift` (connection; readings newest first, history marked `backfilledAt`, the cursor is written after xDrip has the
+readings). Own Core Data entity `SibionicsGs3` (model `xdrip v48 SibionicsGs3` = v47 + entity, only a link to `BLEPeripheral`),
+`BluetoothPeripheralType.sibionicsGs3ChinaType`, `CGMTransmitterType.sibionicsGs3China` (`FactoryValueXDripCalibrator`, 1-minute readings, warm-up 0,
+15.5 days), discovery-list picker without Sibionics 2 names. A factory-new sensor is activated on connect, which cannot be undone. The international GS3
+(US included) is the Sibionics 1 "GS3 sensor" switch; the add screen has a **Sibionics GS3** row that sets it. Vectors:
+`tools/sibionics_gs3_reference/run.py <Glucy clone>` runs Glucy's own GS3 tests unchanged on the JVM.
+
 ## Calibration of direct sensors
 
-iCan, AiDex, Anytime, Ottai and CareSens Air deliver the sensor's own mg/dL value and declare `overruleIsWebOOPEnabled()` true, so xDrip's calibration
+iCan, AiDex, Anytime, Ottai, CareSens Air and Sibionics GS3 China deliver the sensor's own mg/dL value and declare `overruleIsWebOOPEnabled()` true, so xDrip's calibration
 button is active for them. `getCalibrator` gives them `Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")` (the xDrip+ weighted
 curve used by Sibionics 2 in xDrip+ mode; the slope limits hold the slope at 1, so a fingerstick is an offset `bg - sensor value`, nothing
 is written to the sensor). Before this they used `NoCalibrator`, whose calibration rows have slope 0, intercept 0 and zero confidences
@@ -710,7 +726,7 @@ pbxproj ids (`5DA5...`). Vectors from `tools/smartguide_reference.py` (Python po
 
 ## Sensor discovery list
 
-Sibionics 1/2, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and SmartGuide list every nearby sensor of their kind on the add screen and connect only to the one the
+Sibionics 1/2, GS3 China, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and SmartGuide list every nearby sensor of their kind on the add screen and connect only to the one the
 user picks (`BluetoothPeripheralType.offersDiscoveryList`). The mechanism is in the base class: a transmitter's `didDiscover` (no stored
 address) runs its own name checks, then calls `offerDiscoveredPeripheral(_:name:rssi:)` instead of connecting; the add screen
 (`BluetoothPeripheralDetailState`, `makeDiscoverySection`, searchable) calls `selectDiscoveredPeripheral(identifier:)`, which connects and
@@ -724,7 +740,7 @@ Maximum sensor days of the new drivers (`docs/sensor-life.md`, JugglucoNG `Manag
 expected end, else the official end, else 14 days): `maxSensorAgeInDays()` of iCan is the 28-day advisory horizon of every family
 (`ICanConstants.advisoryLifetimeDays`; the rated life is only the device screen's "Rated end"), of AiDex the sensor's own wear time, else the model's
 rating (`AiDexWearProfile`: GX-01S 15, GX-02S 10, GX-03S 8, GXXXS 7/14/16), else 15, of Anytime the rated whole days (CT2/CT4) or 16 d 45 min (CT5,
-`AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of SmartGuide the session run time the sensor reported (hours / 24, default 336 h = 14 d), of Ottai the lifetime the sensor reported, else the material's, else 15. One number feeds Home,
+`AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of SmartGuide the session run time the sensor reported (hours / 24, default 336 h = 14 d), of Ottai the lifetime the sensor reported, else the material's, else 15, of Sibionics GS3 China 15.5. One number feeds Home,
 Sensor Management, Loop, watch and the two expiry reminders, so the reminders of an iCan sensor now aim at day 28, not at its rated end.
 
 ## Vehicle mode

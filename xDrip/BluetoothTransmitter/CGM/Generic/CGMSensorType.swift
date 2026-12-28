@@ -24,4 +24,6 @@ enum CGMSensorType:String, CaseIterable {
 
     case smartGuide = "SmartGuide"
 
+    case sibionicsGs3China = "Sibionics GS3 China"
+
 }

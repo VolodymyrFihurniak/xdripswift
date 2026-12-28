@@ -90,6 +90,9 @@ extension BLEPeripheral {
 
     /// Accu-Chek SmartGuide CGM peripheral.
     @NSManaged public var smartGuide: SmartGuide?
+
+    /// Sibionics GS3 China CGM peripheral.
+    @NSManaged public var sibionicsGs3: SibionicsGs3?
     
     /// sensorSerialNumber of last sensor that was read
     @NSManaged public var sensorSerialNumber: String?

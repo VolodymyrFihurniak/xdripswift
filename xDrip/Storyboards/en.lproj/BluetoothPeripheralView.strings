@@ -631,3 +631,34 @@
 "heartbeatPreparation" = "Force-close the source app before connecting. You can reopen it once connected.";
 "heartbeatManualPlaceholder" = "Name shown in Bluetooth settings";
 "connectToNearbyDevice" = "Connect to %@?";
+
+// Sibionics GS3 China
+"sibionicsgs3.internationalSubtitle" = "International";
+"sibionicsgs3.scanNoticeTitle" = "Sibionics GS3 China Connection";
+"sibionicsgs3.scanNoticeMessage" = "For the GS3 sold in China only; the international GS3 is added as Sibionics GS3.\n\nClose the manufacturer's app before connecting. A sensor that was never started is started when xDrip connects to it. Glucose is the value the sensor itself reports.";
+"sibionicsgs3.sectionTitle" = "Sibionics GS3 China";
+"sibionicsgs3.bluetoothName" = "Bluetooth name";
+"sibionicsgs3.identity" = "Sensor address";
+"sibionicsgs3.protocol" = "Protocol";
+"sibionicsgs3.sensorStart" = "Session start";
+"sibionicsgs3.ratedEnd" = "Rated end";
+"sibionicsgs3.lastReading" = "Last reading";
+"sibionicsgs3.waitingForReading" = "Waiting for a reading";
+"sibionicsgs3.trend" = "Trend reported by the sensor";
+"sibionicsgs3.trendFallingRapidly" = "Falling quickly";
+"sibionicsgs3.trendFalling" = "Falling";
+"sibionicsgs3.trendStable" = "Stable";
+"sibionicsgs3.trendRising" = "Rising";
+"sibionicsgs3.trendRisingRapidly" = "Rising quickly";
+"sibionicsgs3.trendNotDetermined" = "Not determined";
+"sibionicsgs3.lastLinkProblem" = "Last link problem";
+"sibionicsgs3.noLinkProblem" = "None since the last reading";
+"sibionicsgs3.problemLinkLost" = "Link lost";
+"sibionicsgs3.problemTimedOut" = "The sensor did not answer in time";
+"sibionicsgs3.problemNotAGs3" = "The device does not have the GS3 Bluetooth service";
+"sibionicsgs3.problemIdentityUnavailable" = "The sensor address could not be read";
+"sibionicsgs3.problemAuthRejected" = "The sensor refused the authentication";
+"sibionicsgs3.problemBoundToAnotherAccount" = "The sensor is bound to another account";
+"sibionicsgs3.problemBindRejected" = "The sensor refused to bind";
+"sibionicsgs3.problemNoData" = "No data from the sensor for too long";
+"sibionicsgs3.problemClockRollback" = "The phone clock was set back; waiting until time catches up";

@@ -109,8 +109,8 @@ public enum AlertKind: Int, CaseIterable {
         case .miaomiao, .Bubble, .Libre2, .some(.sibionics2):
             // Sibionics reports the standard BLE Battery Service level as a percentage.
             return .batterylow
-        case .Libre2Gen2, .Libre3, .medtrumTouchCareNano, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, nil:
-            // Medtrum, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and SmartGuide (a "battery low" flag only, shown on its device screen) do not currently provide a battery value through TransmitterBatteryInfo.
+        case .Libre2Gen2, .Libre3, .medtrumTouchCareNano, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China, nil:
+            // Medtrum, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air, SmartGuide (a "battery low" flag only, shown on its device screen) and Sibionics GS3 China do not currently provide a battery value through TransmitterBatteryInfo.
             // With no configured CGM there is likewise no meaningful battery alarm to edit.
             return nil
         }

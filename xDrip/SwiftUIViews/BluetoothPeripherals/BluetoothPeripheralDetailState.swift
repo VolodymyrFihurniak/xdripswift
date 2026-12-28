@@ -75,6 +75,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
 
     private var bluetoothPeripheral: BluetoothPeripheral?
     private let expectedBluetoothPeripheralType: BluetoothPeripheralType
+    /// True on the add screen of the international GS3 (a Sibionics 1 with the GS3 switch set before it connects).
+    private let addsSibionicsGs3: Bool
     private let dexcomAddConfiguration: DexcomAddConfiguration?
     private let coreDataManager: CoreDataManager
     private weak var bluetoothPeripheralManager: BluetoothPeripheralManaging?
@@ -188,10 +190,12 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         presentReadSuccessView: @escaping (TransmitterReadSuccessDisplay, String) -> Void,
         presentBatteryHistoryView: @escaping (NSManagedObjectID) -> Void,
         presentSignalStrengthView: @escaping (BluetoothPeripheral) -> Void,
-        presentLibre3Setup: @escaping () -> Void = {}
+        presentLibre3Setup: @escaping () -> Void = {},
+        addsSibionicsGs3: Bool = false
     ) {
         self.bluetoothPeripheral = bluetoothPeripheral
         self.expectedBluetoothPeripheralType = expectedBluetoothPeripheralType
+        self.addsSibionicsGs3 = addsSibionicsGs3
         self.dexcomAddConfiguration = dexcomConfiguration
         self.librePairing = librePairing
         self.coreDataManager = coreDataManager
@@ -235,6 +239,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             return (bluetoothPeripheral as? Libre3)?.productName ?? expectedBluetoothPeripheralType.bluetoothPeripheralDisplayTitle
         case .Libre2Type, .Libre2Gen2Type:
             return (bluetoothPeripheral as? Libre2)?.productName ?? expectedBluetoothPeripheralType.bluetoothPeripheralDisplayTitle
+        case .Sibionics1Type where isInternationalSibionicsGs3:
+            return CGMSibionics2Transmitter.gs3ProductName
         default:
             return expectedBluetoothPeripheralType.bluetoothPeripheralDisplayTitle
         }
@@ -676,8 +682,19 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         )
     }
 
+    /// The international GS3: chosen on the add screen, or switched on on the device screen of a saved sensor.
+    private var isInternationalSibionicsGs3: Bool {
+        guard expectedBluetoothPeripheralType == .Sibionics1Type else { return false }
+        if let address = bluetoothPeripheral?.blePeripheral.address {
+            return Sibionics2Configuration.isGS3(for: address)
+        }
+        return addsSibionicsGs3
+    }
+
     private var discoveryTitleText: String {
         switch expectedBluetoothPeripheralType {
+        case .Sibionics1Type where addsSibionicsGs3:
+            return String(format: Texts_BluetoothPeripheralView.discoveryTitleFormat, CGMSibionics2Transmitter.gs3ProductName)
         case .Sibionics1Type: return Texts_BluetoothPeripheralView.sibionics1DiscoveryTitle
         case .Sibionics2Type: return Texts_BluetoothPeripheralView.sibionics2DiscoveryTitle
         default: return String(format: Texts_BluetoothPeripheralView.discoveryTitleFormat, expectedBluetoothPeripheralType.rawValue)
@@ -686,6 +703,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
 
     private var discoveryEmptyText: String {
         switch expectedBluetoothPeripheralType {
+        case .Sibionics1Type where addsSibionicsGs3:
+            return String(format: Texts_BluetoothPeripheralView.discoveryEmptyFormat, CGMSibionics2Transmitter.gs3ProductName)
         case .Sibionics1Type: return Texts_BluetoothPeripheralView.sibionics1DiscoveryEmpty
         case .Sibionics2Type: return Texts_BluetoothPeripheralView.sibionics2DiscoveryEmpty
         default: return String(format: Texts_BluetoothPeripheralView.discoveryEmptyFormat, expectedBluetoothPeripheralType.rawValue)
@@ -696,6 +715,12 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         guard selectedDiscoveredDeviceIdentifier == nil,
               let transmitter = discoveryTransmitter else { return }
         selectedDiscoveredDeviceIdentifier = device.identifier
+        // The GS3 switch decides the protocol and the algorithm, so it is set before the first connection. Choosing the
+        // plain Sibionics 1 entry for a sensor that was a GS3 before switches it back.
+        if expectedBluetoothPeripheralType == .Sibionics1Type,
+           addsSibionicsGs3 || Sibionics2Configuration.isGS3(for: device.identifier) {
+            Sibionics2Configuration.setGS3(addsSibionicsGs3, for: device.identifier)
+        }
         transmitter.selectDiscoveredPeripheral(identifier: device.identifier)
         refresh()
     }
@@ -997,6 +1022,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             return makeCareSensAirSections(bluetoothPeripheral: bluetoothPeripheral)
         case .smartGuideType:
             return makeSmartGuideSections(bluetoothPeripheral: bluetoothPeripheral)
+        case .sibionicsGs3ChinaType:
+            return makeSibionicsGs3Sections(bluetoothPeripheral: bluetoothPeripheral)
         case .M5StackType:
             return makeM5StackSections(bluetoothPeripheral: bluetoothPeripheral, includesSpecificM5StackSection: true)
         case .M5StickCType:
@@ -4501,6 +4528,60 @@ private extension BluetoothPeripheralDetailState {
         ]
     }
 
+    /// Status of a Sibionics GS3 China sensor, read from the per-address state the transmitter keeps (no connection needed).
+    func makeSibionicsGs3Sections(bluetoothPeripheral: BluetoothPeripheral) -> [BluetoothPeripheralDetailSection] {
+        guard bluetoothPeripheral is SibionicsGs3 else { return [] }
+
+        let state = SibionicsGs3DeviceStore.load(address: bluetoothPeripheral.blePeripheral.address)
+        let formatter = RelativeDateTimeFormatter()
+        let now = Date()
+
+        var lastReadingDetail = Texts_BluetoothPeripheralView.sibionicsGs3WaitingForReading
+        if let date = state.lastReadingDate {
+            lastReadingDetail = formatter.localizedString(for: date, relativeTo: now)
+        }
+
+        var problemDetail = Texts_BluetoothPeripheralView.sibionicsGs3NoLinkProblem
+        if let problem = state.problem {
+            problemDetail = Texts_BluetoothPeripheralView.sibionicsGs3Problem(problem)
+            if let problemDate = state.problemDate {
+                problemDetail += " \u{00B7} " + formatter.localizedString(for: problemDate, relativeTo: now)
+            }
+        }
+
+        let ratedEnd = state.sensorStartDate?.addingTimeInterval(.days(Double(SibionicsGs3Constants.ratedLifetimeDays)))
+
+        let rows = [
+            row(id: "sibionicsgs3-name", title: Texts_BluetoothPeripheralView.sibionicsGs3BluetoothName, detail: state.advertisedName),
+            row(id: "sibionicsgs3-identity", title: Texts_BluetoothPeripheralView.sibionicsGs3Identity, detail: state.identity.map(SibionicsGs3Identity.format)),
+            row(id: "sibionicsgs3-protocol", title: Texts_BluetoothPeripheralView.sibionicsGs3ProtocolVersion, detail: state.usesV2.map { $0 ? "V2" : "V3" }),
+            row(id: "sibionicsgs3-start", title: Texts_BluetoothPeripheralView.sibionicsGs3SensorStart, detail: state.sensorStartDate?.formatted()),
+            row(id: "sibionicsgs3-rated-end", title: Texts_BluetoothPeripheralView.sibionicsGs3RatedEnd, detail: ratedEnd?.formatted()),
+            row(id: "sibionicsgs3-last-reading", title: Texts_BluetoothPeripheralView.sibionicsGs3LastReading, detail: lastReadingDetail),
+            row(
+                id: "sibionicsgs3-trend",
+                title: Texts_BluetoothPeripheralView.sibionicsGs3Trend,
+                detail: state.lastTrend.map { Texts_BluetoothPeripheralView.sibionicsGs3TrendName($0) }
+            ),
+            row(
+                id: "sibionicsgs3-last-link-problem",
+                title: Texts_BluetoothPeripheralView.sibionicsGs3LastLinkProblem,
+                detail: problemDetail,
+                detailIndicator: state.problem != nil ? SettingsIndicator(color: Color.orange) : nil,
+                detailLineLimit: 3
+            )
+        ]
+
+        return [
+            BluetoothPeripheralDetailSection(
+                id: "sibionicsgs3",
+                title: Texts_BluetoothPeripheralView.sibionicsGs3SectionTitle,
+                footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
+                rows: rows
+            )
+        ]
+    }
+
     /// Status of an Ottai transmitter, read from the per-address state the transmitter keeps, and the sensor
     /// material (keys and coefficients) that the manufacturer's online service would issue (this app does
     /// not use it, the user imports the material).
@@ -5116,6 +5197,12 @@ private extension BluetoothPeripheralType {
             return BluetoothPeripheralScanPreparationNotice(
                 title: Texts_BluetoothPeripheralView.smartGuideScanNoticeTitle,
                 message: Texts_BluetoothPeripheralView.smartGuideScanNoticeMessage
+            )
+
+        case .sibionicsGs3ChinaType:
+            return BluetoothPeripheralScanPreparationNotice(
+                title: Texts_BluetoothPeripheralView.sibionicsGs3ScanNoticeTitle,
+                message: Texts_BluetoothPeripheralView.sibionicsGs3ScanNoticeMessage
             )
 
         default:

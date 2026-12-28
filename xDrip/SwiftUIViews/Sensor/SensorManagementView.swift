@@ -656,7 +656,7 @@ struct SensorManagementView: View {
             }
         case .Medtrum:
             warmupMinutes = nil
-        case .some(.Sibionics2), .some(.iCan), .some(.aiDex), .some(.anytime), .some(.mq), .some(.ottai), .some(.careSensAir), .some(.smartGuide):
+        case .some(.Sibionics2), .some(.iCan), .some(.aiDex), .some(.anytime), .some(.mq), .some(.ottai), .some(.careSensAir), .some(.smartGuide), .some(.sibionicsGs3China):
             warmupMinutes = transmitter?.sensorWarmupDurationInMinutes() ?? ConstantsMaster.minimumSensorWarmUpRequiredInMinutes
         case .none:
             warmupMinutes = nil

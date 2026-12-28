@@ -174,7 +174,7 @@ class BluetoothPeripheralManager: NSObject {
                         _ = m5StackBluetoothTransmitter.writeBgReadingInfo(bgReading: bgReadingToSend[0])
                     }
                     
-                case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType:
+                case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType, .sibionicsGs3ChinaType:
                     // cgm's don't receive reading, they send it
                     break
                     
@@ -478,6 +478,14 @@ class BluetoothPeripheralManager: NSObject {
                         trace("in getBluetoothTransmitter, case smartGuideType but the peripheral is not a SmartGuide or cgmTransmitterDelegate is nil, looks like a coding error ", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .error)
                     }
 
+                case .sibionicsGs3ChinaType:
+
+                    if let sibionicsGs3 = bluetoothPeripheral as? SibionicsGs3, let cgmTransmitterDelegate = cgmTransmitterDelegate {
+                        newTransmitter = CGMSibionicsGs3Transmitter(address: sibionicsGs3.blePeripheral.address, name: sibionicsGs3.blePeripheral.name, bluetoothTransmitterDelegate: self, cGMTransmitterDelegate: cgmTransmitterDelegate)
+                    } else {
+                        trace("in getBluetoothTransmitter, case sibionicsGs3ChinaType but the peripheral is not a SibionicsGs3 or cgmTransmitterDelegate is nil, looks like a coding error ", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .error)
+                    }
+
                 }
                 
                 
@@ -600,6 +608,11 @@ class BluetoothPeripheralManager: NSObject {
             case .smartGuideType:
                 if bluetoothTransmitter is CGMSmartGuideTransmitter {
                     return .smartGuideType
+                }
+
+            case .sibionicsGs3ChinaType:
+                if bluetoothTransmitter is CGMSibionicsGs3Transmitter {
+                    return .sibionicsGs3ChinaType
                 }
                 
             }
@@ -760,6 +773,14 @@ class BluetoothPeripheralManager: NSObject {
             }
 
             return CGMSmartGuideTransmitter(address: nil, name: nil, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self, cGMTransmitterDelegate: cgmTransmitterDelegate)
+
+        case .sibionicsGs3ChinaType:
+
+            guard let cgmTransmitterDelegate = cgmTransmitterDelegate else {
+                fatalError("in createNewTransmitter, sibionicsGs3ChinaType, cgmTransmitterDelegate is nil")
+            }
+
+            return CGMSibionicsGs3Transmitter(address: nil, name: nil, bluetoothTransmitterDelegate: bluetoothTransmitterDelegate ?? self, cGMTransmitterDelegate: cgmTransmitterDelegate)
             
         }
         
@@ -1423,6 +1444,30 @@ class BluetoothPeripheralManager: NSObject {
 
                     }
 
+                case .sibionicsGs3ChinaType:
+
+                    if let sibionicsGs3 = blePeripheral.sibionicsGs3 {
+
+                        blePeripheralFound = true
+
+                        let index = insertInBluetoothPeripherals(bluetoothPeripheral: sibionicsGs3)
+
+                        if sibionicsGs3.blePeripheral.shouldconnect {
+
+                            bluetoothTransmitters.insert(CGMSibionicsGs3Transmitter(address: sibionicsGs3.blePeripheral.address, name: sibionicsGs3.blePeripheral.name, bluetoothTransmitterDelegate: self, cGMTransmitterDelegate: cgmTransmitterDelegate), at: index)
+
+                            if bluetoothPeripheralType.category() == .CGM {
+                                currentCgmTransmitterAddress = blePeripheral.address
+                            }
+
+                        } else {
+
+                            bluetoothTransmitters.insert(nil, at: index)
+
+                        }
+
+                    }
+
                 }
 
             }
@@ -1542,7 +1587,7 @@ class BluetoothPeripheralManager: NSObject {
                     bluetoothPeripheral.blePeripheral.parameterUpdateNeededAtNextConnect = true
                 }
              
-            case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType:
+            case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType, .sibionicsGs3ChinaType:
 
 
                 // nothing to check
@@ -1785,6 +1830,10 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
 
         if bluetoothPeripheral.bluetoothPeripheralType() == .smartGuideType {
             SmartGuideDeviceStore.clear(address: bluetoothPeripheral.blePeripheral.address)
+        }
+
+        if bluetoothPeripheral.bluetoothPeripheralType() == .sibionicsGs3ChinaType {
+            SibionicsGs3DeviceStore.clear(address: bluetoothPeripheral.blePeripheral.address)
         }
 
         if let dexcomG7 = bluetoothPeripheral as? DexcomG7 {

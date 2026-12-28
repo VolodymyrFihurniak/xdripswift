@@ -21,7 +21,7 @@ architecture; this file holds the workflow.
 
 ## Verifying without Xcode
 
-Nothing Swift compiles in a cloud session. Before every commit run:
+The app does not build in a cloud session (no Xcode, no iOS SDK). Before every commit run:
 
 ```sh
 python3 tools/check_swift.py            # changed .swift files vs origin/master: new parse errors + CI pitfalls
@@ -41,6 +41,23 @@ Numeric test expectations must come from a real computation, never from reasonin
 - other arithmetic: a small Python port (use `numpy.float32` when the Swift code uses `Float`,
   results then match bit for bit); keep the expected values in the test with a comment saying
   where they came from.
+
+### Swift on Linux, for pure files only
+
+Files that use only Foundation can be type-checked, and their XCTest classes run, with the official
+toolchain. Take the layers of the `swift` image (`library/swift`, Ubuntu noble) from `mirror.gcr.io`,
+check their digests, unpack them into a new, empty directory and run the compiler from the host:
+
+```sh
+export LD_LIBRARY_PATH=$ROOT/usr/lib/swift/linux
+$ROOT/usr/bin/swiftc -resource-dir $ROOT/usr/lib/swift -sdk $ROOT ...
+```
+
+CommonCrypto, CoreBluetooth and `os` do not exist there: compile small stand-in modules with those names
+(check a stand-in cipher against a published vector). Compile the app files as module `xdrip` with
+`-enable-testing`, then the tests with a hand-written `XCTMain([testCase([...])])`. A driver can be
+type-checked (`-typecheck`) against stand-ins of `BluetoothTransmitter` and the delegates, copying the
+real signatures; plant one mistake to see that the check fails. This does not replace the CI build.
 
 ### Kotlin core on the JVM
 

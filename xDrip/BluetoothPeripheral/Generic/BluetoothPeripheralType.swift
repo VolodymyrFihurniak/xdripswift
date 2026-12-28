@@ -67,13 +67,18 @@ enum BluetoothPeripheralType: String, CaseIterable {
     /// Accu-Chek SmartGuide CGM. Keep this raw value stable because it is persisted with Bluetooth peripheral records.
     case smartGuideType = "SmartGuide"
 
+    /// Sibionics GS3 sold in China (its own AES framed protocol). Keep this raw value stable because it is persisted with
+    /// Bluetooth peripheral records.
+    case sibionicsGs3ChinaType = "Sibionics GS3 China"
+
     var isSibionics: Bool { self == .Sibionics1Type || self == .Sibionics2Type }
 
     /// Types whose add screen lists every nearby sensor of that kind and lets the user pick one, instead of
     /// connecting to the first one found (see `BluetoothTransmitter.offerDiscoveredPeripheral`).
     var offersDiscoveryList: Bool {
         switch self {
-        case .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType:
+        case .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType,
+             .sibionicsGs3ChinaType:
             return true
         default:
             return false
@@ -149,6 +154,9 @@ enum BluetoothPeripheralType: String, CaseIterable {
         case .smartGuideType:
             return SmartGuide(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
 
+        case .sibionicsGs3ChinaType:
+            return SibionicsGs3(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
+
         }
 
     }
@@ -161,7 +169,8 @@ enum BluetoothPeripheralType: String, CaseIterable {
         case .M5StackType, .M5StickCType:
             return .M5Stack
             
-        case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType:
+        case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType,
+             .sibionicsGs3ChinaType:
             return .CGM
 
         case .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType:

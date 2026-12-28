@@ -219,6 +219,7 @@ enum XDripCGMMetadataBuilder {
             case .some(.ottai): return "ottai"
             case .some(.careSensAir): return "caresensair"
             case .some(.smartGuide): return "smartguide"
+            case .some(.sibionicsGs3China): return "sibionics_gs3_cn"
             case nil:
                 let description = model?.lowercased() ?? ""
                 if description.contains("guardian") { return "guardian" }
@@ -311,6 +312,7 @@ enum XDripCGMMetadataBuilder {
         case .some(.ottai): return "ottai"
         case .some(.careSensAir): return "caresensair"
         case .some(.smartGuide): return "smartguide"
+        case .some(.sibionicsGs3China): return "sibionics_gs3_cn"
         case nil: return nil
         }
     }
@@ -338,6 +340,7 @@ enum XDripCGMMetadataBuilder {
         case .some(.ottai): return 60
         case .some(.careSensAir): return 300
         case .some(.smartGuide): return 300
+        case .some(.sibionicsGs3China): return 60
         case nil: return nil
         }
     }
@@ -363,7 +366,7 @@ enum XDripCGMMetadataBuilder {
             return .minutes(transmitter?.isAnubisG6() == true
                 ? ConstantsMaster.minimumSensorWarmUpRequiredInMinutesDexcomG6Anubis
                 : ConstantsMaster.minimumSensorWarmUpRequiredInMinutesDexcomG5G6)
-        case .Libre3, .Libre2, .Libre2Gen2, .miaomiao, .Bubble, .medtrumTouchCareNano, .some(.sibionics2), .some(.iCan), .some(.aiDex), .some(.anytime), .some(.mq), .some(.ottai), .some(.careSensAir), .some(.smartGuide):
+        case .Libre3, .Libre2, .Libre2Gen2, .miaomiao, .Bubble, .medtrumTouchCareNano, .some(.sibionics2), .some(.iCan), .some(.aiDex), .some(.anytime), .some(.mq), .some(.ottai), .some(.careSensAir), .some(.smartGuide), .some(.sibionicsGs3China):
             return .minutes(ConstantsMaster.minimumSensorWarmUpRequiredInMinutes)
         case nil:
             let description = defaults.activeSensorDescription?.lowercased() ?? ""

@@ -135,6 +135,9 @@ enum ConstantsLog {
     /// Accu-Chek SmartGuide cgm
     static let categoryCGMSmartGuide =                      "CGMSmartGuide                 "
 
+    /// Sibionics GS3 China cgm
+    static let categoryCGMSibionicsGs3 =                    "CGMSibionicsGs3               "
+
     /// alertmanager
     static let categoryAlertManager =                       "AlertManager                  "
     

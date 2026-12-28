@@ -758,7 +758,9 @@ class CGMSibionics2Transmitter: BluetoothTransmitter, CGMTransmitter {
     /// handles the start of a session. xDrip's generic 45-minute fallback discarded them.
     func sensorWarmupDurationInMinutes() -> Double? { 0 }
 
-    var productName: String { isGS3 ? "Sibionics GS3" : variant.productName }
+    static let gs3ProductName = "Sibionics GS3"
+
+    var productName: String { isGS3 ? Self.gs3ProductName : variant.productName }
 
     /// Sibionics accepts no transmitter-side calibration write. Calibrations live
     /// in xDrip's CGM pipeline, so request fresh data to apply the saved profile.

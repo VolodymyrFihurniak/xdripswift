@@ -3843,7 +3843,7 @@ enum MeterCalibration {
     /// MQ is not in the list on purpose: its driver takes the fingerstick itself.
     static func supports(_ type: CGMTransmitterType) -> Bool {
         switch type {
-        case .sibionics2, .iCan, .aiDex, .anytime, .ottai, .careSensAir: return true
+        case .sibionics2, .iCan, .aiDex, .anytime, .ottai, .careSensAir, .sibionicsGs3China: return true
         default: return false
         }
     }

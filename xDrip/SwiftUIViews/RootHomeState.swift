@@ -1233,7 +1233,7 @@ enum RootHomeSensorReach {
     /// two missed five-minute readings, when Home already greys the value out.
     static func thresholdMinutes(for transmitterType: CGMTransmitterType?) -> Double {
         switch transmitterType {
-        case .Libre2, .Libre3, .sibionics2: return 3
+        case .Libre2, .Libre3, .sibionics2, .sibionicsGs3China: return 3
         default: return 11
         }
     }

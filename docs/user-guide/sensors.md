@@ -5,7 +5,8 @@ For Dexcom, Libre and transmitters such as MiaoMiao or Bubble, use the
 
 | Sensor | Name in the app | Reading every |
 | --- | --- | --- |
-| [Sibionics 1, 2, GS3](#sibionics) | Sibionics 1, Sibionics 2 | 1 min |
+| [Sibionics 1, 2, GS3](#sibionics) | Sibionics 1, Sibionics 2, Sibionics GS3 | 1 min |
+| [Sibionics GS3 sold in China](#sibionics-gs3-china) | Sibionics GS3 China | 1 min |
 | [Sinocare iCan i3, i6](#ican) | iCan | 1 or 3 min |
 | [AiDex X, LinX](#aidex) | AiDex | 1 min |
 | [Anytime (Yuwell)](#anytime) | Anytime | 3 min |
@@ -34,13 +35,13 @@ before adding another, disconnect or delete the current one.
 
 Sibionics has its own [calibration methods](../sibionics2-troubleshooting.md#calibration-methods).
 
-For iCan, AiDex, Anytime, Ottai and CareSens Air a fingerstick entered with the calibration button
+For iCan, AiDex, Anytime, Ottai, CareSens Air and Sibionics GS3 China a fingerstick entered with the calibration button
 shifts the sensor's value inside the app; nothing is written to the sensor. MQ and SmartGuide are
 different, see their sections.
 
 To calibrate, press and hold the sensor button at the top of **Home**. To remove a calibration, tap
 the sensor button, open the entry under **Calibration History** and swipe the calibration away
-(Sibionics, iCan, AiDex, Anytime, Ottai and CareSens Air).
+(all Sibionics sensors, iCan, AiDex, Anytime, Ottai and CareSens Air).
 
 ## When there are no readings
 
@@ -57,13 +58,27 @@ Full guide: [Sibionics troubleshooting](../sibionics2-troubleshooting.md).
   use **Scan sensor label**. The code sets the factory sensitivity.
 - **Sibionics 1:** European and Chinese sensors are told apart automatically. Scanning the package
   label under **Factory sensitivity** is optional.
-- **GS3:** add it as Sibionics 1 and turn on **GS3 sensor**.
+- **GS3 (international, including the US):** choose **Sibionics GS3** in the list. It is added as a
+  Sibionics 1 with **GS3 sensor** turned on. The GS3 sold in China is a different sensor, see
+  [Sibionics GS3 China](#sibionics-gs3-china).
 - There is no warm-up wait. Sensor life is extended automatically: Sibionics 1 to 23 days 19 hours,
   GS3 to 15 days 12 hours.
 - **Sibionics 2** runs up to 23 days with sensor resets. Four hours before day 23 the app resets the
   sensor even when **Automatic sensor reset** is off.
 - **Glucose model** chooses between the manufacturer's algorithm (**Stock**, the default) and four
   experimental ones. Changing it recalculates the history.
+
+## Sibionics GS3 China
+
+For the GS3 sold in mainland China only. **Never tried on a real sensor**, and part of its protocol
+has not been confirmed on one.
+
+- A sensor that was never started is started when this app connects to it. That cannot be undone.
+- Glucose is the value the sensor itself reports, so it needs no code from the label.
+- A fingerstick entered with the calibration button shifts the value inside the app.
+- The app counts 15.5 days; 14 days is shown as **Rated end**.
+
+Details: [Sibionics GS3 China](../sibionics-gs3-china.md).
 
 ## iCan
 

@@ -732,3 +732,34 @@
 "heartbeatPreparation" = "Примусово закрийте програму-джерело перед підключенням. Після підключення її можна знову відкрити.";
 "heartbeatManualPlaceholder" = "Назва, що відображається в налаштуваннях Bluetooth";
 "connectToNearbyDevice" = "Підключитися до пристрою %@?";
+
+// Sibionics GS3 China
+"sibionicsgs3.internationalSubtitle" = "Міжнародна версія";
+"sibionicsgs3.scanNoticeTitle" = "Підключення Sibionics GS3 China";
+"sibionicsgs3.scanNoticeMessage" = "Лише для GS3, що продається в Китаї; міжнародний GS3 додається як Sibionics GS3.\n\nПеред підключенням закрийте застосунок виробника. Сенсор, який ще ніколи не запускали, запускається, коли xDrip підключається до нього. Глюкоза — це значення, яке повідомляє сам сенсор.";
+"sibionicsgs3.sectionTitle" = "Sibionics GS3 China";
+"sibionicsgs3.bluetoothName" = "Назва Bluetooth";
+"sibionicsgs3.identity" = "Адреса сенсора";
+"sibionicsgs3.protocol" = "Протокол";
+"sibionicsgs3.sensorStart" = "Початок сесії";
+"sibionicsgs3.ratedEnd" = "Номінальне завершення";
+"sibionicsgs3.lastReading" = "Останнє показання";
+"sibionicsgs3.waitingForReading" = "Очікування показання";
+"sibionicsgs3.trend" = "Тренд від сенсора";
+"sibionicsgs3.trendFallingRapidly" = "Швидко падає";
+"sibionicsgs3.trendFalling" = "Падає";
+"sibionicsgs3.trendStable" = "Стабільно";
+"sibionicsgs3.trendRising" = "Росте";
+"sibionicsgs3.trendRisingRapidly" = "Швидко росте";
+"sibionicsgs3.trendNotDetermined" = "Не визначено";
+"sibionicsgs3.lastLinkProblem" = "Остання проблема зв’язку";
+"sibionicsgs3.noLinkProblem" = "Немає з часу останнього показання";
+"sibionicsgs3.problemLinkLost" = "З’єднання втрачено";
+"sibionicsgs3.problemTimedOut" = "Сенсор не відповів вчасно";
+"sibionicsgs3.problemNotAGs3" = "На пристрої немає Bluetooth-служби GS3";
+"sibionicsgs3.problemIdentityUnavailable" = "Не вдалося прочитати адресу сенсора";
+"sibionicsgs3.problemAuthRejected" = "Сенсор відхилив авторизацію";
+"sibionicsgs3.problemBoundToAnotherAccount" = "Сенсор прив’язаний до іншого облікового запису";
+"sibionicsgs3.problemBindRejected" = "Сенсор відмовив у прив’язці";
+"sibionicsgs3.problemNoData" = "Від сенсора надто довго немає даних";
+"sibionicsgs3.problemClockRollback" = "Годинник телефона перевели назад; чекаємо, поки час наздожене";

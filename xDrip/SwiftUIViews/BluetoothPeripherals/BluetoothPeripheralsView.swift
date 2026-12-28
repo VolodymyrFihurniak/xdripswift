@@ -127,6 +127,21 @@ struct BluetoothPeripheralsNavigationView: View {
         case let .types(category):
             BluetoothPeripheralTypeSelectionView(category: category, viewModel: viewModel, router: router)
 
+        case .addSibionicsGs3:
+            BluetoothPeripheralDetailContainerView(
+                bluetoothPeripheral: nil,
+                bluetoothPeripheralType: .Sibionics1Type,
+                dexcomConfiguration: nil,
+                librePairing: nil,
+                coreDataManager: coreDataManager,
+                bluetoothPeripheralManager: bluetoothPeripheralManager,
+                watchManager: watchManager,
+                sensorProvider: sensorProvider,
+                router: router,
+                viewModel: viewModel,
+                addsSibionicsGs3: true
+            )
+
         case let .dexcomConnectionMode(type):
             DexcomConnectionModeSelectionView(type: type, router: router)
 
@@ -247,7 +262,8 @@ private struct BluetoothPeripheralDetailContainerView: View {
         watchManager: WatchManager?,
         sensorProvider: ActiveSensorProviding?,
         router: BluetoothPeripheralsRouter,
-        viewModel: BluetoothPeripheralsViewModel
+        viewModel: BluetoothPeripheralsViewModel,
+        addsSibionicsGs3: Bool = false
     ) {
         self.watchManager = watchManager
         isOnboarding = dexcomConfiguration != nil
@@ -282,7 +298,8 @@ private struct BluetoothPeripheralDetailContainerView: View {
                     bluetoothPeripheralManager.setBluetoothTransmitterToNil(forBluetoothPeripheral: bluetoothPeripheral)
                 }
                 router.path.append(BluetoothPeripheralsRoute(.libreSetup(.Libre3Type, bluetoothPeripheral?.blePeripheral.sensorSerialNumber)))
-            }
+            },
+            addsSibionicsGs3: addsSibionicsGs3
         ))
     }
 
@@ -562,6 +579,22 @@ struct BluetoothPeripheralTypeSelectionView: View {
             ForEach(viewModel.bluetoothPeripheralTypeSections(for: category), id: \.self) { types in
                 Section {
                     ForEach(types, id: \.rawValue) { type in
+                        // The international GS3 has no type of its own (it is a Sibionics 1 with the GS3 switch on), so it
+                        // is offered here, before the GS3 sold in China.
+                        if type == .sibionicsGs3ChinaType {
+                            Button {
+                                router.openSibionicsGs3()
+                            } label: {
+                                BluetoothPeripheralSelectionRow(
+                                    title: CGMSibionics2Transmitter.gs3ProductName,
+                                    subtitle: Texts_BluetoothPeripheralView.sibionicsGs3InternationalSubtitle,
+                                    systemImage: category.systemImage()
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .contentShape(Rectangle())
+                        }
+
                         Button {
                             open(type: type)
                         } label: {

@@ -27,6 +27,11 @@ final class BluetoothPeripheralsRouter: ObservableObject {
         path = [BluetoothPeripheralsRoute(.peripheral(bluetoothPeripheral, type, dexcomConfiguration, librePairing))]
     }
 
+    /// The international Sibionics GS3 is a Sibionics 1 whose "GS3 sensor" switch is set before it connects.
+    func openSibionicsGs3() {
+        path = [BluetoothPeripheralsRoute(.addSibionicsGs3)]
+    }
+
     func showDexcomConnectionMode(type: BluetoothPeripheralType) {
         path.append(BluetoothPeripheralsRoute(.dexcomConnectionMode(type)))
     }
@@ -116,6 +121,7 @@ struct BluetoothPeripheralsRoute: Hashable {
         case novoPen(String)
         case libreSetup(BluetoothPeripheralType, String?)
         case types(BluetoothPeripheralCategory)
+        case addSibionicsGs3
         case dexcomConnectionMode(BluetoothPeripheralType)
         case sensorCodeCapture(DexcomSensorCodeCapture)
         case manualSensorCodeEntry(DexcomManualSensorCodeEntry)
@@ -426,6 +432,10 @@ struct BluetoothPeripheralListRow: Identifiable {
     }
 
     var typeTitle: String {
+        if let sibionics = bluetoothPeripheral as? Sibionics2, sibionics.variant == .sibionics1,
+           Sibionics2Configuration.isGS3(for: sibionics.blePeripheral.address) {
+            return CGMSibionics2Transmitter.gs3ProductName
+        }
         if let libre2 = bluetoothPeripheral as? Libre2 { return libre2.productName }
         if let libre3 = bluetoothPeripheral as? Libre3 { return libre3.productName }
         // Resolve configured Dexcom rows from their own transmitter ID. The global active sensor
@@ -691,6 +701,7 @@ extension BluetoothPeripheralType {
             .MedtrumTouchCareNanoType,
             .Sibionics1Type,
             .Sibionics2Type,
+            .sibionicsGs3ChinaType,
             .iCanType,
             .aiDexType,
             .anytimeType,

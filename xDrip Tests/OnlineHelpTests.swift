@@ -69,7 +69,8 @@ final class OnlineHelpTests: XCTestCase {
             (.mq, "mq"),
             (.ottai, "ottai"),
             (.careSensAir, "caresens-air"),
-            (.smartGuide, "smartguide")
+            (.smartGuide, "smartguide"),
+            (.sibionicsGs3China, "sibionics-gs3-china")
         ]
 
         XCTAssertEqual(expectations.count + forkExpectations.count, OnlineHelpTopic.allCases.count)
@@ -193,6 +194,7 @@ final class OnlineHelpTests: XCTestCase {
         XCTAssertEqual(BluetoothPeripheralType.ottaiType.onlineHelpTopic, .ottai)
         XCTAssertEqual(BluetoothPeripheralType.careSensAirType.onlineHelpTopic, .careSensAir)
         XCTAssertEqual(BluetoothPeripheralType.smartGuideType.onlineHelpTopic, .smartGuide)
+        XCTAssertEqual(BluetoothPeripheralType.sibionicsGs3ChinaType.onlineHelpTopic, .sibionicsGs3China)
     }
 
     func testBluetoothPeripheralCategoriesHaveExactTopics() {
