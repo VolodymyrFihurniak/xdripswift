@@ -93,7 +93,7 @@ enum AiDexOpcodes {
         return nil
     }
 
-    static let knownNamePrefixes = ["AiDex", "AiDEX", "AIDEX", "Linx", "LINX", "CGM", "Smart-", "IndiaX-", "VitaTok-"]
+    static let knownNamePrefixes = ["AiDex", "AiDEX", "AIDEX", "Linx", "LINX", "CGM", "Smart-", "IndiaX-", "VitaTok-", "RXC-"]
 
     static func isAiDexDevice(name: String?) -> Bool {
         guard let name = name else { return false }
@@ -263,7 +263,7 @@ enum AiDexCrypto {
 // MARK: - Serial identity
 
 /// Advertisement names carry the serial behind a one-letter generation prefix ("AiDEX X-2222267V4E",
-/// "Lumi-2222258CUW", "Smart-22222BZTJ3", "IndiaX-22222E7T6K", "VitaTok-22222DA48D"). The prefix is a
+/// "Lumi-2222258CUW", "Smart-22222BZTJ3", "IndiaX-22222E7T6K", "VitaTok-22222DA48D", "RXC-22222ABC9P"). The prefix is a
 /// label, never a protocol capability; the bare serial is what the crypto uses.
 enum AiDexSerialIdentity {
     private static let canonicalPrefix = "X-"
@@ -277,7 +277,7 @@ enum AiDexSerialIdentity {
 
     /// A family word may carry the generation letter glued to it ("IndiaX-22222E7T6K") or none ("VitaTok-22222DA48D").
     private static let familyPrefixed = try! NSRegularExpression(
-        pattern: "(?:^|\\s)(?:AIDEX|LINX|LUMI|VISTA|SMART|INDIA|VITATOK)\\s*(?:[A-Z]\\s*-|[-_])?\\s*([A-Z0-9]{8,14})(?=$|\\s)",
+        pattern: "(?:^|\\s)(?:RXC-|(?:AIDEX|LINX|LUMI|VISTA|SMART|INDIA|VITATOK)\\s*(?:[A-Z]\\s*-|[-_])?)\\s*([A-Z0-9]{8,14})(?=$|\\s)",
         options: [.caseInsensitive]
     )
 

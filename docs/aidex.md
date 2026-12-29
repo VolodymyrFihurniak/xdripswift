@@ -14,7 +14,7 @@ find problems; the troubleshooting log (source "AiDex") is the first place to lo
 
 Devices → **+** → CGM → **AiDex**. A notice explains the preparation, then **Scan** lists every
 sensor whose name looks like an AiDex sensor (`AiDEX…`, `LinX…`, `CGM…`, `Smart-…`,
-`IndiaX-…`, `VitaTok-…`, or a name that carries an `X-…` serial) and connects to the one you tap.
+`IndiaX-…`, `VitaTok-…`, `RXC-…`, or a name that carries an `X-…` serial) and connects to the one you tap.
 Scanning runs in the foreground only; once a sensor is known the app reconnects to that sensor's address. The device screen shows
 the model, serial, firmware, hardware, rated wear time, whether a pairing key is stored, session
 start, expected end, battery voltage, last reading and the last link problem.

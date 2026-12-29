@@ -147,6 +147,10 @@ final class AiDexProtocolTests: XCTestCase {
             ("Smart-22222BZTJ3", "X-22222BZTJ3", "22222BZTJ3"),
             ("IndiaX-22222E7T6K", "X-22222E7T6K", "22222E7T6K"),
             ("VitaTok-22222DA48D", "X-22222DA48D", "22222DA48D"),
+            ("RXC-22222ABC9P", "X-22222ABC9P", "22222ABC9P"),
+            ("RXCX-22222ABC9P", nil, "RXCX-22222ABC9P"),
+            ("RXC-1234567", nil, "RXC-1234567"),
+            ("RXC-22222ABC9P-extra", nil, "RXC-22222ABC9P-extra"),
             ("Lumi-2222258CUW", "X-2222258CUW", "2222258CUW"),
             ("Linx X-2222293NWA", "X-2222293NWA", "2222293NWA"),
             ("Dexcom G7", nil, "Dexcom G7"),
@@ -192,7 +196,7 @@ final class AiDexProtocolTests: XCTestCase {
     }
 
     func testAdvertisementNamePrefixes() {
-        for name in ["AiDEX X-2222267V4E", "AiDEX X-22222689WH", "Smart-22222BZTJ3", "IndiaX-22222E7T6K", "VitaTok-22222DA48D"] {
+        for name in ["AiDEX X-2222267V4E", "AiDEX X-22222689WH", "Smart-22222BZTJ3", "IndiaX-22222E7T6K", "VitaTok-22222DA48D", "RXC-22222ABC9P"] {
             XCTAssertTrue(AiDexOpcodes.isAiDexDevice(name: name), name)
         }
         for name in ["Dexcom G7", "Smartwatch-22222BZTJ3", ""] {
