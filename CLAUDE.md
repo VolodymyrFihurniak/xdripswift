@@ -557,7 +557,9 @@ calibration policy, trend estimator), `AnytimeAlgorithm.swift` (CT2 CT-14 model,
 arithmetic kept in `Float`, tests compare bit patterns; vectors in `AnytimeProtocolTests`/`AnytimeSessionTests`/`AnytimeAlgorithmTests` come from the unchanged
 Kotlin run on the JVM) and `CGMAnytimeTransmitter.swift` (connection, one write slot with priorities, CT2/CT4/CT5 handshakes, history engine, CT5 gap repair
 persisted; `AnytimeDeviceStore` per-address state in UserDefaults, `AnytimeCt5SecretStore` the CT5 cipher key in the Keychain, `AnytimeConfiguration`; all cleared
-with the peripheral). Own Core Data entity `Anytime` (model `xdrip v41 Anytime` = v40 AiDex + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.anytimeType`,
+with the peripheral). CT2 gap pulls follow JugglucoNG a6aa5976c / 90b96002b / 06b4d0b8c (`AnytimeHistoryPolicy.ct2EndOfHistoryAction`, `isCt2PullRecordForActiveRequest`,
+`shouldStartGapRepair`): the `0xFFFF` sentinel names no id, so in a gap pass it skips only the asked id; after a timed-out pull on the link it pauses the pass until the next
+connection; the pending CT2/CT4 gap survives reconnects (memory only). Own Core Data entity `Anytime` (model `xdrip v41 Anytime` = v40 AiDex + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.anytimeType`,
 `CGMTransmitterType.anytime` (`FactoryValueXDripCalibrator`, 3-minute readings, warm-up held back by the driver itself, `sensorWarmupDurationInMinutes()` 0). Families by BLE name: CT2
 (`SN04…`, legacy `FFF0`), CT4 (`SN72…SN90`), CT5 (`Anytime…`, encrypted); **CT2.5, every CT3 family and unknown names are refused** with a link problem (their glucose is
 JugglucoNG's `AnytimeNativeAlgorithm`, a decompiled vendor kernel, not ported). The CT5 "estimate from current after the rated life" (JugglucoNG `AnytimeCt5RawScale`) is

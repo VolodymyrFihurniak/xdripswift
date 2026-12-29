@@ -60,11 +60,17 @@ own warm-up is 0 so it does not hide readings twice.
   response must match the request that is waiting for it, a command with no answer in 8 s is a
   protocol timeout and recycles the link, and a handshake that stalls for the reading interval plus
   60 s does the same.
-- History: pulls the ids a gap left (`0x08` for one record, `0x22` for a series, `0x37` on CT5),
-  de-duplicated by id. CT5 keeps a persisted gap record (pending range, failure snapshot, resolved
-  and skipped ids, about 1,500 newest) and repairs a gap over several connections; CT2 and CT4 repair
-  forward after init and after a reset, and again whenever the live id jumps (60 records on CT2, 480 on
-  CT4). A fresh sensor takes only its 24 most recent records.
+- History: pulls the ids a gap left (`0x55` on CT2; `0x08` for one record or `0x22` for a series on
+  CT4; `0x37` on CT5), de-duplicated by id. CT5 keeps a persisted gap record (pending range, failure
+  snapshot, resolved and skipped ids, about 1,500 newest) and repairs a gap over several connections; CT2
+  and CT4 repair forward after init and after a reset, and again whenever the live id jumps (60 records on
+  CT2, 480 on CT4). A fresh sensor takes only its 24 most recent records.
+- A CT2 (CT-14) answers a pull it cannot serve with id `0xFFFF`, which does not say which id was asked
+  for. While a gap behind a live push is repaired, only the asked id is skipped and the pass goes on.
+  After a pull has timed out on a link such an answer cannot be attributed, so the repair stops and
+  starts again on the next connection. An outstanding CT2 or CT4 gap is kept across reconnects (in
+  memory, not across an app restart), and a late answer for an earlier id is stored without moving the
+  pass (JugglucoNG `a6aa5976c`, `90b96002b`, `06b4d0b8c`).
 - The transmitter sends a record number, never a time, so the timeline starts at the arrival of the first
   live record minus its number times 3 minutes. xDrip starts a sensor from that date once, and again after
   the record counter goes back by more than 48 (treated as a new session, the session state is cleared).

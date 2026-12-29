@@ -269,9 +269,14 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         var emptyInARow = 0
         let startedAfterGlucoseId: Int
         var pullInFlight = false
+        /// The first id the pull in flight asked for, -1 when nothing is in flight.
+        var pullStartId = -1
         var pullInFlightCount = 0
         var pullIsSeries = false
         var timeouts = 0
+        /// Counters of a gap pass, for the log.
+        var recovered = 0
+        var unavailable = 0
 
         init(reason: String, stopBeforeId: Int, lastPulledId: Int, startedAfterGlucoseId: Int) {
             self.reason = reason
@@ -382,9 +387,14 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var ct5GapFailureTracker = AnytimeCt5GapFailureTracker(maxFailedSessions: CGMAnytimeTransmitter.ct5GapMaxFailedSessions)
     private var ct5SingleRecordHistoryOnly = false
 
-    // CT2 and CT4 gap bookkeeping (memory only)
+    // CT2 and CT4 gap bookkeeping (memory only, but kept across reconnects)
     private var pendingGapFromId = -1
     private var pendingGapStopBeforeId = -1
+    /// Set when a CT2 pull timed out or was dropped on this link: a later `0xFFFF` answer cannot then be
+    /// attributed to the id asked for. Reset with the link.
+    private var ct2SentinelAmbiguous = false
+    /// Set when such an ambiguous answer paused the gap repair until the next link.
+    private var gapPausedForSession = false
 
     // write slot
     private var writeQueue = [PendingWrite]()
@@ -754,8 +764,9 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         ct5SingleRecordHistoryOnly = false
         legacySeriesHistorySupported = true
         telemetryLivePushesUntilCheck = -1
-        pendingGapFromId = -1
-        pendingGapStopBeforeId = -1
+        // the outstanding gap itself is kept: a repair cut off by the link loss resumes on this one
+        ct2SentinelAmbiguous = false
+        gapPausedForSession = false
         caughtUpCooldown.clear()
     }
 
@@ -1010,8 +1021,10 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             releaseProtocolResponseSlot(nil)
         }
         if AnytimeHistoryPolicy.isBackfillWriteTag(pending.tag) {
+            if isCt2 { ct2SentinelAmbiguous = true }
             cancel(.historyPullTimeout)
             history?.pullInFlight = false
+            history?.pullStartId = -1
             history?.pullInFlightCount = 0
             history?.pullIsSeries = false
             if history != nil && phase == .streaming {
@@ -1054,7 +1067,9 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         releaseProtocolResponseSlot(nil)
         logLine("Protocol timeout after \(tag)", type: .error)
         if AnytimeHistoryPolicy.isBackfillWriteTag(tag) {
+            if isCt2 { ct2SentinelAmbiguous = true }
             history?.pullInFlight = false
+            history?.pullStartId = -1
             if history != nil && phase == .streaming {
                 scheduleHistoryStep()
             }
@@ -1719,8 +1734,8 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
         if frame.isEndOfHistory {
-            // the transmitter's own end-of-history sentinel: the same end as an empty pull answer
-            processRawRecords([], push: push)
+            // the transmitter's own end-of-history sentinel: in a gap pass only this id is missing
+            handleCt2EndOfHistory(push: push)
             return
         }
         if push && phase == .handshaking {
@@ -1731,6 +1746,39 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             batteryPercent = percent
         }
         processRawRecords([frame.record], push: push)
+    }
+
+    /// A `0x47 id=0xFFFF` answer (JugglucoNG `handleCt2EndOfHistory`). In a gap pass the ids asked for are
+    /// known to exist behind the live push, so only this one is unavailable and the pass goes on.
+    private func handleCt2EndOfHistory(push: Bool) {
+        let action = AnytimeHistoryPolicy.ct2EndOfHistoryAction(
+            isCt2: isCt2,
+            push: push,
+            backfillActive: history != nil,
+            pullInFlight: history?.pullInFlight ?? false,
+            pullStartId: history?.pullStartId ?? -1,
+            isGapPass: history?.reason.hasPrefix(gapReason) ?? false,
+            answerIsAmbiguous: ct2SentinelAmbiguous
+        )
+        switch action {
+        case .advance:
+            guard let run = history else { return }
+            let sentinelId = run.pullStartId
+            clearPullInFlight()
+            run.emptyInARow = 0
+            run.lastPulledId = max(run.lastPulledId, sentinelId)
+            run.unavailable += 1
+            logLine("CT2 id \(sentinelId) is not held by the transmitter; the gap pass goes on")
+            scheduleHistoryStep()
+        case .pauseAmbiguous:
+            logLine("CT2 ambiguous end of history after a timed-out pull; the gap repair waits for the next link", type: .error)
+            gapPausedForSession = true
+            stopHistoryBackfill(remember: false)
+        case .ignoreLate:
+            break
+        case .fallThroughEmpty:
+            processRawRecords([], push: push)
+        }
     }
 
     private func processRawRecords(_ records: [AnytimeRawRecord], push: Bool) {
@@ -1750,10 +1798,26 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
         history?.emptyInARow = 0
+        var latePullRecord = false
         if !push {
-            clearPullInFlight()
-            if let maxId = records.map({ $0.glucoseId }).max(), let run = history, maxId > run.lastPulledId {
-                run.lastPulledId = maxId
+            let matchesActivePull = records.count == 1 && AnytimeHistoryPolicy.isCt2PullRecordForActiveRequest(
+                isCt2: isCt2,
+                backfillActive: history != nil,
+                pullInFlight: history?.pullInFlight ?? false,
+                pullStartId: history?.pullStartId ?? -1,
+                recordId: records[0].glucoseId
+            )
+            if isCt2 && history != nil && !matchesActivePull {
+                latePullRecord = true
+                logLine("Late CT2 pull answer id \(records[0].glucoseId); stored without moving the backfill", type: .debug)
+            } else {
+                clearPullInFlight()
+                if let run = history {
+                    run.recovered += records.count
+                    if let maxId = records.map({ $0.glucoseId }).max(), maxId > run.lastPulledId {
+                        run.lastPulledId = maxId
+                    }
+                }
             }
         }
         let now = nowMs()
@@ -1803,7 +1867,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         armNoDataWatchdog()
         armPullFallback()
         // a non-empty pull answer chains the next pull until the transmitter runs dry
-        if history != nil { scheduleHistoryStep() }
+        if history != nil && !latePullRecord { scheduleHistoryStep() }
     }
 
     private func noteProcessed(_ glucoseId: Int) {
@@ -2162,6 +2226,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     private func clearPullInFlight() {
         cancel(.historyPullTimeout)
         history?.pullInFlight = false
+        history?.pullStartId = -1
         history?.pullInFlightCount = 0
         history?.pullIsSeries = false
         history?.timeouts = 0
@@ -2218,6 +2283,8 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
         if nextId >= run.stopBeforeId {
+            // ids skipped as already held count as reached, or the gap would look unfinished
+            run.lastPulledId = max(run.lastPulledId, nextId - 1)
             logLine("History range complete (\(run.reason), next \(nextId))")
             finishHistoryBackfill()
             return
@@ -2234,6 +2301,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         }
         run.lastPulledId = nextId - 1
         run.pullInFlight = true
+        run.pullStartId = nextId
         let count = historyPullCount(nextId)
         run.pullInFlightCount = count
         run.pullIsSeries = count > 1 && !isCt5
@@ -2251,8 +2319,10 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         let retryStop = min(retryId + failedCount, run.stopBeforeId)
         logLine("History pull timeout at id \(retryId), count \(failedCount)", type: .error)
         run.pullInFlight = false
+        run.pullStartId = -1
         run.pullInFlightCount = 0
         run.timeouts += 1
+        if isCt2 { ct2SentinelAmbiguous = true }
         if isCt5 {
             // transient by construction: keep the range, back off, and give up only for this link
             clearProtocolFrameTimeout()
@@ -2295,10 +2365,12 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         let reason = history?.reason ?? ""
         let stopBeforeId = history?.stopBeforeId ?? AnytimeHistoryPolicy.unbounded
         let reachedId = max((history?.lastPulledId ?? -1) + 1, 0)
+        let recovered = history?.recovered ?? 0
+        let unavailable = history?.unavailable ?? 0
         stopHistoryBackfill(remember: false)
 
         if reason.hasPrefix("ct2-gap") || reason.hasPrefix("ct4-gap") {
-            finishGapRun(runStopBeforeId: stopBeforeId, reachedId: reachedId)
+            finishGapRun(runStopBeforeId: stopBeforeId, reachedId: reachedId, recovered: recovered, unavailable: unavailable)
             return
         }
         if isCt5AutomaticGapReason(reason) {
@@ -2546,10 +2618,15 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     /// range is left alone; one that would end before the gap is displaced by it.
     @discardableResult
     private func maybeResumeGap() -> Bool {
-        guard !isCt5, phase == .streaming else { return false }
         let from = pendingGapFromId
         let stopBefore = pendingGapStopBeforeId
-        guard from >= 0, stopBefore > from else { return false }
+        guard AnytimeHistoryPolicy.shouldStartGapRepair(
+            isCt5: isCt5,
+            streaming: phase == .streaming,
+            pausedForSession: gapPausedForSession,
+            fromId: from,
+            stopBeforeId: stopBefore
+        ) else { return false }
         if let run = history {
             // an active gap pass owns the envelope; a wider live jump is picked up when it finishes
             if run.reason.hasPrefix(gapReason) { return true }
@@ -2568,13 +2645,16 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         return history != nil
     }
 
-    /// Closes a gap pass. Finishing short of the range means the transmitter has nothing more for it, so that
-    /// hole is accepted; a live jump during the pass widens the envelope and the rest stays owed.
-    private func finishGapRun(runStopBeforeId: Int, reachedId: Int) {
-        if reachedId < runStopBeforeId {
+    /// Closes a gap pass. Ids the transmitter answered with the end-of-history sentinel are accepted as lost,
+    /// and finishing short of the range means it has nothing more for it; a live jump during the pass widens
+    /// the envelope and the rest stays owed.
+    private func finishGapRun(runStopBeforeId: Int, reachedId: Int, recovered: Int, unavailable: Int) {
+        if unavailable > 0 {
+            logLine("Gap repair reached id \(reachedId) of \(runStopBeforeId): \(recovered) recovered, \(unavailable) not held by the transmitter")
+        } else if reachedId < runStopBeforeId {
             logLine("Gap repair stopped at id \(reachedId) before \(runStopBeforeId); the transmitter has no more history for it")
         } else {
-            logLine("Gap repair complete through id \(reachedId)")
+            logLine("Gap repair complete through id \(reachedId), \(recovered) recovered")
         }
         if let stillOwed = AnytimeHistoryPolicy.gapRemainder(
             runStopBeforeId: runStopBeforeId,

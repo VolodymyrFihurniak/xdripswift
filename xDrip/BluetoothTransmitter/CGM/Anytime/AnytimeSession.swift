@@ -297,6 +297,44 @@ enum AnytimeHistoryPolicy {
         return elapsed >= 0 && elapsed < windowMs
     }
 
+    // MARK: CT2 / CT-14 gap pulls
+
+    /// What to do with a CT2 `0x47 id=0xFFFF` answer (JugglucoNG `Ct2EndOfHistoryAction`).
+    enum Ct2EndOfHistoryAction: Equatable {
+        /// Advance past the requested id and continue the gap pass.
+        case advance
+        /// Stop the pass until the next link: a timed-out pull made it unknown which request was answered.
+        case pauseAmbiguous
+        /// A sentinel arriving after a timeout already released the pull slot.
+        case ignoreLate
+        /// The ordinary end of a pull: the transmitter has nothing more.
+        case fallThroughEmpty
+    }
+
+    /// The sentinel does not echo the requested id, so once a pull timed out on this link a later sentinel
+    /// cannot be attributed to the id asked for now. One missing slot must not abort the ids after it:
+    /// `isGapPass` is true for a pass over ids known to lie behind a received live push, and only such a
+    /// pass goes on past a sentinel. JugglucoNG's other pulls are open ended and keep stopping on it; this
+    /// port caps its forward passes, which are not gap passes and stop on it too.
+    static func ct2EndOfHistoryAction(isCt2: Bool, push: Bool, backfillActive: Bool, pullInFlight: Bool, pullStartId: Int, isGapPass: Bool, answerIsAmbiguous: Bool) -> Ct2EndOfHistoryAction {
+        if push || !backfillActive || !isCt2 { return .fallThroughEmpty }
+        if !pullInFlight { return .ignoreLate }
+        if pullStartId < 0 || !isGapPass { return .fallThroughEmpty }
+        return answerIsAmbiguous ? .pauseAmbiguous : .advance
+    }
+
+    /// Whether a record answering a CT2 pull belongs to the request in flight. A late duplicate for an
+    /// earlier id may still be stored, but it must not release the pull slot or move the cursor.
+    static func isCt2PullRecordForActiveRequest(isCt2: Bool, backfillActive: Bool, pullInFlight: Bool, pullStartId: Int, recordId: Int) -> Bool {
+        if !isCt2 || !backfillActive { return true }
+        return pullInFlight && pullStartId >= 0 && recordId == pullStartId
+    }
+
+    /// True when an outstanding CT2 or CT4 gap may be pulled on this link.
+    static func shouldStartGapRepair(isCt5: Bool, streaming: Bool, pausedForSession: Bool, fromId: Int, stopBeforeId: Int) -> Bool {
+        return !isCt5 && streaming && !pausedForSession && fromId >= 0 && stopBeforeId > fromId
+    }
+
     // MARK: write tags, response matching, priorities
 
     /// Tag carried by history write frames. Built and matched through these helpers on purpose: the tag once

@@ -490,6 +490,47 @@ final class AnytimeSessionTests: XCTestCase {
         }
     }
 
+    // The cases below are JugglucoNG `AnytimeCt2GapRepairTests` (commits a6aa5976c, 90b96002b, 06b4d0b8c).
+
+    private typealias EndAction = AnytimeHistoryPolicy.Ct2EndOfHistoryAction
+
+    private func endAction(isCt2: Bool = true, pullInFlight: Bool = true, pullStartId: Int = 1386, isGapPass: Bool = true, ambiguous: Bool = false) -> EndAction {
+        return AnytimeHistoryPolicy.ct2EndOfHistoryAction(isCt2: isCt2, push: false, backfillActive: true, pullInFlight: pullInFlight, pullStartId: pullStartId, isGapPass: isGapPass, answerIsAmbiguous: ambiguous)
+    }
+
+    func testCt2EndOfHistoryOnlySkipsIdsOfAGapPass() {
+        XCTAssertEqual(endAction(), .advance)
+        XCTAssertEqual(endAction(pullStartId: 1387, ambiguous: true), .pauseAmbiguous)
+        XCTAssertEqual(endAction(pullInFlight: false, pullStartId: -1, ambiguous: true), .ignoreLate)
+        XCTAssertEqual(endAction(isGapPass: false, ambiguous: true), .fallThroughEmpty)
+        XCTAssertEqual(endAction(isCt2: false), .fallThroughEmpty)
+        XCTAssertEqual(AnytimeHistoryPolicy.ct2EndOfHistoryAction(isCt2: true, push: true, backfillActive: true, pullInFlight: true, pullStartId: 1386, isGapPass: true, answerIsAmbiguous: false), .fallThroughEmpty)
+        XCTAssertEqual(AnytimeHistoryPolicy.ct2EndOfHistoryAction(isCt2: true, push: false, backfillActive: false, pullInFlight: false, pullStartId: -1, isGapPass: false, answerIsAmbiguous: false), .fallThroughEmpty)
+    }
+
+    func testALateCt2AnswerDoesNotCountForTheRequestInFlight() {
+        func matches(isCt2: Bool = true, backfillActive: Bool = true, pullInFlight: Bool = true, pullStartId: Int = 1359, recordId: Int) -> Bool {
+            return AnytimeHistoryPolicy.isCt2PullRecordForActiveRequest(isCt2: isCt2, backfillActive: backfillActive, pullInFlight: pullInFlight, pullStartId: pullStartId, recordId: recordId)
+        }
+        XCTAssertFalse(matches(recordId: 1393))
+        XCTAssertFalse(matches(pullInFlight: false, pullStartId: -1, recordId: 1393))
+        XCTAssertTrue(matches(recordId: 1359))
+        XCTAssertTrue(matches(backfillActive: false, pullInFlight: false, pullStartId: -1, recordId: 1393))
+        XCTAssertTrue(matches(isCt2: false, recordId: 1393))
+    }
+
+    func testAPausedGapRepairWaitsForTheNextLink() {
+        func starts(isCt5: Bool = false, streaming: Bool = true, paused: Bool = false, from: Int = 1386, stop: Int = 1394) -> Bool {
+            return AnytimeHistoryPolicy.shouldStartGapRepair(isCt5: isCt5, streaming: streaming, pausedForSession: paused, fromId: from, stopBeforeId: stop)
+        }
+        XCTAssertTrue(starts())
+        XCTAssertFalse(starts(paused: true))
+        XCTAssertFalse(starts(streaming: false))
+        XCTAssertFalse(starts(isCt5: true))
+        XCTAssertFalse(starts(from: -1))
+        XCTAssertFalse(starts(stop: 1386))
+    }
+
     func testBackfillCoversRange() {
         let cases: [(Int, Int, Int, Int, Bool)] = [
             (95, 103, 100, 103, true),
