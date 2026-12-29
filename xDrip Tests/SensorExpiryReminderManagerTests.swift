@@ -375,3 +375,183 @@ private final class ExpirySchedulerSpy: SensorExpiryNotificationScheduling {
         if delivered { removedDelivered.formUnion(identifiers) }
     }
 }
+
+// MARK: - Next sensor
+
+/// The rules of the next sensor: what is kept of it while the current one is the source, when the takeover
+/// happens by itself (JugglucoNG SensorHandoverState) and what it carries over.
+final class NextSensorTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let day: TimeInterval = 24 * 60 * 60
+
+    private func reading(_ secondsAgo: TimeInterval, _ mgDl: Double = 110) -> NextSensorReading {
+        NextSensorReading(timeStamp: now.addingTimeInterval(-secondsAgo), mgDl: mgDl)
+    }
+
+    /// The next sensor, started `ageDays` ago, with its readings `secondsAgo` old.
+    private func next(ageDays: Double = 1, readings secondsAgo: [TimeInterval] = [60]) -> NextSensorState {
+        var state = NextSensorState(address: "NEXT")
+        state.noteSessionStart(now.addingTimeInterval(-ageDays * day))
+        state.add(secondsAgo.map { reading($0) }, now: now)
+        return state
+    }
+
+    /// The current sensor, `ageDays` into a life of `lifetimeDays`.
+    private func current(ageDays: Double, lifetimeDays: Double = 14, readsPastEnd: Bool = false,
+                         lastReading secondsAgo: TimeInterval? = 60) -> NextSensorPolicy.CurrentSensor {
+        NextSensorPolicy.CurrentSensor(
+            startDate: now.addingTimeInterval(-ageDays * day),
+            lifetimeDays: lifetimeDays,
+            readsPastEnd: readsPastEnd,
+            lastReadingDate: secondsAgo.map { now.addingTimeInterval(-$0) }
+        )
+    }
+
+    private func switches(_ current: NextSensorPolicy.CurrentSensor?, _ next: NextSensorState, nextLifetimeDays: Double? = 14) -> Bool {
+        NextSensorPolicy.shouldSwitch(current: current, next: next, nextLifetimeDays: nextLifetimeDays, now: now)
+    }
+
+    func testReadingsAreKeptNewestFirstOncePerMoment() {
+        var state = NextSensorState(address: "NEXT")
+        state.add([reading(120, 100), reading(60, 101)], now: now)
+        state.add([reading(120, 102), reading(0, 103)], now: now)
+
+        XCTAssertEqual(state.readings, [reading(0, 103), reading(60, 101), reading(120, 102)])
+        XCTAssertEqual(state.latest, reading(0, 103))
+    }
+
+    func testOldFutureAndImpossibleReadingsAreNotKept() {
+        var state = NextSensorState(address: "NEXT")
+        state.add([reading(25 * 60 * 60), reading(-20 * 60), reading(60, 0), reading(120, .nan), reading(180, -5), reading(240, 90)], now: now)
+
+        XCTAssertEqual(state.readings, [reading(240, 90)])
+    }
+
+    func testReadingsBeyondTheLimitAreDroppedOldestFirst() {
+        var state = NextSensorState(address: "NEXT")
+        state.add((0..<1_600).map { reading(TimeInterval($0) * 30) }, now: now)
+
+        XCTAssertEqual(state.readings.count, NextSensorState.maximumReadings)
+        XCTAssertEqual(state.latest, reading(0))
+    }
+
+    func testAnotherSessionDropsTheReadingsKeptBeforeItStarted() {
+        var state = NextSensorState(address: "NEXT")
+        state.noteSessionStart(now.addingTimeInterval(-3 * day))
+        state.add([reading(2 * 60 * 60), reading(60)], now: now)
+
+        // the same session reported with a small drift keeps everything
+        state.noteSessionStart(now.addingTimeInterval(-3 * day + 120))
+        XCTAssertEqual(state.readings.count, 2)
+
+        state.noteSessionStart(now.addingTimeInterval(-60 * 60))
+        XCTAssertEqual(state.readings, [reading(60)])
+        XCTAssertEqual(state.startDate, now.addingTimeInterval(-60 * 60))
+    }
+
+    func testNoSwitchBeforeTheCurrentSensorEnds() {
+        XCTAssertFalse(switches(current(ageDays: 13.9), next()))
+    }
+
+    func testSwitchAtTheEndOnceTheNextSensorDelivers() {
+        XCTAssertTrue(switches(current(ageDays: 14), next()))
+        XCTAssertTrue(switches(current(ageDays: 14.5, lastReading: nil), next(readings: [14 * 60])))
+    }
+
+    func testNoSwitchWhileTheNextSensorIsSilent() {
+        XCTAssertFalse(switches(current(ageDays: 15), next(readings: [])))
+        XCTAssertFalse(switches(current(ageDays: 15), next(readings: [16 * 60])))
+    }
+
+    func testNoSwitchWhenTheCurrentEndIsUnknown() {
+        XCTAssertFalse(switches(nil, next()))
+        XCTAssertFalse(switches(current(ageDays: 30, lifetimeDays: 0), next()))
+    }
+
+    func testNoSwitchToANextSensorThatIsPastItsOwnLife() {
+        XCTAssertFalse(switches(current(ageDays: 15), next(ageDays: 14), nextLifetimeDays: 14))
+        XCTAssertTrue(switches(current(ageDays: 15), next(ageDays: 14), nextLifetimeDays: nil))
+    }
+
+    func testDexcomAndLibreStayWhileTheyStillReadPastTheirEnd() {
+        let expiredAnHourAgo = 14 + 1.0 / 24
+        XCTAssertFalse(switches(current(ageDays: expiredAnHourAgo, readsPastEnd: true), next()))
+        // readings stopped: the grace period is over for this sensor
+        XCTAssertTrue(switches(current(ageDays: expiredAnHourAgo, readsPastEnd: true, lastReading: 20 * 60), next()))
+        // twelve hours after the end it is over whatever it says
+        XCTAssertTrue(switches(current(ageDays: 14.5, readsPastEnd: true), next()))
+    }
+
+    func testTakeoverCarriesOnlyWhatFollowsTheLastStoredReading() {
+        let state = next(readings: [60, 120, 180, 240])
+        let lastStored = now.addingTimeInterval(-185)
+
+        XCTAssertEqual(NextSensorPolicy.readingsToCarryOver(state, after: lastStored), [reading(60), reading(120)])
+        XCTAssertEqual(NextSensorPolicy.readingsToCarryOver(state, after: nil).count, 4)
+        // a reading within ten seconds of the stored one is that moment again
+        XCTAssertEqual(NextSensorPolicy.readingsToCarryOver(state, after: now.addingTimeInterval(-65)), [])
+    }
+
+    func testSessionStartFallsBackToTheOldestReading() {
+        let reported = NextSensorPolicy.sessionStart(of: next(ageDays: 2), now: now)
+        XCTAssertEqual(reported.date, now.addingTimeInterval(-2 * day))
+        XCTAssertTrue(reported.isReported)
+
+        var silent = NextSensorState(address: "NEXT")
+        silent.add([reading(60), reading(600)], now: now)
+        let oldest = NextSensorPolicy.sessionStart(of: silent, now: now)
+        XCTAssertEqual(oldest.date, now.addingTimeInterval(-600))
+        XCTAssertFalse(oldest.isReported)
+
+        let empty = NextSensorPolicy.sessionStart(of: NextSensorState(address: "NEXT"), now: now)
+        XCTAssertEqual(empty.date, now)
+    }
+
+    func testTheTakenOverSessionIsNotStartedAgain() {
+        let start = now.addingTimeInterval(-day)
+        let reported = NextSensorTakeover(startDate: start, startWasReported: true)
+
+        XCTAssertEqual(reported.announcement(of: start.addingTimeInterval(120), activeSensorStart: start), .sameSession)
+        XCTAssertEqual(reported.announcement(of: start.addingTimeInterval(60 * 60), activeSensorStart: start), .newSession)
+        XCTAssertEqual(reported.announcement(of: start, activeSensorStart: now), .newSession)
+        XCTAssertEqual(reported.announcement(of: start, activeSensorStart: nil), .newSession)
+
+        let guessed = NextSensorTakeover(startDate: start, startWasReported: false)
+        let real = start.addingTimeInterval(-60 * 60)
+        XCTAssertEqual(guessed.announcement(of: real, activeSensorStart: start), .correctStart(real))
+        XCTAssertEqual(guessed.announcement(of: start.addingTimeInterval(60 * 60), activeSensorStart: start), .newSession)
+    }
+
+    func testTheStoreKeepsTheNextSensorAcrossLaunches() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("NextSensorTests-\(UUID().uuidString)")
+        let file = directory.appendingPathComponent("next-sensor.json")
+        let suite = "NextSensorTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let store = NextSensorStore(fileURL: file, defaults: defaults)
+        XCTAssertNil(store.state)
+        XCTAssertFalse(store.switchesAutomatically, "the automatic switch is something the person turns on")
+
+        store.save(NextSensorState(address: "NEXT"))
+        store.update { $0.add([self.reading(60)], now: self.now) }
+        store.switchesAutomatically = true
+        store.takeover = NextSensorTakeover(startDate: now, startWasReported: true)
+
+        let reloaded = NextSensorStore(fileURL: file, defaults: defaults)
+        XCTAssertEqual(reloaded.state?.address, "NEXT")
+        XCTAssertEqual(reloaded.state?.readings, [reading(60)])
+        XCTAssertTrue(reloaded.switchesAutomatically)
+        XCTAssertEqual(reloaded.takeover, NextSensorTakeover(startDate: now, startWasReported: true))
+
+        reloaded.clear()
+        XCTAssertNil(NextSensorStore(fileURL: file, defaults: defaults).state)
+
+        // an update without a next sensor does nothing
+        reloaded.update { $0.add([self.reading(1)], now: self.now) }
+        XCTAssertNil(reloaded.state)
+    }
+}
