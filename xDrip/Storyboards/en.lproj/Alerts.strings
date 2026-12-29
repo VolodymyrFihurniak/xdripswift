@@ -12,6 +12,8 @@
 "alerts_verylowalerttitle" = "Very Low Alarm";
 "alerts_snooze" = "Snooze";
 "alerts_select_snooze_time" = "Select Snooze Time";
+"alerts_other_snooze_time" = "Other Time…";
+"alerts_close_without_snoozing" = "Close without snoozing";
 "alerts_missedreadingalerttitle" = "Missed Readings";
 "alerts_notloopingalerttitle" = "Not Looping";
 "alerts_sensortransmitterfailure" = "Sensor/Transmitter Failure";

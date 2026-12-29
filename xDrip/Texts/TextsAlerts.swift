@@ -111,6 +111,9 @@ class Texts_Alerts {
     static let selectSnoozeTime: String = {
         return NSLocalizedString("alerts_select_snooze_time", tableName: filename, bundle: Bundle.main, value: "Select Snooze Time", comment: "When pop up is shown to let user pick the snooze time, this is the title of this pop up")
     }()
+
+    static let otherSnoozeTime = NSLocalizedString("alerts_other_snooze_time", tableName: filename, bundle: .main, value: "Other Time…", comment: "Alarm screen: button that opens the list of all snooze periods")
+    static let closeWithoutSnoozing = NSLocalizedString("alerts_close_without_snoozing", tableName: filename, bundle: .main, value: "Close without snoozing", comment: "Alarm screen: button that closes the screen and leaves the alarm active")
     
     static let alertsScreenTitle: String = {
         return NSLocalizedString("alertssettingsview_screentitle", tableName: filename, bundle: Bundle.main, value: "Alarms", comment: "shown on top of the screen that allows user to view all the alerts in one table")

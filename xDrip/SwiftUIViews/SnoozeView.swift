@@ -683,3 +683,291 @@ struct LargeSnoozePickerView: View {
         SnoozePickerPresentationView(pickerData: pickerData, presentation: .largeAlert)
     }
 }
+
+// MARK: - Alarm screen
+
+/// The state of the full alarm screen. A new notification of the same alarm replaces `pickerViewData`
+/// in place, so the screen is not closed and shown again with every reading.
+@MainActor final class AlarmScreenModel: ObservableObject, Identifiable {
+    nonisolated let id = UUID()
+    let kind: AlertKind
+    /// The snooze actions of the newest notification of this alarm.
+    @Published var pickerViewData: PickerViewData
+
+    init(kind: AlertKind, pickerViewData: PickerViewData) {
+        self.kind = kind
+        self.pickerViewData = pickerViewData
+    }
+}
+
+/// What the alarm screen reads: the current reading worded as on Home, and the readings of its chart.
+struct AlarmScreenSnapshot {
+    static let chartHours = 3.0
+
+    var glucose = RootHomeGlucoseState()
+    var readingValues: [Double] = []
+    var readingDates: [Date] = []
+}
+
+/// Which way an alarm points. It sets the screen's colour and its one-tap snooze periods.
+enum AlarmScreenFamily {
+    case low, high, other
+
+    init(_ kind: AlertKind) {
+        switch kind {
+        case .verylow, .low, .predictedLow, .fastdrop: self = .low
+        case .veryhigh, .high, .predictedHigh, .persistentHigh, .fastrise: self = .high
+        default: self = .other
+        }
+    }
+
+    /// Snooze periods offered as buttons, in minutes. Each one is in `ConstantsAlerts.snoozeValueMinutes`.
+    /// A low alarm offers short ones only: a long snooze there takes the extra step of the full list.
+    var quickSnoozeMinutes: [Int] {
+        switch self {
+        case .low: return [10, 15, 30, 45, 60, 120]
+        case .high: return [30, 60, 120, 240, 360, 480]
+        case .other: return [15, 30, 60, 120, 240, 480]
+        }
+    }
+
+    /// The buttons under the large one: five periods, without the one the large button already offers.
+    func gridSnoozeMinutes(defaultMinutes: Int) -> [Int] {
+        Array(quickSnoozeMinutes.filter { $0 != defaultMinutes }.prefix(5))
+    }
+
+    var tint: Color {
+        switch self {
+        case .low: return ConstantsAppColors.urgent
+        case .high: return ConstantsAppColors.caution
+        case .other: return ConstantsAppColors.accent
+        }
+    }
+
+    var textOnTint: Color {
+        self == .high ? .black : .white
+    }
+
+    var symbolName: String {
+        switch self {
+        case .low: return "arrow.down.circle.fill"
+        case .high: return "arrow.up.circle.fill"
+        case .other: return "bell.circle.fill"
+        }
+    }
+}
+
+/// Full screen of a fired alarm: the current value, the last three hours and large snooze buttons,
+/// after Glucy's alarm screen. Used while "Large Snooze Screen" is on. The buttons run the same
+/// actions as the alarm's snooze picker.
+struct AlarmScreenView: View {
+    @ObservedObject var model: AlarmScreenModel
+    let snapshot: @MainActor () -> AlarmScreenSnapshot
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var shown = AlarmScreenSnapshot()
+    @State private var answered = false
+
+    private var family: AlarmScreenFamily { AlarmScreenFamily(model.kind) }
+    private var picker: PickerViewData { model.pickerViewData }
+
+    /// The alarm type's own snooze period, as a row of the picker data. The large button offers it.
+    private var defaultRow: Int {
+        picker.data.indices.contains(picker.selectedRow) ? picker.selectedRow : 0
+    }
+
+    /// Rows of the picker data shown as buttons under the large one.
+    private var gridRows: [Int] {
+        let minutes = ConstantsAlerts.snoozeValueMinutes
+        let defaultMinutes = minutes.indices.contains(defaultRow) ? minutes[defaultRow] : 0
+        return family.gridSnoozeMinutes(defaultMinutes: defaultMinutes)
+            .compactMap { minutes.firstIndex(of: $0) }
+            .filter { picker.data.indices.contains($0) }
+    }
+
+    var body: some View {
+        ZStack {
+            ConstantsAppColors.background
+                .ignoresSafeArea()
+            LinearGradient(colors: [family.tint.opacity(0.35), .clear], startPoint: .top, endPoint: .center)
+                .ignoresSafeArea()
+
+            if verticalSizeClass == .compact {
+                // landscape iPhone: value and chart on the left, buttons on the right
+                HStack(spacing: 20) {
+                    reading
+                    ScrollView { actions }
+                        .frame(maxWidth: 340)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 12) {
+                    reading
+                    actions
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(maxWidth: 560)
+            }
+        }
+        .colorScheme(.dark)
+        .task {
+            // follow new readings while the alarm stays on screen
+            while !Task.isCancelled {
+                shown = snapshot()
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { shown = snapshot() }
+        }
+        // a newer notification of the same alarm arrives with a newer reading
+        .onReceive(model.$pickerViewData) { _ in
+            shown = snapshot()
+        }
+    }
+
+    /// Title, value and chart, centred in the room the buttons leave and scrolling when it is too small.
+    private var reading: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 8) {
+                    HStack(spacing: 10) {
+                        Image(systemName: family.symbolName)
+                        Text(picker.largePresentationTitle ?? picker.mainTitle ?? "")
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.6)
+                    }
+                    .font(.system(size: 36, weight: .bold))
+                    .foregroundStyle(family.tint)
+                    .accessibilityElement(children: .combine)
+
+                    if let detail = picker.alarmDetail {
+                        Text(detail)
+                            .font(.headline)
+                            .foregroundStyle(ConstantsAppColors.secondaryText)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    Text(shown.glucose.valueText)
+                        .font(.system(size: 104, weight: .bold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.3)
+                        .foregroundStyle(shown.glucose.valueColor)
+                        .strikethrough(shown.glucose.valueHasStrikethrough, color: shown.glucose.valueColor)
+
+                    HStack(spacing: 16) {
+                        Text(joined(shown.glucose.minutesText, shown.glucose.minutesAgoText))
+                            .foregroundStyle(shown.glucose.minutesColor)
+                        Text(joined(shown.glucose.deltaText, shown.glucose.deltaUnitText))
+                            .foregroundStyle(shown.glucose.deltaColor)
+                    }
+                    .font(.title3.weight(.medium))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+
+                    if shown.readingValues.count > 1 {
+                        // the chart takes what the title and the value leave, within sensible limits
+                        chart(height: min(220, max(120, geometry.size.height - 230)))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+        }
+    }
+
+    private func chart(height: CGFloat) -> some View {
+        let defaults = UserDefaults.standard
+
+        return GlucoseChartView(glucoseChartType: .siriGlucoseIntent, bgReadingValues: shown.readingValues, bgReadingDates: shown.readingDates, isMgDl: defaults.bloodGlucoseUnitIsMgDl, urgentLowLimitInMgDl: defaults.urgentLowMarkValue, lowLimitInMgDl: defaults.lowMarkValue, highLimitInMgDl: defaults.highMarkValue, urgentHighLimitInMgDl: defaults.urgentHighMarkValue, liveActivityType: nil, hoursToShowScalingHours: AlarmScreenSnapshot.chartHours, glucoseCircleDiameterScalingHours: AlarmScreenSnapshot.chartHours, overrideChartHeight: Double(height), overrideChartWidth: nil, highContrast: nil)
+            .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+
+    private var actions: some View {
+        VStack(spacing: 10) {
+            Button {
+                snooze(row: defaultRow)
+            } label: {
+                VStack(spacing: 2) {
+                    Text(Texts_Alerts.snooze)
+                        .font(.title2.weight(.bold))
+                    Text(picker.data[defaultRow])
+                        .font(.title3)
+                }
+                .foregroundStyle(family.textOnTint)
+                .frame(maxWidth: .infinity, minHeight: 64)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(family.tint)
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                ForEach(gridRows, id: \.self) { row in
+                    Button {
+                        snooze(row: row)
+                    } label: {
+                        gridLabel(picker.data[row])
+                    }
+                }
+
+                Menu {
+                    ForEach(picker.data.indices, id: \.self) { row in
+                        Button(picker.data[row]) { snooze(row: row) }
+                    }
+                } label: {
+                    gridLabel(Texts_Alerts.otherSnoozeTime)
+                }
+                .menuStyle(.button)
+            }
+            .buttonStyle(.bordered)
+            .tint(ConstantsAppColors.toolbarNeutralAction)
+
+            Button(action: close) {
+                Text(Texts_Alerts.closeWithoutSnoozing)
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .foregroundStyle(ConstantsAppColors.secondaryText)
+        }
+        .buttonBorderShape(.roundedRectangle(radius: 16))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func gridLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.headline)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, minHeight: 40)
+    }
+
+    private func joined(_ first: String, _ second: String) -> String {
+        [first, second].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private func snooze(row: Int) {
+        guard !answered else { return }
+        answered = true
+        picker.actionHandler(row)
+        finish()
+    }
+
+    /// Same as Cancel of the picker: the sound stops and nothing is snoozed.
+    private func close() {
+        guard !answered else { return }
+        answered = true
+        picker.cancelHandler?()
+        finish()
+    }
+
+    private func finish() {
+        UserDefaults.standard.updateSnoozeStatus.toggle()
+        dismiss()
+    }
+}

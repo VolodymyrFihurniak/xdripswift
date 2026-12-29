@@ -11,6 +11,7 @@ Under **Settings → Alerts and Notifications**.
 | Feature | Where | More |
 | --- | --- | --- |
 | Predicted low, predicted high and persistent high alarms | **Alarms** | [Experimental features](../experimental-features.md) |
+| Full screen for a fired alarm: value, 3-hour chart and large snooze buttons (on by default) | **Large Snooze Screen** | [Alarm screen](../alarm-screen.md) |
 | Check that alarms can reach you (permissions, sound, Bluetooth) | **Reliability check** | [Reliability check](../reliability-check.md) |
 | Ring urgent low and missed readings through Silent mode (iOS 26 or later, off by default) | **Reliability check** | [Silent mode](../reliability-check.md#ring-through-silent-mode-alarmkit-ios-26-and-later) |
 | Higher low alarms and spoken readings while driving | **Vehicle mode** | [Vehicle mode](../vehicle-mode.md) |

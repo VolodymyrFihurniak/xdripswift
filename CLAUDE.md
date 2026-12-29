@@ -743,6 +743,16 @@ rating (`AiDexWearProfile`: GX-01S 15, GX-02S 10, GX-03S 8, GXXXS 7/14/16), else
 `AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of SmartGuide the session run time the sensor reported (hours / 24, default 336 h = 14 d), of Ottai the lifetime the sensor reported, else the material's, else 15, of Sibionics GS3 China 15.5. One number feeds Home,
 Sensor Management, Loop, watch and the two expiry reminders, so the reminders of an iCan sensor now aim at day 28, not at its rated end.
 
+## Alarm screen
+
+Full screen of a fired alarm (`docs/alarm-screen.md`, after Glucy's `AlarmScreen.kt`; **uncompiled, never tried on a phone**): `AlarmScreenView` and its
+pure parts at the end of `SnoozeView.swift` (value worded by `RootHomeStateModel.landscapeGlucoseState()`, 3-hour `GlucoseChartView`, quick periods for
+low / high / other). `RootTabStateModel.presentPicker` shows it instead of the picker sheet when `PickerViewData.alarmKind` is set (only
+`createPickerViewData` with a notification sets it, so pre-snoozing from the Snooze screen keeps the wheel) and `preferLargeSnoozeScreen` is on (default).
+A newer notification of the same alarm replaces the actions in place (`AlarmScreenModel`), because non-repeating alarms are raised again with every
+reading. Snooze and close run the picker's own handlers, so sound, system alarm and escalation behave as before. `LargeSnoozePickerView` is left in
+place for upstream merges.
+
 ## Vehicle mode
 
 Settings → Alerts and notifications → Vehicle mode (`docs/vehicle-mode.md`, xDrip+ `VehicleMode` / `ActivityRecognizedService`; no JugglucoNG counterpart;

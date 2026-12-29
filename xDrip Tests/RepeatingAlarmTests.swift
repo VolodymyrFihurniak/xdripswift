@@ -838,3 +838,83 @@ final class RepeatingAlarmTests: XCTestCase {
         XCTAssertFalse(restored.repeatSound)
     }
 }
+
+// MARK: - Alarm screen
+
+@MainActor
+final class AlarmScreenTests: XCTestCase {
+    /// Expected lists from a Python port of `AlarmScreenFamily.gridSnoozeMinutes`.
+    func testButtonsUnderTheLargeOneLeaveOutItsPeriod() {
+        XCTAssertEqual(AlarmScreenFamily(.verylow).gridSnoozeMinutes(defaultMinutes: 30), [10, 15, 45, 60, 120])
+        XCTAssertEqual(AlarmScreenFamily(.high).gridSnoozeMinutes(defaultMinutes: 60), [30, 120, 240, 360, 480])
+        XCTAssertEqual(AlarmScreenFamily(.missedreading).gridSnoozeMinutes(defaultMinutes: 45), [15, 30, 60, 120, 240])
+    }
+
+    func testEveryOneTapPeriodIsASnoozePeriodOfThePicker() {
+        for kind in AlertKind.allCases {
+            for minutes in AlarmScreenFamily(kind).quickSnoozeMinutes {
+                XCTAssertTrue(ConstantsAlerts.snoozeValueMinutes.contains(minutes), "\(kind): \(minutes)")
+            }
+        }
+    }
+
+    func testOnlyThePickerOfAFiredAlarmNamesItsKind() {
+        let core = CoreDataManager(inMemoryModelName: "xdrip")
+        defer { withExtendedLifetime(core) {} }
+        let manager = AlertManager(coreDataManager: core, soundPlayer: nil, notificationCenter: TestAlertNotificationCenter())
+
+        let preSnooze = manager.createPickerViewData(forAlertKind: .low, content: nil, actionHandler: nil, cancelHandler: nil)
+        XCTAssertNil(preSnooze.alarmKind)
+
+        let content = UNMutableNotificationContent()
+        content.userInfo[AlertManager.alarmDetailKey] = "3.9 → → 3.6 in 20 min"
+        let fired = manager.createPickerViewData(forAlertKind: .predictedLow, content: content, actionHandler: nil, cancelHandler: nil)
+        XCTAssertEqual(fired.alarmKind, .predictedLow)
+        XCTAssertEqual(fired.alarmDetail, "3.9 → → 3.6 in 20 min")
+    }
+
+    func testARaisedAlarmKeepsItsScreenAndTakesTheNewActions() {
+        let saved = UserDefaults.standard.preferLargeSnoozeScreen
+        defer { UserDefaults.standard.preferLargeSnoozeScreen = saved }
+        UserDefaults.standard.preferLargeSnoozeScreen = true
+        let stateModel = RootTabStateModel()
+
+        stateModel.presentPicker(picker(.low))
+        let screen = stateModel.alarmScreen
+        XCTAssertEqual(screen?.kind, .low)
+        XCTAssertNil(stateModel.pickerData)
+
+        let newer = picker(.low)
+        stateModel.presentPicker(newer)
+        XCTAssertTrue(stateModel.alarmScreen === screen)
+        XCTAssertTrue(stateModel.alarmScreen?.pickerViewData === newer)
+
+        stateModel.presentPicker(picker(.verylow))
+        XCTAssertEqual(stateModel.alarmScreen?.kind, .verylow)
+        XCTAssertFalse(stateModel.alarmScreen === screen)
+    }
+
+    func testPreSnoozeAndTheSmallSettingKeepThePickerSheet() {
+        let saved = UserDefaults.standard.preferLargeSnoozeScreen
+        defer { UserDefaults.standard.preferLargeSnoozeScreen = saved }
+        UserDefaults.standard.preferLargeSnoozeScreen = true
+        let preSnooze = RootTabStateModel()
+        preSnooze.presentPicker(picker(nil))
+        XCTAssertNil(preSnooze.alarmScreen)
+        XCTAssertNotNil(preSnooze.pickerData)
+
+        UserDefaults.standard.preferLargeSnoozeScreen = false
+        let small = RootTabStateModel()
+        small.presentPicker(picker(.low))
+        XCTAssertNil(small.alarmScreen)
+        XCTAssertNotNil(small.pickerData)
+    }
+
+    private func picker(_ kind: AlertKind?) -> PickerViewData {
+        let data = PickerViewData(withMainTitle: nil, withSubTitle: nil, withData: ConstantsAlerts.snoozeValueStrings,
+                                  selectedRow: 0, withPriority: .high, actionButtonText: nil, cancelButtonText: nil,
+                                  onActionClick: { _ in }, onCancelClick: nil, didSelectRowHandler: nil)
+        data.alarmKind = kind
+        return data
+    }
+}

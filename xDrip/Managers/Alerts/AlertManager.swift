@@ -74,6 +74,8 @@ public class AlertManager: NSObject {
     private var soundPlayer: SoundPlayer?
 
     static let playbackCycleKey = "alarmPlaybackCycle"
+    /// `userInfo` key of the extra text the alarm screen shows under the title.
+    static let alarmDetailKey = "alarmDetail"
 
     private struct AlarmPlayback {
         let kind: AlertKind
@@ -645,7 +647,7 @@ public class AlertManager: NSObject {
             }
         }
         
-        return PickerViewData(withMainTitle: alertKind.configurationTitle(), withSubTitle: Texts_Alerts.selectSnoozeTime, withData: ConstantsAlerts.snoozeValueStrings, selectedRow: defaultRow, withPriority: .high, actionButtonText: Texts_Alerts.snooze, cancelButtonText: Texts_Common.Cancel, isFullScreen: true,
+        let pickerViewData = PickerViewData(withMainTitle: alertKind.configurationTitle(), withSubTitle: Texts_Alerts.selectSnoozeTime, withData: ConstantsAlerts.snoozeValueStrings, selectedRow: defaultRow, withPriority: .high, actionButtonText: Texts_Alerts.snooze, cancelButtonText: Texts_Common.Cancel, isFullScreen: true,
                               onActionClick: {
                                   (snoozeIndex: Int) in
             
@@ -709,6 +711,12 @@ public class AlertManager: NSObject {
                                   cancelHandler?()
             
                               }, didSelectRowHandler: nil, largePresentationTitle: alertKind.largeSnoozeTitle())
+        // A notification means this alarm fired; without one this is a pre-snooze from the Snooze screen.
+        if let content {
+            pickerViewData.alarmKind = alertKind
+            pickerViewData.alarmDetail = content.userInfo[Self.alarmDetailKey] as? String
+        }
+        return pickerViewData
     }
     
     /// - if it's a missed reading alert, then reschedule with a delay of snoozePeriodInMinutes, also with a repeat every snoozePeriodInMinutes
@@ -1375,6 +1383,10 @@ public class AlertManager: NSObject {
             // check that we can correctly serialize the dictionary data and if so, add it to the notification content
             if let userInfo = alertNotificationDictionary.asDictionary {
                 content.userInfo = userInfo
+            }
+            // The alarm screen repeats what a predicted or persistent alarm says beyond the value.
+            if let alertBody, alertKind == .predictedLow || alertKind == .predictedHigh || alertKind == .persistentHigh {
+                content.userInfo[Self.alarmDetailKey] = alertBody.trimmingCharacters(in: .whitespaces)
             }
             
             // Render only for a glucose alert that will actually be submitted. A failed render
