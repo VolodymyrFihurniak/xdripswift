@@ -610,7 +610,7 @@
 "experimental.predictionIntroduction" = "Experimental. A forecast of the next hours, drawn as a dashed line to the right of the main chart. It continues the recent trend and adds the effect of the carbs, boluses and exercise you log. It is an estimate only: never dose insulin from it.";
 "experimental.predictionMainFooter" = "Follow the trend continues the recent rise or fall that your treatments do not explain, fading over about an hour. The forecast starts only from a reading at most 15 minutes old.";
 "experimental.predictionModel" = "Model";
-"experimental.predictionModelFooter" = "Insulin sensitivity: how far one unit lowers glucose. Carb ratio: grams covered by one unit. Absorption sets how long carbs take to act. Periods change these by time of day; each treatment uses the values in force when it was logged. Body weight sharpens curves measured per kilogram (Fiasp, Levemir, regular insulin). Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.";
+"experimental.predictionModelFooter" = "Insulin sensitivity: how far one unit lowers glucose. Carb ratio: grams covered by one unit. Absorption sets how long carbs take to act. Periods change these by time of day; each treatment uses the values in force when it was logged. Body weight sharpens the curves of Fiasp and Levemir, which are measured per kilogram. Weight from Apple Health replaces it with each new weigh-in of the last 30 days; if nothing appears, allow Weight for xDrip in Settings > Health > Data Access & Devices. Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.";
 "experimental.predictionMomentum" = "Follow the trend";
 "experimental.predictionSensitivity" = "Insulin sensitivity (per unit)";
 "experimental.predictionShow" = "Show prediction";
@@ -628,6 +628,8 @@
 "experimental.bodyWeight" = "Body weight";
 "experimental.notSet" = "Not set";
 "experimental.bodyWeightMessage" = "Leave empty to use the study's reference dose.";
+"experimental.bodyWeightHealth" = "Weight from Apple Health";
+"experimental.bodyWeightHealthNote" = "A newer weigh-in in Apple Health replaces what you enter.";
 "experimental.predictionMacros" = "Protein and fat";
 "experimental.predictionPeriodsFooter" = "From each start time until the next one these values replace the single ones. Before the first period, and when there are none, the single values apply.";
 "experimental.periodStart" = "Starts at";

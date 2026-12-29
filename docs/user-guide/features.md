@@ -53,6 +53,7 @@ Under **Settings → Experimental features → Treatments and devices**.
 | Use a meter reading as a calibration | **Glucose meters (Bluetooth) → Calibrate from meter readings** | [Meter calibration](../meter-calibration.md) |
 | GlucoMen Aero 2K meter by NFC | **GlucoMen (NFC)** | [GlucoMen](../glucomen.md) |
 | Workouts, steps and heart rate from Apple Health | **Apple Health activity** | [Apple Health activity](../experimental-features.md#apple-health-activity) |
+| Body weight for insulin curves from Apple Health (matters for Fiasp and Levemir) | **Settings → Experimental features → Glucose prediction → Weight from Apple Health** | [Glucose prediction](../experimental-features.md#glucose-prediction) |
 
 ## Chart, trend and prediction
 

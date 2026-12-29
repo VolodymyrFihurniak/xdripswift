@@ -3,9 +3,10 @@
 //  xdripTests
 //
 //  Apple Health activity: workout duration and intensity, the planner that decides which workouts
-//  become exercise treatments, the ledger, the write into Core Data, and the chart helpers for steps
-//  and heart rate. Expected values come from tools/health_activity_reference.py (a Python port of the
-//  same rules), not from reading the code. HealthKit itself is never queried here.
+//  become exercise treatments, the ledger, the write into Core Data, the body weight taken from a
+//  weigh-in, and the chart helpers for steps and heart rate. Expected values come from
+//  tools/health_activity_reference.py (a Python port of the same rules), not from reading the code.
+//  HealthKit itself is never queried here.
 //
 
 import CoreData
@@ -217,6 +218,79 @@ final class HealthKitActivityTests: XCTestCase {
                                               existing: existing, now: now)
         XCTAssertTrue(again.toAdd.isEmpty)
         XCTAssertEqual(again.alreadyImported, 1)
+    }
+
+    // MARK: - body weight
+
+    func testAWeighInIsAppliedOnceAndANewerOneReplacesIt() throws {
+        // Glucy `latestWeightIsImportedOnceAndNewerWeighInReplacesIt`; tools/health_activity_reference.py:
+        // [True, False, False, True, False], the typed 77 kept, 79.5 at the end.
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "HealthWeightImportTests"))
+        defaults.removePersistentDomain(forName: "HealthWeightImportTests")
+        defer { defaults.removePersistentDomain(forName: "HealthWeightImportTests") }
+        func apply(_ kg: Double, age: TimeInterval) -> Bool {
+            HealthWeightImport.apply(kg: kg, date: now.addingTimeInterval(-age), defaults: defaults, now: now)
+        }
+
+        XCTAssertTrue(apply(80, age: 3600))
+        XCTAssertEqual(defaults.experimentalBodyWeightKg, 80)
+        XCTAssertTrue(HealthWeightImport.storedWeightIsFromHealth(defaults: defaults))
+        XCTAssertFalse(apply(80, age: 3600))
+        // A weight typed afterwards stays: the same weigh-in does not come back.
+        defaults.experimentalBodyWeightKg = 77
+        XCTAssertFalse(apply(80, age: 3600))
+        XCTAssertEqual(defaults.experimentalBodyWeightKg, 77)
+        XCTAssertFalse(HealthWeightImport.storedWeightIsFromHealth(defaults: defaults))
+        XCTAssertTrue(apply(79.5, age: 60))
+        XCTAssertFalse(apply(5, age: 0))
+        XCTAssertEqual(defaults.experimentalBodyWeightKg, 79.5)
+    }
+
+    func testAnOldWeighInDoesNotReplaceTheWeight() throws {
+        // Glucy `weightImportSkipsStaleRecord`; the reference prints [False, True, False, True], 79.5 at the end.
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "HealthWeightStaleTests"))
+        defaults.removePersistentDomain(forName: "HealthWeightStaleTests")
+        defer { defaults.removePersistentDomain(forName: "HealthWeightStaleTests") }
+        let day: TimeInterval = 24 * 60 * 60
+
+        // On first enable a stale weigh-in leaves the weight alone.
+        XCTAssertFalse(HealthWeightImport.apply(kg: 80, date: now.addingTimeInterval(-31 * day), defaults: defaults, now: now))
+        XCTAssertNil(defaults.experimentalBodyWeightKg)
+        let earlier = now.addingTimeInterval(-40 * day)
+        XCTAssertTrue(HealthWeightImport.apply(kg: 80, date: earlier, defaults: defaults, now: earlier.addingTimeInterval(3600)))
+        // Newer than the applied one, but 31 days old by now.
+        XCTAssertFalse(HealthWeightImport.apply(kg: 81, date: now.addingTimeInterval(-31 * day), defaults: defaults, now: now))
+        XCTAssertEqual(defaults.experimentalBodyWeightKg, 80)
+        XCTAssertTrue(HealthWeightImport.apply(kg: 79.5, date: now.addingTimeInterval(-3600), defaults: defaults, now: now))
+        XCTAssertEqual(defaults.experimentalBodyWeightKg, 79.5)
+    }
+
+    func testWhichWeighInsAreAccepted() {
+        let day: TimeInterval = 24 * 60 * 60
+        func weight(_ kg: Double, age: TimeInterval = 0, lastApplied: Date? = nil) -> Double? {
+            HealthWeightImport.weightToApply(kg: kg, date: now.addingTimeInterval(-age), lastApplied: lastApplied, now: now)
+        }
+        // tools/health_activity_reference.py "weight limits": 10 and 400 pass, 30 days old passes, a second more does not.
+        XCTAssertEqual(weight(10), 10)
+        XCTAssertEqual(weight(400), 400)
+        XCTAssertNil(weight(9.9))
+        XCTAssertNil(weight(400.1))
+        XCTAssertNil(weight(.nan))
+        XCTAssertNil(weight(.infinity))
+        XCTAssertEqual(weight(70, age: 30 * day), 70)
+        XCTAssertNil(weight(70, age: 30 * day + 1))
+        XCTAssertNil(weight(70, lastApplied: now))
+        XCTAssertNil(weight(70, age: 1, lastApplied: now))
+    }
+
+    func testOnlyTheWeightSwitchAsksForTheWeight() throws {
+        let bodyMass = try XCTUnwrap(HKObjectType.quantityType(forIdentifier: .bodyMass))
+        XCTAssertEqual(HealthActivityAccess.weightReadTypes(), [bodyMass])
+        XCTAssertFalse(HealthActivityAccess.readTypes().contains(bodyMass))
+        // What this phone applied stays here; the switch itself travels in a backup.
+        XCTAssertFalse(BackupService.isPortableSetting(HealthActivityKey.weightSampleDate))
+        XCTAssertFalse(BackupService.isPortableSetting(HealthActivityKey.weightSampleKg))
+        XCTAssertTrue(BackupService.isPortableSetting(HealthActivityKey.weight))
     }
 
     // MARK: - chart

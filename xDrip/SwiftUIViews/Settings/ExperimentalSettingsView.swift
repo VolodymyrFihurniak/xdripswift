@@ -424,6 +424,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                 })
                             })),
                 bodyWeightRow(),
+                bodyWeightFromHealthRow(),
                 SettingsRow(id: "experimental.prediction.macros", title: ExperimentalTexts.text("predictionMacros", "Protein and fat"),
                             control: .toggle(isOn: { UserDefaults.standard.experimentalPredictionMacrosEnabled },
                                              setIsOn: { UserDefaults.standard.experimentalPredictionMacrosEnabled = $0 })),
@@ -728,13 +729,18 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         let current = UserDefaults.standard.experimentalBodyWeightKg
         let rangeText = String(format: ExperimentalTexts.text("numberRange", "From %@ to %@ %@."),
                                Self.numberText(range.lowerBound, fractionDigits: 0), Self.numberText(range.upperBound, fractionDigits: 0), "kg")
+        let source = HealthWeightImport.storedWeightIsFromHealth() ? ", " + HealthActivityRules.enteredBy : ""
+        var message = rangeText + " " + ExperimentalTexts.text("bodyWeightMessage", "Leave empty to use the study's reference dose.")
+        if UserDefaults.standard.healthActivityWeightEnabled {
+            message += " " + ExperimentalTexts.text("bodyWeightHealthNote", "A newer weigh-in in Apple Health replaces what you enter.")
+        }
         return SettingsRow(id: "experimental.prediction.bodyWeight", title: ExperimentalTexts.text("bodyWeight", "Body weight"),
-                           detail: current.map { "\(Self.numberText($0, fractionDigits: 1)) kg" } ?? ExperimentalTexts.text("notSet", "Not set"),
+                           detail: current.map { "\(Self.numberText($0, fractionDigits: 1)) kg" + source } ?? ExperimentalTexts.text("notSet", "Not set"),
                            accessory: .disclosure, reloadScope: .all,
                            action: .textEntry {
                                SettingsTextEntryContent(
                                    title: ExperimentalTexts.text("bodyWeight", "Body weight"),
-                                   message: rangeText + " " + ExperimentalTexts.text("bodyWeightMessage", "Leave empty to use the study's reference dose."),
+                                   message: message,
                                    keyboardType: .decimalPad, text: current.map { Self.numberText($0, fractionDigits: 1) }, placeholder: nil,
                                    fieldTitle: nil, unitText: "kg", actionTitle: Texts_Common.Ok, cancelTitle: Texts_Common.Cancel,
                                    action: { entered in
@@ -749,6 +755,17 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                        return nil
                                    })
                            })
+    }
+
+    /// Keeps the body weight up to date from Apple Health, as Glucy does from Health Connect.
+    private func bodyWeightFromHealthRow() -> SettingsRow {
+        SettingsRow(id: "experimental.prediction.bodyWeightHealth", title: ExperimentalTexts.text("bodyWeightHealth", "Weight from Apple Health"),
+                    control: .toggle(isOn: { UserDefaults.standard.healthActivityWeightEnabled },
+                                     setIsOn: { isOn in
+                                         UserDefaults.standard.healthActivityWeightEnabled = isOn
+                                         if isOn { HealthActivityAccess.weightSettingTurnedOn() }
+                                     }),
+                    isEnabled: HealthActivityAccess.isAvailable, reloadScope: .all)
     }
 
     private func insulinRow(id: String, title: String, choices: [InsulinProfile], selected: @escaping () -> InsulinProfile,
@@ -874,7 +891,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             return ExperimentalTexts.text("predictionAdaptiveFooter", "Draws a forecast learned from your own readings instead of the standard one, dotted, up to two hours. It learns from the last four weeks, relearns once a day and needs two days of readings; it reads logged insulin and carbs only when that makes it more accurate on your own last two days. Until it is ready, after a gap or a new sensor's first hour, or while it is not better than no change, the standard forecast without the trend is drawn. The predicted low alert and Nightscout keep using the standard forecast.")
                 + "\n\n" + ExperimentalTexts.text("predictionBlendFooter", "Combine by accuracy mixes the adaptive and the standard forecast, horizon by horizon, giving more weight to the one whose recorded error has been smaller. It needs Record accuracy and at least 36 compared forecasts of each at 15, 30, 60 and 120 minutes; until then the adaptive forecast alone is drawn.")
         case .predictionModel:
-            return ExperimentalTexts.text("predictionModelFooter", "Insulin sensitivity: how far one unit lowers glucose. Carb ratio: grams covered by one unit. Absorption sets how long carbs take to act. Periods change these by time of day; each treatment uses the values in force when it was logged. Body weight sharpens curves measured per kilogram (Fiasp, Levemir, regular insulin). Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.")
+            return ExperimentalTexts.text("predictionModelFooter", "Insulin sensitivity: how far one unit lowers glucose. Carb ratio: grams covered by one unit. Absorption sets how long carbs take to act. Periods change these by time of day; each treatment uses the values in force when it was logged. Body weight sharpens the curves of Fiasp and Levemir, which are measured per kilogram. Weight from Apple Health replaces it with each new weigh-in of the last 30 days; if nothing appears, allow Weight for xDrip in Settings > Health > Data Access & Devices. Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.")
         case .predictionAlert:
             return ExperimentalTexts.text("predictedLowFooter", "Warns when the forecast falls below the alarm value within this time while glucose is still above it. Turn it on and set the value, sound and snooze in Settings > Alerts > Predicted Low. It uses the model above even when the prediction is not drawn.")
                 + "\n\n" + ExperimentalTexts.text("predictedHighFooter", "Predicted High warns when the forecast rises above its value within its own time while glucose is still below it; set it in Settings > Alerts > Predicted High. Quiet while insulin covers the rise keeps it silent while the insulin still to act (all of it, including a bolus that has not started working) times the sensitivity is at least the rise above the value: what it would announce is already treated. This never applies to Predicted Low, where insulin makes a low more likely.")
@@ -1112,6 +1129,20 @@ struct ExperimentalPredictionAccuracyView: View {
         let blend = forecasts.filter(\.isBlend)
         blendReport = blend.isEmpty ? [] : PredictionAccuracy.report(forecasts: blend, readings: readings)
         isLoading = false
+    }
+}
+
+/// A weigh-in from Apple Health arrives after the switch was tapped (the permission sheet and the read
+/// are asynchronous), so the rows are built again when the body weight changes.
+struct ExperimentalBodyWeightSettingsRefresh: ViewModifier {
+    let isRelevant: Bool
+    let refresh: () -> Void
+    @AppStorage("experimentalBodyWeightKg") private var bodyWeightKg = 0.0
+
+    func body(content: Content) -> some View {
+        content.onChange(of: bodyWeightKg) { _ in
+            if isRelevant { refresh() }
+        }
     }
 }
 

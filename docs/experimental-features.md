@@ -145,8 +145,17 @@ Model refinements (JugglucoNG `PredictionModelProfile`, `JournalHumanProfile`, `
 
 - **Time-of-day periods**: up to seven start times after midnight, each with its own sensitivity,
   carb ratio and absorption. Each treatment uses the values in force when it was logged.
-- **Body weight** (10–400 kg, optional): curves measured per kilogram (Fiasp, Levemir, regular,
-  NovoMix) are interpolated at `units ÷ weight` instead of the study's reference dose.
+- **Body weight** (10–400 kg, optional): the curves of Fiasp and Levemir, the two insulins measured
+  per kilogram at more than one dose, are interpolated at `units ÷ weight` instead of the study's
+  reference dose. It changes nothing for other insulins.
+- **Weight from Apple Health** (off by default, the switch under Body weight; Glucy's Health Connect
+  weight import): the newest weigh-in of the last 30 days (10–400 kg) is written into Body weight,
+  which then reads "… kg, Apple Health". It is read when the app opens, with new glucose readings at
+  most every five minutes, and when the switch is turned on. Each weigh-in is applied once, so a
+  weight you type stays until a newer weigh-in; turning the switch off keeps the last value. Only
+  the newest weigh-in is looked at, and deleting it in Apple Health changes nothing here. iOS never
+  says whether reading was allowed: if nothing appears, open Settings → Health → Data Access &
+  Devices → xDrip and allow Weight. Uncompiled, never tried on a phone.
 - **Protein and fat**: with the switch on, the treatment editor asks for protein and fat on a
   carb entry (stored in its notes as `P:20 F:15`). They add a delayed carb-equivalent rise:
   fat-protein units `(4·protein + 9·fat) ÷ 100`, 30–65 % of 10 g per unit, starting 50–110 min
@@ -261,8 +270,8 @@ low. Fast Rise and Predicted High share the same-direction rule as Fast Drop and
 
 Settings → Experimental features → Treatments and devices → **Insulins**. Each insulin has its own action curve from JugglucoNG's catalogue (model version 3): Fiasp,
 Lyumjev (dose-dependent), NovoRapid/NovoLog, Humalog, Apidra, regular, NPH, Lantus, Toujeo,
-Levemir, Tresiba, Awiqli, U-500, Ryzodeg and the premixes. xDrip has no body weight, so curves
-measured per kilogram use the study's reference dose.
+Levemir, Tresiba, Awiqli, U-500, Ryzodeg and the premixes. Without a body weight, curves measured
+per kilogram use the study's reference dose (see Body weight under Glucose prediction).
 
 - A bolus or basal injection uses the insulin named in its notes ("Tresiba", "NovoRapid",
   "Humalog Mix 25", Ukrainian names too). With the feature on, the treatment editor offers a
@@ -598,7 +607,8 @@ NFC session always starts from a tap), so JugglucoNG's unattended import has no 
 
 Settings → Experimental features → Treatments and devices → **Apple Health activity** reads your **workouts, steps and heart
 rate** from Apple Health (JugglucoNG's counterpart is the Health Connect journal activity sync). It only reads: nothing is
-written to Apple Health, and the glucose export in Settings → Apple Health is a separate feature.
+written to Apple Health, and the glucose export in Settings → Apple Health is a separate feature. Body weight from Apple
+Health is a separate switch, under Glucose prediction.
 
 > Written without a compiler and never tried on a phone or with an Apple Watch. The first workout is worth comparing with the
 > Fitness app: start time, length and the intensity written to the notes.

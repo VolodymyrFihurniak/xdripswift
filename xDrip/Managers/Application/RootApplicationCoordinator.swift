@@ -1655,7 +1655,7 @@ import AppIntents
                 
                 healthKitManager?.storeBgReadings()
                 
-                // reads new workouts from Apple Health at most every five minutes
+                // reads new workouts and the newest weigh-in from Apple Health at most every five minutes
                 healthKitActivityManager?.sync(force: false)
                 
                 // a Bluetooth meter reading may be waiting for the sensor reading that goes with it

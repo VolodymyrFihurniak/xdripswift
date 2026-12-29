@@ -100,6 +100,35 @@ def per_minute(steps, start, end):
     return steps / max((end - start) / 60, 1)
 
 
+# --- body weight (Glucy `HealthConnectActivityImporter.syncLatestWeight`, cases of its
+# HealthConnectActivityImporterTests.latestWeightIsImportedOnceAndNewerWeighInReplacesIt / weightImportSkipsStaleRecord)
+
+WEIGHT_MAX_AGE = 30 * DAY
+WEIGHT_RANGE = (10.0, 400.0)
+
+
+def weight_to_apply(kg, date, last_applied, now):
+    if not (math.isfinite(kg) and WEIGHT_RANGE[0] <= kg <= WEIGHT_RANGE[1]):
+        return None
+    if last_applied is not None and date <= last_applied:
+        return None
+    return kg if date >= now - WEIGHT_MAX_AGE else None
+
+
+class Body:
+    """What `HealthWeightImport.apply` keeps in UserDefaults."""
+
+    def __init__(self):
+        self.weight, self.applied = None, None
+
+    def apply(self, kg, date, now):
+        value = weight_to_apply(kg, date, self.applied, now)
+        if value is None:
+            return False
+        self.weight, self.applied = value, date
+        return True
+
+
 if __name__ == "__main__":
     print("duration (s -> min):", {s: duration_minutes(0, s) for s in (29, 31, 90, 1900, 3600, 4510)})
     print("intensity:", {str(m): intensity(m, "moderate") for m in (2.9, 3.0, 5.99, 6.0, None, 0, float("nan"))},
@@ -158,3 +187,23 @@ if __name__ == "__main__":
     pts2 = [(0.0, 70.0, 150.0), (300.0, float("nan"), 150.0), (600.0, 72.0, 150.0)]
     print("hr runs with a NaN:", [[int(x // 60) for x in r] for r in heart_rate_runs(pts2, 3)])
     print("steps per minute:", per_minute(300, 0, 600), per_minute(5, 0, 30), per_minute(90, 0, 300))
+
+    # --- body weight
+    body = Body()
+    results = [body.apply(80, now - 3600, now), body.apply(80, now - 3600, now)]
+    body.weight = 77  # typed by hand: the same weigh-in does not come back
+    results.append(body.apply(80, now - 3600, now))
+    typed = body.weight
+    results += [body.apply(79.5, now - 60, now), body.apply(5, now, now)]
+    print("weight once/again/typed/newer/implausible:", results, "typed kept", typed, "end", body.weight)
+
+    stale = Body()
+    earlier = now - 40 * DAY
+    results = [stale.apply(80, now - 31 * DAY, now), stale.apply(80, earlier, earlier + 3600),
+               stale.apply(81, now - 31 * DAY, now), stale.apply(79.5, now - 3600, now)]
+    print("weight stale/first/stale-newer/fresh:", results, "end", stale.weight)
+
+    print("weight limits:", {str(k): weight_to_apply(k, now, None, now) for k in (10, 400, 9.9, 400.1, float("nan"), float("inf"))},
+          "| 30 d old:", weight_to_apply(70, now - 30 * DAY, None, now),
+          "| 30 d + 1 s:", weight_to_apply(70, now - 30 * DAY - 1, None, now),
+          "| equal to applied:", weight_to_apply(70, now, now, now), "| older than applied:", weight_to_apply(70, now - 1, now, now))

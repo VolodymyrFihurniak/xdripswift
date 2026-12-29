@@ -302,6 +302,11 @@ forecast. Steps and heart rate: `HealthActivitySeries.load` (`HKStatisticsCollec
 > 3 buckets), legend `HealthActivityLegend`, cursor card line; display only, shown with treatments, main chart only. iOS never says whether read access was
 granted (a refusal looks like empty data); no background delivery (needs an entitlement the app lacks). `NSHealthShareUsageDescription` now says reads.
 Test numbers: `tools/health_activity_reference.py`.
+Body weight from Apple Health (Glucose prediction → under Body weight, key `healthActivityWeightEnabled`, off; Glucy `syncLatestWeight`; **uncompiled, never
+tried on a phone**): `HealthWeightImport` in the same file writes the newest weigh-in (10-400 kg, ≤ 30 days old, newer than the one applied last, stored in
+`healthActivityWeightSampleDate`/`Kg`, excluded from backups) into `experimentalBodyWeightKg`, so a typed weight stays until the next weigh-in. Read by
+`HealthKitActivityManager.syncWeight` with the workouts' triggers; its own permission request (`weightReadTypes`); `ExperimentalBodyWeightSettingsRefresh`
+(one modifier in `SettingsListView`) rebuilds the rows when the value arrives. Only Fiasp and Levemir curves depend on the weight.
 
 Food library (`xDrip/SwiftUIViews/Treatments/FoodLibrary.swift`, button in the carbs treatment
 editor, no setting): JugglucoNG staples embedded as a `key|carbs|protein|fat|portions|en|uk` table,

@@ -2,10 +2,11 @@
 //  HealthKitActivity.swift
 //  xdrip
 //
-//  Apple Health activity. Finished workouts become Exercise treatments (with an intensity), and
-//  steps and heart rate are drawn on the Home chart. Counterpart of JugglucoNG's Health Connect
-//  journal activity sync (`HealthConnectActivityImporter`). Read only: nothing is written to
-//  Apple Health, and the glucose export in `HealthKitManager` is untouched.
+//  Apple Health activity. Finished workouts become Exercise treatments (with an intensity), steps
+//  and heart rate are drawn on the Home chart, and the newest weigh-in becomes the body weight of the
+//  insulin curves. Counterpart of JugglucoNG's Health Connect journal activity sync and, for the
+//  weight, Glucy's (`HealthConnectActivityImporter`). Read only: nothing is written to Apple Health,
+//  and the glucose export in `HealthKitManager` is untouched.
 //
 //  Never compiled outside the CI, never tried on a phone or with an Apple Watch.
 //
@@ -27,6 +28,10 @@ enum HealthActivityKey {
     static let lastSync = "healthActivityLastSync"
     static let importedCount = "healthActivityImportedCount"
     static let lastProblem = "healthActivityLastProblem"
+    /// The body weight switch, and the weigh-in it applied last: its date and weight.
+    static let weight = "healthActivityWeightEnabled"
+    static let weightSampleDate = "healthActivityWeightSampleDate"
+    static let weightSampleKg = "healthActivityWeightSampleKg"
 }
 
 extension UserDefaults {
@@ -44,6 +49,12 @@ extension UserDefaults {
     var healthActivityShowsHeartRate: Bool {
         get { bool(forKey: HealthActivityKey.heartRate) }
         set { set(newValue, forKey: HealthActivityKey.heartRate) }
+    }
+
+    /// Settings > Experimental features > Glucose prediction > Weight from Apple Health. Off by default.
+    var healthActivityWeightEnabled: Bool {
+        get { bool(forKey: HealthActivityKey.weight) }
+        set { set(newValue, forKey: HealthActivityKey.weight) }
     }
 }
 
@@ -178,6 +189,43 @@ enum HealthActivityLedger {
     }
 }
 
+// MARK: - Body weight
+
+/// The newest weigh-in in Apple Health replaces the body weight of the insulin curves, as Glucy's
+/// `HealthConnectActivityImporter.syncLatestWeight` does with Health Connect. A weigh-in is applied
+/// once, so a weight typed afterwards stays until the next, newer weigh-in.
+enum HealthWeightImport {
+    /// Glucy `WEIGHT_IMPORT_MAX_AGE_DAYS`: an older weigh-in does not replace what is entered.
+    static let maximumAgeSeconds: TimeInterval = 30 * 24 * 60 * 60
+
+    /// The weight to store, or nil when `kg` is implausible, older than 30 days or not newer than
+    /// the weigh-in applied last.
+    static func weightToApply(kg: Double, date: Date, lastApplied: Date?, now: Date) -> Double? {
+        guard kg.isFinite, ExperimentalPredictionModel.bodyWeightRange.contains(kg),
+              date > (lastApplied ?? .distantPast),
+              date >= now.addingTimeInterval(-maximumAgeSeconds) else { return nil }
+        return kg
+    }
+
+    /// Stores the weigh-in as the body weight when `weightToApply` allows it, and remembers it.
+    @discardableResult
+    static func apply(kg: Double, date: Date, defaults: UserDefaults = .standard, now: Date = Date()) -> Bool {
+        let lastApplied = defaults.object(forKey: HealthActivityKey.weightSampleDate) as? Date
+        guard let weight = weightToApply(kg: kg, date: date, lastApplied: lastApplied, now: now) else { return false }
+        defaults.experimentalBodyWeightKg = weight
+        defaults.set(date, forKey: HealthActivityKey.weightSampleDate)
+        defaults.set(weight, forKey: HealthActivityKey.weightSampleKg)
+        return true
+    }
+
+    /// Whether the stored body weight is the one Apple Health gave.
+    static func storedWeightIsFromHealth(defaults: UserDefaults = .standard) -> Bool {
+        guard let stored = defaults.experimentalBodyWeightKg,
+              let imported = (defaults.object(forKey: HealthActivityKey.weightSampleKg) as? NSNumber)?.doubleValue else { return false }
+        return stored == imported
+    }
+}
+
 /// Why the last import failed; the settings screen names it.
 enum HealthActivityProblem: String {
     case read
@@ -248,14 +296,20 @@ enum HealthActivityAccess {
         return types
     }
 
+    /// Asked for on its own, only when the weight switch is turned on.
+    static func weightReadTypes() -> Set<HKObjectType> {
+        guard let bodyMass = HKObjectType.quantityType(forIdentifier: .bodyMass) else { return [] }
+        return [bodyMass]
+    }
+
     /// Shows Apple Health's permission sheet once; later calls only report. iOS never says whether a read
     /// was allowed, so the answer means "the request went through", not "access granted".
-    static func requestReadAccess(completion: @escaping (Bool) -> Void) {
-        guard isAvailable else {
+    static func requestReadAccess(_ types: Set<HKObjectType> = HealthActivityAccess.readTypes(), completion: @escaping (Bool) -> Void) {
+        guard isAvailable, !types.isEmpty else {
             completion(false)
             return
         }
-        HKHealthStore().requestAuthorization(toShare: nil, read: readTypes()) { success, _ in
+        HKHealthStore().requestAuthorization(toShare: nil, read: types) { success, _ in
             DispatchQueue.main.async { completion(success) }
         }
     }
@@ -263,6 +317,13 @@ enum HealthActivityAccess {
     /// The person turned an activity setting on: ask for access, then read.
     static func settingTurnedOn() {
         requestReadAccess { _ in
+            NotificationCenter.default.post(name: .healthActivityImportRequested, object: nil)
+        }
+    }
+
+    /// The person turned the weight switch on: ask for access to the weight, then read.
+    static func weightSettingTurnedOn() {
+        requestReadAccess(weightReadTypes()) { _ in
             NotificationCenter.default.post(name: .healthActivityImportRequested, object: nil)
         }
     }
@@ -295,9 +356,10 @@ enum HealthActivityAccess {
 
 // MARK: - Importer
 
-/// Reads the finished workouts of the last 14 days when the app becomes active, when a new glucose
-/// reading arrives (at most every five minutes) and when the settings screen asks, and turns the new ones
-/// into Exercise treatments. HealthKit cannot be read while the phone is locked, so a pass then does nothing.
+/// Reads the finished workouts of the last 14 days and the newest weigh-in when the app becomes active,
+/// when a new glucose reading arrives (at most every five minutes) and when a setting asks, turns the new
+/// workouts into Exercise treatments and a new weigh-in into the body weight. HealthKit cannot be read
+/// while the phone is locked, so a pass then does nothing.
 final class HealthKitActivityManager: NSObject {
     private let coreDataManager: CoreDataManager
     private lazy var healthStore = HKHealthStore()
@@ -305,6 +367,7 @@ final class HealthKitActivityManager: NSObject {
     /// Main thread only.
     private var isReading = false
     private var lastAttempt: Date?
+    private var lastWeightAttempt: Date?
 
     init(coreDataManager: CoreDataManager) {
         self.coreDataManager = coreDataManager
@@ -322,12 +385,18 @@ final class HealthKitActivityManager: NSObject {
     @objc private func syncWhenDue() { sync(force: false) }
     @objc private func syncNow() { sync(force: true) }
 
-    /// Reads the workouts and imports the new ones; does nothing while the setting is off.
+    /// Reads what the switches ask for: the workouts and the newest weigh-in.
     func sync(force: Bool, now: Date = Date()) {
         if !Thread.isMainThread {
             DispatchQueue.main.async { [weak self] in self?.sync(force: force, now: now) }
             return
         }
+        syncWorkouts(force: force, now: now)
+        syncWeight(force: force, now: now)
+    }
+
+    /// Reads the workouts and imports the new ones; does nothing while the setting is off.
+    private func syncWorkouts(force: Bool, now: Date) {
         // A read that never answered must not block every later pass.
         if isReading, let last = lastAttempt, now.timeIntervalSince(last) > 120 { isReading = false }
         guard UserDefaults.standard.healthActivityWorkoutsEnabled, HealthActivityAccess.isAvailable, !isReading,
@@ -341,6 +410,30 @@ final class HealthKitActivityManager: NSObject {
                                   sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]) { [weak self] _, samples, error in
             let workouts = error == nil ? (samples as? [HKWorkout])?.map { HealthActivityAccess.sample(from: $0) } : nil
             DispatchQueue.main.async { self?.finishReading(workouts, now: now) }
+        }
+        healthStore.execute(query)
+    }
+
+    /// Reads the newest weigh-in; does nothing while the switch is off. A repeated pass is harmless,
+    /// `HealthWeightImport` applies a weigh-in only once.
+    private func syncWeight(force: Bool, now: Date) {
+        guard UserDefaults.standard.healthActivityWeightEnabled, HealthActivityAccess.isAvailable,
+              UIApplication.shared.isProtectedDataAvailable,
+              let type = HKObjectType.quantityType(forIdentifier: .bodyMass) else { return }
+        if !force, let last = lastWeightAttempt, now.timeIntervalSince(last) < HealthActivityRules.minimumSyncInterval { return }
+        lastWeightAttempt = now
+        // Glucy `TimeRangeFilter.before(now)`: a weigh-in dated ahead is not the newest one.
+        let predicate = HKQuery.predicateForSamples(withStart: nil, end: now, options: .strictEndDate)
+        let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: 1,
+                                  sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]) { [weak self] _, samples, _ in
+            guard let sample = samples?.first as? HKQuantitySample else { return }
+            let kg = sample.quantity.doubleValue(for: HKUnit.gramUnit(with: .kilo))
+            let date = sample.endDate
+            DispatchQueue.main.async {
+                guard let self, UserDefaults.standard.healthActivityWeightEnabled,
+                      HealthWeightImport.apply(kg: kg, date: date, now: now) else { return }
+                trace("body weight taken from Apple Health", log: self.log, category: ConstantsLog.categoryHealthKitActivity, type: .info)
+            }
         }
         healthStore.execute(query)
     }

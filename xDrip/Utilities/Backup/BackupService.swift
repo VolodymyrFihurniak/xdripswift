@@ -30,8 +30,10 @@ final class BackupService: @unchecked Sendable {
         "foodPhotoChatGPTHostID", "foodPhotoChatGPTAccounts", "foodPhotoChatGPTWelcomeShown",
         // GlucoMen NFC meters: which meters this phone read, when, and how many results it took from each.
         "glucoMenMeters",
-        // Apple Health activity: which workouts this phone already imported and when it last read them.
+        // Apple Health activity: which workouts this phone already imported and when it last read them,
+        // and the weigh-in it applied last.
         "healthActivityImportedWorkouts", "healthActivityLastSync", "healthActivityImportedCount", "healthActivityLastProblem",
+        "healthActivityWeightSampleDate", "healthActivityWeightSampleKg",
         // Vehicle mode: whether this phone is in a car now, and the name of its car's Bluetooth device.
         "vehicleModeState", "vehicleModeCarAudioName",
         // System alarms: what iOS has planned on this phone and the Stop taps not yet applied.
