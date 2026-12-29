@@ -161,6 +161,7 @@ extension UserDefaults {
         static let chartStyle = "experimentalGlucoseChartStyle"
         static let chartCursor = "experimentalChartCursorEnabled"
         static let chartExtremes = "experimentalChartExtremesEnabled"
+        static let chartEventMarks = "experimentalChartEventMarksEnabled"
         static let uncertaintyRibbon = "experimentalUncertaintyRibbonEnabled"
         static let predictionEnabled = "experimentalPredictionEnabled"
         static let predictionHorizon = "experimentalPredictionHorizonMinutes"
@@ -204,6 +205,13 @@ extension UserDefaults {
     var experimentalChartExtremesEnabled: Bool {
         get { object(forKey: ExperimentalKey.chartExtremes) as? Bool ?? true }
         set { set(newValue, forKey: ExperimentalKey.chartExtremes) }
+    }
+
+    /// Glucy's marks of workouts, sensor starts and site changes on the chart. On by default, as in Glucy: they only
+    /// draw what is already logged. `GlucoseChartView` reads the same key.
+    var experimentalChartEventMarksEnabled: Bool {
+        get { object(forKey: ExperimentalKey.chartEventMarks) as? Bool ?? true }
+        set { set(newValue, forKey: ExperimentalKey.chartEventMarks) }
     }
 
     /// JugglucoNG's uncertainty ribbon (`glucose_uncertainty_ribbon`, on by default there too): only

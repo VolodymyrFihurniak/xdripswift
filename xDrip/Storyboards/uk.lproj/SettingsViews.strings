@@ -900,6 +900,11 @@
 "experimental.chartExtremes" = "Мінімум і максимум";
 "experimental.chartExtremes.highest" = "Максимум";
 "experimental.chartExtremes.lowest" = "Мінімум";
+"experimental.chartEvents" = "Позначки сенсора, місця й тренувань";
+"experimental.chartEvents.sensorStart" = "Старт сенсора";
+"experimental.chartEvents.siteChange" = "Зміна місця";
+"experimental.chartEvents.workout" = "Тренування";
+"experimental.chartEvents.minutes" = "%d хв";
 "experimental.uncertaintyRibbon" = "Імовірний діапазон навколо показників";
 "experimental.iobValue" = "IOB %@";
 "experimental.cobValue" = "COB %@";

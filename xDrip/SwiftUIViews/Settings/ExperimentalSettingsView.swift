@@ -317,6 +317,13 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                      setIsOn: { UserDefaults.standard.experimentalChartExtremesEnabled = $0 }))
     }
 
+    /// Glucy's workout bars and the lines of sensor starts and site changes.
+    static func chartEventMarksRow() -> SettingsRow {
+        SettingsRow(id: "experimental.chartEvents", title: ExperimentalTexts.text("chartEvents", "Sensor, site and workout marks"),
+                    control: .toggle(isOn: { UserDefaults.standard.experimentalChartEventMarksEnabled },
+                                     setIsOn: { UserDefaults.standard.experimentalChartEventMarksEnabled = $0 }))
+    }
+
     /// JugglucoNG's uncertainty ribbon around readings of Sibionics Adaptive V2.
     static func uncertaintyRibbonRow() -> SettingsRow {
         SettingsRow(id: "experimental.uncertaintyRibbon", title: ExperimentalTexts.text("uncertaintyRibbon", "Likely range around readings"),
@@ -335,7 +342,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         let defaults = UserDefaults.standard
         switch group {
         case .chartMain:
-            return [Self.chartStyleRow(), Self.chartCursorRow(), Self.chartExtremesRow()]
+            return [Self.chartStyleRow(), Self.chartCursorRow(), Self.chartExtremesRow(), Self.chartEventMarksRow()]
         case .chartRibbon:
             return [Self.uncertaintyRibbonRow()]
         case .homeSensor:

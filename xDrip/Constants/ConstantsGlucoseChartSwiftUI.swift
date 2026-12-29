@@ -71,6 +71,24 @@ enum ConstantsGlucoseChartSwiftUI {
     static let cursorLineWidth: CGFloat = 1.5
     static let cursorRingDiameter: CGFloat = 13
 
+    /// Workouts as bars near the top of the chart (Glucy's activity ribbon): their thickness, as a share of the
+    /// chart's value range, and strength, without an intensity and for light, moderate and intense.
+    static let workoutBarColor = Color(red: 0.7, green: 0.25, blue: 0.85)
+    static let workoutBarHeightShares: [Double] = [0.012, 0.018, 0.028, 0.038]
+    static let workoutBarOpacities: [Double] = [0.30, 0.44, 0.54, 0.64]
+    /// How far below the top the middle of a bar is, as a share of the value range.
+    static let workoutBarTopShare: Double = 0.07
+    /// A bar at least this share of the visible time gets its duration written under it.
+    static let workoutBarLabelShare: Double = 0.09
+
+    /// Dashed lines where a sensor started or the infusion site changed, with an icon under the workout bars.
+    static let eventLineColor = Color.yellow.opacity(0.55)
+    static let eventLineWidth: CGFloat = 1
+    static let eventLineDash: [CGFloat] = [2, 3]
+    static let eventIconColor = Color.yellow
+    static let eventIconSize: CGFloat = 11
+    static let eventIconTopShare: Double = 0.17
+
     /// Glucy's values of the highest and lowest reading on the main chart, and the dashed lines to the readings.
     static let extremeLabelColor = Color.white
     static let extremeLabelBackgroundColor = Color.black.opacity(0.7)

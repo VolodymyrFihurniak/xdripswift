@@ -1080,7 +1080,8 @@ final class ExperimentalFeaturesTests: XCTestCase {
             screen.makeSections(presenter).flatMap { $0.section().rows.map(\.id) }
         }
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.chartAndHomeScreen),
-                       ["experimental.chartStyle", "experimental.chartCursor", "experimental.chartExtremes", "experimental.uncertaintyRibbon",
+                       ["experimental.chartStyle", "experimental.chartCursor", "experimental.chartExtremes", "experimental.chartEvents",
+                        "experimental.uncertaintyRibbon",
                         "experimental.sensorDayCounter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.trendScreen),
                        ["experimental.trendEngine", "experimental.trendEngineCausalFilter"])
@@ -4605,5 +4606,89 @@ final class GlucoseChartExtremesTests: XCTestCase {
         let top = GlucoseChartExtremes.placements([anchor(.highest, x: 200, y: 4), anchor(.lowest, x: 250, y: 6)], plot: plot)
         assertPlacement(top[0], x: 6, y: 0, line: (41.2, 200))
         assertPlacement(top[1], x: 6, y: 17, line: (6, 250))
+    }
+}
+
+/// Workout bars and sensor start / site change lines (`GlucoseChartEventMarks`).
+final class GlucoseChartEventMarksTests: XCTestCase {
+
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func at(_ minutes: Double) -> Date { start.addingTimeInterval(minutes * 60) }
+
+    private func entry(_ minutes: Double, duration: Double, notes: String? = nil) -> (date: Date, minutes: Double, notes: String?) {
+        (date: at(minutes), minutes: duration, notes: notes)
+    }
+
+    func testAWorkoutBarRunsFromItsStartForItsMinutes() {
+        let marks = GlucoseChartEventMarks.workouts([entry(60, duration: 45), entry(0, duration: 30, notes: "intensity:moderate")])
+        XCTAssertEqual(marks.map(\.startDate), [at(0), at(60)])
+        XCTAssertEqual(marks.map(\.endDate), [at(30), at(105)])
+        XCTAssertEqual(marks.map(\.minutes), [30, 45])
+        XCTAssertEqual(marks.map(\.intensity), [2, 0])
+    }
+
+    func testWorkoutsWithoutADurationAreLeftOutAndAbsurdOnesAreCapped() {
+        let marks = GlucoseChartEventMarks.workouts([entry(0, duration: 0), entry(1, duration: -5), entry(2, duration: .nan),
+                                                     entry(3, duration: 0.4), entry(4, duration: 5000)])
+        XCTAssertEqual(marks.map(\.minutes), [1440])
+    }
+
+    func testTheIntensityComesFromTheNotes() {
+        XCTAssertEqual(GlucoseChartEventMarks.intensity(inNotes: "Run P:1 Intensity:Light"), 1)
+        XCTAssertEqual(GlucoseChartEventMarks.intensity(inNotes: "intensity:intense"), 3)
+        XCTAssertEqual(GlucoseChartEventMarks.intensity(inNotes: "a hard run"), 0)
+        XCTAssertEqual(GlucoseChartEventMarks.intensity(inNotes: nil), 0)
+    }
+
+    func testASensorStartReportedTwiceIsOneMark() {
+        let marks = GlucoseChartEventMarks.events(sensorStarts: [at(0)], sensorStartTreatments: [at(20), at(-29)], siteChanges: [])
+        XCTAssertEqual(marks.map(\.date), [at(0)])
+        XCTAssertEqual(marks.map(\.kind), [.sensorStart])
+        let apart = GlucoseChartEventMarks.events(sensorStarts: [at(0)], sensorStartTreatments: [at(31)], siteChanges: [])
+        XCTAssertEqual(apart.map(\.date), [at(0), at(31)])
+        // A follower has no sensor rows: the treatments alone give the marks, once each.
+        let follower = GlucoseChartEventMarks.events(sensorStarts: [], sensorStartTreatments: [at(5), at(5), at(0)], siteChanges: [])
+        XCTAssertEqual(follower.map(\.date), [at(0)])
+    }
+
+    func testSensorStartsAndSiteChangesComeOutInTimeOrder() {
+        let marks = GlucoseChartEventMarks.events(sensorStarts: [at(120)], sensorStartTreatments: [], siteChanges: [at(60), at(180)])
+        XCTAssertEqual(marks.map(\.kind), [.siteChange, .sensorStart, .siteChange])
+        XCTAssertEqual(marks.map(\.date), [at(60), at(120), at(180)])
+        XCTAssertEqual(Set(marks.map(\.id)).count, 3)
+    }
+
+    func testAWorkoutStaysWhileAnyPartOfItIsInTheWindow() {
+        let marks = GlucoseChartEventMarks.workouts([entry(-60, duration: 30), entry(-20, duration: 30),
+                                                     entry(50, duration: 30), entry(130, duration: 30)])
+        let visible = GlucoseChartEventMarks.visible(marks, from: at(0), to: at(120))
+        XCTAssertEqual(visible.map(\.startDate), [at(-20), at(50)])
+    }
+}
+
+/// The chart state gathers the marks from Core Data (runs with the app, in CI).
+final class GlucoseChartEventMarksStateTests: XCTestCase {
+
+    @MainActor func testTheChartStateMergesItsSensorsWithTheTreatments() async throws {
+        let coreDataManager = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let context = coreDataManager.mainManagedObjectContext
+        let sensorStart = Date().addingTimeInterval(-3600)
+        _ = Sensor(startDate: sensorStart, nsManagedObjectContext: context)
+        _ = TreatmentEntry(date: sensorStart.addingTimeInterval(120), value: 0, treatmentType: .SensorStart, nightscoutEventType: "Sensor Start", enteredBy: "Test", nsManagedObjectContext: context)
+        _ = TreatmentEntry(date: sensorStart.addingTimeInterval(600), value: 30, treatmentType: .Exercise, nightscoutEventType: nil, enteredBy: "Test", notes: "intensity:intense", nsManagedObjectContext: context)
+        _ = TreatmentEntry(date: sensorStart.addingTimeInterval(900), value: 0, treatmentType: .SiteChange, nightscoutEventType: "Site Change", enteredBy: "Test", nsManagedObjectContext: context)
+        XCTAssertTrue(coreDataManager.saveChanges())
+        let chart = GlucoseChartStateManager(coreDataManager: coreDataManager,
+                                             nightscoutSyncManager: NightscoutSyncManager(coreDataManager: coreDataManager, messageHandler: nil))
+        let state: GlucoseChartState = await withCheckedContinuation { continuation in
+            chart.updateState(endDate: Date(), startDate: Date().addingTimeInterval(-3 * 3600), forceReset: true, showTreatments: true) {
+                continuation.resume(returning: $0)
+            }
+        }
+        XCTAssertEqual(state.treatmentPoints.events.map(\.kind), [.sensorStart, .siteChange])
+        XCTAssertEqual(try XCTUnwrap(state.treatmentPoints.events.first).date.timeIntervalSince(sensorStart), 0, accuracy: 0.001)
+        XCTAssertEqual(state.treatmentPoints.workouts.map(\.minutes), [30])
+        XCTAssertEqual(state.treatmentPoints.workouts.first?.intensity, 3)
     }
 }

@@ -130,6 +130,8 @@ struct GlucoseChartView: View {
     ///
     /// When present, this overrides the direct BG arrays and enables the complete chart data set.
     var chartState: GlucoseChartState?
+    /// Sensor start, site change and workout marks (Experimental > Chart and Home), on by default.
+    @AppStorage("experimentalChartEventMarksEnabled") private var showsEventMarks = true
 
     // MARK: - Configuration
 
@@ -811,6 +813,53 @@ struct GlucoseChartView: View {
         }
     }
 
+    /// Dashed lines with an icon where a sensor started or the infusion site changed.
+    @ChartContentBuilder
+    private func eventLineMarks(events: [GlucoseChartEventMark], top: Double, span: Double) -> some ChartContent {
+        ForEach(events) { event in
+            RuleMark(x: .value("Time", event.date))
+                .lineStyle(StrokeStyle(lineWidth: ConstantsGlucoseChartSwiftUI.eventLineWidth, dash: ConstantsGlucoseChartSwiftUI.eventLineDash))
+                .foregroundStyle(ConstantsGlucoseChartSwiftUI.eventLineColor)
+                .accessibilityLabel(event.kind == .sensorStart ? ExperimentalChartTexts.sensorStart : ExperimentalChartTexts.siteChange)
+                .accessibilityValue(event.date.formatted(date: .abbreviated, time: .shortened))
+
+            PointMark(x: .value("Time", event.date),
+                      y: .value("BG", top - span * ConstantsGlucoseChartSwiftUI.eventIconTopShare))
+                .symbol {
+                    Image(systemName: event.kind == .sensorStart ? "sensor.tag.radiowaves.forward.fill" : "cross.vial.fill")
+                        .font(.system(size: ConstantsGlucoseChartSwiftUI.eventIconSize, weight: .semibold))
+                        .foregroundStyle(ConstantsGlucoseChartSwiftUI.eventIconColor)
+                }
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Workouts as bars near the top, thicker and stronger for a harder session.
+    @ChartContentBuilder
+    private func workoutMarks(workouts: [GlucoseChartWorkoutMark], xDomain: ClosedRange<Date>, top: Double, span: Double) -> some ChartContent {
+        let labelledSeconds = xDomain.upperBound.timeIntervalSince(xDomain.lowerBound) * ConstantsGlucoseChartSwiftUI.workoutBarLabelShare
+        let middle = top - span * ConstantsGlucoseChartSwiftUI.workoutBarTopShare
+        ForEach(workouts) { workout in
+            let level = min(max(workout.intensity, 0), ConstantsGlucoseChartSwiftUI.workoutBarHeightShares.count - 1)
+            let start = max(workout.startDate, xDomain.lowerBound)
+            let end = min(workout.endDate, xDomain.upperBound)
+            let halfHeight = span * ConstantsGlucoseChartSwiftUI.workoutBarHeightShares[level] / 2
+            RectangleMark(xStart: .value("Start", start), xEnd: .value("End", end),
+                          yStart: .value("BG", middle - halfHeight), yEnd: .value("BG", middle + halfHeight))
+                .cornerRadius(2)
+                .foregroundStyle(ConstantsGlucoseChartSwiftUI.workoutBarColor.opacity(ConstantsGlucoseChartSwiftUI.workoutBarOpacities[level]))
+                .accessibilityLabel(ExperimentalChartTexts.workout)
+                .accessibilityValue(ExperimentalChartTexts.minutes(workout.minutes))
+                .annotation(position: .bottom, alignment: .center, spacing: 1) {
+                    if end.timeIntervalSince(start) >= labelledSeconds {
+                        Text(ExperimentalChartTexts.minutes(workout.minutes))
+                            .font(.caption2)
+                            .foregroundStyle(ConstantsGlucoseChartSwiftUI.workoutBarColor)
+                    }
+                }
+        }
+    }
+
     /// Glucose as a line in the reading's range colour. A run changes colour where the readings do
     /// and is broken where readings are more than JugglucoNG's 17-minute gap apart.
     @ChartContentBuilder
@@ -975,6 +1024,15 @@ struct GlucoseChartView: View {
             // Values outside the current chart domain are clipped by the chart instead of changing
             // the scale.
             agpBackgroundMarks()
+
+            // Sensor starts, site changes and workouts sit behind the basal band, treatments and glucose.
+            if showsTreatments && showsEventMarks && chartType != .miniChart {
+                // Downward basal owns the very top, so the marks start below it.
+                let marksTop = basalLayout.rendersDownwards ? basalLayout.value(basalValues.max() ?? cachedBasalBaseline) : domain.upperBound
+                let marksSpan = marksTop - domain.lowerBound
+                eventLineMarks(events: visibleTreatmentPoints.events, top: marksTop, span: marksSpan)
+                workoutMarks(workouts: visibleTreatmentPoints.workouts, xDomain: xScaleDomain, top: marksTop, span: marksSpan)
+            }
 
             // add a phantom glucose point at the beginning of the timeline to fix the start point in case there are no glucose values at that time (for instances after starting a new sensor)
             PointMark(x: .value("Time", visibleStartDate),
@@ -1673,7 +1731,9 @@ private extension GlucoseChartTreatmentPoints {
             scheduledBasalRates: scheduledBasalRates.visibleStepPoints(from: startDate, to: endDate, idPrefix: "visible-scheduled-basal"),
             basalRates: basalRates.visibleStepPoints(from: startDate, to: endDate, idPrefix: "visible-temp-basal"),
             basalRateFill: basalRateFill.visibleStepPoints(from: startDate, to: endDate, idPrefix: "visible-temp-basal-fill"),
-            automaticBasalPulses: automaticBasalPulses.filter { $0.endDate >= startDate && $0.startDate <= endDate }
+            automaticBasalPulses: automaticBasalPulses.filter { $0.endDate >= startDate && $0.startDate <= endDate },
+            workouts: GlucoseChartEventMarks.visible(workouts, from: startDate, to: endDate),
+            events: events.filter { $0.date >= startDate && $0.date <= endDate }
         )
     }
 
@@ -2268,4 +2328,11 @@ enum ExperimentalChartTexts {
     static let heartRate = NSLocalizedString("experimental.healthActivity.heartRate", tableName: "SettingsViews", bundle: .main, value: "Heart rate", comment: "Accessibility label of the heart rate line")
     static let highest = NSLocalizedString("experimental.chartExtremes.highest", tableName: "SettingsViews", bundle: .main, value: "Highest", comment: "Accessibility label of the highest reading's value on the chart")
     static let lowest = NSLocalizedString("experimental.chartExtremes.lowest", tableName: "SettingsViews", bundle: .main, value: "Lowest", comment: "Accessibility label of the lowest reading's value on the chart")
+    static let sensorStart = NSLocalizedString("experimental.chartEvents.sensorStart", tableName: "SettingsViews", bundle: .main, value: "Sensor start", comment: "Accessibility label of the sensor start line on the chart")
+    static let siteChange = NSLocalizedString("experimental.chartEvents.siteChange", tableName: "SettingsViews", bundle: .main, value: "Site change", comment: "Accessibility label of the infusion site change line on the chart")
+    static let workout = NSLocalizedString("experimental.chartEvents.workout", tableName: "SettingsViews", bundle: .main, value: "Workout", comment: "Accessibility label of a workout bar on the chart")
+
+    static func minutes(_ value: Int) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("experimental.chartEvents.minutes", tableName: "SettingsViews", bundle: .main, value: "%d min", comment: "Length of a workout, on the chart"), value)
+    }
 }

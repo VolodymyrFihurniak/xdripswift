@@ -169,6 +169,9 @@ struct GlucoseChartTreatmentPoints {
     var basalRateFill: [GlucoseChartPoint] = []
     var automaticBasalPulses: [GlucoseChartBasalPulse] = []
 
+    var workouts: [GlucoseChartWorkoutMark] = []
+    var events: [GlucoseChartEventMark] = []
+
 }
 
 /// One native automatic-basal delivery rendered for an exact time width in the basal band.
@@ -332,3 +335,86 @@ struct GlucoseChartTreatmentSizeRange {
         return minimumSize + fraction * (maximumSize - minimumSize)
     }
 }
+
+// MARK: - Workout and event marks
+
+/// A workout drawn as a bar from its start for as long as it lasted.
+struct GlucoseChartWorkoutMark: Identifiable, Hashable {
+    let id: String
+    let startDate: Date
+    let endDate: Date
+    let minutes: Int
+    /// 0 when the entry names no intensity, then 1 light, 2 moderate, 3 intense.
+    let intensity: Int
+}
+
+/// A moment worth a line on the chart: a new sensor or a new infusion site.
+struct GlucoseChartEventMark: Identifiable, Hashable {
+    enum Kind: String, Hashable {
+        case sensorStart
+        case siteChange
+    }
+
+    let id: String
+    let date: Date
+    let kind: Kind
+}
+
+/// Where the chart's workout bars and event lines come from.
+enum GlucoseChartEventMarks {
+
+    /// Two sensor starts closer than this are one start: the app's own sensor and the "Sensor Start" treatment it
+    /// sent to Nightscout and downloaded again, or two uploaders reporting the same sensor.
+    static let sensorStartTolerance: TimeInterval = 30 * 60
+
+    /// A workout longer than this is a typing mistake and is drawn at this length.
+    static let longestWorkoutMinutes = 24 * 60
+
+    /// One bar per entry that lasted at least a minute, oldest first.
+    static func workouts(_ entries: [(date: Date, minutes: Double, notes: String?)]) -> [GlucoseChartWorkoutMark] {
+        entries
+            .filter { $0.minutes.isFinite && $0.minutes >= 1 }
+            .map { entry in
+                let minutes = Int(min(entry.minutes.rounded(), Double(longestWorkoutMinutes)))
+                let level = intensity(inNotes: entry.notes)
+                return GlucoseChartWorkoutMark(
+                    id: "workout-\(entry.date.timeIntervalSince1970)-\(minutes)-\(level)",
+                    startDate: entry.date,
+                    endDate: entry.date.addingTimeInterval(TimeInterval(minutes) * 60),
+                    minutes: minutes,
+                    intensity: level)
+            }
+            .sorted { $0.startDate < $1.startDate }
+    }
+
+    /// The intensity the treatment editor writes into the notes (`intensity:light`), 0 when there is none.
+    static func intensity(inNotes notes: String?) -> Int {
+        guard let notes = notes?.lowercased() else { return 0 }
+        for (index, name) in ["light", "moderate", "intense"].enumerated() where notes.contains("intensity:" + name) {
+            return index + 1
+        }
+        return 0
+    }
+
+    /// Sensor starts and site changes in time order. The app's own sensor wins over a treatment that reports the
+    /// same start.
+    static func events(sensorStarts: [Date], sensorStartTreatments: [Date], siteChanges: [Date]) -> [GlucoseChartEventMark] {
+        var starts = [Date]()
+        for date in sensorStarts.sorted() + sensorStartTreatments.sorted()
+        where !starts.contains(where: { abs($0.timeIntervalSince(date)) <= sensorStartTolerance }) {
+            starts.append(date)
+        }
+        let marks = starts.map { mark($0, .sensorStart) } + Set(siteChanges).map { mark($0, .siteChange) }
+        return marks.sorted { $0.date < $1.date }
+    }
+
+    /// The workouts that have any part between the two dates, so that one that began before the window still shows.
+    static func visible(_ marks: [GlucoseChartWorkoutMark], from startDate: Date, to endDate: Date) -> [GlucoseChartWorkoutMark] {
+        marks.filter { $0.endDate >= startDate && $0.startDate <= endDate }
+    }
+
+    private static func mark(_ date: Date, _ kind: GlucoseChartEventMark.Kind) -> GlucoseChartEventMark {
+        GlucoseChartEventMark(id: "\(kind.rawValue)-\(date.timeIntervalSince1970)", date: date, kind: kind)
+    }
+}
+

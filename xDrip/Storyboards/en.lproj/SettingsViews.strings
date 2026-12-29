@@ -673,6 +673,11 @@
 "experimental.chartExtremes" = "Lowest and highest values";
 "experimental.chartExtremes.highest" = "Highest";
 "experimental.chartExtremes.lowest" = "Lowest";
+"experimental.chartEvents" = "Sensor, site and workout marks";
+"experimental.chartEvents.sensorStart" = "Sensor start";
+"experimental.chartEvents.siteChange" = "Site change";
+"experimental.chartEvents.workout" = "Workout";
+"experimental.chartEvents.minutes" = "%d min";
 "experimental.uncertaintyRibbon" = "Likely range around readings";
 "experimental.iobValue" = "IOB %@";
 "experimental.cobValue" = "COB %@";
