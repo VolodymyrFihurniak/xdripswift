@@ -331,6 +331,11 @@ struct OutboundApiReading: Equatable {
     var test: Bool
     /// The raw value times 1000, as xDrip+ and Nightscout carry it (InfluxDB `filtered` and `unfiltered`).
     var rawScaled: Double? = nil
+    /// The value as the sensor delivered it, before calibration, in mg/dL (`{raw}`). nil when the
+    /// stored raw value is not a glucose value (raw counts) or there is none.
+    var rawMgdl: Double? = nil
+    /// What a message can add to the reading (`{iob}`, `{battery}` ...).
+    var extras = OutboundApiExtras()
 
     var roundedMgdl: Int { mgdl.isFinite ? Int(mgdl.rounded()) : 0 }
     var mmol: Double { mgdl * ConstantsBloodGlucose.mgDlToMmoll }
@@ -380,14 +385,182 @@ enum OutboundApiTrend {
     }
 }
 
+// MARK: - What a message can add to the reading
+
+/// Values a message can add to the reading (JugglucoNG `{iob}`, `{cob}`, `{temp}`, `{battery}` and
+/// the per-insulin placeholders). Each is read only when a template asks for it.
+struct OutboundApiExtras: Equatable {
+    /// Insulin on board in units, as the Home screen has it: nil when the app cannot tell (the
+    /// treatments could not be read, or an AID status is missing or old), 0 when nothing was logged.
+    var iob: Double?
+    /// Carbohydrates on board in grams, with the same rules as `iob`.
+    var cob: Double?
+    /// The sensor's skin temperature in °C, nil for a sensor that has none.
+    var temperatureC: Double?
+    /// The transmitter's battery, nil when it reports none.
+    var battery: TransmitterBatteryInfo?
+    /// One entry per insulin, empty unless a template names one.
+    var insulins: [OutboundApiInsulin] = []
+}
+
+/// The figures of one insulin, for its placeholders.
+struct OutboundApiInsulin: Equatable {
+    /// The name its placeholders start with (`OutboundApiInsulinTokens.slug`).
+    let slug: String
+    /// Units and time of the newest dose, nil without one.
+    var lastUnits: Double?
+    var lastDate: Date?
+    /// Whole minutes since the newest dose.
+    var minutesAgo: Int?
+    /// Units still to act, on the insulin's own curve.
+    var iob: Double = 0
+    /// Units taken since midnight.
+    var today: Double = 0
+}
+
+/// JugglucoNG `OutboundApiInsulinTokens`: every insulin has `{name}` (units of the last dose),
+/// `{name_time}`, `{name_ago}` (minutes), `{name_iob}` and `{name_today}`, the name being the preset's
+/// English name in lower case with every run of other characters collapsed to `_`, so that a template
+/// keeps working whatever language the app is in.
+enum OutboundApiInsulinTokens {
+    static let suffixes = ["", "_time", "_ago", "_iob", "_today"]
+
+    /// The longest action curve, so that no dose with insulin still to act is left out.
+    static let window: TimeInterval = {
+        let longest = InsulinProfile.allCases.compactMap { InsulinActivityStack.shape(for: $0, units: 10).last?.minute }.max() ?? 0
+        return max(TimeInterval(longest) * 60, 24 * 60 * 60)
+    }()
+
+    static func slug(for name: String) -> String {
+        var slug = ""
+        var separator = false
+        for character in name.lowercased() {
+            if character.isLetter || character.isNumber {
+                if separator && !slug.isEmpty { slug.append("_") }
+                separator = false
+                slug.append(character)
+            } else {
+                separator = true
+            }
+        }
+        return slug
+    }
+
+    /// The preset name of an insulin; the three generic ones are translated on screen, so their
+    /// English names are written here.
+    static func presetName(of insulin: InsulinProfile) -> String {
+        switch insulin {
+        case .rapidGeneric: return "Rapid acting (generic)"
+        case .longBasalGeneric: return "Long acting (generic)"
+        case .ultraLongBasal: return "Ultra-long basal (generic)"
+        default: return insulin.displayName
+        }
+    }
+
+    static func slug(of insulin: InsulinProfile) -> String { slug(for: presetName(of: insulin)) }
+
+    /// Every placeholder name an insulin can have.
+    static let placeholderNames: Set<String> = Set(InsulinProfile.allCases.flatMap { insulin in
+        OutboundApiInsulinTokens.suffixes.map { OutboundApiInsulinTokens.slug(of: insulin) + $0 }
+    })
+
+    /// The figures of every insulin from the logged boluses and basal injections (an entry that names
+    /// no insulin counts as the configured default). `onBoard` holds the units left per insulin.
+    static func insulins(doses: [ExperimentalTreatment], onBoard: [InsulinProfile: Double], bolusDefault: InsulinProfile,
+                         basalDefault: InsulinProfile, now: Date, calendar: Calendar = .current) -> [OutboundApiInsulin] {
+        let dayStart = calendar.startOfDay(for: now)
+        var taken: [InsulinProfile: OutboundApiInsulin] = [:]
+        for dose in doses where dose.date <= now && dose.amount.isFinite && dose.amount > 0 {
+            guard let insulin = dose.insulin(bolusDefault: bolusDefault, basalDefault: basalDefault) else { continue }
+            var entry = taken[insulin] ?? OutboundApiInsulin(slug: slug(of: insulin))
+            if entry.lastDate.map({ dose.date > $0 }) ?? true {
+                entry.lastDate = dose.date
+                entry.lastUnits = dose.amount
+                entry.minutesAgo = max(Int(now.timeIntervalSince(dose.date) / 60), 0)
+            }
+            if dose.date >= dayStart { entry.today += dose.amount }
+            taken[insulin] = entry
+        }
+        return InsulinProfile.allCases.map { insulin in
+            var entry = taken[insulin] ?? OutboundApiInsulin(slug: slug(of: insulin))
+            entry.iob = onBoard[insulin] ?? 0
+            return entry
+        }
+    }
+
+    /// The placeholder values: the dose ones stay empty without a dose, the totals read 0.
+    static func values(_ insulins: [OutboundApiInsulin], formatTime: (Date) -> String) -> [String: String] {
+        var values: [String: String] = [:]
+        for insulin in insulins {
+            values[insulin.slug] = insulin.lastUnits.map { formatUnits($0) } ?? ""
+            values[insulin.slug + "_time"] = insulin.lastDate.map { formatTime($0) } ?? ""
+            values[insulin.slug + "_ago"] = insulin.minutesAgo.map { String($0) } ?? ""
+            values[insulin.slug + "_iob"] = formatUnits(insulin.iob)
+            values[insulin.slug + "_today"] = formatUnits(insulin.today)
+        }
+        return values
+    }
+
+    /// Whole units stay whole ("12"), others keep at most two decimals without trailing zeros.
+    static func formatUnits(_ units: Double) -> String {
+        guard units.isFinite else { return "0" }
+        var text = String(format: "%.2f", (units * 100).rounded() / 100)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text == "-0" ? "0" : text
+    }
+}
+
 // MARK: - Template
 
 enum OutboundApiTemplate {
-    /// The placeholders a template understands, as shown in the settings.
+    /// The placeholders a template understands, as shown in the settings. Each insulin adds its own
+    /// (`OutboundApiInsulinTokens`), and `{journal_iob}` / `{journal_cob}` are JugglucoNG's other names
+    /// of `{iob}` and `{cob}`.
     static let tokenNames = [
         "value", "unit", "mgdl", "mmol", "trend", "trend_arrow", "rate_mgdl", "rate_mmol",
+        "raw", "raw_mgdl", "raw_mmol", "iob", "cob", "temp", "battery",
         "status", "status_emoji", "time", "timestamp", "sensor", "event_id", "recipient", "test", "message"
     ]
+
+    /// The placeholders that need the treatments to be read.
+    static let treatmentNames: Set<String> = ["iob", "cob", "journal_iob", "journal_cob"]
+
+    /// The names of the `{name}` placeholders a template uses, read as `render` reads them.
+    static func placeholderNames(in template: String) -> Set<String> {
+        let characters = Array(template)
+        var names: Set<String> = []
+        var index = 0
+        while index < characters.count {
+            if characters[index] == "{", let close = closingBrace(in: characters, after: index) {
+                names.insert(String(characters[(index + 1)..<close]))
+                index = close + 1
+                continue
+            }
+            index += 1
+        }
+        return names
+    }
+
+    /// An IOB or COB state as a number: the amount while it is current, nil when the app cannot tell.
+    /// - Parameter emptyIsZero: whether an empty treatment log means that nothing is on board; a
+    ///   follower that imports no treatments does not know.
+    static func amount(of state: TherapyMetricState, at date: Date, emptyIsZero: Bool) -> Double? {
+        if state.reason == .noTreatments { return emptyIsZero ? 0 : nil }
+        return state.value(at: date)
+    }
+
+    /// `{battery}`: the percentage, or the voltage a Dexcom transmitter reports (in units of 10 mV).
+    static func batteryText(_ battery: TransmitterBatteryInfo?) -> String {
+        switch battery {
+        case .percentage(let percentage)? where (0...100).contains(percentage):
+            return "\(percentage)%"
+        case .dexcom(_, let voltageA, _, _, _, _)? where voltageA > 0:
+            return number(Double(voltageA) / 100, decimals: 3) + " V"
+        default:
+            return ""
+        }
+    }
 
     /// Replaces every `{name}` that has a value; an unknown `{name}` stays as written. Values are
     /// inserted once and never scanned again. `escapeJSON` makes a value safe inside a JSON string.
@@ -457,9 +630,26 @@ enum OutboundApiTemplate {
 
     /// The value of every placeholder for one reading and one recipient.
     static func values(reading: OutboundApiReading, recipient: String, lowMgdl: Int, highMgdl: Int,
-                       formatTime: (Date) -> String) -> [String: String] {
+                       formatTime: (Date) -> String,
+                       formatClock: (Date) -> String = { OutboundApiFormatting.clock($0) }) -> [String: String] {
         let status = OutboundApiTrigger.status(lowMgdl: lowMgdl, highMgdl: highMgdl, mgdl: reading.roundedMgdl)
-        var values: [String: String] = [:]
+        var values = OutboundApiInsulinTokens.values(reading.extras.insulins, formatTime: formatClock)
+        if let raw = reading.rawMgdl {
+            let rawMmol = raw * ConstantsBloodGlucose.mgDlToMmoll
+            values["raw"] = reading.isMmol ? number(rawMmol, decimals: 1) : String(Int(raw.rounded()))
+            values["raw_mgdl"] = String(Int(raw.rounded()))
+            values["raw_mmol"] = number(rawMmol, decimals: 2)
+        } else {
+            values["raw"] = ""
+            values["raw_mgdl"] = ""
+            values["raw_mmol"] = ""
+        }
+        values["iob"] = reading.extras.iob.map { number($0, decimals: 2) } ?? ""
+        values["cob"] = reading.extras.cob.map { number($0, decimals: 1) } ?? ""
+        values["journal_iob"] = values["iob"]
+        values["journal_cob"] = values["cob"]
+        values["temp"] = reading.extras.temperatureC.map { number($0, decimals: 1) } ?? ""
+        values["battery"] = batteryText(reading.extras.battery)
         values["value"] = reading.isMmol ? number(reading.mmol, decimals: 1) : String(reading.roundedMgdl)
         values["unit"] = reading.isMmol ? "mmol/L" : "mg/dL"
         values["mgdl"] = String(reading.roundedMgdl)
@@ -1680,6 +1870,42 @@ enum OutboundApiTestOutcome: Equatable {
     case failed(String)
 }
 
+/// Reads what the templates of a message ask for beside the reading. IOB and COB are the Home
+/// screen's (never the numbers another phone uploaded: those are only shown on screen), the
+/// per-insulin figures come from the logged boluses and basal injections with the insulin curves.
+@MainActor enum OutboundApiExtrasReader {
+    /// A skin temperature further than this from the reading does not belong to it.
+    static let temperatureMaxAge: TimeInterval = 30 * 60
+
+    static func read(templates: [String], readingDate: Date, now: Date = Date()) async -> OutboundApiExtras {
+        var extras = OutboundApiExtras()
+        let names = templates.reduce(into: Set<String>()) { $0.formUnion(OutboundApiTemplate.placeholderNames(in: $1)) }
+        if names.contains("battery") { extras.battery = UserDefaults.standard.transmitterBatteryInfo }
+        if names.contains("temp"), UserDefaults.standard.cgmTransmitterType == .sibionics2,
+           let sample = SibionicsSkinTemperatureStore.activeSeries(now: now).last,
+           abs(sample.date.timeIntervalSince(readingDate)) <= temperatureMaxAge {
+            extras.temperatureC = sample.celsius
+        }
+        if !names.isDisjoint(with: OutboundApiTemplate.treatmentNames) {
+            let snapshot = await TherapyMetricsManager.shared.snapshotAfterReading(at: now)
+            let policy = UserDefaults.standard.dataFlowPolicy
+            let emptyIsZero = policy.isMaster || policy.importsTreatmentsFromNightscout || policy.importsTherapyFromCareLink
+            extras.iob = OutboundApiTemplate.amount(of: snapshot.iob, at: now, emptyIsZero: emptyIsZero)
+            extras.cob = OutboundApiTemplate.amount(of: snapshot.cob, at: now, emptyIsZero: emptyIsZero)
+        }
+        guard !names.isDisjoint(with: OutboundApiInsulinTokens.placeholderNames),
+              let treatments = await TherapyMetricsManager.shared.experimentalTreatments(
+                  from: now.addingTimeInterval(-OutboundApiInsulinTokens.window), to: now) else { return extras }
+        let model = ExperimentalPredictionModel(defaults: .standard)
+        let onBoard = InsulinActivityStack.onBoard(treatments: treatments, at: now, bolusDefault: model.bolusInsulin,
+                                                   basalDefault: model.basalInsulin, bodyWeightKg: model.bodyWeightKg)
+        extras.insulins = OutboundApiInsulinTokens.insulins(
+            doses: treatments, onBoard: Dictionary(uniqueKeysWithValues: onBoard.map { ($0.insulin, $0.units) }),
+            bolusDefault: model.bolusInsulin, basalDefault: model.basalInsulin, now: now)
+        return extras
+    }
+}
+
 /// Called by the coordinator when a new reading is stored, next to the Nightscout and Dexcom
 /// Share uploads. Sends nothing while no destination is on and complete.
 @MainActor final class OutboundApiManager {
@@ -1736,10 +1962,22 @@ enum OutboundApiTestOutcome: Equatable {
         guard let destination = store.destination(id: destinationId) else { return .failed("") }
         let secrets = store.secrets(id: destinationId)
         if let issue = OutboundApiValidation.issue(for: destination, secrets: secrets) { return .notConfigured(issue) }
-        guard let reading = latestReading(maxAge: 12 * 60 * 60, test: true, now: now) else { return .noReading }
+        guard let newest = latestReading(maxAge: 12 * 60 * 60, test: true, now: now) else { return .noReading }
+        let reading = await Self.completed(newest, for: destination, now: now)
         let result = await dispatcher.deliver(destination: destination, secrets: secrets, reading: reading, previousSeenAt: nil,
                                               now: now, formatTime: { OutboundApiFormatting.dateTime($0) })
         return result.ok ? .sent : .failed(store.state(id: destinationId).lastError ?? "")
+    }
+
+    /// The reading with what this destination's templates ask for. An InfluxDB write has no template.
+    private static func completed(_ reading: OutboundApiReading, for destination: OutboundApiDestination, now: Date) async -> OutboundApiReading {
+        guard destination.preset != .influxDB else { return reading }
+        var reading = reading
+        let templates = destination.preset == .telegramBot
+            ? [destination.resolvedTemplate]
+            : [destination.resolvedTemplate, destination.bodyTemplate]
+        reading.extras = await OutboundApiExtrasReader.read(templates: templates, readingDate: reading.timestamp, now: now)
+        return reading
     }
 
     private func send(destination: OutboundApiDestination, secrets: OutboundApiSecrets, reading: OutboundApiReading,
@@ -1754,7 +1992,8 @@ enum OutboundApiTestOutcome: Equatable {
                 background.end()
                 return
             }
-            let result = await self.dispatcher.deliver(destination: destination, secrets: secrets, reading: reading, influx: influx,
+            let message = await Self.completed(reading, for: destination, now: now)
+            let result = await self.dispatcher.deliver(destination: destination, secrets: secrets, reading: message, influx: influx,
                                                        previousSeenAt: previousSeenAt, now: now,
                                                        formatTime: { OutboundApiFormatting.dateTime($0) })
             self.sending.remove(destinationId)
@@ -1795,6 +2034,8 @@ enum OutboundApiTestOutcome: Equatable {
             test: test,
             rawScaled: rawScaled
         )
+        // `{raw}` is a glucose value: raw counts, and a reading without one, leave it empty
+        if newest.rawData >= 1 && newest.rawData <= 600 { reading.rawMgdl = newest.rawData }
         reading.eventId = test
             ? "test-" + String(Int64((now.timeIntervalSince1970 * 1000).rounded()))
             : OutboundApiReading.makeEventId(sensorId: sensorId, timeMillis: reading.timeMillis, mgdl: reading.roundedMgdl)

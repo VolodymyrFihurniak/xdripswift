@@ -121,6 +121,25 @@ final class TherapyMetricsManager {
             currentDate: currentDate, recentEntries: recentEntries, remoteIob: remoteIob)
     }
 
+    /// The snapshot with the treatments already read. `snapshot` answers "not read yet" on the main
+    /// thread and reads in the background, which is right for a screen that redraws but not for a
+    /// message that is sent once. Remote IOB and COB (`ExperimentalRemoteIob`) are not included.
+    @MainActor
+    func snapshotAfterReading(at date: Date = .now) async -> TherapyMetricsSnapshot {
+        let policy = UserDefaults.standard.dataFlowPolicy
+        let settings = TherapyModelSettings(defaults: .standard)
+        let status = externalStatus?()
+        var entries: [TherapyTreatment]? = []
+        if policy.externalIOBSource == nil || policy.externalCOBSource == nil {
+            let start = date.addingTimeInterval(-TherapyModelSettings.visibilityInterval)
+            entries = await withCheckedContinuation { continuation in
+                // off the main thread `treatments` waits for Core Data
+                inputQueue.async { continuation.resume(returning: self.treatments(from: start, to: date, policy: policy, settings: settings)) }
+            }
+        }
+        return Self.resolve(at: date, external: status, policy: policy, settings: settings, entries: entries)
+    }
+
     static func resolve(at date: Date, external status: AIDStatus?, policy: DataFlowPolicy, settings: TherapyModelSettings, entries: [TherapyTreatment]?, currentDate: Date? = nil, recentEntries: [TherapyTreatment]? = [], remoteIob: ExperimentalRemoteIob? = nil) -> TherapyMetricsSnapshot {
         var result = TherapyMetricsSnapshot.external(status, at: date)
         // Ownership is configured capability, even when a poll has returned no status at all.

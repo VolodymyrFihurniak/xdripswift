@@ -978,6 +978,7 @@
 "outbound.headers" = "Headers (optional)";
 "outbound.templateFooter" = "Placeholders, replaced by the reading:";
 "outbound.templateFooter2" = "{value} follows your unit; {mgdl} is always mg/dL and {mmol} always mmol/L. {time} is the time of the reading. {message} is only for a body template.";
+"outbound.insulinTokens" = "Each insulin also has its own, for example %@.";
 "outbound.bodyTemplate" = "Body template (optional)";
 "outbound.bodyHint" = "Empty sends the standard body (schema xdrip.outbound.glucose.v1). A body template is sent as it is, so it must be valid JSON; values are escaped for you, put quotes around text placeholders.";
 "outbound.triggerFooter" = "The interval is counted between readings, so 5 minutes sends every reading of a sensor that reads every 5 minutes; 0 sends every reading. While Power saving applies, at most one reading per 5 minutes is sent, except when glucose is out of range.";
