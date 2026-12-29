@@ -83,6 +83,8 @@ that only show or check more, without touching alarms or uploads.
 | Feature | Where | More |
 | --- | --- | --- |
 | Time in ranges by time of day, recurring lows and very highs, average rise after meals, Sibionics skin temperature | **Statistics → Summary** | |
+| Today, a fixed period or your own dates; under each range percentage, how many hours a day that is | **Statistics**, the buttons above the cards | |
+| A calendar of days coloured by time in range; tap a day to see its chart | **Statistics → Trends → Day by day** | |
 | Sensor accuracy against fingersticks | **Statistics → Summary** | [Sensor accuracy](../sensor-accuracy.md) |
 | GRI, MAGE, MODD and other metrics, comparison with the period before | **Statistics → Summary** | [Advanced metrics](../advanced-glucose-metrics.md) |
 | A widget that changes with the glucose status | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |

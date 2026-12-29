@@ -208,7 +208,7 @@ final class GMIStatisticsTests: XCTestCase {
                     result = $0
                     loaded.fulfill()
                 }
-            viewModel.selectedPeriod = period
+            viewModel.range = .period(period)
             await fulfillment(of: [loaded], timeout: 10)
             subscription.cancel()
             let analytics = try XCTUnwrap(result)
@@ -1112,7 +1112,7 @@ final class AdvancedGlucoseMetricsTests: XCTestCase {
 
     func testTheComparisonIsLimitedToPeriodsUpToNinetyDays() {
         XCTAssertEqual(GlucoseAdvancedAnalytics.maximumComparisonDays, 90)
-        XCTAssertEqual(GlucoseReportPeriod.allCases.filter { $0.rawValue <= GlucoseAdvancedAnalytics.maximumComparisonDays }.map(\.rawValue), [7, 30, 60, 90])
+        XCTAssertEqual(GlucoseReportPeriod.allCases.filter { $0.rawValue <= GlucoseAdvancedAnalytics.maximumComparisonDays }.map(\.rawValue), [7, 14, 30, 60, 90])
     }
 }
 
@@ -1250,5 +1250,171 @@ final class GlucoseCSVExportTests: XCTestCase {
         let empty = try await manager.exportCSV(from: to.addingTimeInterval(day), to: to.addingTimeInterval(2 * day),
             builder: csv, directory: output)
         XCTAssertTrue(empty.isEmpty)
+    }
+}
+
+/// Today, chosen dates, the day calendar and the durations under the percentages. Numbers from
+/// `tools/statistics_calendar_reference.py` (Europe/Kyiv: DST starts 29 March and ends 25 October 2026).
+final class StatisticsDateRangeAndCalendarTests: XCTestCase {
+
+    private var calendar = Calendar(identifier: .gregorian)
+    /// 2026-12-29 10:00 in Kyiv.
+    private let now = Date(timeIntervalSince1970: 1_798_531_200)
+
+    override func setUp() {
+        super.setUp()
+        calendar.timeZone = TimeZone(identifier: "Europe/Kyiv")!
+        calendar.firstWeekday = 2
+    }
+
+    private func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+    }
+
+    private func seconds(_ date: Date) -> Int {
+        Int(date.timeIntervalSince1970)
+    }
+
+    func testTodayIsTheRunningDaySinceMidnight() throws {
+        let window = try XCTUnwrap(StatisticsRange.today.window(now: now, calendar: calendar))
+        XCTAssertEqual(seconds(window.start), 1_798_495_200)
+        XCTAssertEqual(window.end, now)
+        XCTAssertEqual(window.lastDay, window.start)
+        XCTAssertEqual(window.dayCount, 1)
+        XCTAssertTrue(window.isRunningDay)
+        XCTAssertEqual(window.expectedReadings, 120)
+        XCTAssertEqual(window.averagingDays, 1)
+        XCTAssertNil(StatisticsRange.period(.seven).window(now: now, calendar: calendar))
+    }
+
+    func testChosenDatesAreWholeDaysInEitherOrderAndNotAfterToday() throws {
+        let past = try XCTUnwrap(StatisticsRange.custom(first: date(2026, 12, 1, 15), last: date(2026, 12, 10, 8))
+            .window(now: now, calendar: calendar))
+        XCTAssertEqual(seconds(past.start), 1_796_076_000)
+        XCTAssertEqual(seconds(past.end), 1_796_940_000)
+        XCTAssertEqual(seconds(past.lastDay), 1_796_853_600)
+        XCTAssertEqual(past.dayCount, 10)
+        XCTAssertFalse(past.isRunningDay)
+        XCTAssertEqual(past.expectedReadings, 2880)
+        XCTAssertEqual(past.averagingDays, 10)
+
+        // Swapped, with an end in the future: 27 to 29 December, cut at now.
+        let swapped = GlucoseReportWindow.days(from: date(2027, 1, 5), to: date(2026, 12, 27, 23), now: now, calendar: calendar)
+        XCTAssertEqual(seconds(swapped.start), 1_798_322_400)
+        XCTAssertEqual(swapped.end, now)
+        XCTAssertEqual(swapped.dayCount, 3)
+        XCTAssertFalse(swapped.isRunningDay)
+        XCTAssertEqual(swapped.expectedReadings, 696)
+        XCTAssertEqual(swapped.averagingDays, 2.4166666666666665, accuracy: 1e-12)
+
+        let oneDay = GlucoseReportWindow.days(from: date(2026, 12, 24), to: date(2026, 12, 24, 13), now: now, calendar: calendar)
+        XCTAssertEqual(oneDay.dayCount, 1)
+        XCTAssertFalse(oneDay.isRunningDay)
+        XCTAssertEqual(oneDay.expectedReadings, 288)
+    }
+
+    func testDaysOfTheClockChangeHaveTheirOwnLength() {
+        let spring = GlucoseReportWindow.days(from: date(2026, 3, 29), to: date(2026, 3, 29), now: date(2026, 4, 2, 9), calendar: calendar)
+        XCTAssertEqual(seconds(spring.start), 1_774_735_200)
+        XCTAssertEqual(seconds(spring.end), 1_774_818_000)
+        XCTAssertEqual(spring.expectedReadings, 276)
+
+        let autumn = GlucoseReportWindow.days(from: date(2026, 10, 25), to: date(2026, 10, 25), now: date(2026, 10, 28, 9), calendar: calendar)
+        XCTAssertEqual(seconds(autumn.start), 1_792_875_600)
+        XCTAssertEqual(seconds(autumn.end), 1_792_965_600)
+        XCTAssertEqual(autumn.expectedReadings, 300)
+        XCTAssertEqual(autumn.dayCount, 1)
+    }
+
+    func testRollingPeriodsKeepTheirLengthAndTrendBuckets() {
+        let expected: [(Int, Int, GlucoseReportTrendInterval)] = [(7, 2016, .daily), (14, 4032, .daily), (90, 25920, .weekly)]
+        for (days, readings, interval) in expected {
+            let window = GlucoseReportWindow.rolling(days: days, now: now, calendar: calendar)
+            XCTAssertEqual(window.expectedReadings, readings)
+            XCTAssertEqual(window.averagingDays, Double(days))
+            XCTAssertEqual(window.trendBucket.interval, interval)
+        }
+        XCTAssertEqual(GlucoseReportWindow.rolling(days: 30, now: now, calendar: calendar).trendBucket.interval, .threeDay)
+        XCTAssertEqual(GlucoseReportWindow.rolling(days: 46, now: now, calendar: calendar).trendBucket.interval, .weekly)
+        XCTAssertEqual(GlucoseReportPeriod.fourteen.rawValue, 14)
+    }
+
+    func testMeasuredTimeCountsGapsUpToFiveAndAHalfMinutes() {
+        let start = Date(timeIntervalSince1970: 1_798_495_200)
+        func readings(_ offsets: [TimeInterval], end: TimeInterval) -> TimeInterval {
+            GlucoseReportDailySummary.measuredSeconds(dates: offsets.map { start.addingTimeInterval($0) },
+                                                      end: start.addingTimeInterval(end))
+        }
+        XCTAssertEqual(readings((0..<12).map { Double($0) * 300 }, end: 3600), 3600)
+        XCTAssertEqual(readings((0..<30).map { Double($0) * 60 }, end: 1800), 1800)
+        XCTAssertEqual(readings([0, 300, 3600, 3900], end: 7200), 1260)
+        XCTAssertEqual(readings([86300], end: 86400), 100)
+        XCTAssertEqual(readings([], end: 0), 0)
+    }
+
+    func testDayColourBlendsFromVeryHighThroughHighToInRange() {
+        func heat(_ percent: Double) -> GlucoseReportDayHeat {
+            GlucoseReportDayHeat.of(inRangePercent: percent)
+        }
+        XCTAssertEqual(heat(100), GlucoseReportDayHeat(base: .good, blend: .good, amount: 0))
+        XCTAssertEqual(heat(140), GlucoseReportDayHeat(base: .good, blend: .good, amount: 0))
+        XCTAssertEqual(heat(70), GlucoseReportDayHeat(base: .good, blend: .good, amount: 0))
+        XCTAssertEqual(heat(69).base, .middle)
+        XCTAssertEqual(heat(69).blend, .good)
+        XCTAssertEqual(heat(69).amount, 0.95, accuracy: 1e-12)
+        XCTAssertEqual(heat(60), GlucoseReportDayHeat(base: .middle, blend: .good, amount: 0.5))
+        XCTAssertEqual(heat(50), GlucoseReportDayHeat(base: .middle, blend: .good, amount: 0))
+        XCTAssertEqual(heat(37.5), GlucoseReportDayHeat(base: .poor, blend: .middle, amount: 0.5))
+        XCTAssertEqual(heat(25), GlucoseReportDayHeat(base: .poor, blend: .middle, amount: 0))
+        XCTAssertEqual(heat(24.9), GlucoseReportDayHeat(base: .poor, blend: .poor, amount: 0))
+        XCTAssertEqual(heat(-5), GlucoseReportDayHeat(base: .poor, blend: .poor, amount: 0))
+    }
+
+    func testCalendarShowsTheNewestMonthFirstUnderItsWeekdays() {
+        // 28 November (Saturday) to 5 December 2026.
+        let days = (0..<8).map { offset in
+            GlucoseReportDailySummary(date: calendar.date(byAdding: .day, value: offset, to: date(2026, 11, 28, 0))!,
+                                      averageMgDl: 0, targetPercentage: 0, lowPercentage: 0, highPercentage: 0, sampleCount: 0)
+        }
+        let mondayFirst = GlucoseReportCalendarMonth.make(days.shuffled(), calendar: calendar)
+        XCTAssertEqual(mondayFirst.map(\.leadingBlanks), [1, 5])
+        XCTAssertEqual(mondayFirst.map(\.days.count), [5, 3])
+        XCTAssertEqual(mondayFirst.map(\.id), [date(2026, 12, 1, 0), date(2026, 11, 28, 0)])
+
+        var sundayFirst = calendar
+        sundayFirst.firstWeekday = 1
+        XCTAssertEqual(GlucoseReportCalendarMonth.make(days, calendar: sundayFirst).map(\.leadingBlanks), [2, 6])
+
+        var english = calendar
+        english.locale = Locale(identifier: "en_US_POSIX")
+        english.firstWeekday = 2
+        XCTAssertEqual(GlucoseReportCalendarMonth.weekdaySymbols(calendar: english), ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
+        XCTAssertTrue(GlucoseReportCalendarMonth.make([], calendar: calendar).isEmpty)
+    }
+
+    func testDayPartHoursAreTheirLengthOrTheirShareOfToday() {
+        var hours = Array(repeating: GlucoseReportHourRanges(), count: 24)
+        hours[1].target = 12
+        hours[7].high = 6
+        hours[13].target = 6
+        func minutes(_ mask: Int, _ measured: Int?) -> Int {
+            GlucoseReportHourRanges.minutes(hours, mask: mask, measuredMinutes: measured)
+        }
+        let night = GlucoseReportDayPart.night.hourMask
+        let morning = GlucoseReportDayPart.morning.hourMask
+        XCTAssertEqual(minutes(0, nil), 1440)
+        XCTAssertEqual(minutes(night, nil), 360)
+        XCTAssertEqual(minutes(night | morning, nil), 720)
+        XCTAssertEqual(minutes(0, 600), 600)
+        XCTAssertEqual(minutes(night, 601), 301)
+        XCTAssertEqual(minutes(morning, 601), 150)
+        XCTAssertEqual(minutes(GlucoseReportDayPart.evening.hourMask, 601), 0)
+    }
+
+    func testRangeDurationsShareTheDayOrTodaySoFar() {
+        let distribution = GlucoseReportRangeDistribution(veryLow: 0, low: 4, target: 72, high: 24, veryHigh: 0)
+        XCTAssertEqual(distribution.timeInRangeBuckets(usesMgDl: true, totalMinutes: 600).map(\.minutesPerDay), [24, 432, 144])
+        XCTAssertEqual(distribution.timeInRangeBuckets(usesMgDl: true, totalMinutes: 1435).map(\.minutesPerDay), [58, 1033, 344])
+        XCTAssertEqual(distribution.timeInRangeBuckets(usesMgDl: true, totalMinutes: 0).map(\.minutesPerDay), [0, 0, 0])
     }
 }

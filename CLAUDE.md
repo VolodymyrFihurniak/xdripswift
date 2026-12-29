@@ -757,6 +757,20 @@ the master and the follower path, `.vehicleModeDidChange` republishes Home), `Ro
 mode (fork addition), walking/running/cycling at once, 12 hours without a word from the motion source ends it. New file `VehicleMode.swift` + `VehicleModeTests.swift`
 use pbxproj ids `7B1C0DE5...`.
 
+## Statistics periods and day calendar
+
+Glucy `ui/stats` (`StatsScreen.kt`, `CalendarHeatGrid` / `tirHeatColor` in `StatsVisualizations.kt`); **uncompiled, never tried on a phone**.
+- Chips: Today, 7/14/30/60/90/180 days, 1 year, **Dates** (`StatisticsRange` in `StatisticsViewModel.swift`; the PDF report picker has 14 days too).
+  `GlucoseReportWindow` is the one time window (`GlucoseReportConfiguration.window` overrides `period`). Today and Dates need no coverage
+  (fixed periods still need 70 %); Today has no previous-period comparison; custom ranges compare with the same length before (up to 90 days).
+  Trend points are daily up to 14 days, 3-day up to 45, weekly beyond; a one-day window shows the Home chart on Trends instead of the calendar and trends.
+- Under the TIR, TITR and day-part percentages: how long that is per day (`minutesPerDay`), for Today the time so far
+  (`GlucoseReportDailySummary.measuredSeconds`: a reading covers up to the next one, at most 330 s).
+- Calendar (Trends, `StatisticsCalendarSection`, `GlucoseReportCalendarMonth`, `GlucoseReportDayHeat`): months newest first, the locale's first weekday,
+  Glucy's thresholds (>= 70 % good, blends between 50-70 and 25-50) in the app's in-range / high / low colours, percentages in the cells only with
+  Differentiate Without Color; a tap opens the day (TIR, average, min, max, chart with treatments).
+- Test numbers: `tools/statistics_calendar_reference.py` (Europe/Kyiv); tests `StatisticsDateRangeAndCalendarTests` at the end of `GMIStatisticsTests.swift`.
+
 ## CSV export
 
 Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncompiled, never tried on a phone**): `GlucoseCSVBuilder` / `GlucoseCSVFormat` at the end of

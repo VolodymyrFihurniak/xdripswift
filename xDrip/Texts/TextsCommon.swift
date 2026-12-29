@@ -259,6 +259,50 @@ class Texts_Common {
         return NSLocalizedString("common_statistics_period", tableName: filename, bundle: Bundle.main, value: "Period", comment: "statistics period picker title")
     }()
 
+    static let statisticsDates = {
+        return NSLocalizedString("common_statistics_dates", tableName: filename, bundle: Bundle.main, value: "Dates", comment: "chip and title of the custom date range")
+    }()
+
+    static let statisticsDaysCount = {
+        return NSLocalizedString("common_statistics_days_count", tableName: filename, bundle: Bundle.main, value: "Days: %ld", comment: "number of days in the chosen date range")
+    }()
+
+    static let statisticsTimePerDay = {
+        return NSLocalizedString("common_statistics_time_per_day", tableName: filename, bundle: Bundle.main, value: "Average time per day", comment: "what the durations under the percentages are")
+    }()
+
+    static let statisticsTimeSoFar = {
+        return NSLocalizedString("common_statistics_time_so_far", tableName: filename, bundle: Bundle.main, value: "Time so far today", comment: "what the durations are for the running day")
+    }()
+
+    static let statisticsReadingsCover = {
+        return NSLocalizedString("common_statistics_readings_cover", tableName: filename, bundle: Bundle.main, value: "Readings cover %@ of the day", comment: "time with readings in one day")
+    }()
+
+    static let statisticsDurationHoursMinutes = {
+        return NSLocalizedString("common_statistics_duration_hours_minutes", tableName: filename, bundle: Bundle.main, value: "%ld h %ld min", comment: "duration in hours and minutes")
+    }()
+
+    static let statisticsDurationHours = {
+        return NSLocalizedString("common_statistics_duration_hours", tableName: filename, bundle: Bundle.main, value: "%ld h", comment: "duration in whole hours")
+    }()
+
+    static let statisticsDurationMinutes = {
+        return NSLocalizedString("common_statistics_duration_minutes", tableName: filename, bundle: Bundle.main, value: "%ld min", comment: "duration under one hour")
+    }()
+
+    static let statisticsCalendar = {
+        return NSLocalizedString("common_statistics_calendar", tableName: filename, bundle: Bundle.main, value: "Day by day", comment: "calendar of days shaded by time in range")
+    }()
+
+    static let statisticsCalendarFooter = {
+        return NSLocalizedString("common_statistics_calendar_footer", tableName: filename, bundle: Bundle.main, value: "Colour shows time in range (%@). Tap a day for its chart.", comment: "footer of the day calendar")
+    }()
+
+    static let statisticsDayChart = {
+        return NSLocalizedString("common_statistics_day_chart", tableName: filename, bundle: Bundle.main, value: "Day chart", comment: "glucose chart of one day")
+    }()
+
     static let statisticsSummary = {
         return NSLocalizedString("common_statistics_summary", tableName: filename, bundle: Bundle.main, value: "Summary", comment: "statistics summary section tab")
     }()

@@ -62,6 +62,17 @@
 "common_notAvailable" = "Not Available";
 "common_statistics_title" = "Statistics";
 "common_statistics_period" = "Period";
+"common_statistics_dates" = "Dates";
+"common_statistics_days_count" = "Days: %ld";
+"common_statistics_time_per_day" = "Average time per day";
+"common_statistics_time_so_far" = "Time so far today";
+"common_statistics_readings_cover" = "Readings cover %@ of the day";
+"common_statistics_duration_hours_minutes" = "%ld h %ld min";
+"common_statistics_duration_hours" = "%ld h";
+"common_statistics_duration_minutes" = "%ld min";
+"common_statistics_calendar" = "Day by day";
+"common_statistics_calendar_footer" = "Colour shows time in range (%@). Tap a day for its chart.";
+"common_statistics_day_chart" = "Day chart";
 "common_statistics_summary" = "Summary";
 "common_statistics_trends" = "Trends";
 "common_statistics_daily" = "Daily";

@@ -11,6 +11,7 @@ import SwiftUI
 
 enum GlucoseReportPeriod: Int, CaseIterable, Identifiable {
     case seven = 7
+    case fourteen = 14
     case thirty = 30
     case sixty = 60
     case ninety = 90
@@ -37,6 +38,55 @@ enum GlucoseReportPeriod: Int, CaseIterable, Identifiable {
 
     var fileTitle: String {
         return "\(rawValue) day CGM Report"
+    }
+}
+
+/// The time a statistics request covers: a rolling period ending now, the running day, or whole
+/// calendar days the person chose.
+struct GlucoseReportWindow: Hashable {
+    let start: Date
+    let end: Date
+    /// Midnight of the last calendar day in the window.
+    let lastDay: Date
+    /// Days the window covers. A rolling period keeps its nominal number of days.
+    let dayCount: Int
+    /// The running day alone: there is no full day to compare it with, and its time is counted so far.
+    let isRunningDay: Bool
+
+    static func rolling(days: Int, now: Date, calendar: Calendar = .current) -> GlucoseReportWindow {
+        GlucoseReportWindow(start: now.addingTimeInterval(-Double(days) * 86_400), end: now,
+                            lastDay: calendar.startOfDay(for: now), dayCount: days, isRunningDay: false)
+    }
+
+    /// Whole calendar days, both ends included and in either order, cut at `now`; a day after today
+    /// counts as today.
+    static func days(from first: Date, to last: Date, now: Date, calendar: Calendar = .current) -> GlucoseReportWindow {
+        let today = calendar.startOfDay(for: now)
+        let one = min(calendar.startOfDay(for: first), today)
+        let other = min(calendar.startOfDay(for: last), today)
+        let firstDay = min(one, other)
+        let lastDay = max(one, other)
+        let following = calendar.date(byAdding: .day, value: 1, to: lastDay) ?? lastDay.addingTimeInterval(86_400)
+        let count = (calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0) + 1
+        return GlucoseReportWindow(start: firstDay, end: min(now, following), lastDay: lastDay,
+                                   dayCount: count, isRunningDay: count == 1 && lastDay == today)
+    }
+
+    /// Readings a five-minute sensor would give in the window.
+    var expectedReadings: Int {
+        max(1, Int((end.timeIntervalSince(start) / 86_400 * Double(GlucoseReportClinicalConstants.expectedReadingsPerDay)).rounded()))
+    }
+
+    /// Days to divide by for a per-day average; a window shorter than a day counts as one.
+    var averagingDays: Double {
+        max(1, end.timeIntervalSince(start) / 86_400)
+    }
+
+    /// Daily trend points up to two weeks, three-day points up to 45 days, weekly ones beyond.
+    var trendBucket: (duration: TimeInterval, interval: GlucoseReportTrendInterval) {
+        if dayCount <= 14 { return (24 * 60 * 60, .daily) }
+        if dayCount <= 45 { return (3 * 24 * 60 * 60, .threeDay) }
+        return (7 * 24 * 60 * 60, .weekly)
     }
 }
 
@@ -157,6 +207,9 @@ struct GlucoseReportConfiguration {
     var language: GlucoseReportLanguage
     // Keep every report page in the units selected when generation started.
     var usesIFCC: Bool = false
+    /// Set for today and for chosen dates (Statistics screen); nil means the `period` days that end
+    /// now. `period` is ignored when it is set.
+    var window: GlucoseReportWindow? = nil
 
     func text(_ key: GlucoseReportText) -> String {
         language.text(key)
@@ -219,9 +272,16 @@ struct GlucoseReportAnalytics {
     var sensorAccuracy = SensorAccuracyReport()
     /// Glycemia Risk Index, LBGI/HBGI, MAGE, MODD, GVI and the comparison with the period before (JugglucoNG statistics).
     var advancedMetrics: GlucoseAdvancedMetrics?
+    /// The window is the running day alone (`GlucoseReportWindow.isRunningDay`).
+    var isRunningDay = false
 
     var hasData: Bool {
         sampleCount > 0
+    }
+
+    /// Minutes with readings so far today, when the window is the running day alone; else nil.
+    var measuredMinutesSoFar: Int? {
+        isRunningDay ? dailySummaries.last?.measuredMinutes ?? 0 : nil
     }
 }
 
@@ -237,6 +297,18 @@ struct GlucoseReportHourRanges: Equatable {
     var total: Int { veryLow + low + target + high + veryHigh }
 
     static let allHours = (1 << 24) - 1
+
+    /// Minutes the chosen hours stand for: their length in a day for whole periods, or, while the
+    /// only day is still running, their share (by readings) of the `measuredMinutes` so far.
+    static func minutes(_ hours: [GlucoseReportHourRanges], mask: Int, measuredMinutes: Int?) -> Int {
+        let effective = mask == 0 ? allHours : mask
+        guard let measuredMinutes else {
+            return (0..<24).filter { effective & (1 << $0) != 0 }.count * 60
+        }
+        let all = combined(hours, mask: 0).total
+        guard all > 0 else { return 0 }
+        return Int((Double(measuredMinutes) * Double(combined(hours, mask: mask).total) / Double(all)).rounded())
+    }
 
     mutating func add(mgDl: Double) {
         if mgDl < GlucoseReportClinicalConstants.veryLowMgDl {
@@ -521,9 +593,10 @@ struct GlucoseReportRangeDistribution {
     let high: Double
     let veryHigh: Double
 
-    func timeInRangeBuckets(usesMgDl: Bool) -> [GlucoseReportRangeBucket] {
+    func timeInRangeBuckets(usesMgDl: Bool, totalMinutes: Int = 24 * 60) -> [GlucoseReportRangeBucket] {
         makeBuckets(
             distribution: GlucoseRangeDistribution(below: veryLow + low, inRange: target, above: high + veryHigh),
+            totalMinutes: totalMinutes,
             keys: [.low, .inRange, .high],
             details: [
                 rangeLabel(upperMgDl: GlucoseReportClinicalConstants.timeInRangeLowMgDl, usesMgDl: usesMgDl),
@@ -546,9 +619,10 @@ struct GlucoseReportRangeDistribution {
         )
     }
 
-    func tightRangeBuckets(usesMgDl: Bool) -> [GlucoseReportRangeBucket] {
+    func tightRangeBuckets(usesMgDl: Bool, totalMinutes: Int = 24 * 60) -> [GlucoseReportRangeBucket] {
         makeBuckets(
             distribution: GlucoseRangeDistribution(below: low, inRange: target, above: high),
+            totalMinutes: totalMinutes,
             keys: [.low, .tightRange, .high],
             details: [
                 rangeLabel(upperMgDl: GlucoseReportClinicalConstants.timeInTightRangeLowMgDl, usesMgDl: usesMgDl),
@@ -563,12 +637,13 @@ struct GlucoseReportRangeDistribution {
     /// total 99/101% and report durations to total 23h59/24h01.
     private func makeBuckets(
         distribution: GlucoseRangeDistribution,
+        totalMinutes: Int,
         keys: [GlucoseReportText],
         details: [String]
     ) -> [GlucoseReportRangeBucket] {
         let exactPercentages = distribution.percentages
         let wholePercentages = distribution.wholePercentages
-        let minutesPerDay = distribution.allocatedUnits(total: 24 * 60)
+        let minutesPerDay = distribution.allocatedUnits(total: totalMinutes)
         let colors = [GlucoseReportColors.low, GlucoseReportColors.target, GlucoseReportColors.high]
 
         return exactPercentages.indices.map { index in
@@ -609,7 +684,8 @@ struct GlucoseReportRangeBucket: Identifiable {
     let percentage: Double
     /// Shared largest-remainder result used by every whole-number percentage label.
     let wholePercentage: Int
-    /// Shared 1,440-minute allocation used by clinical report duration labels.
+    /// Shared 1,440-minute allocation used by clinical report duration labels (for the running day
+    /// on the Statistics screen, the allocation of the minutes measured so far).
     let minutesPerDay: Int
     let color: Color
 
@@ -648,6 +724,77 @@ struct GlucoseReportDailySummary: Identifiable {
     let lowPercentage: Double
     let highPercentage: Double
     let sampleCount: Int
+    var minimumMgDl = 0.0
+    var maximumMgDl = 0.0
+    /// Minutes of the day covered by readings (`measuredSeconds`).
+    var measuredMinutes = 0
+
+    /// A reading covers the time until the next one, but at most one five-minute step plus jitter.
+    static let maximumReadingGap: TimeInterval = 330
+
+    /// Time covered by readings, given oldest first; the last one covers up to `end` at most.
+    static func measuredSeconds(dates: [Date], end: Date) -> TimeInterval {
+        var total: TimeInterval = 0
+        for index in dates.indices {
+            let next = index + 1 < dates.count ? dates[index + 1] : end
+            total += min(max(0, next.timeIntervalSince(dates[index])), maximumReadingGap)
+        }
+        return total
+    }
+}
+
+/// Colour of a day in the calendar heat grid (Glucy `tirHeatColor`): the in-range colour from 70 %
+/// time in range, blending through the high colour at 50 % down to the very-high colour at 25 % and
+/// below. Drawn as `blend` at `amount` opacity over `base`.
+struct GlucoseReportDayHeat: Equatable {
+    enum Tone: Equatable {
+        case poor, middle, good
+    }
+
+    let base: Tone
+    let blend: Tone
+    let amount: Double
+
+    static func of(inRangePercent: Double) -> GlucoseReportDayHeat {
+        let percent = min(max(inRangePercent, 0), 100)
+        if percent >= 70 { return GlucoseReportDayHeat(base: .good, blend: .good, amount: 0) }
+        if percent >= 50 { return GlucoseReportDayHeat(base: .middle, blend: .good, amount: (percent - 50) / 20) }
+        if percent >= 25 { return GlucoseReportDayHeat(base: .poor, blend: .middle, amount: (percent - 25) / 25) }
+        return GlucoseReportDayHeat(base: .poor, blend: .poor, amount: 0)
+    }
+}
+
+/// One month of the calendar heat grid.
+struct GlucoseReportCalendarMonth: Identifiable {
+    /// Empty cells before the first shown day, so that it falls under its weekday.
+    let leadingBlanks: Int
+    /// The month's days in the window, oldest first; never empty.
+    let days: [GlucoseReportDailySummary]
+
+    var id: Date { days[0].date }
+
+    /// Splits consecutive days into months, the newest month first.
+    static func make(_ summaries: [GlucoseReportDailySummary], calendar: Calendar = .current) -> [GlucoseReportCalendarMonth] {
+        var groups = [[GlucoseReportDailySummary]]()
+        for summary in summaries.sorted(by: { $0.date < $1.date }) {
+            if let previous = groups.last?.last, calendar.isDate(previous.date, equalTo: summary.date, toGranularity: .month) {
+                groups[groups.count - 1].append(summary)
+            } else {
+                groups.append([summary])
+            }
+        }
+        return groups.reversed().map { days in
+            let weekday = calendar.component(.weekday, from: days[0].date)
+            return GlucoseReportCalendarMonth(leadingBlanks: (weekday - calendar.firstWeekday + 7) % 7, days: days)
+        }
+    }
+
+    /// Short weekday names starting with the first day of the week.
+    static func weekdaySymbols(calendar: Calendar = .current) -> [String] {
+        let symbols = calendar.shortStandaloneWeekdaySymbols
+        let first = max(0, min(calendar.firstWeekday - 1, symbols.count - 1))
+        return Array(symbols[first...] + symbols[..<first])
+    }
 }
 
 enum GlucoseReportTrendInterval: String {

@@ -209,6 +209,17 @@
 "Delete" = "Видалити";
 "common_statistics_title" = "Статистика";
 "common_statistics_period" = "Період";
+"common_statistics_dates" = "Дати";
+"common_statistics_days_count" = "Днів: %ld";
+"common_statistics_time_per_day" = "Середній час за добу";
+"common_statistics_time_so_far" = "Час сьогодні на цей момент";
+"common_statistics_readings_cover" = "Показники охоплюють %@ доби";
+"common_statistics_duration_hours_minutes" = "%ld год %ld хв";
+"common_statistics_duration_hours" = "%ld год";
+"common_statistics_duration_minutes" = "%ld хв";
+"common_statistics_calendar" = "По днях";
+"common_statistics_calendar_footer" = "Колір — час у діапазоні (%@). Торкніться дня, щоб побачити графік.";
+"common_statistics_day_chart" = "Графік дня";
 "common_statistics_summary" = "Підсумок";
 "common_statistics_trends" = "Тенденції";
 "common_statistics_report" = "Звіт";

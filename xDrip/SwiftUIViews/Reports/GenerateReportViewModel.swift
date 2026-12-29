@@ -133,6 +133,6 @@ final class GenerateReportViewModel: ObservableObject {
     }
 
     private func defaultPeriod(from availability: [GlucoseReportPeriod: Bool]) -> GlucoseReportPeriod {
-        [.ninety, .sixty, .thirty, .seven, .oneEighty, .oneYear].first { availability[$0] == true } ?? .seven
+        [.ninety, .sixty, .thirty, .fourteen, .seven, .oneEighty, .oneYear].first { availability[$0] == true } ?? .seven
     }
 }

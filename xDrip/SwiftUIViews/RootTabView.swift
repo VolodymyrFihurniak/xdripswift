@@ -662,6 +662,8 @@ private struct RootStatisticsTabView: View {
         NavigationStack {
             StatisticsView(
                 statisticsManager: dependencies.statisticsManager,
+                coreDataManager: dependencies.coreDataManager,
+                nightscoutSyncManager: dependencies.nightscoutSyncManager,
                 refreshRevision: rootHomeStateModel.state.chartRevision
             )
         }
