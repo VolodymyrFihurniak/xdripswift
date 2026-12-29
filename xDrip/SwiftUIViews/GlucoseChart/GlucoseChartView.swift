@@ -111,6 +111,7 @@ struct GlucoseChartView: View {
     private var experimentalPlotData = GlucoseChartExperimentalPlots()
     private var cursorSelection: GlucoseChartCursor?
     private var cursorGeometry: GlucoseChartCursorGeometry?
+    private var showsExtremes = false
 
     // MARK: - Input Data
 
@@ -323,6 +324,13 @@ struct GlucoseChartView: View {
         var view = self
         view.cursorSelection = cursor
         view.cursorGeometry = geometry
+        return view
+    }
+
+    /// Glucy's values of the highest and lowest reading in the visible window. Only the app's main chart asks for them.
+    func extremeValues(_ isShown: Bool) -> Self {
+        var view = self
+        view.showsExtremes = isShown
         return view
     }
 
@@ -1308,10 +1316,16 @@ struct GlucoseChartView: View {
                         if let plotFrame = chartProxy.plotFrame {
                             let _ = reportCursorGeometry(plotRect: geometryProxy[plotFrame], in: geometryProxy, xDomain: xScaleDomain, yDomain: domain)
                             mainChartPlotBorder(plotRect: geometryProxy[plotFrame], overlaySize: geometryProxy.size)
+                            if showsExtremes {
+                                extremeMarkers(plotRect: geometryProxy[plotFrame], overlaySize: geometryProxy.size, xDomain: xScaleDomain, yDomain: domain)
+                            }
                         }
                     } else {
                         let _ = reportCursorGeometry(plotRect: geometryProxy[chartProxy.plotAreaFrame], in: geometryProxy, xDomain: xScaleDomain, yDomain: domain)
                         mainChartPlotBorder(plotRect: geometryProxy[chartProxy.plotAreaFrame], overlaySize: geometryProxy.size)
+                        if showsExtremes {
+                            extremeMarkers(plotRect: geometryProxy[chartProxy.plotAreaFrame], overlaySize: geometryProxy.size, xDomain: xScaleDomain, yDomain: domain)
+                        }
                     }
                 }
             }
@@ -1372,6 +1386,53 @@ struct GlucoseChartView: View {
         var target = GlucoseChartYAxisRetentionState()
         target.reset(to: maximumInMgDl)
         yAxisState.schedule(target, after: ConstantsHomeView.mainChartYAxisAutoResetDelay)
+    }
+
+    /// The highest and lowest reading of the window, drawn over the plot: each value at the left edge, with a dashed
+    /// line to its reading.
+    private func extremeMarkers(plotRect: CGRect, overlaySize: CGSize, xDomain: ClosedRange<Date>, yDomain: ClosedRange<Double>) -> some View {
+        let text: (Double) -> String = { $0.mgDlToMmolAndToString(mgDl: isMgDl) }
+        let marks = GlucoseChartExtremes.marks(values: bgReadingValues, dates: bgReadingDates, text: text)
+        let geometry = GlucoseChartCursorGeometry()
+        geometry.update(plotRect: plotRect, xDomain: xDomain, yDomain: yDomain)
+        let anchors = marks.compactMap { mark -> GlucoseChartExtremes.Anchor? in
+            guard let x = geometry.x(for: mark.date), let y = geometry.y(forMgDl: mark.mgDl) else { return nil }
+            return GlucoseChartExtremes.Anchor(kind: mark.kind, point: CGPoint(x: x, y: y),
+                                               labelWidth: GlucoseChartExtremes.labelWidth(of: text(mark.mgDl)))
+        }
+        let placements = GlucoseChartExtremes.placements(anchors, plot: plotRect)
+
+        return ZStack(alignment: .topLeading) {
+            // Lines first, so that a value covers a line that passes under it.
+            ForEach(placements, id: \.kind) { placement in
+                if let line = placement.line {
+                    Path { path in
+                        path.move(to: CGPoint(x: line.lowerBound, y: placement.lineY))
+                        path.addLine(to: CGPoint(x: line.upperBound, y: placement.lineY))
+                    }
+                    .stroke(ConstantsGlucoseChartSwiftUI.extremeLineColor,
+                            style: StrokeStyle(lineWidth: ConstantsGlucoseChartSwiftUI.extremeLineWidth,
+                                               dash: ConstantsGlucoseChartSwiftUI.extremeLineDash))
+                }
+            }
+            ForEach(marks, id: \.kind) { mark in
+                if let placement = placements.first(where: { $0.kind == mark.kind }) {
+                    Text(text(mark.mgDl))
+                        .font(.system(size: GlucoseChartExtremes.fontSize, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(ConstantsGlucoseChartSwiftUI.extremeLabelColor)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(width: placement.label.width, height: placement.label.height)
+                        .background(ConstantsGlucoseChartSwiftUI.extremeLabelBackgroundColor, in: RoundedRectangle(cornerRadius: 4))
+                        .offset(x: placement.label.minX, y: placement.label.minY)
+                        .accessibilityLabel(mark.kind == .highest ? ExperimentalChartTexts.highest : ExperimentalChartTexts.lowest)
+                        .accessibilityValue(text(mark.mgDl))
+                }
+            }
+        }
+        .frame(width: overlaySize.width, height: overlaySize.height, alignment: .topLeading)
+        .allowsHitTesting(false)
     }
 
     // MARK: - Chart Mark Helpers
@@ -2063,6 +2124,109 @@ final class GlucoseChartCursorGeometry {
     }
 }
 
+// MARK: - Highest and lowest of the window
+
+/// Glucy `DashboardChart` min/max indicators: the highest and the lowest reading of the visible window, each with its
+/// value at the left edge and a dashed line to the reading. Only the rules and the geometry are here, so they can be
+/// tested.
+enum GlucoseChartExtremes {
+    enum Kind: Equatable { case highest, lowest }
+
+    struct Mark: Equatable {
+        let kind: Kind
+        let date: Date
+        let mgDl: Double
+    }
+
+    /// The highest reading, and the lowest one unless it reads the same as the highest. The first of equal readings
+    /// wins, as in Glucy. `text` is a value as its label shows it.
+    static func marks(values: [Double], dates: [Date], text: (Double) -> String) -> [Mark] {
+        var highest: Mark?
+        var lowest: Mark?
+        for (value, date) in zip(values, dates) where value.isFinite && value > 0 {
+            if value > highest?.mgDl ?? -Double.infinity { highest = Mark(kind: .highest, date: date, mgDl: value) }
+            if value < lowest?.mgDl ?? Double.infinity { lowest = Mark(kind: .lowest, date: date, mgDl: value) }
+        }
+        guard let highest else { return [] }
+        guard let lowest, text(lowest.mgDl) != text(highest.mgDl) else { return [highest] }
+        return [highest, lowest]
+    }
+
+    // MARK: Layout
+
+    static let labelHeight: CGFloat = 16
+    static let fontSize: CGFloat = 13
+    /// From the plot's left edge to a value.
+    static let inset: CGFloat = 6
+    /// Between a value and its line.
+    static let gap: CGFloat = 4
+    /// How far a value moves off its line to leave the reading under it visible.
+    static let clearance: CGFloat = 6
+    /// The width the values take at the left edge. The cards over that corner of the chart start after it.
+    static let columnWidth: CGFloat = 46
+
+    /// The width of a value in monospaced digits at `fontSize`, with its padding. An estimate is all the layout needs.
+    static func labelWidth(of text: String) -> CGFloat {
+        text.reduce(6) { $0 + ($1.isNumber ? 8.4 : 4.2) }
+    }
+
+    /// A mark in the overlay's coordinates: where its reading is and how wide its value is.
+    struct Anchor: Equatable {
+        let kind: Kind
+        let point: CGPoint
+        let labelWidth: CGFloat
+    }
+
+    struct Placement: Equatable {
+        let kind: Kind
+        let label: CGRect
+        /// The height of the reading.
+        let lineY: CGFloat
+        /// From the value to the reading; nil where there is no room for a line.
+        let line: ClosedRange<CGFloat>?
+    }
+
+    /// Each value at the left edge of the plot, level with its reading, as in Glucy. A value moves only where it would
+    /// hide something: off its line when the reading is under it, and away from the other value when the two lines are
+    /// closer than a value is tall.
+    static func placements(_ anchors: [Anchor], plot: CGRect) -> [Placement] {
+        var frames = anchors.map { frame(for: $0, plot: plot) }
+        if let top = anchors.firstIndex(where: { $0.kind == .highest }),
+           let bottom = anchors.firstIndex(where: { $0.kind == .lowest }),
+           frames[top].insetBy(dx: 0, dy: -1).intersects(frames[bottom]) {
+            // Apart around their middle, and inside the plot.
+            let distance = labelHeight + 1
+            let middle = (frames[top].midY + frames[bottom].midY) / 2
+            let upper = max(min(middle - distance / 2, plot.maxY - labelHeight / 2 - distance), plot.minY + labelHeight / 2)
+            frames[top].origin.y = upper - labelHeight / 2
+            frames[bottom].origin.y = upper + distance - labelHeight / 2
+        }
+        return zip(anchors, frames).map { anchor, label in
+            // The line starts after the value when the value sits on it, and at the edge when it has moved off.
+            let isOnLine = label.minY <= anchor.point.y && anchor.point.y <= label.maxY
+            let start = isOnLine ? label.maxX + gap : plot.minX + inset
+            return Placement(kind: anchor.kind, label: label, lineY: anchor.point.y,
+                             line: start < anchor.point.x ? start...anchor.point.x : nil)
+        }
+    }
+
+    private static func frame(for anchor: Anchor, plot: CGRect) -> CGRect {
+        let center = min(max(anchor.point.y, plot.minY + labelHeight / 2), plot.maxY - labelHeight / 2)
+        var label = CGRect(x: plot.minX + inset, y: center - labelHeight / 2, width: anchor.labelWidth, height: labelHeight)
+        guard anchor.point.x >= label.minX - clearance, anchor.point.x <= label.maxX + gap else { return label }
+        // The reading is under its own value: the value goes above the highest reading, below the lowest.
+        let offset = labelHeight / 2 + clearance
+        let moved = anchor.point.y + (anchor.kind == .highest ? -offset : offset)
+        if moved - labelHeight / 2 >= plot.minY, moved + labelHeight / 2 <= plot.maxY {
+            label.origin.y = moved - labelHeight / 2
+        } else {
+            // No room there: beside the reading.
+            label.origin.x = anchor.point.x + clearance
+        }
+        return label
+    }
+}
+
 /// The experimental forecast as it crosses to widgets, Live Activity and the watch: a start and
 /// five-minute mg/dL values, compact enough for ActivityKit's payload limit.
 struct ExperimentalCompanionForecast: Codable, Hashable {
@@ -2102,4 +2266,6 @@ enum ExperimentalChartTexts {
     static let prediction = NSLocalizedString("experimental.prediction", tableName: "SettingsViews", bundle: .main, value: "Glucose prediction", comment: "Accessibility label of the forecast line")
     static let steps = NSLocalizedString("experimental.healthActivity.steps", tableName: "SettingsViews", bundle: .main, value: "Steps", comment: "Accessibility label of the steps bars")
     static let heartRate = NSLocalizedString("experimental.healthActivity.heartRate", tableName: "SettingsViews", bundle: .main, value: "Heart rate", comment: "Accessibility label of the heart rate line")
+    static let highest = NSLocalizedString("experimental.chartExtremes.highest", tableName: "SettingsViews", bundle: .main, value: "Highest", comment: "Accessibility label of the highest reading's value on the chart")
+    static let lowest = NSLocalizedString("experimental.chartExtremes.lowest", tableName: "SettingsViews", bundle: .main, value: "Lowest", comment: "Accessibility label of the lowest reading's value on the chart")
 }

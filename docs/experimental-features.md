@@ -1,7 +1,7 @@
 # Experimental features
 
-Settings → **Experimental features**. Everything here is off by default except the chart cursor,
-and mostly changes the main chart on the Home screen; where a feature reaches widgets, the
+Settings → **Experimental features**. Everything here is off by default except the chart cursor, the
+lowest and highest values and the likely range around readings, and mostly changes the main chart on the Home screen; where a feature reaches widgets, the
 watch, alerts or Nightscout, its section says so. AID sharing never gets a different glucose value
 (the Trend engine below changes only the trend direction that goes with it). The models are
 ported from JugglucoNG (see `THIRD_PARTY_NOTICES.md`).
@@ -10,7 +10,8 @@ The list is grouped by theme, one row each, and a row opens a screen where every
 section and a footer that explains it in full:
 
 - **Recommended set** (a button, see below);
-- **Chart and Home**: Glucose on the chart, Chart cursor, Likely range around readings, Sensor day counter;
+- **Chart and Home**: Glucose on the chart, Chart cursor, Lowest and highest values, Likely range around readings,
+  Sensor day counter;
 - **Trend (Sibionics)**: Trend engine and its causal filter;
 - **Glucose prediction** (with Dose hints);
 - **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
@@ -100,6 +101,17 @@ each minute. It is the model's own probability, not a measured accuracy. The ban
 and follows the reading drawn (so a calibration moves it with the line), breaks where a reading has
 no interval or at a 17-minute gap, and is kept for 36 hours. Stock readings and other sensors have
 no band. Main chart only; readings, alarms and uploads are unchanged.
+
+## Lowest and highest values
+
+Glucy's min and max indicators (`DashboardChart` `drawIndicator`), on by default. The main chart shows the highest and
+the lowest reading of the time range on screen: each value at the left edge of the plot, with a dashed line to the first
+reading that had it. They follow panning and zooming. Forecasts, original readings, calibrations and fingersticks do not
+count. A flat window where both read the same shows one value.
+
+A value moves off its line, above the highest reading or below the lowest, when the reading would be hidden under it,
+and two values of nearly equal lines move apart. The cards at the top left of the chart (insulin on board, legends, dose
+hint) start to the right of the values. Widgets, Live Activity, the watch and the landscape view do not show them.
 
 ## Chart cursor
 

@@ -71,6 +71,13 @@ enum ConstantsGlucoseChartSwiftUI {
     static let cursorLineWidth: CGFloat = 1.5
     static let cursorRingDiameter: CGFloat = 13
 
+    /// Glucy's values of the highest and lowest reading on the main chart, and the dashed lines to the readings.
+    static let extremeLabelColor = Color.white
+    static let extremeLabelBackgroundColor = Color.black.opacity(0.7)
+    static let extremeLineColor = Color.white.opacity(0.6)
+    static let extremeLineWidth: CGFloat = 1
+    static let extremeLineDash: [CGFloat] = [3, 3]
+
     static func xAxisDates(from startDate: Date, to endDate: Date, everyHours: Int) -> [Date] {
         // Keep labels anchored to real clock hours so a small scroll cannot switch between odd and
         // even hour labels.

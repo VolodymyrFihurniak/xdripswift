@@ -39,6 +39,8 @@ struct RootHomeMainChartView: View {
     @State private var touchMode: ChartTouchMode?
     @State private var cursorHold: DispatchWorkItem?
     @State private var isActiveInsulinExpanded = false
+    // Glucy's lowest and highest value of the window (Settings > Experimental > Chart and Home).
+    @AppStorage("experimentalChartExtremesEnabled") private var extremesEnabled = true
 
     /// What the current touch on the main chart does, decided when it starts or after a hold.
     private enum ChartTouchMode { case undecided, pan, cursor }
@@ -102,6 +104,7 @@ struct RootHomeMainChartView: View {
                 .therapyPlots(TherapyChartSeries(iob: hasIOB ? therapySeries.iob : [], cob: hasCOB ? therapySeries.cob : []))
                 .experimentalPlots(experimentalPlots)
                 .cursor(cursorEnabled ? cursor : nil, geometry: cursorGeometry)
+                .extremeValues(extremesEnabled)
                 .transaction { transaction in
                     transaction.animation = nil
                 }
@@ -170,7 +173,8 @@ struct RootHomeMainChartView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(.leading, Layout.overlayInset)
+                    // The highest and lowest values have the left edge, so the cards start after them.
+                    .padding(.leading, extremesEnabled ? GlucoseChartExtremes.columnWidth : Layout.overlayInset)
                     .padding(.top, 4)
                 }
 

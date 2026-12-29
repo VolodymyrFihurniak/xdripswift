@@ -1080,7 +1080,8 @@ final class ExperimentalFeaturesTests: XCTestCase {
             screen.makeSections(presenter).flatMap { $0.section().rows.map(\.id) }
         }
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.chartAndHomeScreen),
-                       ["experimental.chartStyle", "experimental.chartCursor", "experimental.uncertaintyRibbon", "experimental.sensorDayCounter"])
+                       ["experimental.chartStyle", "experimental.chartCursor", "experimental.chartExtremes", "experimental.uncertaintyRibbon",
+                        "experimental.sensorDayCounter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.trendScreen),
                        ["experimental.trendEngine", "experimental.trendEngineCausalFilter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.treatmentsScreen),
@@ -4529,5 +4530,80 @@ final class MeterCalibrationTests: XCTestCase {
             let outcome = MeterCalibrationOutcome(result: result, measured: measured, mgDl: 120, recordedAt: measured)
             XCTAssertTrue(MeterCalibration.outcomeText(outcome, glucose: "120 mg/dL", time: "14:03").contains("14:03"), result)
         }
+    }
+}
+
+/// Glucy's lowest and highest reading labels. Layout numbers from `tools/chart_extremes_reference.py`, a Python port
+/// of the same rules.
+final class GlucoseChartExtremesTests: XCTestCase {
+
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let plot = CGRect(x: 0, y: 0, width: 300, height: 200)
+
+    private func date(_ index: Int) -> Date { start.addingTimeInterval(TimeInterval(index * 300)) }
+
+    private func marks(_ values: [Double]) -> [GlucoseChartExtremes.Mark] {
+        GlucoseChartExtremes.marks(values: values, dates: values.indices.map(date)) { String(Int($0.rounded())) }
+    }
+
+    private func anchor(_ kind: GlucoseChartExtremes.Kind, x: CGFloat, y: CGFloat) -> GlucoseChartExtremes.Anchor {
+        GlucoseChartExtremes.Anchor(kind: kind, point: CGPoint(x: x, y: y), labelWidth: 31.2)
+    }
+
+    /// The value's left and top edge, and where its line runs.
+    private func assertPlacement(_ placement: GlucoseChartExtremes.Placement, x: CGFloat, y: CGFloat,
+                                 line: (from: CGFloat, to: CGFloat)?, file: StaticString = #filePath, testLine: UInt = #line) {
+        XCTAssertEqual(placement.label.minX, x, accuracy: 0.001, file: file, line: testLine)
+        XCTAssertEqual(placement.label.minY, y, accuracy: 0.001, file: file, line: testLine)
+        XCTAssertEqual(placement.line == nil, line == nil, file: file, line: testLine)
+        if let drawn = placement.line, let line {
+            XCTAssertEqual(drawn.lowerBound, line.from, accuracy: 0.001, file: file, line: testLine)
+            XCTAssertEqual(drawn.upperBound, line.to, accuracy: 0.001, file: file, line: testLine)
+        }
+    }
+
+    func testTheHighestAndTheFirstLowestReadingAreMarked() {
+        XCTAssertEqual(marks([120, 180, 180, 90, 90, 150]),
+                       [GlucoseChartExtremes.Mark(kind: .highest, date: date(1), mgDl: 180),
+                        GlucoseChartExtremes.Mark(kind: .lowest, date: date(3), mgDl: 90)])
+    }
+
+    func testReadingsWithoutGlucoseAreSkippedAndAnEmptyWindowHasNoMarks() {
+        XCTAssertEqual(marks([0, .nan, 100, -5]), [GlucoseChartExtremes.Mark(kind: .highest, date: date(2), mgDl: 100)])
+        XCTAssertEqual(marks([]), [])
+    }
+
+    func testOneValueIsShownWhenBothReadTheSame() {
+        XCTAssertEqual(marks([100.2, 100.4]).map(\.mgDl), [100.4])
+    }
+
+    func testValueWidthFollowsItsDigits() {
+        XCTAssertEqual(GlucoseChartExtremes.labelWidth(of: "12.4"), 35.4, accuracy: 0.001)
+        XCTAssertEqual(GlucoseChartExtremes.labelWidth(of: "100"), 31.2, accuracy: 0.001)
+    }
+
+    func testValuesSitAtTheLeftEdgeLevelWithTheirReadings() {
+        let placed = GlucoseChartExtremes.placements([anchor(.highest, x: 150, y: 40), anchor(.lowest, x: 250, y: 160)], plot: plot)
+        XCTAssertEqual(placed.map(\.lineY), [40, 160])
+        assertPlacement(placed[0], x: 6, y: 32, line: (41.2, 150))
+        assertPlacement(placed[1], x: 6, y: 152, line: (41.2, 250))
+    }
+
+    func testAValueLeavesTheReadingUnderItVisible() {
+        let placed = GlucoseChartExtremes.placements([anchor(.highest, x: 10, y: 40), anchor(.lowest, x: 8, y: 160)], plot: plot)
+        assertPlacement(placed[0], x: 6, y: 18, line: (6, 10))
+        assertPlacement(placed[1], x: 6, y: 166, line: (6, 8))
+        // No room above the reading: the value goes beside it.
+        let top = GlucoseChartExtremes.placements([anchor(.highest, x: 10, y: 5)], plot: plot)
+        assertPlacement(top[0], x: 16, y: 0, line: nil)
+    }
+
+    func testValuesOfCloseLinesMoveApart() {
+        let close = GlucoseChartExtremes.placements([anchor(.highest, x: 200, y: 100), anchor(.lowest, x: 250, y: 104)], plot: plot)
+        assertPlacement(close[0], x: 6, y: 85.5, line: (41.2, 200))
+        assertPlacement(close[1], x: 6, y: 102.5, line: (41.2, 250))
+        let top = GlucoseChartExtremes.placements([anchor(.highest, x: 200, y: 4), anchor(.lowest, x: 250, y: 6)], plot: plot)
+        assertPlacement(top[0], x: 6, y: 0, line: (41.2, 200))
+        assertPlacement(top[1], x: 6, y: 17, line: (6, 250))
     }
 }

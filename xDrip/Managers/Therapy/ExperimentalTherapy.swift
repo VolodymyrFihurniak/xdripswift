@@ -160,6 +160,7 @@ extension UserDefaults {
     private enum ExperimentalKey {
         static let chartStyle = "experimentalGlucoseChartStyle"
         static let chartCursor = "experimentalChartCursorEnabled"
+        static let chartExtremes = "experimentalChartExtremesEnabled"
         static let uncertaintyRibbon = "experimentalUncertaintyRibbonEnabled"
         static let predictionEnabled = "experimentalPredictionEnabled"
         static let predictionHorizon = "experimentalPredictionHorizonMinutes"
@@ -197,6 +198,12 @@ extension UserDefaults {
     var experimentalChartCursorEnabled: Bool {
         get { object(forKey: ExperimentalKey.chartCursor) as? Bool ?? true }
         set { set(newValue, forKey: ExperimentalKey.chartCursor) }
+    }
+
+    /// Glucy's lowest and highest value of the chart's window. On by default, as in Glucy: it only reads the chart.
+    var experimentalChartExtremesEnabled: Bool {
+        get { object(forKey: ExperimentalKey.chartExtremes) as? Bool ?? true }
+        set { set(newValue, forKey: ExperimentalKey.chartExtremes) }
     }
 
     /// JugglucoNG's uncertainty ribbon (`glucose_uncertainty_ribbon`, on by default there too): only

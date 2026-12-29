@@ -61,7 +61,7 @@ that only show or check more, without touching alarms or uploads.
 
 | Feature | Where | More |
 | --- | --- | --- |
-| Line instead of dots, chart cursor, likely range, sensor day counter | **Chart and Home** | [Experimental features](../experimental-features.md) |
+| Line instead of dots, chart cursor, lowest and highest values on the chart, likely range, sensor day counter | **Chart and Home** | [Experimental features](../experimental-features.md) |
 | Smoother trend arrow for Sibionics | **Trend (Sibionics)** | [Trend engine](../experimental-features.md#trend-engine-sibionics) |
 | Glucose prediction, insulin curves and dose hints | **Glucose prediction** | [Prediction](../experimental-features.md#glucose-prediction) |
 | PIN lock for Devices and Settings | **Restricted mode** | [Restricted mode](../experimental-features.md#restricted-mode) |

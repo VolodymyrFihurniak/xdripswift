@@ -897,6 +897,9 @@
 
 /* Fork: Ukrainian translation completed */
 "experimental.chartCursor" = "Лінійка на графіку";
+"experimental.chartExtremes" = "Мінімум і максимум";
+"experimental.chartExtremes.highest" = "Максимум";
+"experimental.chartExtremes.lowest" = "Мінімум";
 "experimental.uncertaintyRibbon" = "Імовірний діапазон навколо показників";
 "experimental.iobValue" = "IOB %@";
 "experimental.cobValue" = "COB %@";
@@ -1190,7 +1193,7 @@
 "experimental.chartAndHome" = "Графік і головний екран";
 "experimental.chartAndHomeIntroduction" = "Експериментально. Як головний графік малює глюкозу і що головний екран показує про сенсор.";
 "experimental.chartSection" = "Головний графік";
-"experimental.chartSectionFooter" = "«Глюкоза на графіку» малює кожен показник точкою або з’єднує показники лінією; вибір діє також у віджетах, Live Activity і на годиннику. «Лінійка на графіку»: торкніться лінії глюкози або притримайте палець на графіку, а потім проведіть, щоб побачити час, глюкозу та IOB у цей момент.";
+"experimental.chartSectionFooter" = "«Глюкоза на графіку» малює кожен показник точкою або з’єднує показники лінією; вибір діє також у віджетах, Live Activity і на годиннику. «Лінійка на графіку»: торкніться лінії глюкози або притримайте палець на графіку, а потім проведіть, щоб побачити час, глюкозу та IOB у цей момент. «Мінімум і максимум»: найменший і найбільший показник за видимий проміжок часу, від кожного значення йде пунктир до показника.";
 "experimental.ribbonSection" = "Sibionics Adaptive V2";
 "experimental.ribbonFooter" = "Малює ледь помітну смугу навколо показників: власний 90-відсотковий інтервал моделі для кожної хвилини. Він є лише в показників сенсора Sibionics з моделлю глюкози Adaptive V2. Показники, сигнали та вивантаження не змінюються.";
 "experimental.sensorSection" = "Сенсор";

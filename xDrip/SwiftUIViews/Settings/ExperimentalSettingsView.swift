@@ -310,6 +310,13 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                      setIsOn: { UserDefaults.standard.experimentalChartCursorEnabled = $0 }))
     }
 
+    /// Glucy's lowest and highest value of the chart's window, each with a dashed line to its reading.
+    static func chartExtremesRow() -> SettingsRow {
+        SettingsRow(id: "experimental.chartExtremes", title: ExperimentalTexts.text("chartExtremes", "Lowest and highest values"),
+                    control: .toggle(isOn: { UserDefaults.standard.experimentalChartExtremesEnabled },
+                                     setIsOn: { UserDefaults.standard.experimentalChartExtremesEnabled = $0 }))
+    }
+
     /// JugglucoNG's uncertainty ribbon around readings of Sibionics Adaptive V2.
     static func uncertaintyRibbonRow() -> SettingsRow {
         SettingsRow(id: "experimental.uncertaintyRibbon", title: ExperimentalTexts.text("uncertaintyRibbon", "Likely range around readings"),
@@ -328,7 +335,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         let defaults = UserDefaults.standard
         switch group {
         case .chartMain:
-            return [Self.chartStyleRow(), Self.chartCursorRow()]
+            return [Self.chartStyleRow(), Self.chartCursorRow(), Self.chartExtremesRow()]
         case .chartRibbon:
             return [Self.uncertaintyRibbonRow()]
         case .homeSensor:
@@ -860,7 +867,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     func sectionFooter() -> String? {
         switch group {
         case .chartMain:
-            return ExperimentalTexts.text("chartSectionFooter", "Glucose on the chart draws each reading as a dot or joins the readings into a line; the choice also reaches the widgets, the Live Activity and the watch. Chart cursor: touch the glucose line, or hold a finger still on the chart, then slide to read the time, the glucose and the insulin on board at that moment.")
+            return ExperimentalTexts.text("chartSectionFooter", "Glucose on the chart draws each reading as a dot or joins the readings into a line; the choice also reaches the widgets, the Live Activity and the watch. Chart cursor: touch the glucose line, or hold a finger still on the chart, then slide to read the time, the glucose and the insulin on board at that moment. Lowest and highest values: the lowest and highest reading in the time range on screen, each with a dashed line to the reading.")
         case .chartRibbon:
             return ExperimentalTexts.text("ribbonFooter", "Draws a faint band around the readings: the model's own 90 % interval for each minute. Only readings of a Sibionics sensor on the Adaptive V2 glucose model have one. Readings, alarms and uploads are unchanged.")
         case .homeSensor:

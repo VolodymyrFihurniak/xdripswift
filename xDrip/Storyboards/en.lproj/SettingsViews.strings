@@ -670,6 +670,9 @@
 "experimental.remoteIobSource" = "From the main phone, through Nightscout";
 "experimental.remoteIobFooter" = "This phone has no treatments of its own to work these out from. They are shown only while the main phone's last upload is under 15 minutes old.";
 "experimental.chartCursor" = "Chart cursor";
+"experimental.chartExtremes" = "Lowest and highest values";
+"experimental.chartExtremes.highest" = "Highest";
+"experimental.chartExtremes.lowest" = "Lowest";
 "experimental.uncertaintyRibbon" = "Likely range around readings";
 "experimental.iobValue" = "IOB %@";
 "experimental.cobValue" = "COB %@";
@@ -719,7 +722,7 @@
 "experimental.chartAndHome" = "Chart and Home";
 "experimental.chartAndHomeIntroduction" = "Experimental. How the Home chart draws glucose, and what Home shows about the sensor.";
 "experimental.chartSection" = "Main chart";
-"experimental.chartSectionFooter" = "Glucose on the chart draws each reading as a dot or joins the readings into a line; the choice also reaches the widgets, the Live Activity and the watch. Chart cursor: touch the glucose line, or hold a finger still on the chart, then slide to read the time, the glucose and the insulin on board at that moment.";
+"experimental.chartSectionFooter" = "Glucose on the chart draws each reading as a dot or joins the readings into a line; the choice also reaches the widgets, the Live Activity and the watch. Chart cursor: touch the glucose line, or hold a finger still on the chart, then slide to read the time, the glucose and the insulin on board at that moment. Lowest and highest values: the lowest and highest reading in the time range on screen, each with a dashed line to the reading.";
 "experimental.ribbonSection" = "Sibionics Adaptive V2";
 "experimental.ribbonFooter" = "Draws a faint band around the readings: the model's own 90 % interval for each minute. Only readings of a Sibionics sensor on the Adaptive V2 glucose model have one. Readings, alarms and uploads are unchanged.";
 "experimental.sensorSection" = "Sensor";

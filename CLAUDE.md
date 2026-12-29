@@ -240,6 +240,11 @@ fields and the landscape AGP chart through `AGPChartView(drawsGlucoseAsLine:)`. 
 (`GlucoseChartCursor`, `GlucoseChartCursorGeometry` reported from the chart overlay, gesture in
 `RootHomeMainChartView`) and insulin on board (`InsulinActivityStack.remaining/onBoard`,
 `GlucoseChartExperimentalPlots.onBoardNow`) follow JugglucoNG `DashboardChart`/`JournalIobMath`.
+Lowest and highest values (`GlucoseChartExtremes` in `GlucoseChartView.swift`, Glucy `DashboardChart.drawIndicator`, key
+`experimentalChartExtremesEnabled`, **on by default**, main chart only; uncompiled, never seen on a phone): drawn in the chart overlay over the readings
+of the visible window only (Glucy also scans half a window on each side and then drops an off-screen extreme), values at the
+left edge with a dashed line, moved off their line only to keep the reading or the other value visible. The cards at the top
+left start after `columnWidth`. Numbers from `tools/chart_extremes_reference.py`.
 Adaptive prediction (`xDrip/Managers/Therapy/AdaptiveGlucoseForecast.swift`): JugglucoNG
 `AdaptiveGlucoseForecast` + `AdaptivePredictionStore`; model JSON in UserDefaults
 (`experimentalAdaptiveForecastModel`), daily refit on a private-queue context over 29 days of
