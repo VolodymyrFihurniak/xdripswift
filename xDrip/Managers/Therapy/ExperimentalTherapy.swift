@@ -451,7 +451,7 @@ extension UserDefaults {
     /// type of the Treatments settings (NovoRapid, Fiasp or Lyumjev).
     var experimentalBolusInsulin: InsulinProfile {
         get {
-            if let stored = string(forKey: ExperimentalKey.bolusInsulin).flatMap(InsulinProfile.init(rawValue:)) { return stored }
+            if let stored = experimentalInsulin(forKey: ExperimentalKey.bolusInsulin) { return stored }
             switch TherapyInsulinPreset.nearest(to: object(forKey: "localInsulinPeak") as? Double ?? 75) {
             case .novoRapid: return .aspart
             case .fiasp: return .fiasp
@@ -463,8 +463,15 @@ extension UserDefaults {
 
     /// Insulin used for a basal injection whose description does not name one.
     var experimentalBasalInsulin: InsulinProfile {
-        get { string(forKey: ExperimentalKey.basalInsulin).flatMap(InsulinProfile.init(rawValue:)) ?? .glargineU100 }
+        get { experimentalInsulin(forKey: ExperimentalKey.basalInsulin) ?? .glargineU100 }
         set { set(newValue.rawValue, forKey: ExperimentalKey.basalInsulin) }
+    }
+
+    /// A chosen default insulin, unless it is a custom one that has since been deleted.
+    private func experimentalInsulin(forKey key: String) -> InsulinProfile? {
+        guard let rawValue = string(forKey: key), let insulin = InsulinProfile(rawValue: rawValue, defaults: self),
+              !insulin.isArchived else { return nil }
+        return insulin
     }
 
     private static func experimentalValue(_ stored: Any?, fallback: Double, range: ClosedRange<Double>) -> Double {
@@ -489,11 +496,174 @@ enum InsulinCurveEvidence: Sendable {
     case unverified
 }
 
-/// Built-in insulins, as JugglucoNG's `JournalBuiltInCurveProfile` and its default presets.
-enum InsulinProfile: String, CaseIterable, Sendable {
-    case rapidGeneric = "rapid_generic"
-    case longBasalGeneric = "long_basal_generic"
-    case humanRegular = "human_regular"
+// MARK: Custom insulins
+
+/// An insulin of the person's own: its name and when its action starts, peaks and ends.
+struct CustomInsulin: Codable, Hashable, Identifiable, Sendable {
+    var id: String = UUID().uuidString
+    var name: String
+    /// A basal insulin is offered for basal injections, any other for boluses.
+    var isBasal = false
+    /// Counted in insulin on board and the forecast, as JugglucoNG counts its rapid, regular and NPH presets.
+    var countsTowardPrediction = true
+    var onsetMinutes: Int
+    var peakMinutes: Int
+    var durationMinutes: Int
+    var colorHex: UInt32 = CustomInsulinStore.colors[0]
+    /// Names it had before, so that the doses logged under them still resolve.
+    var formerNames: [String] = []
+    /// Deleted from the pickers, and kept so that the doses logged with it keep their curve.
+    var isArchived = false
+
+    static let nameLength = 2...30
+    static let onsetRange = 0...(12 * 60)
+    static let minimumDurationMinutes = 2 * 60
+    /// Insulin on board and the forecast look a day back.
+    static let maximumCountedDurationMinutes = 24 * 60
+    static let maximumDurationMinutes = 14 * 24 * 60
+    /// The peak comes at least this long after the onset, and this long before the end.
+    static let minimumRiseMinutes = 5
+    static let minimumTailMinutes = 30
+
+    enum Problem: Equatable {
+        case name, nameTaken, onset, duration, peak
+    }
+
+    var maximumDuration: Int {
+        countsTowardPrediction ? Self.maximumCountedDurationMinutes : Self.maximumDurationMinutes
+    }
+
+    /// What keeps this insulin from being saved, given the other stored ones.
+    func problem(others: [CustomInsulin]) -> Problem? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.nameLength.contains(trimmed.count), trimmed.contains(where: \.isLetter) else { return .name }
+        let lowered = trimmed.lowercased()
+        let builtInNames = InsulinProfile.builtInCases.flatMap { [$0.displayName, $0.shortName] + $0.displayName.components(separatedBy: " / ") }
+            + InsulinProfile.notesAliases.map(\.alias)
+        if builtInNames.contains(where: { $0.lowercased() == lowered }) { return .nameTaken }
+        if others.contains(where: { $0.id != id && !$0.isArchived && $0.answers(to: trimmed) }) { return .nameTaken }
+        return curveProblem
+    }
+
+    /// What keeps the onset, peak and end from making a curve.
+    var curveProblem: Problem? {
+        guard Self.onsetRange.contains(onsetMinutes) else { return .onset }
+        guard (Self.minimumDurationMinutes...maximumDuration).contains(durationMinutes) else { return .duration }
+        guard peakMinutes >= onsetMinutes + Self.minimumRiseMinutes, peakMinutes <= durationMinutes - Self.minimumTailMinutes else { return .peak }
+        return nil
+    }
+
+    /// Whether `other` is this insulin's name now or before.
+    func answers(to other: String) -> Bool {
+        ([name] + formerNames).contains { $0.lowercased() == other.lowercased() }
+    }
+}
+
+/// The person's own insulins, kept in the defaults and so in backups.
+enum CustomInsulinStore {
+    static let key = "experimentalCustomInsulins"
+    static let maximumCount = 20
+    static let colors: [UInt32] = [0xAD1457, 0x7B1FA2, 0x283593, 0x0097A7, 0x558B2F, 0xF9A825, 0x455A64, 0xD84315]
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cached: (data: Data, insulins: [CustomInsulin])?
+
+    static func all(defaults: UserDefaults = .standard) -> [CustomInsulin] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached, cached.data == data { return cached.insulins }
+        let insulins = (try? JSONDecoder().decode([CustomInsulin].self, from: data)) ?? []
+        cached = (data, insulins)
+        return insulins
+    }
+
+    static func active(defaults: UserDefaults = .standard) -> [CustomInsulin] {
+        all(defaults: defaults).filter { !$0.isArchived }
+    }
+
+    static func insulin(id: String, defaults: UserDefaults = .standard) -> CustomInsulin? {
+        all(defaults: defaults).first { $0.id == id }
+    }
+
+    /// A rapid insulin to start the editor with.
+    static func draft(defaults: UserDefaults = .standard) -> CustomInsulin {
+        CustomInsulin(name: "", onsetMinutes: 15, peakMinutes: 75, durationMinutes: 300,
+                      colorHex: colors[all(defaults: defaults).count % colors.count])
+    }
+
+    /// Adds or changes an insulin. A renamed one keeps answering to its old name, and a new one with a
+    /// deleted insulin's name takes its place, so that the doses logged before still find it.
+    static func save(_ insulin: CustomInsulin, defaults: UserDefaults = .standard) {
+        var insulins = all(defaults: defaults)
+        var saved = insulin
+        saved.name = insulin.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.isArchived = false
+        var previous: CustomInsulin?
+        if let index = insulins.firstIndex(where: { $0.id == saved.id }) {
+            previous = insulins.remove(at: index)
+        } else if let index = insulins.firstIndex(where: { $0.isArchived && $0.answers(to: saved.name) }) {
+            previous = insulins.remove(at: index)
+            saved.id = previous?.id ?? saved.id
+        }
+        if let previous {
+            var names = previous.formerNames + [previous.name]
+            names.removeAll { $0.lowercased() == saved.name.lowercased() }
+            saved.formerNames = names.reduce(into: []) { unique, name in if !unique.contains(name) { unique.append(name) } }
+        }
+        insulins.append(saved)
+        write(insulins, defaults: defaults)
+    }
+
+    static func delete(id: String, defaults: UserDefaults = .standard) {
+        var insulins = all(defaults: defaults)
+        guard let index = insulins.firstIndex(where: { $0.id == id }) else { return }
+        insulins[index].isArchived = true
+        write(insulins, defaults: defaults)
+    }
+
+    private static func write(_ insulins: [CustomInsulin], defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(insulins) { defaults.set(data, forKey: key) }
+    }
+
+    /// The insulin whose name `notes` hold as whole words: the longest such name, a current insulin before a
+    /// deleted one. `length` is that name's length, to weigh it against a built-in name.
+    static func match(_ notes: String, defaults: UserDefaults = .standard) -> (insulin: CustomInsulin, length: Int)? {
+        var best: (insulin: CustomInsulin, length: Int)?
+        for insulin in all(defaults: defaults) {
+            for name in [insulin.name] + insulin.formerNames where contains(notes, words: name.lowercased()) {
+                let better = best.map { name.count > $0.length || (name.count == $0.length && $0.insulin.isArchived && !insulin.isArchived) } ?? true
+                if better { best = (insulin, name.count) }
+            }
+        }
+        return best
+    }
+
+    /// Whether `text` holds `words` with no letter or digit right before or after them.
+    static func contains(_ text: String, words: String) -> Bool {
+        guard !words.isEmpty else { return false }
+        func joins(_ character: Character?) -> Bool { character.map { $0.isLetter || $0.isNumber } ?? false }
+        var start = text.startIndex
+        while let range = text.range(of: words, range: start..<text.endIndex) {
+            if !joins(text[..<range.lowerBound].last), !joins(text[range.upperBound...].first) { return true }
+            start = text.index(after: range.lowerBound)
+        }
+        return false
+    }
+
+    /// Changes with any edit, for caches that depend on the curves.
+    static func signature(defaults: UserDefaults = .standard) -> String {
+        defaults.data(forKey: key)?.base64EncodedString() ?? ""
+    }
+}
+
+// MARK: Built-in insulins
+
+/// Built-in insulins, as JugglucoNG's `JournalBuiltInCurveProfile` and its default presets, and the person's own.
+enum InsulinProfile: RawRepresentable, CaseIterable, Hashable, Sendable {
+    case rapidGeneric
+    case longBasalGeneric
+    case humanRegular
     case aspart
     case lispro
     case glulisine
@@ -501,32 +671,113 @@ enum InsulinProfile: String, CaseIterable, Sendable {
     case urli
     case afrezza
     case nph
-    case ultraLongBasal = "ultra_long_basal"
-    case glargineU100 = "glargine_u100"
-    case glargineU300 = "glargine_u300"
+    case ultraLongBasal
+    case glargineU100
+    case glargineU300
     case detemir
     case degludec
     case icodec
-    case humanRegularU500 = "human_regular_u500"
-    case ryzodeg7030 = "ryzodeg_70_30"
-    case aspartMix7030 = "aspart_mix_70_30"
-    case lisproMix5050 = "lispro_mix_50_50"
-    case lisproMix7525 = "lispro_mix_75_25"
-    case humanMix7030 = "human_mix_70_30"
+    case humanRegularU500
+    case ryzodeg7030
+    case aspartMix7030
+    case lisproMix5050
+    case lisproMix7525
+    case humanMix7030
+    /// The person's own insulin (Settings > Experimental features > Insulins > Custom insulins).
+    case custom(CustomInsulin)
+
+    static let builtInCases: [InsulinProfile] = [
+        .rapidGeneric, .longBasalGeneric, .humanRegular, .aspart, .lispro, .glulisine, .fiasp, .urli, .afrezza, .nph,
+        .ultraLongBasal, .glargineU100, .glargineU300, .detemir, .degludec, .icodec, .humanRegularU500, .ryzodeg7030,
+        .aspartMix7030, .lisproMix5050, .lisproMix7525, .humanMix7030
+    ]
+
+    static var allCases: [InsulinProfile] { builtInCases + CustomInsulinStore.all().map(InsulinProfile.custom) }
+
+    private static let customPrefix = "custom:"
+
+    var rawValue: String {
+        switch self {
+        case .rapidGeneric: return "rapid_generic"
+        case .longBasalGeneric: return "long_basal_generic"
+        case .humanRegular: return "human_regular"
+        case .aspart: return "aspart"
+        case .lispro: return "lispro"
+        case .glulisine: return "glulisine"
+        case .fiasp: return "fiasp"
+        case .urli: return "urli"
+        case .afrezza: return "afrezza"
+        case .nph: return "nph"
+        case .ultraLongBasal: return "ultra_long_basal"
+        case .glargineU100: return "glargine_u100"
+        case .glargineU300: return "glargine_u300"
+        case .detemir: return "detemir"
+        case .degludec: return "degludec"
+        case .icodec: return "icodec"
+        case .humanRegularU500: return "human_regular_u500"
+        case .ryzodeg7030: return "ryzodeg_70_30"
+        case .aspartMix7030: return "aspart_mix_70_30"
+        case .lisproMix5050: return "lispro_mix_50_50"
+        case .lisproMix7525: return "lispro_mix_75_25"
+        case .humanMix7030: return "human_mix_70_30"
+        case .custom(let insulin): return Self.customPrefix + insulin.id
+        }
+    }
+
+    init?(rawValue: String) {
+        self.init(rawValue: rawValue, defaults: .standard)
+    }
+
+    init?(rawValue: String, defaults: UserDefaults) {
+        if rawValue.hasPrefix(Self.customPrefix) {
+            let id = String(rawValue.dropFirst(Self.customPrefix.count))
+            guard let insulin = CustomInsulinStore.insulin(id: id, defaults: defaults) else { return nil }
+            self = .custom(insulin)
+        } else if let builtIn = Self.builtInCases.first(where: { $0.rawValue == rawValue }) {
+            self = builtIn
+        } else {
+            return nil
+        }
+    }
+
+    /// By identity: two copies of an edited custom insulin are the same insulin.
+    static func == (lhs: InsulinProfile, rhs: InsulinProfile) -> Bool { lhs.rawValue == rhs.rawValue }
+    func hash(into hasher: inout Hasher) { hasher.combine(rawValue) }
+
+    /// A custom insulin deleted from the pickers: the doses logged with it still resolve to it.
+    var isArchived: Bool {
+        if case .custom(let insulin) = self { return insulin.isArchived }
+        return false
+    }
+
+    /// Whether it is taken as a basal (or premixed) injection rather than a bolus.
+    var isBasal: Bool {
+        if case .custom(let insulin) = self { return insulin.isBasal }
+        return Self.builtInBasalChoices.contains(self)
+    }
 
     /// Rapid and mealtime insulins first, then basal and premixed, as JugglucoNG lists its presets.
-    static let bolusChoices: [InsulinProfile] = [.aspart, .lispro, .glulisine, .fiasp, .urli, .humanRegular, .afrezza, .rapidGeneric]
-    static let basalChoices: [InsulinProfile] = [.glargineU100, .glargineU300, .detemir, .degludec, .icodec, .nph,
-                                                 .longBasalGeneric, .ultraLongBasal, .humanRegularU500, .ryzodeg7030,
-                                                 .aspartMix7030, .lisproMix5050, .lisproMix7525, .humanMix7030]
+    private static let builtInBolusChoices: [InsulinProfile] = [.aspart, .lispro, .glulisine, .fiasp, .urli, .humanRegular, .afrezza, .rapidGeneric]
+    private static let builtInBasalChoices: [InsulinProfile] = [.glargineU100, .glargineU300, .detemir, .degludec, .icodec, .nph,
+                                                                .longBasalGeneric, .ultraLongBasal, .humanRegularU500, .ryzodeg7030,
+                                                                .aspartMix7030, .lisproMix5050, .lisproMix7525, .humanMix7030]
+
+    /// The built-in insulins, then the person's own.
+    static var bolusChoices: [InsulinProfile] { builtInBolusChoices + customChoices(basal: false) }
+    static var basalChoices: [InsulinProfile] { builtInBasalChoices + customChoices(basal: true) }
 
     /// Insulins a single dose can name in its notes. The generic curves have no brand to write down.
-    static let perDoseBolusChoices: [InsulinProfile] = bolusChoices.filter { $0 != .rapidGeneric }
-    static let perDoseBasalChoices: [InsulinProfile] = basalChoices.filter { $0 != .longBasalGeneric && $0 != .ultraLongBasal }
+    static var perDoseBolusChoices: [InsulinProfile] { bolusChoices.filter { $0 != .rapidGeneric } }
+    static var perDoseBasalChoices: [InsulinProfile] { basalChoices.filter { $0 != .longBasalGeneric && $0 != .ultraLongBasal } }
 
-    /// JugglucoNG preset names (`journal_preset_*`).
+    private static func customChoices(basal: Bool) -> [InsulinProfile] {
+        CustomInsulinStore.active().filter { $0.isBasal == basal }.map(InsulinProfile.custom)
+    }
+
+    /// JugglucoNG preset names (`journal_preset_*`), or the custom insulin's own.
     var displayName: String {
         switch self {
+        case .custom(let insulin): return insulin.name
         case .rapidGeneric: return ExperimentalTexts.text("insulin.rapidGeneric", "Rapid acting (generic)")
         case .longBasalGeneric: return ExperimentalTexts.text("insulin.longGeneric", "Long acting (generic)")
         case .ultraLongBasal: return ExperimentalTexts.text("insulin.ultraLongGeneric", "Ultra-long basal (generic)")
@@ -552,14 +803,16 @@ enum InsulinProfile: String, CaseIterable, Sendable {
         }
     }
 
-    /// Short name for chart legends.
+    /// Short name for chart legends, and what a dose writes in its notes.
     var shortName: String {
-        displayName.components(separatedBy: " / ").first ?? displayName
+        if case .custom(let insulin) = self { return insulin.name }
+        return displayName.components(separatedBy: " / ").first ?? displayName
     }
 
     /// JugglucoNG default preset colours (ARGB without alpha).
     var colorHex: UInt32 {
         switch self {
+        case .custom(let insulin): return insulin.colorHex
         case .rapidGeneric: return 0x1565C0
         case .longBasalGeneric: return 0x6B7C3B
         case .humanRegular: return 0x6A1B9A
@@ -591,6 +844,8 @@ enum InsulinProfile: String, CaseIterable, Sendable {
         switch self {
         case .rapidGeneric, .humanRegular, .aspart, .lispro, .glulisine, .fiasp, .urli, .afrezza, .nph:
             return true
+        case .custom(let insulin):
+            return insulin.countsTowardPrediction
         default:
             return false
         }
@@ -624,10 +879,15 @@ enum InsulinProfile: String, CaseIterable, Sendable {
         ("actrapid", .humanRegular), ("humulin r", .humanRegular), ("novolin r", .humanRegular), ("актрапід", .humanRegular), ("актрапид", .humanRegular)
     ]
 
-    /// The insulin a treatment's notes name, if any.
+    /// The insulin a treatment's notes name, if any. A custom insulin is found by its whole name, and wins over
+    /// a built-in name that covers only part of it ("Fiasp pen" over "fiasp").
     static func matching(notes: String?) -> InsulinProfile? {
         guard let notes = notes?.lowercased(), !notes.isEmpty else { return nil }
-        return notesAliases.first { notes.contains($0.alias) }?.profile
+        let builtIn = notesAliases.first { notes.contains($0.alias) }
+        if let custom = CustomInsulinStore.match(notes), custom.length >= (builtIn?.alias.count ?? 0) {
+            return .custom(custom.insulin)
+        }
+        return builtIn?.profile
     }
 }
 
@@ -649,9 +909,13 @@ enum InsulinCurveCatalogue {
         let referenceDose: Double
     }
 
-    private static let cache: [InsulinProfile: Definition] = Dictionary(uniqueKeysWithValues: InsulinProfile.allCases.map { ($0, makeDefinition($0)) })
+    /// Built-in insulins only: a custom one can be edited at any time.
+    private static let cache: [InsulinProfile: Definition] = Dictionary(uniqueKeysWithValues: InsulinProfile.builtInCases.map { ($0, makeDefinition($0)) })
 
-    static func definition(_ profile: InsulinProfile) -> Definition { cache[profile] ?? makeDefinition(profile) }
+    static func definition(_ profile: InsulinProfile) -> Definition {
+        if case .custom = profile { return makeDefinition(profile) }
+        return cache[profile] ?? makeDefinition(profile)
+    }
 
     static func referenceCurve(_ profile: InsulinProfile) -> [InsulinCurvePoint] {
         let definition = definition(profile)
@@ -712,7 +976,16 @@ enum InsulinCurveCatalogue {
             return fixed(.unverified, 1, timingCurve(duration: 1440, onset: 90, peak: 600, shoulder: 0.7, lateTail: 0.42))
         case .ultraLongBasal:
             return fixed(.unverified, 1, timingCurve(duration: 2160, onset: 180, peak: 960, shoulder: 0.66, lateTail: 0.3))
+        case .custom(let insulin):
+            return fixed(.unverified, 1, customCurve(insulin))
         }
+    }
+
+    /// JugglucoNG `buildTimingCurve` over a custom insulin's onset, peak and end. A basal one has the shoulder and
+    /// tail of the generic long-acting insulin, any other those of a fast one.
+    static func customCurve(_ insulin: CustomInsulin) -> [InsulinCurvePoint] {
+        timingCurve(duration: insulin.durationMinutes, onset: insulin.onsetMinutes, peak: insulin.peakMinutes,
+                    shoulder: insulin.isBasal ? 0.7 : 0.65, lateTail: insulin.isBasal ? 0.42 : 0.2)
     }
 
     // MARK: Curve helpers (JournalModels.kt)
@@ -2813,7 +3086,9 @@ enum InsulinActivityStack {
             shapes[key] = doseShape
             doses[insulin, default: []].append(Dose(date: treatment.date, units: treatment.amount, shape: doseShape))
         }
-        let order = InsulinProfile.basalChoices + InsulinProfile.bolusChoices
+        var order = InsulinProfile.basalChoices + InsulinProfile.bolusChoices
+        // A custom insulin deleted from the pickers still draws for the doses logged with it.
+        order += doses.keys.filter { !order.contains($0) }.sorted { $0.shortName < $1.shortName }
         var running = [Double](repeating: 0, count: dates.count)
         var layers: [Layer] = []
         for insulin in order {
@@ -2872,12 +3147,16 @@ enum ExperimentalChartInputs {
                 defaults.experimentalPredictionAdaptive.description, defaults.experimentalDoseHintsEnabled.description,
                 defaults.experimentalDoseTargetMgDl.description, defaults.experimentalDoseHintCorrectInRange.description,
                 defaults.experimentalPredictionBlend.description, defaults.experimentalPredictionRange.description,
-                defaults.healthActivityShowsSteps.description, defaults.healthActivityShowsHeartRate.description].joined(separator: "|")
+                defaults.healthActivityShowsSteps.description, defaults.healthActivityShowsHeartRate.description,
+                CustomInsulinStore.signature(defaults: defaults)].joined(separator: "|")
     }
 
-    /// How far back insulin can still be acting: two days, or eight for a once-weekly basal.
-    static func insulinLookBack(basal: InsulinProfile) -> TimeInterval {
-        (basal == .icodec ? 8 : 2) * 24 * 60 * 60
+    /// How far back insulin can still be acting: two days, eight for a once-weekly basal, longer for a
+    /// custom insulin that lasts longer.
+    static func insulinLookBack(basal: InsulinProfile, defaults: UserDefaults = .standard) -> TimeInterval {
+        let builtIn: TimeInterval = (basal == .icodec ? 8 : 2) * 24 * 60 * 60
+        let longestCustom = CustomInsulinStore.all(defaults: defaults).map(\.durationMinutes).max() ?? 0
+        return max(builtIn, TimeInterval(longestCustom * 60))
     }
 
     /// The forecast for widgets, Live Activity and the watch, while "Show prediction" is on.

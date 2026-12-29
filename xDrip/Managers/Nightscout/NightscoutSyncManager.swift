@@ -2387,7 +2387,8 @@ public class NightscoutSyncManager: NSObject, ObservableObject {
                             treatmentEntry.enteredBy = treatmentNSResponse.enteredBy
                         }
 
-                        if treatmentNSResponse.notes != treatmentEntry.notesForNightscoutSync {
+                        if treatmentNSResponse.eventType.notesRoundTripWithNightscout,
+                           treatmentNSResponse.notes != treatmentEntry.notesForNightscoutSync {
                             treatmentUpdated = true
                             treatmentEntry.notes = treatmentNSResponse.notes
                         }

@@ -39,6 +39,8 @@ Under **Settings → Sharing and Services**.
 | Say or type "30 g carbs and 4 units insulin" | **Treatments**, microphone button | [Dictation](../treatment-dictation.md) |
 | Log carbs or insulin by Siri, Shortcuts or the Action button | Shortcuts app: **Log carbs**, **Log insulin**, **Log treatment** | [Dictation](../treatment-dictation.md) |
 | Look up food and add up carbs | carbs entry, **Food library** | [Food library](../experimental-features.md#food-library) |
+| See what a meal was made of | **Treatments** list, under the carbs entry; the entry's **Meal** section | [Food library](../experimental-features.md#food-library) |
+| Add your own insulin with its action curve | **Settings → Experimental features → Treatments and devices → Insulins → Custom insulins** | [Custom insulins](../experimental-features.md#custom-insulins) |
 | Estimate carbs from a photo | **Settings → Experimental features → Treatments and devices → Food photo** | [Food photo](../food-photo.md) |
 | Usual amounts and step buttons | the treatment editor, no setting | [Amount assist](../experimental-features.md#amount-assist) |
 

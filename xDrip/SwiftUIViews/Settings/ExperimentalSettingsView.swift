@@ -717,7 +717,16 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                            select: { UserDefaults.standard.experimentalBolusInsulin = $0 }),
                 insulinRow(id: "experimental.insulins.basal", title: ExperimentalTexts.text("insulinBasal", "Basal insulin"),
                            choices: InsulinProfile.basalChoices, selected: { UserDefaults.standard.experimentalBasalInsulin },
-                           select: { UserDefaults.standard.experimentalBasalInsulin = $0 })
+                           select: { UserDefaults.standard.experimentalBasalInsulin = $0 }),
+                SettingsRow(id: "experimental.insulins.custom", title: ExperimentalTexts.text("customInsulins", "Custom insulins"),
+                            control: .custom(content: {
+                                AnyView(NavigationLink {
+                                    CustomInsulinsView()
+                                } label: {
+                                    LabeledContent(ExperimentalTexts.text("customInsulins", "Custom insulins"),
+                                                   value: "\(CustomInsulinStore.active().count)")
+                                })
+                            }))
             ]
         }
     }
@@ -1464,6 +1473,176 @@ struct GlucoseMeterSettingsView: View {
         case .reading(let name): return String(format: ExperimentalTexts.text("meter.reading", "Reading %@…"), name)
         case .finished(let imported): return String(format: ExperimentalTexts.text("meter.imported", "%ld new readings logged as BG checks."), imported)
         case .failed(let message): return message
+        }
+    }
+}
+
+// MARK: - Custom insulins
+
+/// The person's own insulins: a name, and when their action starts, peaks and ends.
+struct CustomInsulinsView: View {
+    @State private var insulins = CustomInsulinStore.active()
+    @State private var edited: CustomInsulin?
+
+    var body: some View {
+        List {
+            Section(footer: Text(ExperimentalTexts.text("customInsulinsFooter",
+                                                        "They appear in the insulin pickers. A change also applies to doses already logged."))) {
+                ForEach(insulins) { insulin in
+                    Button {
+                        edited = insulin
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(insulin.name).foregroundStyle(ConstantsAppColors.rowTitleText)
+                            Text(Self.summary(of: insulin)).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .onDelete { offsets in
+                    offsets.map { insulins[$0].id }.forEach { CustomInsulinStore.delete(id: $0) }
+                    insulins = CustomInsulinStore.active()
+                }
+                if insulins.count < CustomInsulinStore.maximumCount {
+                    Button {
+                        edited = CustomInsulinStore.draft()
+                    } label: {
+                        Label(ExperimentalTexts.text("customInsulinAdd", "Add insulin"), systemImage: "plus")
+                    }
+                }
+            }
+        }
+        .navigationTitle(ExperimentalTexts.text("customInsulins", "Custom insulins"))
+        .sheet(item: $edited) { insulin in
+            CustomInsulinEditorView(insulin: insulin) { saved in
+                CustomInsulinStore.save(saved)
+                insulins = CustomInsulinStore.active()
+            }
+        }
+    }
+
+    /// "Bolus · onset 15 min · peak 75 min · lasts 5 h".
+    static func summary(of insulin: CustomInsulin) -> String {
+        let kind = insulin.isBasal ? ExperimentalTexts.text("customInsulinBasal", "Basal") : ExperimentalTexts.text("customInsulinBolus", "Bolus")
+        return String(format: ExperimentalTexts.text("customInsulinSummary", "%@ · onset %@ min · peak %@ min · lasts %@ h"),
+                      kind, String(insulin.onsetMinutes), String(insulin.peakMinutes), hoursText(insulin.durationMinutes))
+    }
+
+    static func hoursText(_ minutes: Int) -> String {
+        (Double(minutes) / 60).formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
+    }
+}
+
+/// Adds or changes one custom insulin, with a preview of its action curve.
+struct CustomInsulinEditorView: View {
+    @State private var insulin: CustomInsulin
+    // Text fields, so that Save always sees what is on screen.
+    @State private var onset: String
+    @State private var peak: String
+    @State private var duration: String
+    private let others: [CustomInsulin]
+    private let isNew: Bool
+    private let onSave: (CustomInsulin) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    init(insulin: CustomInsulin, onSave: @escaping (CustomInsulin) -> Void) {
+        _insulin = State(initialValue: insulin)
+        _onset = State(initialValue: String(insulin.onsetMinutes))
+        _peak = State(initialValue: String(insulin.peakMinutes))
+        _duration = State(initialValue: CustomInsulinsView.hoursText(insulin.durationMinutes))
+        others = CustomInsulinStore.all()
+        isNew = insulin.name.isEmpty
+        self.onSave = onSave
+    }
+
+    /// The insulin as typed; a field that is not a number fails its check.
+    private var typed: CustomInsulin {
+        var value = insulin
+        value.onsetMinutes = Int(onset.trimmingCharacters(in: .whitespaces)) ?? -1
+        value.peakMinutes = Int(peak.trimmingCharacters(in: .whitespaces)) ?? -1
+        value.durationMinutes = ExperimentalSettingsViewModel.parse(duration)
+            .flatMap { $0 > 0 && $0 < 10_000 ? Int(($0 * 60).rounded()) : nil } ?? -1
+        return value
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(ExperimentalTexts.text("customInsulinName", "Name"), text: $insulin.name)
+                        .autocorrectionDisabled()
+                    Picker(ExperimentalTexts.text("customInsulinType", "Type"), selection: Binding(
+                        get: { insulin.isBasal },
+                        set: { isBasal in
+                            insulin.isBasal = isBasal
+                            insulin.countsTowardPrediction = !isBasal
+                        })) {
+                        Text(ExperimentalTexts.text("customInsulinBolus", "Bolus")).tag(false)
+                        Text(ExperimentalTexts.text("customInsulinBasal", "Basal")).tag(true)
+                    }
+                    Toggle(ExperimentalTexts.text("customInsulinCounts", "Count in IOB and forecast"), isOn: $insulin.countsTowardPrediction)
+                }
+                Section(header: Text(ExperimentalTexts.text("customInsulinCurve", "Action curve")), footer: problemText) {
+                    numberField(ExperimentalTexts.text("customInsulinOnset", "Onset"), text: $onset, unit: Texts_Common.minuteshort, keyboard: .numberPad)
+                    numberField(ExperimentalTexts.text("customInsulinPeak", "Peak"), text: $peak, unit: Texts_Common.minuteshort, keyboard: .numberPad)
+                    numberField(ExperimentalTexts.text("customInsulinDuration", "Duration"), text: $duration, unit: Texts_Common.hourshort, keyboard: .decimalPad)
+                    if typed.curveProblem == nil {
+                        Chart(InsulinCurveCatalogue.customCurve(typed), id: \.minute) { point in
+                            LineMark(x: .value("Hours", Double(point.minute) / 60), y: .value("Activity", point.activity))
+                        }
+                        .chartYAxis(.hidden)
+                        .chartXAxisLabel(Texts_Common.hourshort)
+                        .frame(height: 120)
+                        .accessibilityHidden(true)
+                    }
+                }
+            }
+            .navigationTitle(isNew ? ExperimentalTexts.text("customInsulinAdd", "Add insulin") : insulin.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(Texts_Common.Cancel) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Texts_Common.save) {
+                        onSave(typed)
+                        dismiss()
+                    }
+                    .disabled(typed.problem(others: others) != nil)
+                }
+            }
+        }
+    }
+
+    private func numberField(_ title: String, text: Binding<String>, unit: String, keyboard: UIKeyboardType) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 4) {
+                TextField("0", text: text)
+                    .keyboardType(keyboard)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 80)
+                Text(unit).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var problemText: some View {
+        if let problem = typed.problem(others: others) {
+            Text(message(for: problem))
+        }
+    }
+
+    private func message(for problem: CustomInsulin.Problem) -> String {
+        switch problem {
+        case .name:
+            return ExperimentalTexts.text("customInsulinNameHint", "Enter a name of 2 to 30 characters.")
+        case .nameTaken:
+            return ExperimentalTexts.text("customInsulinNameTaken", "Another insulin already has this name.")
+        case .onset:
+            return ExperimentalTexts.text("customInsulinOnsetHint", "Onset: 0 to 720 minutes.")
+        case .duration:
+            return String(format: ExperimentalTexts.text("customInsulinDurationHint", "Duration: 2 to %@ hours."),
+                          String(typed.maximumDuration / 60))
+        case .peak:
+            return ExperimentalTexts.text("customInsulinPeakHint", "The peak comes at least 5 minutes after the onset and 30 before the end.")
         }
     }
 }

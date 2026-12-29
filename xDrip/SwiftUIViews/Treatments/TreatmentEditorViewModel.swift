@@ -35,6 +35,8 @@ import OSLog
     @Published var enteredProtein: String
     @Published var enteredFat: String
     @Published var selectedIntensity: ExperimentalExerciseIntensity?
+    /// The foods of a carb entry, from the food library or the photo estimate, kept in its notes.
+    @Published var mealComposition: MealComposition?
     @Published var alertMessage: TreatmentEditorAlertMessage?
     /// JugglucoNG amount assist: the stepper's step and the usual amount, from the person's own entries.
     @Published private(set) var amountHabit: TreatmentAmountAssist.Habit?
@@ -81,6 +83,7 @@ import OSLog
         let isCarbs = treatmentToEdit?.treatmentType == .Carbs
         self.enteredProtein = isCarbs ? ExperimentalTreatment.number(after: "P:", in: notes).map(ExperimentalPredictionModel.compact) ?? "" : ""
         self.enteredFat = isCarbs ? ExperimentalTreatment.number(after: "F:", in: notes).map(ExperimentalPredictionModel.compact) ?? "" : ""
+        self.mealComposition = isCarbs ? MealComposition(notes: notes) : nil
         self.selectedIntensity = treatmentToEdit?.treatmentType == .Exercise
             ? ExperimentalTreatment(date: Date(), amount: 0, kind: .exercise, notes: notes).intensity : nil
 
@@ -165,6 +168,18 @@ import OSLog
         enteredValue = usual.stringWithoutTrailingZeroes
     }
 
+    // MARK: - meal
+
+    /// Puts a meal from the food library into the entry: its carbs, protein and fat (when those are logged) and foods.
+    func applyMeal(_ totals: MealTotals) {
+        enteredValue = ExperimentalPredictionModel.compact(totals.carbs.rounded())
+        let logsMacros = showsExperimentalMacros
+        // Totals of an earlier meal would no longer belong to these foods.
+        enteredProtein = logsMacros ? ExperimentalPredictionModel.compact(totals.protein.rounded()) : ""
+        enteredFat = logsMacros ? ExperimentalPredictionModel.compact(totals.fat.rounded()) : ""
+        mealComposition = MealComposition(ingredients: totals.ingredients)
+    }
+
     // MARK: - public computed properties
 
     var isAddMode: Bool {
@@ -186,6 +201,13 @@ import OSLog
     /// Exercise intensity scales the forecast's drop (JugglucoNG `JournalIntensity`).
     var showsExperimentalIntensity: Bool {
         UserDefaults.standard.experimentalPredictionEnabled && selectedType == .Exercise
+    }
+
+    /// The insulins a bolus can name, with the chosen one even when it has been deleted since.
+    var bolusInsulinChoices: [InsulinProfile] {
+        let choices = InsulinProfile.perDoseBolusChoices
+        guard let selected = selectedBolusInsulin, !choices.contains(selected) else { return choices }
+        return choices + [selected]
     }
 
     var isMeterReading: Bool { originalTreatment?.meterReadingIdentifier != nil }
@@ -478,9 +500,11 @@ import OSLog
         switch selectedType {
         case .Insulin where UserDefaults.standard.experimentalInsulinsEnabled:
             return selectedBolusInsulin?.shortName
-        case .Carbs where UserDefaults.standard.experimentalPredictionMacrosEnabled:
-            return ExperimentalTreatment.macrosNotes(protein: ExperimentalSettingsViewModel.parse(enteredProtein),
-                                                     fat: ExperimentalSettingsViewModel.parse(enteredFat))
+        case .Carbs:
+            // Protein and fat are only typed when that setting is on, but what an entry already has stays.
+            return MealComposition.carbNotes(macros: ExperimentalTreatment.macrosNotes(protein: ExperimentalSettingsViewModel.parse(enteredProtein),
+                                                                                      fat: ExperimentalSettingsViewModel.parse(enteredFat)),
+                                             meal: mealComposition)
         case .Exercise where UserDefaults.standard.experimentalPredictionEnabled:
             return selectedIntensity.map { "intensity:" + $0.rawValue }
         case .Insulin where originalTreatment?.treatmentType == .Insulin:

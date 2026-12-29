@@ -237,6 +237,23 @@ final class BasalInjectionTests: XCTestCase {
         XCTAssertEqual(response.eventType, .BasalInjection)
     }
 
+    /// Carb notes (protein, fat, the meal) stay on this phone: Nightscout returns none, which must still match the
+    /// entry, or it is uploaded again and comes back as a duplicate.
+    @MainActor func testCarbEntryWithMealNotesMatchesItsUpload() throws {
+        let coreDataManager = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let notes = "P:1.1 F:0.6 Meal: Apple 182g C20.7 P0.5 F0.4; Banana 59g C11.9 P0.6 F0.2"
+        let entry = TreatmentEntry(date: date, value: 33, treatmentType: .Carbs, nightscoutEventType: nil, enteredBy: "Test", notes: notes, nsManagedObjectContext: coreDataManager.mainManagedObjectContext)
+        var upload = entry.dictionaryRepresentationForNightscoutUpload()
+        XCTAssertNil(upload["notes"])
+        XCTAssertEqual(upload["protein"] as? Double, 1.1)
+        upload["created_at"] = upload["eventTime"]
+        upload["_id"] = "carbstest"
+        let response = try XCTUnwrap(TreatmentNSResponse.fromNightscout(dictionary: upload as NSDictionary).first)
+        XCTAssertEqual(response.eventType, .Carbs)
+        XCTAssertNil(response.notes)
+        XCTAssertTrue(response.matchesTreatmentEntry(entry))
+    }
+
     @MainActor func testDraftDefaultsRequireSaveAndRemainEditable() throws {
         try withRestoredDefaults {
             UserDefaults.standard.lastBasalInjectionUnits = 20

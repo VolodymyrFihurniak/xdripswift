@@ -33,6 +33,17 @@ import CoreData
     case BasalInjection = 10
     case Ketones = 11
 	
+    /// Whether a Nightscout download reads this type's notes back. The other types keep their notes on this phone
+    /// (protein, fat and the foods of a meal, exercise intensity), so a download neither compares nor replaces them.
+    var notesRoundTripWithNightscout: Bool {
+        switch self {
+        case .Insulin, .BasalInjection, .Note:
+            return true
+        default:
+            return false
+        }
+    }
+
 	/// String representation.
 	public func asString() -> String {
 		switch self {

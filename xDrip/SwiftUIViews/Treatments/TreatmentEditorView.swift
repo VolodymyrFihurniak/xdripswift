@@ -161,12 +161,25 @@ struct TreatmentEditorView: View {
         }
     }
 
-    /// Puts a meal's carbs (and protein and fat when those are logged) into the entry.
-    private func applyMealTotals(_ totals: MealTotals) {
-        viewModel.enteredValue = ExperimentalPredictionModel.compact(totals.carbs.rounded())
-        if viewModel.showsExperimentalMacros {
-            viewModel.enteredProtein = ExperimentalPredictionModel.compact(totals.protein.rounded())
-            viewModel.enteredFat = ExperimentalPredictionModel.compact(totals.fat.rounded())
+    /// The foods of the meal, as they were picked, with what each one holds.
+    @ViewBuilder private func mealSection() -> some View {
+        if viewModel.selectedType == .Carbs, let meal = viewModel.mealComposition {
+            Section(header: Text(ExperimentalTexts.text("food.meal", "Meal"))) {
+                ForEach(Array(meal.items.enumerated()), id: \.offset) { _, item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        LabeledContent(item.name, value: MealComposition.gramsText(item.grams))
+                        Text(String(format: ExperimentalTexts.text("food.totals", "Carbs %@ · protein %@ · fat %@"),
+                                    MealComposition.gramsText(item.carbs), MealComposition.gramsText(item.protein), MealComposition.gramsText(item.fat)))
+                            .font(.caption)
+                            .foregroundStyle(Color(.colorTertiary))
+                    }
+                }
+                Button(role: .destructive) {
+                    viewModel.mealComposition = nil
+                } label: {
+                    Text(ExperimentalTexts.text("food.removeList", "Remove the food list"))
+                }
+            }
         }
     }
 
@@ -257,7 +270,10 @@ struct TreatmentEditorView: View {
                         Label(ExperimentalTexts.text("food.library", "Food library"), systemImage: "fork.knife")
                     }
                     .sheet(isPresented: $showsFoodLibrary) {
-                        FoodPickerView { totals in applyMealTotals(totals) }
+                        // An entry that already has a meal opens it, so that it can be corrected.
+                        FoodPickerView(initialMeal: viewModel.mealComposition?.ingredients(library: FoodLibrary.all()) ?? []) { totals in
+                            viewModel.applyMeal(totals)
+                        }
                     }
 
                     // Food photo: depth camera and a model estimate the meal; the person checks it in the meal editor.
@@ -268,7 +284,7 @@ struct TreatmentEditorView: View {
                             Label(ExperimentalTexts.text("foodPhoto.button", "Estimate from a photo"), systemImage: "camera.viewfinder")
                         }
                         .fullScreenCover(isPresented: $showsFoodPhoto) {
-                            FoodPhotoFlowView { totals in applyMealTotals(totals) }
+                            FoodPhotoFlowView { totals in viewModel.applyMeal(totals) }
                         }
                     }
                 }
@@ -307,7 +323,7 @@ struct TreatmentEditorView: View {
                             Text(String(format: ExperimentalTexts.text("insulinDefault", "Default (%@)"),
                                         UserDefaults.standard.experimentalBolusInsulin.shortName))
                                 .tag(InsulinProfile?.none)
-                            ForEach(InsulinProfile.perDoseBolusChoices, id: \.self) { insulin in
+                            ForEach(viewModel.bolusInsulinChoices, id: \.self) { insulin in
                                 Text(insulin.shortName).tag(InsulinProfile?.some(insulin))
                             }
                         }
@@ -343,6 +359,8 @@ struct TreatmentEditorView: View {
                     }
                 }
             }
+
+            mealSection()
 
             Section {
                 LabeledContent(Texts_TreatmentsView.enteredBy) {

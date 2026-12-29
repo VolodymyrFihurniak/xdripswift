@@ -438,10 +438,13 @@ private struct TreatmentRowView: View {
                     .opacity(treatment.date > Date() ? 0.5 : 1)
                     .frame(width: 16)
 
-                treatmentTitleView
-                    .lineLimit(treatment.treatmentType == .Note ? 2 : 1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    treatmentTitleView
+                        .lineLimit(treatment.treatmentType == .Note ? 2 : 1)
+                        .truncationMode(.tail)
+                    mealDetailView
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .layoutPriority(1)
 
@@ -461,6 +464,22 @@ private struct TreatmentRowView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color(.colorTertiary))
             }
+        }
+    }
+
+    /// Under a meal: its foods, then its protein and fat.
+    @ViewBuilder private var mealDetailView: some View {
+        if let foods = treatment.mealFoodsText {
+            Text(foods)
+                .font(.footnote)
+                .foregroundStyle(Color(.colorSecondary))
+                .lineLimit(2)
+        }
+        if let macros = treatment.mealMacrosText {
+            Text(macros)
+                .font(.footnote)
+                .foregroundStyle(Color(.colorTertiary))
+                .lineLimit(1)
         }
     }
 

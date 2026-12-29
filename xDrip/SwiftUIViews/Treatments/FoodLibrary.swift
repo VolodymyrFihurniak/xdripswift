@@ -64,13 +64,145 @@ struct MealTotals: Equatable {
     var carbs = 0.0
     var protein = 0.0
     var fat = 0.0
+    /// The foods the totals were added up from.
+    var ingredients: [MealIngredient] = []
 
     init(_ ingredients: [MealIngredient] = []) {
+        self.ingredients = ingredients
         for ingredient in ingredients where ingredient.grams.isFinite && ingredient.grams > 0 {
             carbs += ingredient.food.carbs(grams: ingredient.grams)
             protein += ingredient.food.protein(grams: ingredient.grams)
             fat += ingredient.food.fat(grams: ingredient.grams)
         }
+    }
+}
+
+// MARK: - Logged meal
+
+/// The foods of a logged meal, kept with its carb entry so that the list can show what was eaten. It is written into the
+/// entry's notes after the protein and fat tokens: "P:6 F:2 Meal: Apple 182g C25.1 P0.5 F0.3; Bread 59g C27.1 P5.1 F1.9".
+/// Carb notes stay on this phone: Nightscout gets the carbs, protein and fat totals only.
+struct MealComposition: Hashable {
+    /// One food, its amount and what that amount holds, all in grams.
+    struct Item: Hashable {
+        var name: String
+        var grams: Double
+        var carbs: Double
+        var protein: Double
+        var fat: Double
+    }
+
+    static let marker = "Meal: "
+    /// Names are clipped to this, so that a long product title does not swamp the list.
+    static let maximumNameLength = 60
+    /// Food keys made up for a logged food that the library no longer has, so that it is not kept in the recent foods.
+    static let rebuiltKeyPrefix = "meal:"
+    private static let maximumValue = 100_000.0
+
+    let items: [Item]
+
+    /// Nil without a food that has an amount.
+    init?(items: [Item]) {
+        let kept = items.filter { $0.grams > 0 && $0.grams <= Self.maximumValue }
+        guard !kept.isEmpty else { return nil }
+        self.items = kept
+    }
+
+    init?(ingredients: [MealIngredient]) {
+        self.init(items: ingredients.filter { $0.grams.isFinite && $0.grams > 0 }.map { ingredient in
+            Item(name: Self.storedName(ingredient.food.name),
+                 grams: Self.rounded(ingredient.grams),
+                 carbs: Self.rounded(ingredient.food.carbs(grams: ingredient.grams)),
+                 protein: Self.rounded(ingredient.food.protein(grams: ingredient.grams)),
+                 fat: Self.rounded(ingredient.food.fat(grams: ingredient.grams)))
+        })
+    }
+
+    /// The meal written in a carb entry's notes, nil without one.
+    init?(notes: String?) {
+        guard let notes, let start = notes.range(of: Self.marker) else { return nil }
+        self.init(items: notes[start.upperBound...].components(separatedBy: "; ").compactMap(Self.item))
+    }
+
+    /// The text kept in the entry's notes.
+    var notes: String {
+        Self.marker + items.map {
+            "\($0.name) \(Self.number($0.grams))g C\(Self.number($0.carbs)) P\(Self.number($0.protein)) F\(Self.number($0.fat))"
+        }.joined(separator: "; ")
+    }
+
+    /// The notes of a carb entry: the protein and fat tokens, then the meal.
+    static func carbNotes(macros: String?, meal: MealComposition?) -> String? {
+        let parts = [macros, meal?.notes].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// A carb entry's protein and fat grams: what its tokens say, else what its foods add up to. Nil when neither has any.
+    static func macros(notes: String?) -> (protein: Double, fat: Double)? {
+        if let macros = ExperimentalTreatment(date: .distantPast, amount: 0, kind: .carbs, notes: notes).macros { return macros }
+        guard let meal = MealComposition(notes: notes) else { return nil }
+        let protein = meal.items.reduce(0) { $0 + $1.protein }
+        let fat = meal.items.reduce(0) { $0 + $1.fat }
+        return protein > 0 || fat > 0 ? (protein, fat) : nil
+    }
+
+    /// "Apple 182 g, Bread 59 g".
+    var summary: String {
+        items.map { "\($0.name) \(Self.gramsText($0.grams))" }.joined(separator: ", ")
+    }
+
+    static func gramsText(_ value: Double) -> String {
+        String(format: ExperimentalTexts.text("gramsValue", "%@ g"), value.formatted(.number.precision(.fractionLength(0...1))))
+    }
+
+    /// The foods as the meal editor takes them: the library's own food while its name still gives the logged
+    /// amounts, else one rebuilt from them.
+    func ingredients(library: [FoodItem]) -> [MealIngredient] {
+        items.map { item in
+            let known = library.first { food in
+                Self.storedName(food.name) == item.name
+                    && abs(food.carbs(grams: item.grams) - item.carbs) < 0.1
+                    && abs(food.protein(grams: item.grams) - item.protein) < 0.1
+                    && abs(food.fat(grams: item.grams) - item.fat) < 0.1
+            }
+            let scale = 100 / item.grams
+            let food = known ?? FoodItem(key: Self.rebuiltKeyPrefix + item.name, name: item.name, carbsPer100: item.carbs * scale,
+                                         proteinPer100: item.protein * scale, fatPer100: item.fat * scale)
+            return MealIngredient(food: food, grams: item.grams)
+        }
+    }
+
+    /// A food's name without the separators of the notes format.
+    static func storedName(_ name: String) -> String {
+        let cleaned = name.replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: ":", with: " ")
+            .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        let clipped = String(cleaned.prefix(maximumNameLength)).trimmingCharacters(in: .whitespaces)
+        return clipped.isEmpty ? "?" : clipped
+    }
+
+    private static func rounded(_ value: Double) -> Double { (value * 10).rounded() / 10 }
+
+    private static func number(_ value: Double) -> String { ExperimentalPredictionModel.compact(value) }
+
+    /// "name 182g C25.1 P0.5 F0.3"; the name may hold anything but the separators.
+    private static func item(_ text: String) -> Item? {
+        var words = text.split(separator: " ").map(String.init)
+        guard words.count >= 5,
+              let fat = value(words.removeLast(), prefix: "F"),
+              let protein = value(words.removeLast(), prefix: "P"),
+              let carbs = value(words.removeLast(), prefix: "C") else { return nil }
+        let amount = words.removeLast()
+        guard amount.hasSuffix("g"), let grams = amountValue(String(amount.dropLast())) else { return nil }
+        return Item(name: words.joined(separator: " "), grams: grams, carbs: carbs, protein: protein, fat: fat)
+    }
+
+    private static func value(_ word: String, prefix: Character) -> Double? {
+        word.first == prefix ? amountValue(String(word.dropFirst())) : nil
+    }
+
+    private static func amountValue(_ text: String) -> Double? {
+        guard let number = Double(text), number >= 0, number <= maximumValue else { return nil }
+        return number
     }
 }
 
@@ -363,8 +495,8 @@ struct FoodPickerView: View {
                 ToolbarItem(placement: .cancellationAction) { Button(Texts_Common.Cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(ExperimentalTexts.text("food.use", "Use")) {
-                        // A food a photo estimate made up (not in the library) is not kept in the recent foods.
-                        FoodLibrary.remember(meal.filter { !$0.food.key.hasPrefix("photo:") })
+                        // A food a photo estimate or a logged meal made up (not in the library) is not kept in the recent foods.
+                        FoodLibrary.remember(meal.filter { !$0.food.key.hasPrefix("photo:") && !$0.food.key.hasPrefix(MealComposition.rebuiltKeyPrefix) })
                         onDone(totals)
                         dismiss()
                     }
