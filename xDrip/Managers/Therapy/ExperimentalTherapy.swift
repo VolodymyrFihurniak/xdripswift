@@ -163,6 +163,7 @@ extension UserDefaults {
         static let chartExtremes = "experimentalChartExtremesEnabled"
         static let chartEventMarks = "experimentalChartEventMarksEnabled"
         static let glucoseDotScale = "experimentalGlucoseDotScale"
+        static let chartDateJump = "experimentalChartDateJumpEnabled"
         static let uncertaintyRibbon = "experimentalUncertaintyRibbonEnabled"
         static let predictionEnabled = "experimentalPredictionEnabled"
         static let predictionHorizon = "experimentalPredictionHorizonMinutes"
@@ -213,6 +214,12 @@ extension UserDefaults {
     var experimentalChartEventMarksEnabled: Bool {
         get { object(forKey: ExperimentalKey.chartEventMarks) as? Bool ?? true }
         set { set(newValue, forKey: ExperimentalKey.chartEventMarks) }
+    }
+
+    /// Glucy's button on the chart that jumps to a day. `RootHomeView` reads the same key.
+    var experimentalChartDateJumpEnabled: Bool {
+        get { object(forKey: ExperimentalKey.chartDateJump) as? Bool ?? true }
+        set { set(newValue, forKey: ExperimentalKey.chartDateJump) }
     }
 
     /// Glucy's size of the glucose dots on the main chart, a factor of their diameter. `GlucoseChartView` reads the

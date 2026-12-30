@@ -693,6 +693,10 @@
 "experimental.colours.band.urgentHigh" = "Urgent high";
 "experimental.colours.reset" = "Reset colours";
 "experimental.colours.dotSize" = "Dot size";
+"experimental.chartDateJump" = "Jump to a date button";
+"experimental.chartDateJump.title" = "Go to date";
+"experimental.chartDateJump.show" = "Show";
+"experimental.chartDateJump.now" = "Now";
 "experimental.uncertaintyRibbon" = "Likely range around readings";
 "experimental.iobValue" = "IOB %@";
 "experimental.cobValue" = "COB %@";

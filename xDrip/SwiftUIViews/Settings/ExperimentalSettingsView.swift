@@ -325,6 +325,13 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                      setIsOn: { UserDefaults.standard.experimentalChartEventMarksEnabled = $0 }))
     }
 
+    /// Glucy's calendar button on the chart.
+    static func chartDateJumpRow() -> SettingsRow {
+        SettingsRow(id: "experimental.chartDateJump", title: ExperimentalTexts.text("chartDateJump", "Jump to a date button"),
+                    control: .toggle(isOn: { UserDefaults.standard.experimentalChartDateJumpEnabled },
+                                     setIsOn: { UserDefaults.standard.experimentalChartDateJumpEnabled = $0 }))
+    }
+
     /// Glucy's colours of the glucose bands and size of the glucose dots.
     static func glucoseColoursRow() -> SettingsRow {
         let title = ExperimentalTexts.text("colours.open", "Colours and dot size")
@@ -350,7 +357,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         let defaults = UserDefaults.standard
         switch group {
         case .chartMain:
-            return [Self.chartStyleRow(), Self.chartCursorRow(), Self.chartExtremesRow(), Self.chartEventMarksRow(), Self.glucoseColoursRow()]
+            return [Self.chartStyleRow(), Self.chartCursorRow(), Self.chartExtremesRow(), Self.chartEventMarksRow(), Self.chartDateJumpRow(),
+                    Self.glucoseColoursRow()]
         case .chartRibbon:
             return [Self.uncertaintyRibbonRow()]
         case .homeSensor:

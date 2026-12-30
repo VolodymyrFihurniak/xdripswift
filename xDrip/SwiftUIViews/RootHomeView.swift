@@ -77,6 +77,10 @@ struct RootHomeView: View {
     @State private var showOriginalBGReadingsOnly = false
     @State private var chartYAxisResetRevision = 0
     @State private var showsExpandedIPadChart = false
+    // Glucy's jump to a date on the chart (Experimental > Chart and Home), on by default.
+    @AppStorage("experimentalChartDateJumpEnabled") private var showsDateJumpButton = true
+    @State private var isChoosingChartDate = false
+    @State private var oldestReadingDate = Date()
     @AppStorage(UserDefaults.KeysCharts.chartWidthInHours.rawValue) private var chartWidthInHours = ConstantsGlucoseChart.defaultChartWidthInHours
     @AppStorage("showTherapySummary") private var showTherapySummary = UserDefaults.standard.showTherapySummary
     @AppStorage(UserDefaults.Key.miniChartHoursToShow.rawValue) private var miniChartHoursToShow = ConstantsGlucoseChart.miniChartHoursToShow1
@@ -281,6 +285,16 @@ struct RootHomeView: View {
             resetChartsToNow(forceReset: forceReset)
             if state.visibility.showsClock { stateModel.updateClock() }
         }
+        .sheet(isPresented: $isChoosingChartDate) {
+            let now = Date()
+            let range = min(oldestReadingDate, now)...now
+            ChartDateJumpSheet(
+                range: range,
+                date: min(max(startDate.addingTimeInterval(endDate.timeIntervalSince(startDate) / 2), range.lowerBound), now),
+                show: jumpChart(to:),
+                showNow: { resetChartsToNow(forceReset: true) }
+            )
+        }
         .fullScreenCover(isPresented: $showsExpandedIPadChart) {
             expandedIPadChart
         }
@@ -467,7 +481,7 @@ struct RootHomeView: View {
                     RootHomeLoopView(state: loop, actions: actions)
                 }
 
-                mainChart
+                expandableMainChart(showsExpansionButton: false)
                 .frame(maxHeight: .infinity)
                 .layoutPriority(1)
 
@@ -787,6 +801,38 @@ struct RootHomeView: View {
                     .accessibilityLabel(Texts_HomeView.expandChart)
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                if showsDateJumpButton {
+                    dateJumpButton
+                        .padding(.top, 8)
+                        // Left of the expansion button where there is one.
+                        .padding(.trailing, Layout.ipadChartExpansionButtonTrailingInset + (showsExpansionButton ? 44 : 0))
+                }
+            }
+    }
+
+    private var dateJumpButton: some View {
+        Button {
+            oldestReadingDate = BgReadingsAccessor(coreDataManager: coreDataManager)
+                .getBgReadingsOldestFirst(after: .distantPast, through: Date(), limit: 1).first?.timeStamp ?? Date()
+            isChoosingChartDate = true
+        } label: {
+            Image(systemName: "calendar")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 36, height: 36)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(ConstantsAppColors.navigationTint)
+        .accessibilityLabel(ExperimentalTexts.text("chartDateJump.title", "Go to date"))
+    }
+
+    /// Shows the middle of the chosen day, as a double-tap shows now again.
+    private func jumpChart(to day: Date) {
+        scrollCoordinator.jump(to: day)
+        chartYAxisResetRevision &+= 1
+        requestChartState(forceReset: true)
+        prepareHistoricalDataIfNeeded(at: endDate)
     }
 
     private var miniChart: some View {

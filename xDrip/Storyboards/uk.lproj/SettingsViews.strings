@@ -920,6 +920,10 @@
 "experimental.colours.band.urgentHigh" = "Критично високий";
 "experimental.colours.reset" = "Скинути кольори";
 "experimental.colours.dotSize" = "Розмір точок";
+"experimental.chartDateJump" = "Кнопка переходу до дати";
+"experimental.chartDateJump.title" = "Перейти до дати";
+"experimental.chartDateJump.show" = "Показати";
+"experimental.chartDateJump.now" = "Зараз";
 "experimental.uncertaintyRibbon" = "Імовірний діапазон навколо показників";
 "experimental.iobValue" = "IOB %@";
 "experimental.cobValue" = "COB %@";

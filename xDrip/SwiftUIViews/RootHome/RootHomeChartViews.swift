@@ -826,3 +826,51 @@ struct DoseHintChip: View {
             .accessibilityElement(children: .combine)
     }
 }
+
+/// Glucy's "jump to date": a day of the stored readings, shown around its noon.
+struct ChartDateJumpSheet: View {
+    let range: ClosedRange<Date>
+    let show: (Date) -> Void
+    let showNow: () -> Void
+    @State private var date: Date
+    @Environment(\.dismiss) private var dismiss
+
+    init(range: ClosedRange<Date>, date: Date, show: @escaping (Date) -> Void, showNow: @escaping () -> Void) {
+        self.range = range
+        self.show = show
+        self.showNow = showNow
+        _date = State(initialValue: date)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                DatePicker(ExperimentalTexts.text("chartDateJump.title", "Go to date"), selection: $date, in: range, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .padding(.horizontal)
+            }
+            .navigationTitle(ExperimentalTexts.text("chartDateJump.title", "Go to date"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(Texts_Common.Cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(ExperimentalTexts.text("chartDateJump.show", "Show")) {
+                        show(date)
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .bottomBar) {
+                    Button(ExperimentalTexts.text("chartDateJump.now", "Now")) {
+                        showNow()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+

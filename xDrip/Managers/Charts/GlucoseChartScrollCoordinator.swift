@@ -87,6 +87,22 @@ final class GlucoseChartScrollCoordinator: ObservableObject {
         resetDragTracking()
     }
 
+    /// Where the window ends when it is centred on the noon of `day`, never past now (Glucy's "jump to date").
+    static func endDate(centredOn day: Date, visibleTimeInterval: TimeInterval, now: Date = Date(), calendar: Calendar = .current) -> Date {
+        let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day)
+            ?? calendar.startOfDay(for: day).addingTimeInterval(12 * 60 * 60)
+        return min(noon.addingTimeInterval(visibleTimeInterval / 2), now)
+    }
+
+    /// Shows the middle of the chosen day.
+    func jump(to day: Date) {
+        stopDeceleration()
+        dragStartEndDate = nil
+        overviewDragStartEndDate = nil
+        resetDragTracking()
+        publishEndDate(Self.endDate(centredOn: day, visibleTimeInterval: visibleTimeInterval), force: true)
+    }
+
     /// Refreshes the end date only while the chart is already showing the current range.
     @discardableResult func refreshCurrentTimeRangeIfNeeded() -> Bool {
         guard isShowingCurrentTimeRange else { return false }

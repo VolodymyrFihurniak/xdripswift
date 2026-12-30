@@ -1081,7 +1081,7 @@ final class ExperimentalFeaturesTests: XCTestCase {
         }
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.chartAndHomeScreen),
                        ["experimental.chartStyle", "experimental.chartCursor", "experimental.chartExtremes", "experimental.chartEvents",
-                        "experimental.colours",
+                        "experimental.chartDateJump", "experimental.colours",
                         "experimental.uncertaintyRibbon",
                         "experimental.sensorDayCounter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.trendScreen),
@@ -4770,5 +4770,22 @@ final class GlucoseRangePaletteTests: XCTestCase {
         XCTAssertEqual(GlucoseDotScale.clamped(0.1), 0.5)
         XCTAssertEqual(GlucoseDotScale.clamped(1.3), 1.3)
         XCTAssertEqual(GlucoseDotScale.clamped(9), 2)
+    }
+}
+
+final class GlucoseChartDateJumpTests: XCTestCase {
+
+    func testAChosenDayIsCentredOnItsNoonAndNeverPastNow() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Kyiv")!
+        let now = Date(timeIntervalSince1970: 1798621200)
+        func end(_ day: TimeInterval, hours: Double) -> TimeInterval {
+            GlucoseChartScrollCoordinator.endDate(centredOn: Date(timeIntervalSince1970: day), visibleTimeInterval: hours * 3600,
+                                                  now: now, calendar: calendar).timeIntervalSince1970
+        }
+        // 29 March 2026 starts summer time and 25 October ends it; the last day is today, before noon.
+        XCTAssertEqual(end(1774737000, hours: 5), 1774783800)
+        XCTAssertEqual(end(1792962000, hours: 24), 1792965600)
+        XCTAssertEqual(end(1798581600, hours: 3), 1798621200)
     }
 }
