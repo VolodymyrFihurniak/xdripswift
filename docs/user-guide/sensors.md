@@ -41,7 +41,8 @@ different, see their sections.
 
 To calibrate, press and hold the sensor button at the top of **Home**. To remove a calibration, tap
 the sensor button, open the entry under **Calibration History** and swipe the calibration away
-(all Sibionics sensors, iCan, AiDex, Anytime, Ottai and CareSens Air).
+(all Sibionics sensors, iCan, AiDex, Anytime, Ottai and CareSens Air). **Calibration data** on the same screen shows the fit
+and lets you switch a calibration off or change it instead: [Calibration data](../calibration-data.md).
 
 ## When there are no readings
 

@@ -514,6 +514,10 @@ enum TreatmentDictationSaver {
         guard saved else { return false }
         UserDefaults.standard.timeStampLatestNightscoutSyncRequest = .now
         UserDefaults.standard.nightscoutSyncRequired = true
+        for treatment in treatments where treatment.kind == .glucose {
+            JournalCalibration.record(date: treatment.date,
+                                      mgDl: TreatmentDictationValidator.storedValue(treatment, isMgDl: isMgDl))
+        }
         return true
     }
 }

@@ -200,6 +200,19 @@ struct SensorManagementView: View {
                             }
                             .disabled(!state.hasCalibrationHistory)
 
+                            if state.hasCalibrationData {
+                                NavigationLink {
+                                    CalibrationDataView(
+                                        isMgDl: isMgDl,
+                                        actions: calibrationDeletion.data,
+                                        onChanged: { refreshView.toggle() }
+                                    )
+                                } label: {
+                                    Text(CalibrationDataTexts.text("title", "Calibration data"))
+                                        .foregroundStyle(Color(.colorPrimary))
+                                }
+                            }
+
                             if let transmitterCalibrationStatus = state.transmitterCalibrationStatus {
                                 Button {
                                     showingCalibrationStatusDetails = true
@@ -798,11 +811,22 @@ struct SensorManagementView: View {
             .map(SensorManagementCalibrationDisplay.init)
         let calibrationHistory = activeSensor.map { activeSensor in
             calibrationsAccessor
-                .getLatestCalibrations(howManyDays: 4, forSensor: activeSensor)
+                .getLatestCalibrations(howManyDays: 4, forSensor: activeSensor, includingDisabled: true)
                 .map(SensorManagementCalibrationDisplay.init)
                 // The latest valid calibration is already shown in its own section.
                 .filter { $0.id != currentCalibration?.id }
         } ?? []
+
+        // The calibration data screen exists where the app applies the calibrations itself, for any calibration of the
+        // sensor, also a switched-off or an old one.
+        let hasCalibrationData: Bool
+        if calibrationDeletion.isAvailable(), let activeSensor {
+            hasCalibrationData = calibrationsAccessor
+                .getLatestCalibrations(howManyDays: 3650, forSensor: activeSensor, includingDisabled: true)
+                .contains { !$0.isNoCalibratorPlaceholder }
+        } else {
+            hasCalibrationData = false
+        }
 
         let firstCalibration = activeSensor.flatMap { calibrationsAccessor.firstCalibrationForActiveSensor(withActivesensor: $0) }
         let transmitterCalibrationStatus = transmitter?.transmitterCalibrationStatus()
@@ -843,7 +867,7 @@ struct SensorManagementView: View {
             calibrationNote = nil
         }
 
-        let lastCalibration = currentCalibration ?? calibrationHistory.first
+        let lastCalibration = currentCalibration ?? calibrationHistory.first { !$0.isDisabled }
         let hasCalibrationHistory = lastCalibration != nil || !calibrationHistory.isEmpty
         let calibrationSummary: String
         if let lastCalibration {
@@ -914,6 +938,7 @@ struct SensorManagementView: View {
             calibrationSummary: calibrationSummary,
             transmitterCalibrationStatus: hasCalibrationHistory ? transmitterCalibrationStatus : nil,
             hasCalibrationHistory: hasCalibrationHistory,
+            hasCalibrationData: hasCalibrationData,
             shortTermNoise: activeSensor?.shortTermNoise?.doubleValue,
             longTermNoise: activeSensor?.longTermNoise?.doubleValue,
             persistentNoise: activeSensor?.id == persistentNoiseSensorID ? persistentNoise : nil,
@@ -1155,6 +1180,7 @@ private struct SensorManagementState {
     let calibrationSummary: String
     let transmitterCalibrationStatus: CGMTransmitterCalibrationStatus?
     let hasCalibrationHistory: Bool
+    let hasCalibrationData: Bool
     let shortTermNoise: Double?
     let longTermNoise: Double?
     let persistentNoise: Double?

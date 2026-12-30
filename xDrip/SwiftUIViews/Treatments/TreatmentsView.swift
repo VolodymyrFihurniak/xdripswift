@@ -31,6 +31,14 @@ struct TreatmentsView: View {
         }))
     }
 
+    // MARK: - private functions
+
+    /// A blood glucose check saved in the sheet that just closed may be offered as a calibration. The prompt is the app's root
+    /// alert, which cannot open over a sheet.
+    private func offerJournalCalibration() {
+        NotificationCenter.default.post(name: .journalCalibrationCandidateAvailable, object: nil)
+    }
+
     // MARK: - SwiftUI views
 
     var body: some View {
@@ -54,7 +62,7 @@ struct TreatmentsView: View {
             NovoPenImportScanView(review: review) { novoPenScan.confirmReview(importing: $0) }
         }
         .modifier(NovoPenResultAlert(scan: novoPenScan))
-        .sheet(item: $treatmentEditorState) { editorState in
+        .sheet(item: $treatmentEditorState, onDismiss: offerJournalCalibration) { editorState in
             TreatmentEditorContainerView(
                 coreDataManager: viewModel.coreDataManager,
                 editorState: editorState,
@@ -67,7 +75,7 @@ struct TreatmentsView: View {
                 }
             )
         }
-        .sheet(isPresented: $showsDictation) {
+        .sheet(isPresented: $showsDictation, onDismiss: offerJournalCalibration) {
             TreatmentDictationView(
                 coreDataManager: viewModel.coreDataManager,
                 onSave: {

@@ -369,8 +369,10 @@ import AppIntents
                     calibrationDeletion: CalibrationDeletionActions(
                         isAvailable: { [weak coordinator = self] in coordinator?.calibrationsCanBeDeleted ?? false },
                         delete: { [weak coordinator = self] ids in
-                            coordinator?.deleteCalibrationsFromManagementView(ids) ?? Texts_HomeView.sensorManagementCalibrationUnavailable
-                        }
+                            guard let coordinator else { return Texts_HomeView.sensorManagementCalibrationUnavailable }
+                            return coordinator.deleteCalibrationsFromManagementView(ids)
+                        },
+                        data: self.makeCalibrationDataActions()
                     ),
                     updateScreenLock: { [weak coordinator = self] overrideCurrentState, nightMode in
                         coordinator?.updateScreenLock(overrideCurrentState: overrideCurrentState, nightMode: nightMode) ?? false
@@ -610,6 +612,12 @@ import AppIntents
 
         // a Bluetooth meter reading that may calibrate the sensor (Settings > Experimental features > Treatments and devices > Glucose meters)
         NotificationCenter.default.addObserver(self, selector: #selector(evaluateMeterCalibration), name: .meterCalibrationCandidateAvailable, object: nil)
+
+        // a blood glucose check entered in the journal that may calibrate the sensor (Settings > Experimental features >
+        // Treatments and devices > Calibration from the journal): after its sheet closes, and when a Siri or Shortcuts entry
+        // waits for the app to be opened
+        NotificationCenter.default.addObserver(self, selector: #selector(evaluateJournalCalibration), name: .journalCalibrationCandidateAvailable, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(evaluateJournalCalibration), name: UIApplication.didBecomeActiveNotification, object: nil)
 
         NotificationCenter.default.addObserver(self, selector: #selector(updateStatistics), name: UIApplication.didBecomeActiveNotification, object: nil)
 
@@ -2055,7 +2063,8 @@ import AppIntents
     /// - parameters:
     ///     - userRequested : if true, it's a requestCalibration initiated by user clicking on the calibrate button in the homescreen
     ///     - meterReading : a reading from the paired Bluetooth meter: the prompt opens with its value and says where it comes from
-    private func requestCalibration(userRequested:Bool, expectedDexcomInitialCalibrationState: DexcomAlgorithmState? = nil, meterReading: MeterCalibrationCandidate? = nil) {
+    ///     - journalCheck : a blood glucose check entered in the journal, shown the same way
+    private func requestCalibration(userRequested:Bool, expectedDexcomInitialCalibrationState: DexcomAlgorithmState? = nil, meterReading: MeterCalibrationCandidate? = nil, journalCheck: JournalCalibrationCandidate? = nil) {
         // unwrap calibrationsAccessor, coreDataManager , bgReadingsAccessor
         guard let calibrationsAccessor = calibrationsAccessor, let coreDataManager = self.coreDataManager, let bgReadingsAccessor = self.bgReadingsAccessor else {
             trace("in requestCalibration, calibrationsAccessor or coreDataManager or bgReadingsAccessor is nil, no further processing", log: log, category: ConstantsLog.categoryRootView, type: .error)
@@ -2105,8 +2114,10 @@ import AppIntents
             placeholder: "...",
             usesDecimalKeyboard: !isMgDl,
             initialText: meterReading?.mgDl.mgDlToMmolAndToString(mgDl: isMgDl)
+                ?? journalCheck?.mgDl.mgDlToMmolAndToString(mgDl: isMgDl)
                 ?? prefill?.valueInMgDl.mgDlToMmolAndToString(mgDl: isMgDl) ?? "",
             message: meterReading.map { MeterCalibration.promptMessage(for: $0, isMgDl: isMgDl) }
+                ?? journalCheck.map { JournalCalibration.promptMessage(for: $0, isMgDl: isMgDl) }
                 ?? prefill.map {
                     String(format: Texts_Calibrations.previousCalibrationPrefillMessage,
                            $0.enteredAt.toStringInUserLocale(timeStyle: .short, dateStyle: .none))
@@ -3090,32 +3101,51 @@ import AppIntents
         }
         guard calibrationsCanBeDeleted else { return Texts_HomeView.sensorManagementCalibrationDeleteUnavailable }
 
-        let profile = (bluetoothPeripheralManager?.getCGMTransmitter() as? CGMSibionics2Transmitter)?.calibrationProfile
-            ?? Sibionics2CalibrationProfile(mode: .defaultMode)
         let outcome = Sibionics2CalibrationRemoval.remove(
-            ids: ids, in: coreDataManager.mainManagedObjectContext, sensor: activeSensor, profile: profile
+            ids: ids, in: coreDataManager.mainManagedObjectContext, sensor: activeSensor, profile: activeCalibrationProfile
         )
         guard outcome.removedCount > 0 else { return nil }
 
-        activeSensor.noiseHistoryIsComplete = false
-        guard coreDataManager.saveChanges() else {
-            // The store refused the change. Drop it, otherwise every later save of this context fails as well.
-            coreDataManager.mainManagedObjectContext.performAndWait {
-                coreDataManager.mainManagedObjectContext.rollback()
-            }
+        guard saveCalibrationChange(coreDataManager, activeSensor: activeSensor) else {
             trace("calibration : deleting %{public}@ calibration(s) failed, the change was rolled back", log: self.log, category: ConstantsLog.categoryRootView, type: .error, outcome.removedCount.description)
             return Texts_HomeView.sensorManagementCalibrationUnavailable
         }
+        CalibrationDisabledStore.save(CalibrationDisabledStore.ids().subtracting(outcome.removedIDs))
         trace("calibration : deleted %{public}@ calibration(s), recalculated %{public}@ reading(s)", log: self.log, category: ConstantsLog.categoryRootView, type: .info, outcome.removedCount.description, outcome.recalculatedReadings.count.description)
 
-        guard let fromDate = outcome.recalculatedReadings.first?.timeStamp else { return nil }
+        handOverRecalculatedReadings(outcome.recalculatedReadings, activeSensor: activeSensor)
+        return nil
+    }
+
+    /// The calibration profile of the active sensor's transmitter.
+    private var activeCalibrationProfile: Sibionics2CalibrationProfile {
+        (bluetoothPeripheralManager?.getCGMTransmitter() as? CGMSibionics2Transmitter)?.calibrationProfile
+            ?? Sibionics2CalibrationProfile(mode: .defaultMode)
+    }
+
+    /// Saves a change of the calibrations. A change the store refuses is dropped, otherwise every later save of this context
+    /// fails as well.
+    private func saveCalibrationChange(_ coreDataManager: CoreDataManager, activeSensor: Sensor) -> Bool {
+        activeSensor.noiseHistoryIsComplete = false
+        guard coreDataManager.saveChanges() else {
+            coreDataManager.mainManagedObjectContext.performAndWait {
+                coreDataManager.mainManagedObjectContext.rollback()
+            }
+            return false
+        }
+        return true
+    }
+
+    /// Passes on readings that a change of the calibrations evaluated again, `readings` oldest first.
+    private func handOverRecalculatedReadings(_ readings: [BgReading], activeSensor: Sensor) {
+        guard let fromDate = readings.first?.timeStamp else { return }
 
         // Same hand-over as after a probe code replay: post-processing first, then the places that keep copies of the values.
         let rewroteDownstream = bgPostProcessingManager?.processBgReadings(
             processingStartDateOverride: fromDate, allowHistoricalDownstreamRewrite: true
         ).rewroteDownstreamHistory ?? false
         if !rewroteDownstream {
-            let visible = outcome.recalculatedReadings.filter { !$0.isSuppressedByFiveMinuteCadence }
+            let visible = readings.filter { !$0.isSuppressedByFiveMinuteCadence }
             nightscoutSyncManager?.replaceBgReadingsInNightscout(bgReadings: visible)
             healthKitManager?.replaceBgReadingsInHealthKit(bgReadings: visible)
         }
@@ -3127,7 +3157,104 @@ import AppIntents
         updateStatistics()
         updateLiveActivityAndWidgets(forceRestart: false)
         watchManager?.updateWatchApp(forceComplicationUpdate: true)
-        return nil
+    }
+
+    // MARK: - calibration data screen
+
+    private func makeCalibrationDataActions() -> CalibrationDataActions {
+        CalibrationDataActions(
+            load: { [weak coordinator = self] in coordinator?.calibrationData() },
+            setEnabled: { [weak coordinator = self] ids, enabled in
+                guard let coordinator else { return Texts_HomeView.sensorManagementCalibrationUnavailable }
+                return coordinator.setCalibrationsEnabled(ids, enabled)
+            },
+            edit: { [weak coordinator = self] ids, fingerstickMgDl, date in
+                guard let coordinator else { return Texts_HomeView.sensorManagementCalibrationUnavailable }
+                return coordinator.editCalibrations(ids, fingerstickMgDl: fingerstickMgDl, date: date)
+            },
+            sensorMgDl: { [weak coordinator = self] date in coordinator?.calibrationSensorValue(at: date) },
+            sensorStartDate: { [weak coordinator = self] in coordinator?.activeSensor?.startDate }
+        )
+    }
+
+    private func calibrationData() -> CalibrationData? {
+        guard calibrationsCanBeDeleted, let coreDataManager = self.coreDataManager, let activeSensor = self.activeSensor else {
+            return nil
+        }
+        return CalibrationData.load(in: coreDataManager.mainManagedObjectContext, sensor: activeSensor, profile: activeCalibrationProfile)
+    }
+
+    /// The sensor's own value near `date`, nil without a reading there.
+    private func calibrationSensorValue(at date: Date) -> Double? {
+        guard let coreDataManager = self.coreDataManager, let activeSensor = self.activeSensor else { return nil }
+        let context = coreDataManager.mainManagedObjectContext
+        var value: Double?
+        context.performAndWait {
+            if let reading = Sibionics2CalibrationEditing.reading(near: date, sensor: activeSensor, in: context) {
+                value = reading.ageAdjustedRawValue > 0 ? reading.ageAdjustedRawValue : reading.rawData
+            }
+        }
+        return value
+    }
+
+    /// Switches calibrations of the active sensor off or on and evaluates the readings since then again.
+    /// - returns: nil when it worked, otherwise the message to show
+    private func setCalibrationsEnabled(_ ids: [String], _ enabled: Bool) -> String? {
+        guard let coreDataManager = self.coreDataManager, let activeSensor = self.activeSensor, calibrationsCanBeDeleted else {
+            return Texts_HomeView.sensorManagementCalibrationUnavailable
+        }
+        let context = coreDataManager.mainManagedObjectContext
+        switch Sibionics2CalibrationEditing.setEnabled(
+            enabled, ids: ids, in: context, sensor: activeSensor, profile: activeCalibrationProfile,
+            disabled: CalibrationDisabledStore.ids()
+        ) {
+        case .failure(let problem):
+            context.performAndWait { context.rollback() }
+            return calibrationEditingMessage(problem)
+        case .success(let change):
+            guard saveCalibrationChange(coreDataManager, activeSensor: activeSensor) else {
+                return Texts_HomeView.sensorManagementCalibrationUnavailable
+            }
+            CalibrationDisabledStore.save(change.disabled)
+            trace("calibration : switched %{public}@ calibration(s) %{public}@, recalculated %{public}@ reading(s)", log: self.log, category: ConstantsLog.categoryRootView, type: .info, ids.count.description, enabled ? "on" : "off", change.recalculated.count.description)
+            handOverRecalculatedReadings(change.recalculated, activeSensor: activeSensor)
+            return nil
+        }
+    }
+
+    /// Changes the fingerstick of a calibration point of the active sensor and evaluates the readings since then again.
+    /// - returns: nil when it worked, otherwise the message to show
+    private func editCalibrations(_ ids: [String], fingerstickMgDl: Double, date: Date?) -> String? {
+        guard let coreDataManager = self.coreDataManager, let activeSensor = self.activeSensor, calibrationsCanBeDeleted else {
+            return Texts_HomeView.sensorManagementCalibrationUnavailable
+        }
+        let range = CalibrationInput.range(for: bluetoothPeripheralManager?.getCGMTransmitter())
+        guard range.contains(fingerstickMgDl) else {
+            return CalibrationInput.rangeMessage(isMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl, range: range)
+        }
+        let context = coreDataManager.mainManagedObjectContext
+        switch Sibionics2CalibrationEditing.edit(
+            ids: ids, fingerstickMgDl: fingerstickMgDl, date: date, in: context, sensor: activeSensor,
+            profile: activeCalibrationProfile, disabled: CalibrationDisabledStore.ids()
+        ) {
+        case .failure(let problem):
+            context.performAndWait { context.rollback() }
+            return calibrationEditingMessage(problem)
+        case .success(let recalculated):
+            guard saveCalibrationChange(coreDataManager, activeSensor: activeSensor) else {
+                return Texts_HomeView.sensorManagementCalibrationUnavailable
+            }
+            trace("calibration : changed a calibration to %{public}@ mg/dL, recalculated %{public}@ reading(s)", log: self.log, category: ConstantsLog.categoryRootView, type: .info, fingerstickMgDl.description, recalculated.count.description)
+            handOverRecalculatedReadings(recalculated, activeSensor: activeSensor)
+            return nil
+        }
+    }
+
+    private func calibrationEditingMessage(_ problem: Sibionics2CalibrationEditing.Problem) -> String {
+        switch problem {
+        case .noReading: return CalibrationDataTexts.text("noReading", "The sensor has no reading near this time.")
+        case .unavailable: return Texts_HomeView.sensorManagementCalibrationUnavailable
+        }
     }
 
     private func submitCalibrationFromManagementView(_ submission: CalibrationSubmission) -> String? {
@@ -3253,6 +3380,30 @@ import AppIntents
                 MeterCalibrationStore.conclude(candidate, result: "calibrated")
             }
         }
+    }
+
+    /// A blood glucose check entered in the journal, offered as a calibration with the prompt the calibrate button opens.
+    /// `JournalCalibration.shouldOffer` holds the rules. Never compiled.
+    @objc private func evaluateJournalCalibration() {
+        guard let check = JournalCalibration.pending() else { return }
+        // The prompt needs the app on screen; a Siri or Shortcuts entry waits until then.
+        guard UIApplication.shared.applicationState == .active, let calibrationsAccessor = calibrationsAccessor else { return }
+        JournalCalibration.clear()
+
+        // Only where the calibrate button would take the value
+        guard UserDefaults.standard.isMaster,
+              let cgmTransmitter = bluetoothPeripheralManager?.getCGMTransmitter(),
+              let activeSensor = activeSensor,
+              !(cgmTransmitter.isWebOOPEnabled() && !cgmTransmitter.overruleIsWebOOPEnabled()),
+              cgmTransmitter.transmitterCalibrationStatus()?.preventsCalibrationSubmission != true,
+              cgmTransmitter.overruleIsWebOOPEnabled()
+                || calibrationsAccessor.firstCalibrationForActiveSensor(withActivesensor: activeSensor) != nil else { return }
+
+        let last = calibrationsAccessor.lastCalibrationForActiveSensor(withActivesensor: activeSensor)
+        let context = JournalCalibration.Context(now: Date(), lastCalibrationDate: last?.timeStamp, lastCalibrationMgDl: last?.bg)
+        guard JournalCalibration.shouldOffer(check, in: context) else { return }
+        trace("in evaluateJournalCalibration, asking whether to calibrate to the journal check %{public}@ mg/dL", log: self.log, category: ConstantsLog.categoryRootView, type: .info, check.mgDl.description)
+        requestCalibration(userRequested: true, journalCheck: check)
     }
 
     /// use the same warm-up durations as Home, only for sources with known sensor timing

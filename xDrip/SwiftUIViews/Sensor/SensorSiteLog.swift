@@ -540,7 +540,9 @@ enum SensorHistoryLoader {
         }
 
         let calibrationRequest: NSFetchRequest<Calibration> = Calibration.fetchRequest()
-        let calibrations = ((try? context.fetch(calibrationRequest)) ?? []).map {
+        // A switched-off calibration no longer adjusts the readings, so its fingerstick is a fair check again.
+        let disabled = CalibrationDisabledStore.ids()
+        let calibrations = ((try? context.fetch(calibrationRequest)) ?? []).filter { !disabled.contains($0.id) }.map {
             SensorAccuracyCalibration(date: $0.timeStamp, mgDl: $0.bg)
         }
 

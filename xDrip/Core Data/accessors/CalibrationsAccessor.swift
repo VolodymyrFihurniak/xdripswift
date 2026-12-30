@@ -48,10 +48,11 @@ class CalibrationsAccessor {
     /// - parameters:
     ///     - howManyDays: yes how many days of calibrations, maximum off course because result can be 0 calibrations
     ///     - forSensor: for which sensor, if nil then sensorid is igored
+    ///     - includingDisabled: also the calibrations switched off on the calibration data screen, which no curve may use
     /// - returns:
     ///     - array of calibrations, can have size 0 if there's no calibration matching
     ///     - ordered by timestamp, large to small (descending) ie the first is the youngest
-    func getLatestCalibrations(howManyDays amount:Int, forSensor sensor:Sensor?) -> Array<Calibration> {
+    func getLatestCalibrations(howManyDays amount:Int, forSensor sensor:Sensor?, includingDisabled: Bool = false) -> Array<Calibration> {
         
         // create fetchrequest
         let fetchRequest: NSFetchRequest<Calibration> = Calibration.fetchRequest()
@@ -65,11 +66,11 @@ class CalibrationsAccessor {
             subPredicate1 = NSPredicate(format: "sensor == %@", sensor)
         }
         let subPredicate2 = NSPredicate(format: "timeStamp > %@", NSDate(timeIntervalSinceNow: Double(-amount*24*3600)))
-        if let subPredicate1 = subPredicate1 {
-            fetchRequest.predicate = NSCompoundPredicate(type: .and, subpredicates: [subPredicate1, subPredicate2])
-        } else {
-            fetchRequest.predicate = subPredicate2
+        var predicates = [subPredicate1, subPredicate2].compactMap { $0 }
+        if !includingDisabled, let predicate = enabledPredicate() {
+            predicates.append(predicate)
         }
+        fetchRequest.predicate = NSCompoundPredicate(type: .and, subpredicates: predicates)
 
         var calibrations = [Calibration]()
         
@@ -149,6 +150,12 @@ class CalibrationsAccessor {
 
     // MARK: - private helper functions
     
+    /// Leaves out the calibrations switched off on the calibration data screen, nil when none is.
+    private func enabledPredicate() -> NSPredicate? {
+        let disabled = CalibrationDisabledStore.ids()
+        return disabled.isEmpty ? nil : NSPredicate(format: "NOT (id IN %@)", Array(disabled))
+    }
+    
     private func getFirstOrLastCalibration(withActivesensor sensor:Sensor, first:Bool) -> Calibration? {
         // create fetchrequest
         let fetchRequest: NSFetchRequest<Calibration> = Calibration.fetchRequest()
@@ -159,7 +166,7 @@ class CalibrationsAccessor {
         let subPredicate1 = NSPredicate(format: "sensor == %@", sensor)
         let subPredicate2 = NSPredicate(format: "sensorConfidence != %@", 0.0)
         let subPredicate3 = NSPredicate(format: "slopeConfidence != %@", 0.0)
-        fetchRequest.predicate = NSCompoundPredicate(type: .and, subpredicates: [subPredicate1, subPredicate2, subPredicate3])
+        fetchRequest.predicate = NSCompoundPredicate(type: .and, subpredicates: [subPredicate1, subPredicate2, subPredicate3, enabledPredicate()].compactMap { $0 })
         
         // set limit to 1
         fetchRequest.fetchLimit = 1

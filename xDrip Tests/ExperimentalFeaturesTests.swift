@@ -4531,3 +4531,66 @@ final class MeterCalibrationTests: XCTestCase {
         }
     }
 }
+
+/// Offering a calibration after a blood glucose check entered in the journal: `JournalCalibration`.
+final class JournalCalibrationTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_796_731_200)
+
+    private func shouldOffer(minutesAgo: Double, mgDl: Double = 120, lastCalibrationMinutesAgo: Double? = nil,
+                             lastMgDl: Double? = nil) -> Bool {
+        JournalCalibration.shouldOffer(
+            JournalCalibrationCandidate(date: now.addingTimeInterval(-minutesAgo * 60), mgDl: mgDl),
+            in: JournalCalibration.Context(
+                now: now,
+                lastCalibrationDate: lastCalibrationMinutesAgo.map { now.addingTimeInterval(-$0 * 60) },
+                lastCalibrationMgDl: lastMgDl
+            )
+        )
+    }
+
+    func testOnlyAFreshCheckInRangeIsOffered() {
+        XCTAssertTrue(shouldOffer(minutesAgo: 0))
+        XCTAssertTrue(shouldOffer(minutesAgo: 20))
+        XCTAssertFalse(shouldOffer(minutesAgo: 21))
+        // A check typed with a time a few minutes ahead still counts.
+        XCTAssertTrue(shouldOffer(minutesAgo: -5))
+        XCTAssertFalse(shouldOffer(minutesAgo: -6))
+        XCTAssertTrue(shouldOffer(minutesAgo: 0, mgDl: 40))
+        XCTAssertTrue(shouldOffer(minutesAgo: 0, mgDl: 400))
+        XCTAssertFalse(shouldOffer(minutesAgo: 0, mgDl: 39))
+        XCTAssertFalse(shouldOffer(minutesAgo: 0, mgDl: 401))
+    }
+
+    func testACheckThatIsAlreadyACalibrationIsNotOffered() {
+        // Older than the last calibration, or the same value entered as a calibration a short while ago.
+        XCTAssertFalse(shouldOffer(minutesAgo: 10, lastCalibrationMinutesAgo: 5, lastMgDl: 150))
+        XCTAssertFalse(shouldOffer(minutesAgo: 1, lastCalibrationMinutesAgo: 5, lastMgDl: 121))
+        XCTAssertFalse(shouldOffer(minutesAgo: 1, lastCalibrationMinutesAgo: 30, lastMgDl: 118))
+        // Another value, or the same value a while later, is a new check.
+        XCTAssertTrue(shouldOffer(minutesAgo: 1, lastCalibrationMinutesAgo: 5, lastMgDl: 130))
+        XCTAssertTrue(shouldOffer(minutesAgo: 1, lastCalibrationMinutesAgo: 31, lastMgDl: 120))
+        XCTAssertTrue(shouldOffer(minutesAgo: 1, lastCalibrationMinutesAgo: 60, lastMgDl: nil))
+    }
+
+    func testTheNewestCheckWaitsOnlyWhileTheOfferIsOn() throws {
+        let name = "JournalCalibrationTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        JournalCalibration.record(date: now, mgDl: 120, defaults: defaults)
+        XCTAssertNil(JournalCalibration.pending(defaults: defaults))
+
+        defaults.set(true, forKey: JournalCalibration.enabledKey)
+        JournalCalibration.record(date: now, mgDl: 120, defaults: defaults)
+        XCTAssertEqual(JournalCalibration.pending(defaults: defaults), JournalCalibrationCandidate(date: now, mgDl: 120))
+        // An older check does not replace a newer one, a newer one does.
+        JournalCalibration.record(date: now.addingTimeInterval(-60), mgDl: 90, defaults: defaults)
+        XCTAssertEqual(JournalCalibration.pending(defaults: defaults)?.mgDl, 120)
+        JournalCalibration.record(date: now.addingTimeInterval(60), mgDl: 140, defaults: defaults)
+        XCTAssertEqual(JournalCalibration.pending(defaults: defaults)?.mgDl, 140)
+
+        JournalCalibration.clear(defaults: defaults)
+        XCTAssertNil(JournalCalibration.pending(defaults: defaults))
+    }
+}
