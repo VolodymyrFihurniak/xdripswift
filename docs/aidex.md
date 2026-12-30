@@ -48,9 +48,10 @@ skin temperature (the sensor's `i2` channel, live and from history) also shows a
 - Resolves the minute offset of each live frame against the sensor's history range (`AiDexLiveOffset`)
   so that a reading is stored at the time the sensor measured it.
 - Downloads missed minutes with `0x22` (range), `0x23` (raw ADC pages, cached) and `0x24`
-  (calibrated pages, merged with the cache), page by page with a 25 s timeout, a persisted cursor
-  and a window of at most 24 hours. The first download starts when the live stream has delivered a
-  frame, or after 65 s without one.
+  (calibrated pages, merged with the cache), page by page with a 25 s timeout and a persisted cursor.
+  As in JugglucoNG, everything the sensor holds that was not downloaded yet is asked for, so a sensor
+  added in the middle of its session brings its whole history. The rows go to xDrip a day at a time.
+  The first download starts when the live stream has delivered a frame, or after 65 s without one.
 - Takes the sensor start from `2AAA` and the run time, corrected from the minute offsets; xDrip
   starts a sensor automatically from that date. A sensor that shows no session is activated once
   (`0x20` with the local start time and time zone in quarter hours), and no second activation is sent
@@ -102,7 +103,6 @@ available.
 - Resetting or unpairing from the app. To pair with a sensor again, remove the pairing in iOS
   Bluetooth settings and delete the peripheral here.
 - Backup or export of the PAIR key. A new phone pairs afresh.
-- History older than 24 hours. JugglucoNG asks for the whole session.
 
 ## Where the code is
 

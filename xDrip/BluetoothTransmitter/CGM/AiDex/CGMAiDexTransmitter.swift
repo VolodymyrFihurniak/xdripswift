@@ -228,8 +228,9 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     private static let noStreamWatchdogDelay: TimeInterval = expectedLiveInterval + expectedLiveGrace
     /// No frame of any kind for this long while streaming: recycle the link.
     private static let silenceTimeout: TimeInterval = 5 * 60
-    /// The history download never reaches back further than this (the sensor holds the whole session).
-    private static let historyWindowMinutes = 24 * 60
+    /// History rows are handed to xDrip a day at a time, so downloading a whole session does not run
+    /// xDrip's reading pipeline after every page.
+    private static let historyDeliveryBatch = 24 * 60
     /// A session start this far from the stored one means another sensor.
     private static let newSensorStartTolerance: TimeInterval = 60 * 60
     /// An offset-derived start closer than this to the current one is not worth a correction.
@@ -319,6 +320,8 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var historyBriefNextIndex = 0
     private var rawCursorLostItsCache = false
     private var calibratedGlucoseCache = [Int: Int]()
+    /// History rows not yet handed to xDrip; the persisted brief cursor waits for them.
+    private var historyDeliveryBuffer = [SampleToDeliver]()
     private var lastCalibratedGlucoseFallback: Int?
     private var historyToken = 0
 
@@ -426,6 +429,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         if !calibratedGlucoseCache.isEmpty {
             rawCursorLostItsCache = true
         }
+        if !released { flushHistoryDeliveries() }
         invalidateConnection()
         super.centralManager(central, didDisconnectPeripheral: peripheral, error: error)
     }
@@ -509,6 +513,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         historyNewestOffset = 0
         lastHistoryNewestOffset = 0
         calibratedGlucoseCache.removeAll()
+        historyDeliveryBuffer.removeAll()
         lastCalibratedGlucoseFallback = nil
 
         let state = loadState()
@@ -1096,6 +1101,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         historyRawNextIndex = 0
         historyBriefNextIndex = 0
         calibratedGlucoseCache.removeAll()
+        historyDeliveryBuffer.removeAll()
         lastCalibratedGlucoseFallback = nil
         liveOffsetCutoff = 0
         persistCursors()
@@ -1151,6 +1157,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             historyNewestOffset = 0
             lastHistoryNewestOffset = 0
             calibratedGlucoseCache.removeAll()
+            historyDeliveryBuffer.removeAll()
             lastCalibratedGlucoseFallback = nil
             liveOffsetCutoff = 0
             lastOffsetMinutes = 0
@@ -1504,9 +1511,10 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     private func persistCursors() {
         let raw = historyRawNextIndex
         let brief = historyBriefNextIndex
+        let delivered = historyDeliveryBuffer.isEmpty
         updateState {
             $0.historyRawNextIndex = raw
-            $0.historyBriefNextIndex = brief
+            if delivered { $0.historyBriefNextIndex = brief }
         }
     }
 
@@ -1514,14 +1522,28 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     /// that resumes there merges the next rows as an uninterrupted one would.
     private func advanceBriefHistoryCursor(_ nextIndex: Int) {
         historyBriefNextIndex = nextIndex
+        // while rows before it still wait for xDrip, the stored cursor stays behind
+        if historyDeliveryBuffer.isEmpty { persistBriefCursor() }
+    }
+
+    private func persistBriefCursor() {
         let raw = historyRawNextIndex
+        let brief = historyBriefNextIndex
         let fallback = lastCalibratedGlucoseFallback ?? 0
         updateState {
             $0.historyRawNextIndex = raw
-            $0.historyBriefNextIndex = nextIndex
-            $0.historyFallbackIndex = nextIndex
+            $0.historyBriefNextIndex = brief
+            $0.historyFallbackIndex = brief
             $0.historyFallbackGlucose = fallback
         }
+    }
+
+    private func flushHistoryDeliveries() {
+        guard !historyDeliveryBuffer.isEmpty else { return }
+        let samples = historyDeliveryBuffer
+        historyDeliveryBuffer.removeAll()
+        deliver(samples, live: false)
+        persistBriefCursor()
     }
 
     private func restoreHistoryFallback() {
@@ -1614,14 +1636,13 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             rewindRawHistoryCursor()
         }
 
-        // never further back than the window
-        let windowStart = max(1, newest - Self.historyWindowMinutes)
+        // the whole session the sensor holds, from where the last download stopped
         let plan = AiDexHistoryPolicy.planInitialDownload(
             briefStart: briefStart,
             rawStart: rawStart,
             newest: newest,
-            persistedRawNextIndex: max(historyRawNextIndex, windowStart),
-            persistedBriefNextIndex: max(historyBriefNextIndex, windowStart)
+            persistedRawNextIndex: historyRawNextIndex,
+            persistedBriefNextIndex: historyBriefNextIndex
         )
         historyRawNextIndex = plan.rawNextIndex
         historyBriefNextIndex = plan.briefNextIndex
@@ -1725,6 +1746,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
         advanceBriefHistoryCursor(next)
+        if historyDeliveryBuffer.count >= Self.historyDeliveryBatch { flushHistoryDeliveries() }
 
         if historyBriefNextIndex <= historyNewestOffset {
             scheduleHistoryPage(opcode: AiDexOpcodes.getHistories, offset: historyBriefNextIndex)
@@ -1766,13 +1788,14 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         if let newestDate = samples.map({ $0.date }).max() {
             lastGlucoseTime = max(lastGlucoseTime ?? Date.distantPast, newestDate)
         }
-        deliver(samples, live: false)
+        historyDeliveryBuffer.append(contentsOf: samples)
         return true
     }
 
     private func completeHistory() {
         historyToken += 1
         historyDownloading = false
+        flushHistoryDeliveries()
         if !calibratedGlucoseCache.isEmpty {
             logLine("in completeHistory, \(calibratedGlucoseCache.count) glucose values had no raw row")
             calibratedGlucoseCache.removeAll()
@@ -1790,6 +1813,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     private func abortHistoryDownload(_ reason: String) {
         historyToken += 1
         historyDownloading = false
+        flushHistoryDeliveries()
         persistCursors()
         noteProblem(.historyFailed)
         logLine("in abortHistoryDownload, \(reason); resuming from raw \(historyRawNextIndex), brief \(historyBriefNextIndex) on the next connection", type: .error)
