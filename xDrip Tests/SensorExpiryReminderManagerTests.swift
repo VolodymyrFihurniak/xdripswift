@@ -376,6 +376,109 @@ private final class ExpirySchedulerSpy: SensorExpiryNotificationScheduling {
     }
 }
 
+// MARK: - Relay of the next sensor
+
+/// What the next sensor's driver says before the takeover is kept aside; after it, the app gets it all.
+final class NextSensorRelayTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private var directory: URL!
+    private var suite: String!
+    private var defaults: UserDefaults!
+
+    private final class App: CGMTransmitterDelegate {
+        var calls: [String] = []
+        func newSensorDetected(sensorStartDate: Date?) { calls.append("new sensor") }
+        func libre2Gen2SensorDetected(serialNumber: String, sensorStartDate: Date, restoringReadings: Bool, from transmitter: CGMLibre2Transmitter) {}
+        func sensorStopDetected() { calls.append("stop") }
+        func sensorNotDetected() { calls.append("not detected") }
+        func cgmTransmitterInfoReceived(glucoseData: inout [GlucoseData], transmitterBatteryInfo: TransmitterBatteryInfo?, sensorAge: TimeInterval?) {
+            calls.append("readings \(glucoseData.count)")
+        }
+        func errorOccurred(xDripError: XdripError) { calls.append("error") }
+        func sensorHealthEventOccurred(_ event: CGMSensorHealthEvent) {}
+        func sensorSessionConfirmed(startDate: Date) {}
+    }
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("NextSensorRelayTests-\(UUID().uuidString)")
+        suite = "NextSensorRelayTests.\(UUID().uuidString)"
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// The store of a next sensor "NEXT" and a relay for `address`.
+    private func makeRelay(app: App, address: String? = "NEXT") -> (NextSensorRelay, NextSensorStore) {
+        let store = NextSensorStore(fileURL: directory.appendingPathComponent("next-sensor.json"), defaults: defaults)
+        store.save(NextSensorState(address: "NEXT"))
+        let relay = NextSensorRelay(app: app, store: store, now: { self.now })
+        relay.address = address
+        return (relay, store)
+    }
+
+    private func packet(_ secondsAgo: TimeInterval) -> [GlucoseData] {
+        [GlucoseData(timeStamp: now.addingTimeInterval(-secondsAgo), glucoseLevelRaw: 110)]
+    }
+
+    func testTheNextSensorIsKeptAsideUntilTheTakeover() {
+        let app = App()
+        let (relay, store) = makeRelay(app: app)
+        var updates = 0
+        relay.didUpdate = { updates += 1 }
+
+        var data = packet(60)
+        relay.cgmTransmitterInfoReceived(glucoseData: &data, transmitterBatteryInfo: nil, sensorAge: 60 * 60)
+        relay.sensorStopDetected()
+        relay.sensorNotDetected()
+
+        XCTAssertEqual(app.calls, [])
+        XCTAssertEqual(store.state?.readings, [NextSensorReading(timeStamp: now.addingTimeInterval(-60), mgDl: 110)])
+        XCTAssertEqual(store.state?.startDate, now.addingTimeInterval(-3_660))
+        XCTAssertEqual(updates, 1)
+    }
+
+    func testAnAnnouncedStartWinsOverTheSensorAge() {
+        let app = App()
+        let (relay, store) = makeRelay(app: app)
+        relay.newSensorDetected(sensorStartDate: now.addingTimeInterval(-7_200))
+
+        var data = packet(0)
+        relay.cgmTransmitterInfoReceived(glucoseData: &data, transmitterBatteryInfo: nil, sensorAge: 60)
+
+        XCTAssertEqual(app.calls, [])
+        XCTAssertEqual(store.state?.startDate, now.addingTimeInterval(-7_200))
+    }
+
+    func testAfterTheTakeoverTheAppGetsEverything() {
+        let app = App()
+        let (relay, store) = makeRelay(app: app)
+        relay.promote()
+
+        var data = packet(0)
+        relay.newSensorDetected(sensorStartDate: now)
+        relay.cgmTransmitterInfoReceived(glucoseData: &data, transmitterBatteryInfo: nil, sensorAge: nil)
+        relay.sensorStopDetected()
+
+        XCTAssertEqual(app.calls, ["new sensor", "readings 1", "stop"])
+        XCTAssertEqual(store.state?.readings, [])
+    }
+
+    func testARelayOnlyKeepsWhatBelongsToItsSensor() {
+        let app = App()
+        let (relay, store) = makeRelay(app: app, address: "OTHER")
+        var data = packet(0)
+        relay.cgmTransmitterInfoReceived(glucoseData: &data, transmitterBatteryInfo: nil, sensorAge: nil)
+        relay.address = nil
+        relay.cgmTransmitterInfoReceived(glucoseData: &data, transmitterBatteryInfo: nil, sensorAge: nil)
+
+        XCTAssertEqual(store.state?.readings, [])
+        XCTAssertEqual(app.calls, [])
+    }
+}
+
 // MARK: - Next sensor
 
 /// The rules of the next sensor: what is kept of it while the current one is the source, when the takeover
@@ -505,6 +608,35 @@ final class NextSensorTests: XCTestCase {
 
         let empty = NextSensorPolicy.sessionStart(of: NextSensorState(address: "NEXT"), now: now)
         XCTAssertEqual(empty.date, now)
+    }
+
+    func testAStoppedSensorIsReplacedAsSoonAsTheNextOneDelivers() {
+        var delivering = next()
+        delivering.currentSensorStopped = true
+        XCTAssertTrue(switches(nil, delivering))
+        XCTAssertTrue(switches(current(ageDays: 1), delivering))
+
+        var silent = next(readings: [20 * 60])
+        silent.currentSensorStopped = true
+        XCTAssertFalse(switches(nil, silent))
+    }
+
+    func testTheSensorAgeGivesTheSessionStartWhenTheDriverReportsNone() {
+        var state = NextSensorState(address: "NEXT")
+        state.noteSensorAge(2 * 60 * 60, newestReading: now.addingTimeInterval(-60))
+        XCTAssertEqual(state.startDate, now.addingTimeInterval(-7_260))
+
+        // a history page has older readings, the start it suggests is earlier and is not taken
+        state.noteSensorAge(2 * 60 * 60, newestReading: now.addingTimeInterval(-60 * 60))
+        XCTAssertEqual(state.startDate, now.addingTimeInterval(-7_260))
+
+        // a session that started later is a new one
+        state.noteSensorAge(10 * 60, newestReading: now)
+        XCTAssertEqual(state.startDate, now.addingTimeInterval(-600))
+
+        state.noteSensorAge(-5, newestReading: now)
+        state.noteSensorAge(.nan, newestReading: now)
+        XCTAssertEqual(state.startDate, now.addingTimeInterval(-600))
     }
 
     func testTheTakenOverSessionIsNotStartedAgain() {

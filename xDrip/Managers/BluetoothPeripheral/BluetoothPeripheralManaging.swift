@@ -98,6 +98,9 @@ struct NextSensorState: Codable, Equatable {
     private(set) var startDate: Date?
     /// Newest first, one per moment.
     private(set) var readings: [NextSensorReading] = []
+    /// The current sensor said it stopped (a Dexcom session that ended, an expired Libre): the switch no longer
+    /// waits for its end date.
+    var currentSensorStopped = false
 
     /// How long readings are kept: what a takeover may have to fill in.
     static let keptFor: TimeInterval = 24 * 60 * 60
@@ -123,6 +126,15 @@ struct NextSensorState: Codable, Equatable {
             readings.removeAll { $0.timeStamp < earliest }
         }
         startDate = date
+    }
+
+    /// For the drivers that report only the sensor's age: the start it gives, counted from the newest reading. A later
+    /// start is a new session; an earlier one (a page of history) does not replace a known start.
+    mutating func noteSensorAge(_ age: TimeInterval, newestReading: Date) {
+        guard age.isFinite, age >= 0 else { return }
+        let date = newestReading.addingTimeInterval(-age)
+        if let startDate, date.timeIntervalSince(startDate) <= Self.sameSessionTolerance { return }
+        noteSessionStart(date)
     }
 
     /// Adds readings. Readings of the same second replace the earlier ones; only the last day is kept.
@@ -163,10 +175,12 @@ enum NextSensorPolicy {
     }
 
     static func shouldSwitch(current: CurrentSensor?, next: NextSensorState, nextLifetimeDays: Double?, now: Date) -> Bool {
-        // the end has to be known, an unknown one never switches
-        guard let current, let end = current.endDate, now >= end else { return false }
-        if current.readsPastEnd, now < end.addingTimeInterval(maximumGrace), isRecent(current.lastReadingDate, now: now) {
-            return false
+        if !next.currentSensorStopped {
+            // the end has to be known, an unknown one never switches
+            guard let current, let end = current.endDate, now >= end else { return false }
+            if current.readsPastEnd, now < end.addingTimeInterval(maximumGrace), isRecent(current.lastReadingDate, now: now) {
+                return false
+            }
         }
         // without a reading of the next sensor the switch would open the gap it is meant to close
         guard isRecent(next.latest?.timeStamp, now: now) else { return false }

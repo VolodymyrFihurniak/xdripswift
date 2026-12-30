@@ -1899,3 +1899,106 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
     }
     
 }
+
+// MARK: - Relay of the next sensor
+
+/// The delegate of the next sensor's transmitter (docs/next-sensor.md). Until the takeover it keeps what the sensor
+/// says aside in the store; after it, it passes everything on to the app. The drivers hold their delegate for good, so
+/// the relay lives as long as the transmitter it serves.
+final class NextSensorRelay: CGMTransmitterDelegate {
+    private weak var app: CGMTransmitterDelegate?
+    private let store: NextSensorStore
+    private let now: () -> Date
+    /// The next sensor's Bluetooth identifier, nil while a scan has not connected yet.
+    var address: String?
+    /// Called when what is kept of the next sensor changed.
+    var didUpdate: (() -> Void)?
+    private(set) var isPromoted = false
+    /// A start the sensor announced wins over one worked out from its age.
+    private var hasAnnouncedStart = false
+
+    init(app: CGMTransmitterDelegate?, store: NextSensorStore = .shared, now: @escaping () -> Date = Date.init) {
+        self.app = app
+        self.store = store
+        self.now = now
+    }
+
+    /// The next sensor is the current one from now on.
+    func promote() {
+        isPromoted = true
+    }
+
+    private func keep(_ change: (inout NextSensorState) -> Void) {
+        guard let address, store.state?.address == address else { return }
+        store.update(change)
+        didUpdate?()
+    }
+
+    func newSensorDetected(sensorStartDate: Date?) {
+        if isPromoted {
+            app?.newSensorDetected(sensorStartDate: sensorStartDate)
+            return
+        }
+        guard let sensorStartDate else { return }
+        hasAnnouncedStart = true
+        keep { $0.noteSessionStart(sensorStartDate) }
+    }
+
+    func cgmTransmitterInfoReceived(glucoseData: inout [GlucoseData], transmitterBatteryInfo: TransmitterBatteryInfo?, sensorAge: TimeInterval?) {
+        if isPromoted {
+            app?.cgmTransmitterInfoReceived(glucoseData: &glucoseData, transmitterBatteryInfo: transmitterBatteryInfo, sensorAge: sensorAge)
+            return
+        }
+        // the battery is not kept: the app's battery value belongs to the current sensor
+        let readings = glucoseData.map { NextSensorReading(timeStamp: $0.timeStamp, mgDl: $0.glucoseLevelRaw) }
+        let newest = glucoseData.map { $0.timeStamp }.max() ?? now()
+        keep { state in
+            if let sensorAge, !hasAnnouncedStart { state.noteSensorAge(sensorAge, newestReading: newest) }
+            state.add(readings, now: now())
+        }
+    }
+
+    func sensorStopDetected() {
+        if isPromoted { app?.sensorStopDetected() }
+    }
+
+    func sensorNotDetected() {
+        if isPromoted { app?.sensorNotDetected() }
+    }
+
+    func errorOccurred(xDripError: XdripError) {
+        if isPromoted { app?.errorOccurred(xDripError: xDripError) }
+    }
+
+    func sensorHealthEventOccurred(_ event: CGMSensorHealthEvent) {
+        if isPromoted { app?.sensorHealthEventOccurred(event) }
+    }
+
+    func sensorSessionConfirmed(startDate: Date) {
+        if isPromoted { app?.sensorSessionConfirmed(startDate: startDate) }
+    }
+
+    func libre2Gen2SensorDetected(serialNumber: String, sensorStartDate: Date, restoringReadings: Bool, from transmitter: CGMLibre2Transmitter) {
+        if isPromoted {
+            app?.libre2Gen2SensorDetected(serialNumber: serialNumber, sensorStartDate: sensorStartDate, restoringReadings: restoringReadings, from: transmitter)
+        }
+    }
+
+    #if os(iOS)
+    func sensorSessionStartResultReceived(_ result: CGMSensorSessionStartResult) {
+        if isPromoted { app?.sensorSessionStartResultReceived(result) }
+    }
+
+    func dexcomG6CalibrationStateReceived(_ state: DexcomAlgorithmState, sensorStartDate: Date, from transmitter: CGMG5Transmitter) {
+        if isPromoted { app?.dexcomG6CalibrationStateReceived(state, sensorStartDate: sensorStartDate, from: transmitter) }
+    }
+
+    func dexcomG7StoredReadingDates(from transmitter: CGMG7Transmitter, sensorStartDate: Date, since: Date) -> [Date]? {
+        isPromoted ? app?.dexcomG7StoredReadingDates(from: transmitter, sensorStartDate: sensorStartDate, since: since) : nil
+    }
+
+    func dexcomG7BackfillReceived(_ readings: [GlucoseData], sensorStartDate: Date, from transmitter: CGMG7Transmitter) {
+        if isPromoted { app?.dexcomG7BackfillReceived(readings, sensorStartDate: sensorStartDate, from: transmitter) }
+    }
+    #endif
+}
