@@ -764,6 +764,20 @@ Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncomp
 week at a time, treatments, two files in `tmp/csv-export`), the date screen at the end of `GenerateReportView.swift`, strings `common_csv_*`, tests
 `GlucoseCSVExportTests` at the end of `GMIStatisticsTests.swift`.
 
+## Apple Watch: treatments, alarms, readings, calibration
+
+Glucy Wear OS port (#1248 and its Alerts, Readings, Calibration and Sensor screens; `docs/apple-watch.md`; **uncompiled,
+never tried on a watch**). Shared types at the end of `Managers/Watch/WatchState.swift` (`WatchTreatment`, `...Command`,
+`...Ledger`, `...Journal`, `...Placement`, `WatchAlarm`, `WatchSnoozeCommand`, `WatchReadingRow`, `WatchCalibrationOffer` /
+`Command`); `WatchStatus` carries them as optional fields, so either side may be older. The watch never stores a
+treatment: an entry stays pending until the iPhone confirms its command id (ledger in UserDefaults `watchTreatmentLedger`,
+excluded from backups; resent for 3 days, applied once); `WatchTreatmentRecorder` (end of `WatchManager.swift`) saves plain
+`TreatmentEntry` rows. Snooze and calibration go live only (never queued, stale ones ignored): `AlertManager.watchAlarms` /
+`apply(_:)` (a watch snooze answers the alarm for escalation), calibration through `submitCalibrationFromManagementView`
+with the sensor screen's rules. The watch chart takes marks through `GlucoseChartView.treatmentMarks(_:)`. The pure types
+and `WatchTreatmentTests` compile and run with Swift on Linux (cut the sections out of the files, numbers from
+`tools/watch_treatment_reference.py`); `WatchTreatmentRecorderTests` (in-memory Core Data) runs only in CI.
+
 ## Localisation
 
 Ukrainian and English are complete; other languages are left as upstream has them. Every new

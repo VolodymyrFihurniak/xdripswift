@@ -78,6 +78,16 @@ that only show or check more, without touching alarms or uploads.
 | Libre 2 sensor status and last link problem | **Devices**, the Libre 2 screen | [Libre 2](../libre2-connection-and-status.md) |
 | Restart a Dexcom G6 session before it ends (off-label) | **Devices**, the G6 transmitter, **Session restart** | [G6 restart](../dexcom-g6-session-restart.md) |
 
+## Apple Watch
+
+| Feature | Where | More |
+| --- | --- | --- |
+| Log carbs or insulin, delete an entry made on the watch | watch app, one swipe above the main page | [Apple Watch](../apple-watch.md#log-carbs-and-insulin) |
+| Treatment marks on the watch chart | follows **Settings → Home Screen → Therapy** on the iPhone | [Chart marks](../apple-watch.md#chart-marks) |
+| Snooze alarms | watch app, the same page, **Alarms** | [Snooze](../apple-watch.md#snooze-alarms) |
+| Sensor status and the last 48 readings | watch app, one page after the large number | [Readings](../apple-watch.md#readings-and-sensor) |
+| Fingerstick calibration | that page, **Calibrate** | [Calibrate](../apple-watch.md#calibrate) |
+
 ## Statistics and widgets
 
 | Feature | Where | More |
