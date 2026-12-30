@@ -137,6 +137,9 @@ allows a GS3. Switching it recalculates the sensor's history.
 The GS3 sold in mainland China is a different sensor with its own protocol: add it as
 **Sibionics GS3 China**, see [Sibionics GS3 China](sibionics-gs3-china.md).
 
+The GS1 Pro sold in mainland China also has its own protocol: add it as **Sibionics GS1 Pro**, see
+[Sibionics GS1 Pro](sibionics-gs1-pro.md).
+
 ## Glucose model
 
 Sibionics 1 and 2 → **Glucose model**:

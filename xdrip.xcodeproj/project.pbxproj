@@ -27,6 +27,13 @@
 		6B35B0070000000000000001 /* SibionicsGs3ProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B35A0070000000000000001 /* SibionicsGs3ProtocolTests.swift */; };
 		6B35B0080000000000000001 /* SibionicsGs3SessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B35A0080000000000000001 /* SibionicsGs3SessionTests.swift */; };
 		6B35B0090000000000000001 /* SibionicsGs3DriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B35A0090000000000000001 /* SibionicsGs3DriverTests.swift */; };
+		6B36B0010000000000000001 /* SibionicsGs1ProProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B36A0010000000000000001 /* SibionicsGs1ProProtocol.swift */; };
+		6B36B0020000000000000001 /* SibionicsGs1ProSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B36A0020000000000000001 /* SibionicsGs1ProSession.swift */; };
+		6B36B0030000000000000001 /* CGMSibionicsGs1ProTransmitter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B36A0030000000000000001 /* CGMSibionicsGs1ProTransmitter.swift */; };
+		6B36B0040000000000000001 /* SibionicsGs1Pro+BluetoothPeripheral.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B36A0040000000000000001 /* SibionicsGs1Pro+BluetoothPeripheral.swift */; };
+		6B36B0050000000000000001 /* SibionicsGs1Pro+CoreDataClass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B36A0050000000000000001 /* SibionicsGs1Pro+CoreDataClass.swift */; };
+		6B36B0060000000000000001 /* SibionicsGs1Pro+CoreDataProperties.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B36A0060000000000000001 /* SibionicsGs1Pro+CoreDataProperties.swift */; };
+		6B36B0070000000000000001 /* SibionicsGs1ProTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B36A0070000000000000001 /* SibionicsGs1ProTests.swift */; };
 		CA5A10020000000000000001 /* CareSensAirProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10010000000000000001 /* CareSensAirProtocol.swift */; };
 		CA5A10040000000000000001 /* CareSensAirSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10030000000000000001 /* CareSensAirSession.swift */; };
 		CA5A10060000000000000001 /* CareSensAirKotlinEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */; };
@@ -1304,6 +1311,14 @@
 		6B35A0080000000000000001 /* SibionicsGs3SessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SibionicsGs3SessionTests.swift"; sourceTree = "<group>"; };
 		6B35A0090000000000000001 /* SibionicsGs3DriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SibionicsGs3DriverTests.swift"; sourceTree = "<group>"; };
 		6B35C0010000000000000001 /* xdrip v48 SibionicsGs3.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v48 SibionicsGs3.xcdatamodel"; sourceTree = "<group>"; };
+		6B36A0010000000000000001 /* SibionicsGs1ProProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SibionicsGs1ProProtocol.swift"; sourceTree = "<group>"; };
+		6B36A0020000000000000001 /* SibionicsGs1ProSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SibionicsGs1ProSession.swift"; sourceTree = "<group>"; };
+		6B36A0030000000000000001 /* CGMSibionicsGs1ProTransmitter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CGMSibionicsGs1ProTransmitter.swift"; sourceTree = "<group>"; };
+		6B36A0040000000000000001 /* SibionicsGs1Pro+BluetoothPeripheral.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SibionicsGs1Pro+BluetoothPeripheral.swift"; sourceTree = "<group>"; };
+		6B36A0050000000000000001 /* SibionicsGs1Pro+CoreDataClass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SibionicsGs1Pro+CoreDataClass.swift"; sourceTree = "<group>"; };
+		6B36A0060000000000000001 /* SibionicsGs1Pro+CoreDataProperties.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SibionicsGs1Pro+CoreDataProperties.swift"; sourceTree = "<group>"; };
+		6B36A0070000000000000001 /* SibionicsGs1ProTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SibionicsGs1ProTests.swift"; sourceTree = "<group>"; };
+		6B36C0010000000000000001 /* xdrip v49 SibionicsGs1Pro.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "xdrip v49 SibionicsGs1Pro.xcdatamodel"; sourceTree = "<group>"; };
 		CA5A10010000000000000001 /* CareSensAirProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirProtocol.swift"; sourceTree = "<group>"; };
 		CA5A10030000000000000001 /* CareSensAirSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirSession.swift"; sourceTree = "<group>"; };
 		CA5A10050000000000000001 /* CareSensAirKotlinEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CareSensAirKotlinEngine.swift"; sourceTree = "<group>"; };
@@ -3430,6 +3445,7 @@
 				6B35A0070000000000000001 /* SibionicsGs3ProtocolTests.swift */,
 				6B35A0080000000000000001 /* SibionicsGs3SessionTests.swift */,
 				6B35A0090000000000000001 /* SibionicsGs3DriverTests.swift */,
+				6B36A0070000000000000001 /* SibionicsGs1ProTests.swift */,
 				5DA500170000000000000001 /* SmartGuideDriverTests.swift */,
 				5DA500150000000000000001 /* SmartGuideSessionTests.swift */,
 				5DA500130000000000000001 /* SmartGuideProtocolTests.swift */,
@@ -4470,6 +4486,8 @@
 			children = (
 				6B35A0050000000000000001 /* SibionicsGs3+CoreDataClass.swift */,
 				6B35A0060000000000000001 /* SibionicsGs3+CoreDataProperties.swift */,
+				6B36A0050000000000000001 /* SibionicsGs1Pro+CoreDataClass.swift */,
+				6B36A0060000000000000001 /* SibionicsGs1Pro+CoreDataProperties.swift */,
 				5DA500110000000000000001 /* SmartGuide+CoreDataProperties.swift */,
 				5DA500090000000000000001 /* SmartGuide+CoreDataClass.swift */,
 				CA5A10130000000000000001 /* CareSensAir+CoreDataProperties.swift */,
@@ -4664,6 +4682,7 @@
 			isa = PBXGroup;
 			children = (
 				6B35D0020000000000000001 /* SibionicsGs3 peripheral group */,
+				6B36D0020000000000000001 /* SibionicsGs1Pro peripheral group */,
 				5DA500210000000000000001 /* SmartGuide peripheral group */,
 				CA5A10250000000000000001 /* CareSensAir peripheral group */,
 				0770100D0000000000000001 /* Ottai peripheral group */,
@@ -4729,6 +4748,7 @@
 			isa = PBXGroup;
 			children = (
 				6B35D0010000000000000001 /* SibionicsGs3 */,
+				6B36D0010000000000000001 /* SibionicsGs1Pro */,
 				5DA500200000000000000001 /* SmartGuide */,
 				CA5A10240000000000000001 /* CareSensAir */,
 				0770100C0000000000000001 /* Ottai */,
@@ -5032,6 +5052,24 @@
 				3A5D00090000000000000001 /* MQ+BluetoothPeripheral.swift */,
 			);
 			path = MQ;
+			sourceTree = "<group>";
+		};
+		6B36D0010000000000000001 /* SibionicsGs1Pro */ = {
+			isa = PBXGroup;
+			children = (
+				6B36A0010000000000000001 /* SibionicsGs1ProProtocol.swift */,
+				6B36A0020000000000000001 /* SibionicsGs1ProSession.swift */,
+				6B36A0030000000000000001 /* CGMSibionicsGs1ProTransmitter.swift */,
+			);
+			path = SibionicsGs1Pro;
+			sourceTree = "<group>";
+		};
+		6B36D0020000000000000001 /* SibionicsGs1Pro peripheral group */ = {
+			isa = PBXGroup;
+			children = (
+				6B36A0040000000000000001 /* SibionicsGs1Pro+BluetoothPeripheral.swift */,
+			);
+			path = SibionicsGs1Pro;
 			sourceTree = "<group>";
 		};
 		6B35D0010000000000000001 /* SibionicsGs3 */ = {
@@ -5816,6 +5854,7 @@
 				6B35B0070000000000000001 /* SibionicsGs3ProtocolTests.swift in Sources */,
 				6B35B0080000000000000001 /* SibionicsGs3SessionTests.swift in Sources */,
 				6B35B0090000000000000001 /* SibionicsGs3DriverTests.swift in Sources */,
+				6B36B0070000000000000001 /* SibionicsGs1ProTests.swift in Sources */,
 				5DA500180000000000000001 /* SmartGuideDriverTests.swift in Sources */,
 				5DA500160000000000000001 /* SmartGuideSessionTests.swift in Sources */,
 				5DA500140000000000000001 /* SmartGuideProtocolTests.swift in Sources */,
@@ -5919,6 +5958,12 @@
 				6B35B0040000000000000001 /* SibionicsGs3+BluetoothPeripheral.swift in Sources */,
 				6B35B0050000000000000001 /* SibionicsGs3+CoreDataClass.swift in Sources */,
 				6B35B0060000000000000001 /* SibionicsGs3+CoreDataProperties.swift in Sources */,
+				6B36B0010000000000000001 /* SibionicsGs1ProProtocol.swift in Sources */,
+				6B36B0020000000000000001 /* SibionicsGs1ProSession.swift in Sources */,
+				6B36B0030000000000000001 /* CGMSibionicsGs1ProTransmitter.swift in Sources */,
+				6B36B0040000000000000001 /* SibionicsGs1Pro+BluetoothPeripheral.swift in Sources */,
+				6B36B0050000000000000001 /* SibionicsGs1Pro+CoreDataClass.swift in Sources */,
+				6B36B0060000000000000001 /* SibionicsGs1Pro+CoreDataProperties.swift in Sources */,
 				5DA500060000000000000001 /* CGMSmartGuideTransmitter.swift in Sources */,
 				5DA500120000000000000001 /* SmartGuide+CoreDataProperties.swift in Sources */,
 				5DA500100000000000000001 /* SmartGuide+CoreDataClass.swift in Sources */,
@@ -7889,6 +7934,7 @@
 			isa = XCVersionGroup;
 			children = (
 				6B35C0010000000000000001 /* xdrip v48 SibionicsGs3.xcdatamodel */,
+				6B36C0010000000000000001 /* xdrip v49 SibionicsGs1Pro.xcdatamodel */,
 				D17EC7470000000000000001 /* xdrip v47 Upstream46.xcdatamodel */,
 				5DA500190000000000000001 /* xdrip v46 SmartGuide.xcdatamodel */,
 				CA5A10230000000000000001 /* xdrip v45 CareSensAir.xcdatamodel */,
@@ -7938,7 +7984,7 @@
 				F85FF3C3252D0C32004E6FF1 /* xdrip v12.xcdatamodel */,
 				F7936B31E35D82919DCDE294 /* xdrip v33.xcdatamodel */,
 			);
-			currentVersion = 6B35C0010000000000000001 /* xdrip v48 SibionicsGs3.xcdatamodel */;
+			currentVersion = 6B36C0010000000000000001 /* xdrip v49 SibionicsGs1Pro.xcdatamodel */;
 			path = xdrip.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;

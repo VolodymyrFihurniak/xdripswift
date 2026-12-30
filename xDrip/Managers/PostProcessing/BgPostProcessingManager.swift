@@ -1533,7 +1533,7 @@ class BgPostProcessingManager {
             return currentMasterLibreUsesNativeAlgorithm() ? nil : .masterLibreUsesCalibration
         case .dexcom:
             return currentMasterSourceIsDexcomG6() ? .masterDexcomG6UsesCalibration : nil
-        case .dexcomG7, .Libre2Gen2, .Libre3, .medtrumTouchCareNano, .sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China:
+        case .dexcomG7, .Libre2Gen2, .Libre3, .medtrumTouchCareNano, .sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China, .sibionicsGs1Pro:
             return nil
         }
     }
@@ -1604,6 +1604,8 @@ class BgPostProcessingManager {
             return connectedCGMPeripherals.first { $0.smartGuide != nil }
         case .sibionicsGs3China:
             return connectedCGMPeripherals.first { $0.sibionicsGs3 != nil }
+        case .sibionicsGs1Pro:
+            return connectedCGMPeripherals.first { $0.sibionicsGs1Pro != nil }
         case nil:
             return nil
         }

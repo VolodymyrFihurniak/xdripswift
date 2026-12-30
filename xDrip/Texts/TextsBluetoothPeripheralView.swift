@@ -1192,6 +1192,59 @@ extension Texts_BluetoothPeripheralView {
     }
 }
 
+// MARK: - Sibionics GS1 Pro
+
+extension Texts_BluetoothPeripheralView {
+
+    static let sibionicsGs1ProScanNoticeTitle = NSLocalizedString("sibionicsgs1pro.scanNoticeTitle", tableName: filename, bundle: .main, value: "Sibionics GS1 Pro Connection", comment: "Title of the notice shown before scanning for a Sibionics GS1 Pro sensor")
+    static let sibionicsGs1ProScanNoticeMessage = NSLocalizedString("sibionicsgs1pro.scanNoticeMessage", tableName: filename, bundle: .main, value: "For the GS1 Pro sold in China. Close the manufacturer's app before connecting.\n\nA sensor that was already started is read at once. A new sensor is started only after you scan its package label on the sensor screen, and that cannot be undone.", comment: "Notice shown before scanning for a Sibionics GS1 Pro sensor")
+    static let sibionicsGs1ProSectionTitle = NSLocalizedString("sibionicsgs1pro.sectionTitle", tableName: filename, bundle: .main, value: "Sibionics GS1 Pro", comment: "Heading of the device screen section of a Sibionics GS1 Pro sensor")
+    static let sibionicsGs1ProBluetoothName = NSLocalizedString("sibionicsgs1pro.bluetoothName", tableName: filename, bundle: .main, value: "Bluetooth name", comment: "Sibionics GS1 Pro device screen row")
+    static let sibionicsGs1ProIdentity = NSLocalizedString("sibionicsgs1pro.identity", tableName: filename, bundle: .main, value: "Sensor address", comment: "Sibionics GS1 Pro device screen row: the address the sensor authenticates with")
+    static let sibionicsGs1ProModel = NSLocalizedString("sibionicsgs1pro.model", tableName: filename, bundle: .main, value: "Model", comment: "Sibionics GS1 Pro device screen row")
+    static let sibionicsGs1ProLabel = NSLocalizedString("sibionicsgs1pro.label", tableName: filename, bundle: .main, value: "Package label", comment: "Sibionics GS1 Pro device screen row and alert title")
+    static let sibionicsGs1ProLabelScannedFormat = NSLocalizedString("sibionicsgs1pro.labelScannedFormat", tableName: filename, bundle: .main, value: "Scanned, code %@", comment: "Sibionics GS1 Pro device screen; %@ is the sensitivity code")
+    static let sibionicsGs1ProLabelNotScanned = NSLocalizedString("sibionicsgs1pro.labelNotScanned", tableName: filename, bundle: .main, value: "Not scanned", comment: "Sibionics GS1 Pro device screen")
+    static let sibionicsGs1ProLabelRemove = NSLocalizedString("sibionicsgs1pro.labelRemove", tableName: filename, bundle: .main, value: "Remove scanned label", comment: "Sibionics GS1 Pro device screen row")
+    static let sibionicsGs1ProLabelScanMessage = NSLocalizedString("sibionicsgs1pro.labelScanMessage", tableName: filename, bundle: .main, value: "xDrip starts a sensor that was never started with the code on this label as soon as it connects. Starting a sensor cannot be undone.", comment: "Message before the camera opens to scan a Sibionics GS1 Pro label")
+    static let sibionicsGs1ProLabelMismatchFormat = NSLocalizedString("sibionicsgs1pro.labelMismatchFormat", tableName: filename, bundle: .main, value: "This is not the label of the sensor %@.", comment: "Alert; %@ is the Bluetooth name of the sensor")
+    static let sibionicsGs1ProLabelIsOtherSensor = NSLocalizedString("sibionicsgs1pro.labelIsOtherSensor", tableName: filename, bundle: .main, value: "This is not the label of a GS1 Pro sensor", comment: "Label scanner: another Sibionics label was scanned")
+    static let sibionicsGs1ProSensorStart = NSLocalizedString("sibionicsgs1pro.sensorStart", tableName: filename, bundle: .main, value: "Session start", comment: "Sibionics GS1 Pro device screen row")
+    static let sibionicsGs1ProRatedEnd = NSLocalizedString("sibionicsgs1pro.ratedEnd", tableName: filename, bundle: .main, value: "Rated end", comment: "Sibionics GS1 Pro device screen row")
+    static let sibionicsGs1ProLastReading = NSLocalizedString("sibionicsgs1pro.lastReading", tableName: filename, bundle: .main, value: "Last reading", comment: "Sibionics GS1 Pro device screen row")
+    static let sibionicsGs1ProWaitingForReading = NSLocalizedString("sibionicsgs1pro.waitingForReading", tableName: filename, bundle: .main, value: "Waiting for a reading", comment: "Sibionics GS1 Pro device screen")
+    static let sibionicsGs1ProBattery = NSLocalizedString("sibionicsgs1pro.battery", tableName: filename, bundle: .main, value: "Battery", comment: "Sibionics GS1 Pro device screen row")
+    static let sibionicsGs1ProLastLinkProblem = NSLocalizedString("sibionicsgs1pro.lastLinkProblem", tableName: filename, bundle: .main, value: "Last link problem", comment: "Sibionics GS1 Pro device screen row")
+    static let sibionicsGs1ProNoLinkProblem = NSLocalizedString("sibionicsgs1pro.noLinkProblem", tableName: filename, bundle: .main, value: "None since the last reading", comment: "Sibionics GS1 Pro device screen")
+    static let sibionicsGs1ProProblemLinkLost = NSLocalizedString("sibionicsgs1pro.problemLinkLost", tableName: filename, bundle: .main, value: "Link lost", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemTimedOut = NSLocalizedString("sibionicsgs1pro.problemTimedOut", tableName: filename, bundle: .main, value: "The sensor did not answer in time", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemNotAGs1Pro = NSLocalizedString("sibionicsgs1pro.problemNotAGs1Pro", tableName: filename, bundle: .main, value: "The device is not a GS1 Pro sensor", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemIdentityUnavailable = NSLocalizedString("sibionicsgs1pro.problemIdentityUnavailable", tableName: filename, bundle: .main, value: "The sensor address could not be read", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemAuthRejected = NSLocalizedString("sibionicsgs1pro.problemAuthRejected", tableName: filename, bundle: .main, value: "The sensor refused the authentication", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemNoClock = NSLocalizedString("sibionicsgs1pro.problemNoClock", tableName: filename, bundle: .main, value: "The sensor did not report its clock", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemActivationRejected = NSLocalizedString("sibionicsgs1pro.problemActivationRejected", tableName: filename, bundle: .main, value: "The sensor refused to start", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemNeedsLabel = NSLocalizedString("sibionicsgs1pro.problemNeedsLabel", tableName: filename, bundle: .main, value: "New sensor: scan its package label to start it", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemLabelMismatch = NSLocalizedString("sibionicsgs1pro.problemLabelMismatch", tableName: filename, bundle: .main, value: "The scanned label belongs to another sensor", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemNoData = NSLocalizedString("sibionicsgs1pro.problemNoData", tableName: filename, bundle: .main, value: "No data from the sensor for too long", comment: "Sibionics GS1 Pro link problem")
+    static let sibionicsGs1ProProblemClockRollback = NSLocalizedString("sibionicsgs1pro.problemClockRollback", tableName: filename, bundle: .main, value: "The phone clock was set back; waiting until time catches up", comment: "Sibionics GS1 Pro link problem")
+
+    static func sibionicsGs1ProProblem(_ problem: SibionicsGs1ProLinkProblem) -> String {
+        switch problem {
+        case .linkLost: return sibionicsGs1ProProblemLinkLost
+        case .timedOut: return sibionicsGs1ProProblemTimedOut
+        case .notAGs1Pro: return sibionicsGs1ProProblemNotAGs1Pro
+        case .identityUnavailable: return sibionicsGs1ProProblemIdentityUnavailable
+        case .authRejected: return sibionicsGs1ProProblemAuthRejected
+        case .noClock: return sibionicsGs1ProProblemNoClock
+        case .activationRejected: return sibionicsGs1ProProblemActivationRejected
+        case .needsLabel: return sibionicsGs1ProProblemNeedsLabel
+        case .labelMismatch: return sibionicsGs1ProProblemLabelMismatch
+        case .noData: return sibionicsGs1ProProblemNoData
+        case .clockRollback: return sibionicsGs1ProProblemClockRollback
+        }
+    }
+}
+
 // MARK: - Dexcom G6 preemptive session restart
 
 extension Texts_BluetoothPeripheralView {

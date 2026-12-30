@@ -44,9 +44,9 @@ at `master`, so a new section opens only after it is merged.
   upstream added its own v38, so it was renamed: upstream's file names stay untouched and the fork's get
   a suffix, otherwise both sides add the same path and upstream's `xdrip v38.mom` test reads the wrong
   model). The current model is the latest upstream model **plus** the fork entities (`Sibionics2`
-  with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, `CareSensAir`, `SmartGuide`, each with a
+  with `sensorVariant` Int16 default 2, `ICan`, `AiDex`, `Anytime`, `MQ`, `Ottai`, `CareSensAir`, `SmartGuide`, `SibionicsGs3`, `SibionicsGs1Pro`, each with a
   `blePeripheral` relationship) and the optional cascade relationships on `BLEPeripheral`. It is
-  currently `xdrip v47 Upstream46` = upstream `v46` + those additions, made for the 7.4.0 merge (the previous fork model,
+  currently `xdrip v49 SibionicsGs1Pro` (v48 added GS3 China, v49 GS1 Pro); `xdrip v47 Upstream46` = upstream `v46` + those additions, made for the 7.4.0 merge (the previous fork model,
   `xdrip v46 SmartGuide`, was upstream `v39` + the additions; if a parallel branch also added a version, renumber one and merge the
   `XCVersionGroup`). When upstream adds a version,
   create a new fork version = upstream latest + those additions (apply upstream's last diff to the
@@ -180,9 +180,25 @@ readings). Own Core Data entity `SibionicsGs3` (model `xdrip v48 SibionicsGs3` =
 (US included) is the Sibionics 1 "GS3 sensor" switch; the add screen has a **Sibionics GS3** row that sets it. Vectors:
 `tools/sibionics_gs3_reference/run.py <Glucy clone>` runs Glucy's own GS3 tests unchanged on the JVM.
 
+## Sibionics GS1 Pro
+
+Own sensor type, the China GS1 Pro (Glucy's `GS1PRO_CN`; `docs/sibionics-gs1-pro.md`; Glucy `drivers/sibionics/SibionicsGs1Pro*`,
+commit `777bbc43a`, which marks it experimental; **never compiled by Xcode or tried on a sensor or a phone**; the pure parts and the
+transmitter type-check with Swift on Linux): `xDrip/BluetoothTransmitter/CGM/SibionicsGs1Pro/SibionicsGs1ProProtocol.swift` (V3
+commands: auth `0xE2`, sysinfo `0xF0`, activation `0x38`, history `0x39`; frames and ciphers are the GS3 China ones; package label
+GS1 Data Matrix `(01)(11)(17)(10)(21)(240)`, advertised name = batch characters 3 to 8 + first 4 of the connection code, sensitivity =
+its last 4), `SibionicsGs1ProSession.swift` (auth CN -> EU -> CN plain, clock, activation only for a factory-new sensor with a label that
+matches, paging, record times = start + index minutes moved back when the sensor's clock is ahead, held when the phone's went back,
+per-address state in UserDefaults `sibionicsgs1pro.deviceState.<address>`) and `CGMSibionicsGs1ProTransmitter.swift`. Values come from
+the same `SibionicsGs3StoragePolicy` as GS3 China (record 0 is never forwarded). Own entity `SibionicsGs1Pro` (model
+`xdrip v49 SibionicsGs1Pro` = v48 + entity), `BluetoothPeripheralType.sibionicsGs1ProType`, `CGMTransmitterType.sibionicsGs1Pro`
+(`FactoryValueXDripCalibrator`, 1-minute readings, warm-up 0, 14 days, battery in %), discovery-list picker, the label is scanned on the
+device screen (`SibionicsLabelScannerView` with `variant` nil). iOS gives no MAC: the identity is `2A25` (or the advertisement) and the
+label is checked against the advertised name or serial number. Vectors: `tools/sibionics_gs1pro_reference/run.py <Glucy clone>`.
+
 ## Calibration of direct sensors
 
-iCan, AiDex, Anytime, Ottai, CareSens Air and Sibionics GS3 China deliver the sensor's own mg/dL value and declare `overruleIsWebOOPEnabled()` true, so xDrip's calibration
+iCan, AiDex, Anytime, Ottai, CareSens Air, Sibionics GS3 China and GS1 Pro deliver the sensor's own mg/dL value and declare `overruleIsWebOOPEnabled()` true, so xDrip's calibration
 button is active for them. `getCalibrator` gives them `Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")` (the xDrip+ weighted
 curve used by Sibionics 2 in xDrip+ mode; the slope limits hold the slope at 1, so a fingerstick is an offset `bg - sensor value`, nothing
 is written to the sensor). Before this they used `NoCalibrator`, whose calibration rows have slope 0, intercept 0 and zero confidences
@@ -726,7 +742,7 @@ pbxproj ids (`5DA5...`). Vectors from `tools/smartguide_reference.py` (Python po
 
 ## Sensor discovery list
 
-Sibionics 1/2, GS3 China, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and SmartGuide list every nearby sensor of their kind on the add screen and connect only to the one the
+Sibionics 1/2, GS3 China, GS1 Pro, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and SmartGuide list every nearby sensor of their kind on the add screen and connect only to the one the
 user picks (`BluetoothPeripheralType.offersDiscoveryList`). The mechanism is in the base class: a transmitter's `didDiscover` (no stored
 address) runs its own name checks, then calls `offerDiscoveredPeripheral(_:name:rssi:)` instead of connecting; the add screen
 (`BluetoothPeripheralDetailState`, `makeDiscoverySection`, searchable) calls `selectDiscoveredPeripheral(identifier:)`, which connects and
@@ -740,7 +756,7 @@ Maximum sensor days of the new drivers (`docs/sensor-life.md`, JugglucoNG `Manag
 expected end, else the official end, else 14 days): `maxSensorAgeInDays()` of iCan is the 28-day advisory horizon of every family
 (`ICanConstants.advisoryLifetimeDays`; the rated life is only the device screen's "Rated end"), of AiDex the sensor's own wear time, else the model's
 rating (`AiDexWearProfile`: GX-01S 15, GX-02S 10, GX-03S 8, GXXXS 7/14/16), else 15, of Anytime the rated whole days (CT2/CT4) or 16 d 45 min (CT5,
-`AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of SmartGuide the session run time the sensor reported (hours / 24, default 336 h = 14 d), of Ottai the lifetime the sensor reported, else the material's, else 15, of Sibionics GS3 China 15.5. One number feeds Home,
+`AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of SmartGuide the session run time the sensor reported (hours / 24, default 336 h = 14 d), of Ottai the lifetime the sensor reported, else the material's, else 15, of Sibionics GS3 China 15.5, of GS1 Pro 14. One number feeds Home,
 Sensor Management, Loop, watch and the two expiry reminders, so the reminders of an iCan sensor now aim at day 28, not at its rated end.
 
 ## Vehicle mode

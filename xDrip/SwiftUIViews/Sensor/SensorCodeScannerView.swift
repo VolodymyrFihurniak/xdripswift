@@ -527,13 +527,14 @@ private struct DexcomG6CameraScannerRepresentable: UIViewRepresentable {
 // MARK: - Sibionics label scanner
 
 /// Reads the GS1 code on a Sibionics sensor label and returns the Sibionics 1 short
-/// code or the Sibionics 2 probe code. Labels are printed as QR or Data Matrix.
+/// code, the Sibionics 2 probe code or the fields of a GS1 Pro label. Labels are printed as QR or Data Matrix.
 struct SibionicsLabelScannerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
-    let variant: SibionicsDeviceVariant
-    let onScan: (SibionicsSensorLabel.Code) -> Void
+    /// Nil for a GS1 Pro label.
+    let variant: SibionicsDeviceVariant?
+    let onScan: (SibionicsScannedLabel) -> Void
 
     @State private var scannerError: DexcomG6CameraScannerError?
     @State private var rejection: SibionicsSensorLabel.ParseError?
@@ -542,6 +543,7 @@ struct SibionicsLabelScannerView: View {
     private var guidance: String {
         switch rejection {
         case .otherSensorType:
+            guard let variant else { return Texts_BluetoothPeripheralView.sibionicsGs1ProLabelIsOtherSensor }
             return variant == .sibionics1
                 ? Texts_BluetoothPeripheralView.sibionics1LabelIsSibionics2
                 : Texts_BluetoothPeripheralView.sibionics2LabelIsSibionics1
@@ -557,11 +559,11 @@ struct SibionicsLabelScannerView: View {
             ZStack {
                 SibionicsLabelScannerRepresentable(
                     variant: variant,
-                    onScan: { code in
+                    onScan: { label in
                         scanSucceeded = true
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            onScan(code)
+                            onScan(label)
                             dismiss()
                         }
                     },
@@ -634,8 +636,8 @@ struct SibionicsLabelScannerView: View {
 }
 
 private struct SibionicsLabelScannerRepresentable: UIViewRepresentable {
-    let variant: SibionicsDeviceVariant
-    let onScan: (SibionicsSensorLabel.Code) -> Void
+    let variant: SibionicsDeviceVariant?
+    let onScan: (SibionicsScannedLabel) -> Void
     let onRejected: (SibionicsSensorLabel.ParseError) -> Void
     let onError: (DexcomG6CameraScannerError) -> Void
 
@@ -663,16 +665,16 @@ private struct SibionicsLabelScannerRepresentable: UIViewRepresentable {
         let captureSession = AVCaptureSession()
 
         private let sessionQueue = DispatchQueue(label: "com.xdripswift.sibionics-label-scanner")
-        private let variant: SibionicsDeviceVariant
-        private let onScan: (SibionicsSensorLabel.Code) -> Void
+        private let variant: SibionicsDeviceVariant?
+        private let onScan: (SibionicsScannedLabel) -> Void
         private let onRejected: (SibionicsSensorLabel.ParseError) -> Void
         private let onError: (DexcomG6CameraScannerError) -> Void
         private var isConfigured = false
         private var hasDeliveredResult = false
 
         init(
-            variant: SibionicsDeviceVariant,
-            onScan: @escaping (SibionicsSensorLabel.Code) -> Void,
+            variant: SibionicsDeviceVariant?,
+            onScan: @escaping (SibionicsScannedLabel) -> Void,
             onRejected: @escaping (SibionicsSensorLabel.ParseError) -> Void,
             onError: @escaping (DexcomG6CameraScannerError) -> Void
         ) {
@@ -752,11 +754,11 @@ private struct SibionicsLabelScannerRepresentable: UIViewRepresentable {
             guard !hasDeliveredResult else { return }
             for case let code as AVMetadataMachineReadableCodeObject in metadataObjects {
                 guard let payload = code.stringValue else { continue }
-                switch SibionicsSensorLabel.code(fromLabel: payload, variant: variant) {
-                case .success(let code):
+                switch read(payload) {
+                case .success(let label):
                     hasDeliveredResult = true
                     stop()
-                    onScan(code)
+                    onScan(label)
                     return
                 case .failure(.notSibionicsLabel):
                     continue
@@ -764,6 +766,13 @@ private struct SibionicsLabelScannerRepresentable: UIViewRepresentable {
                     onRejected(rejection)
                 }
             }
+        }
+
+        private func read(_ payload: String) -> Result<SibionicsScannedLabel, SibionicsSensorLabel.ParseError> {
+            if let variant {
+                return SibionicsSensorLabel.code(fromLabel: payload, variant: variant).map(SibionicsScannedLabel.code)
+            }
+            return SibionicsGs1ProLabel.parse(payload).map(SibionicsScannedLabel.gs1Pro)
         }
     }
 }
