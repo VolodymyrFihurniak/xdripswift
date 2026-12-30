@@ -901,6 +901,7 @@ extension Texts_BluetoothPeripheralView {
     static let ottaiProblemNoReadings = NSLocalizedString("ottai.problemNoReadings", tableName: filename, bundle: .main, value: "Connected, but no reading for a long time", comment: "Ottai link problem")
     static let ottaiProblemFrameNotDecryptable = NSLocalizedString("ottai.problemFrameNotDecryptable", tableName: filename, bundle: .main, value: "Data frames could not be decrypted", comment: "Ottai link problem")
     static let ottaiProblemNoExpression = NSLocalizedString("ottai.problemNoExpression", tableName: filename, bundle: .main, value: "The material has no usable glucose expression", comment: "Ottai link problem")
+    static let ottaiProblemStaleSessionKey = NSLocalizedString("ottai.problemStaleSessionKey", tableName: filename, bundle: .main, value: "Unreadable data: another app may be using the sensor", comment: "Ottai link problem")
 
     static func ottaiProblem(_ problem: OttaiLinkProblem) -> String {
         switch problem {
@@ -921,6 +922,7 @@ extension Texts_BluetoothPeripheralView {
         case .noReadings: return ottaiProblemNoReadings
         case .frameNotDecryptable: return ottaiProblemFrameNotDecryptable
         case .noExpression: return ottaiProblemNoExpression
+        case .staleSessionKey: return ottaiProblemStaleSessionKey
         }
     }
 

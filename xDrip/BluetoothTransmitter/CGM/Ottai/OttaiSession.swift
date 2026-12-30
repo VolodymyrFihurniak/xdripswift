@@ -294,6 +294,94 @@ struct OttaiClockStepReanchor: Equatable {
     }
 }
 
+// MARK: - stale session key
+
+/// Glucy `OttaiLiveSessionKeyMonitor` (bf5738a38). The sensor holds one AES session key per link, and another app
+/// signing in to it (the maker's app on the same phone) replaces the key while the link stays up. Frames then decrypt
+/// to random counters: no readings, and no reason to distrust the counter ceiling. A jump is held until the next
+/// counter agrees with it; three that agree with nothing mean the key is stale.
+struct OttaiSessionKeyMonitor: Equatable {
+
+    enum Verdict: Equatable {
+        case coherent
+        case incoherent
+        case staleSessionKey
+    }
+
+    static let maxBackwardJitter = 15
+    static let staleKeyFrames = 3
+    private static let maxOfflineMinutes: Int64 = 65_535
+
+    private var anchorDataNo = -1
+    private var anchorAtMs: Int64 = 0
+    private var pendingDataNo = -1
+    private var pendingAtMs: Int64 = 0
+    private var incoherentStreak = 0
+
+    /// Forgets the stream: a new link has a new key.
+    mutating func reset() {
+        self = OttaiSessionKeyMonitor()
+    }
+
+    mutating func observe(latestDataNo: Int, nowMs: Int64, knownAcceptedDataNo: Int = -1, knownAcceptedAtMs: Int64 = 0) -> Verdict {
+        let referenceDataNo = anchorDataNo >= 0 ? anchorDataNo : knownAcceptedDataNo
+        let referenceAtMs = anchorDataNo >= 0 ? anchorAtMs : knownAcceptedAtMs
+        if referenceDataNo < 0 || Self.isPlausibleStep(
+            from: referenceDataNo, at: referenceAtMs, to: latestDataNo, at: nowMs, minDelta: -Self.maxBackwardJitter) {
+            return accept(latestDataNo, atMs: nowMs)
+        }
+        // a poll re-reading the same buffer neither corroborates it nor counts again
+        if pendingDataNo >= 0 && latestDataNo == pendingDataNo { return .incoherent }
+        // a counter that really jumped goes on cleanly from there; a wrong key scatters
+        if pendingDataNo >= 0 && Self.isPlausibleStep(from: pendingDataNo, at: pendingAtMs, to: latestDataNo, at: nowMs, minDelta: 1) {
+            return accept(latestDataNo, atMs: nowMs)
+        }
+        pendingDataNo = latestDataNo
+        pendingAtMs = nowMs
+        incoherentStreak += 1
+        return incoherentStreak >= Self.staleKeyFrames ? .staleSessionKey : .incoherent
+    }
+
+    private mutating func accept(_ dataNo: Int, atMs: Int64) -> Verdict {
+        anchorDataNo = dataNo
+        anchorAtMs = atMs
+        pendingDataNo = -1
+        pendingAtMs = 0
+        incoherentStreak = 0
+        return .coherent
+    }
+
+    /// Forward by no more than a few records, or by the minutes that passed.
+    private static func isPlausibleStep(from previous: Int, at previousMs: Int64, to current: Int, at nowMs: Int64, minDelta: Int) -> Bool {
+        let delta = current - previous
+        if delta < minDelta { return false }
+        if delta <= OttaiTiming.maxReasonableDataNoAhead { return true }
+        if previousMs <= 0 || nowMs <= previousMs { return false }
+        let minutes = (nowMs - previousMs) / OttaiTiming.recordIntervalMs
+        if minutes < 1 || minutes > maxOfflineMinutes { return false }
+        return abs(delta - Int(minutes)) <= OttaiTiming.maxReasonableDataNoAhead
+    }
+
+    /// Whether two ceiling-dropped frames in a row point at one counter region: a stale start time drops N, N+1,
+    /// N+2, a wrong key drops values all over 0...65535, which must not switch the ceiling off.
+    static func isCoherentCeilingDrop(previousDataNo: Int, currentDataNo: Int, live: Bool) -> Bool {
+        if previousDataNo < 0 { return true }
+        let delta = currentDataNo - previousDataNo
+        let ahead = OttaiTiming.maxReasonableDataNoAhead
+        return live ? (0 ... ahead).contains(delta) : (-ahead ... ahead).contains(delta)
+    }
+
+    /// The pause before signing in again after the nth stale key in a row.
+    static func reconnectDelayMs(attempt: Int) -> Int64 {
+        switch attempt {
+        case ...1: return 2_000
+        case 2: return 30_000
+        case 3: return 120_000
+        default: return 300_000
+        }
+    }
+}
+
 // MARK: - Small least-recently-used map
 
 /// A `LinkedHashMap(accessOrder = true)` of at most `capacity` entries: reading or writing a key makes
@@ -433,6 +521,7 @@ struct OttaiPipeline {
     private(set) var lastEvaluatedSampleMs: Int64 = 0
     private(set) var consecutiveCeilingFullDrops = 0
     private(set) var ceilingDistrusted = false
+    private var lastCeilingDroppedDataNo = -1
     /// Temperatures of the records of frames shown to be cut at their width, live and history kept apart
     /// so that a long backfill never evicts the evidence for the next live notification.
     private var liveTemperatures = OttaiLruMap<Double>(capacity: 64)
@@ -507,6 +596,7 @@ struct OttaiPipeline {
     /// over (the anchors, the gate baseline and the framing evidence stay).
     mutating func beginSession() {
         consecutiveCeilingFullDrops = 0
+        lastCeilingDroppedDataNo = -1
         lastLiveFrameAtMs = 0
     }
 
@@ -544,7 +634,8 @@ struct OttaiPipeline {
         if live && notify && OttaiTiming.notifyHoldsPollDown(plausible), let last = plausible.last {
             result.notifyPoll = refusedForWidth(last) ? .askNow : .holdsDown
         }
-        noteCeilingOutcome(offered: readings.count, kept: plausible.count, ceiling: ceiling)
+        noteCeilingOutcome(
+            offered: readings.count, kept: plausible.count, ceiling: ceiling, frontDataNo: readings.first?.record.dataNo ?? -1, live: live)
         if live && !plausible.isEmpty { lastLiveFrameAtMs = receivedAtMs }
         for (index, reading) in plausible.enumerated() {
             if !reading.valid {
@@ -628,13 +719,18 @@ struct OttaiPipeline {
         )
     }
 
-    private mutating func noteCeilingOutcome(offered: Int, kept: Int, ceiling: Int) {
+    /// JugglucoNG `noteCeilingOutcome` with Glucy's rule: only drops that point at one counter region add up.
+    private mutating func noteCeilingOutcome(offered: Int, kept: Int, ceiling: Int, frontDataNo: Int, live: Bool) {
         if offered <= 0 || ceiling == Int.max { return }
         if kept > 0 {
             consecutiveCeilingFullDrops = 0
+            lastCeilingDroppedDataNo = -1
             return
         }
-        consecutiveCeilingFullDrops += 1
+        let coherent = OttaiSessionKeyMonitor.isCoherentCeilingDrop(
+            previousDataNo: lastCeilingDroppedDataNo, currentDataNo: frontDataNo, live: live)
+        consecutiveCeilingFullDrops = coherent ? consecutiveCeilingFullDrops + 1 : 1
+        lastCeilingDroppedDataNo = frontDataNo
         if !ceilingDistrusted && OttaiTiming.shouldDistrustCeiling(consecutiveFullDrops: consecutiveCeilingFullDrops) {
             ceilingDistrusted = true
         }

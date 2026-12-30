@@ -1532,3 +1532,175 @@ final class OttaiClockStepPipelineTests: XCTestCase {
         XCTAssertEqual(pipeline.streamStartMs, start)
     }
 }
+
+// MARK: - stale session key (Glucy `OttaiLiveSessionKeyMonitorTests`, and the ceiling's coherence)
+
+final class OttaiSessionKeyMonitorTests: XCTestCase {
+
+    private let minute: Int64 = 60_000
+    private let t0: Int64 = 1_797_860_000_000
+
+    func testTheFieldTraceOfAWrongKeyIsHeldAndTriggersRecovery() {
+        var monitor = OttaiSessionKeyMonitor()
+        XCTAssertEqual(monitor.observe(latestDataNo: 300, nowMs: t0), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 301, nowMs: t0 + minute), .coherent)
+
+        // the dataNo values of Glucy's field trace after another app re-keyed the sensor
+        let trace = [51842, 9483, 39054]
+        XCTAssertEqual(monitor.observe(latestDataNo: trace[0], nowMs: t0 + 2 * minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: trace[1], nowMs: t0 + 3 * minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: trace[2], nowMs: t0 + 4 * minute), .staleSessionKey)
+
+        XCTAssertFalse(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 51841, currentDataNo: 9482, live: true))
+        XCTAssertFalse(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 9482, currentDataNo: 39053, live: true))
+        XCTAssertFalse(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 39053, currentDataNo: 17465, live: true))
+    }
+
+    func testFramesDecryptedWithARotatedKeyAreCaughtBeforeEmitting() throws {
+        let oldKey = "0123456789abcdef0123456789abcdef"
+        let rotatedKey = "fedcba9876543210fedcba9876543210"
+        let version = "E1.2.3(V1.7.SH2542.1)"
+        var monitor = OttaiSessionKeyMonitor()
+
+        func nineByteNotify(_ dataNo: Int) -> [UInt8] {
+            var payload = [UInt8](repeating: 0, count: 32)
+            payload[4] = UInt8(dataNo & 0xFF)
+            payload[5] = UInt8((dataNo >> 8) & 0xFF)
+            payload[6] = 0xFF
+            payload[7] = 0xFF
+            // a 9 byte record: current 15391, voltage 0x47, 33.50 °C
+            payload[8] = 0x1F
+            payload[9] = 0x3C
+            payload[14] = 0x47
+            payload[15] = 0x16
+            payload[16] = 0x0D
+            return payload
+        }
+
+        for step in 0 ..< 2 {
+            let cipher = try XCTUnwrap(OttaiCrypto.encryptPayload(nineByteNotify(300 + step), sessionKeyHex: oldKey))
+            let plain = try XCTUnwrap(OttaiCrypto.decryptPayload(cipher, sessionKeyHex: oldKey))
+            XCTAssertEqual(plain.count, 24)
+            let records = OttaiParser.frameRecords(plain, deviceVersion: version, learned: 9)
+            XCTAssertEqual(records.count, 1)
+            let dataNo = try XCTUnwrap(records.last.flatMap(OttaiParser.parseRecord)).dataNo
+            XCTAssertEqual(dataNo, 300 + step)
+            XCTAssertEqual(monitor.observe(latestDataNo: dataNo, nowMs: t0 + Int64(step) * minute), .coherent)
+        }
+
+        // the sensor moved to the rotated key while the driver still decrypts with the old one
+        var verdicts = [OttaiSessionKeyMonitor.Verdict]()
+        for step in 0 ..< 3 {
+            let cipher = try XCTUnwrap(OttaiCrypto.encryptPayload(nineByteNotify(302 + step), sessionKeyHex: rotatedKey))
+            let bogus = try XCTUnwrap(OttaiCrypto.decryptPayload(cipher, sessionKeyHex: oldKey))
+            // the second block no longer ends in zero bytes: nothing is trimmed, two records
+            XCTAssertEqual(bogus.count, 32)
+            let records = OttaiParser.frameRecords(bogus, deviceVersion: version, learned: 9)
+            XCTAssertEqual(records.count, 2)
+            let dataNo = try XCTUnwrap(records.last.flatMap(OttaiParser.parseRecord)).dataNo
+            verdicts.append(monitor.observe(latestDataNo: dataNo, nowMs: t0 + Int64(2 + step) * minute))
+        }
+        XCTAssertEqual(verdicts, [.incoherent, .incoherent, .staleSessionKey])
+    }
+
+    func testASingleCorruptFrameDoesNotReconnectAndTheNextGoodOneRecovers() {
+        var monitor = OttaiSessionKeyMonitor()
+        XCTAssertEqual(monitor.observe(latestDataNo: 1600, nowMs: t0), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 1602, nowMs: t0 + 2 * minute), .coherent)
+    }
+
+    func testAPollReplayNeitherCorroboratesACorruptFrameNorCountsAgain() {
+        var monitor = OttaiSessionKeyMonitor()
+        XCTAssertEqual(monitor.observe(latestDataNo: 1600, nowMs: t0), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute + 10_000), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute + 20_000), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute + 30_000), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 1602, nowMs: t0 + 2 * minute), .coherent)
+    }
+
+    func testAGenuineCounterResetIsCorroboratedByTheNextMinute() {
+        var monitor = OttaiSessionKeyMonitor()
+        XCTAssertEqual(monitor.observe(latestDataNo: 1600, nowMs: t0), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 0, nowMs: t0 + minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 1, nowMs: t0 + 2 * minute), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 2, nowMs: t0 + 3 * minute), .coherent)
+    }
+
+    func testDaysOfflineAndClockStepsStayCoherent() {
+        var monitor = OttaiSessionKeyMonitor()
+        let fiveDays = 5 * 24 * 60 * minute
+        let afterGap = 300 + 5 * 24 * 60
+        XCTAssertEqual(monitor.observe(latestDataNo: afterGap, nowMs: t0 + fiveDays, knownAcceptedDataNo: 300, knownAcceptedAtMs: t0), .coherent)
+        // the phone clock stepped two hours back while streaming
+        XCTAssertEqual(monitor.observe(latestDataNo: afterGap + 1, nowMs: t0 + fiveDays - 120 * minute), .coherent)
+        // a re-read of the same record, and records a little out of order
+        XCTAssertEqual(monitor.observe(latestDataNo: afterGap + 1, nowMs: t0 + fiveDays), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: afterGap - 5, nowMs: t0 + fiveDays + 1_000), .coherent)
+    }
+
+    func testAnOldAnchorRefusesAnArbitraryCounterInsideTheGap() {
+        var monitor = OttaiSessionKeyMonitor()
+        let fiveDays = 5 * 24 * 60 * minute
+        XCTAssertEqual(monitor.observe(latestDataNo: 4000, nowMs: t0 + fiveDays, knownAcceptedDataNo: 300, knownAcceptedAtMs: t0), .incoherent)
+        // a gap past 65535 minutes widens no window
+        let sixtyDays = 60 * 24 * 60 * minute
+        XCTAssertEqual(monitor.observe(latestDataNo: 50000, nowMs: t0 + sixtyDays, knownAcceptedDataNo: 300, knownAcceptedAtMs: t0), .incoherent)
+    }
+
+    func testCoherentCeilingDropsStillShowAStaleStartBound() {
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: -1, currentDataNo: 15000, live: true))
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15000, currentDataNo: 15001, live: true))
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15001, currentDataNo: 15002, live: true))
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15000, currentDataNo: 15018, live: false))
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15018, currentDataNo: 15000, live: false))
+        XCTAssertFalse(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15000, currentDataNo: 51841, live: false))
+    }
+
+    func testTheReconnectBackoffGrowsToFiveMinutesAndAResetForgetsTheStream() {
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 1), 2_000)
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 2), 30_000)
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 3), 120_000)
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 4), 300_000)
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 10), 300_000)
+
+        var monitor = OttaiSessionKeyMonitor()
+        _ = monitor.observe(latestDataNo: 300, nowMs: t0)
+        _ = monitor.observe(latestDataNo: 51842, nowMs: t0 + minute)
+        _ = monitor.observe(latestDataNo: 9483, nowMs: t0 + 2 * minute)
+        monitor.reset()
+        XCTAssertEqual(monitor.observe(latestDataNo: 304, nowMs: t0 + 3 * minute), .coherent)
+    }
+
+    // MARK: the ceiling
+
+    private static let now: Int64 = 1_760_000_000_000
+
+    /// A sensor activated 1000 minutes ago: records past 1120 are dropped.
+    private func pipelineAtCounter1000() -> OttaiPipeline {
+        return OttaiPipeline(activeTimeMs: Self.now - 1000 * 60_000)
+    }
+
+    private func feed(_ pipeline: inout OttaiPipeline, dataNo: Int, live: Bool = true) -> OttaiFrameResult {
+        let record = OttaiRecord(dataNo: dataNo, voltage: 0, runtimeSec: dataNo * 60, rawCurrent: 10000, temperatureC: 32, recordBytes: [UInt8](repeating: 0, count: 12))
+        let reading = OttaiReading(record: record, adjustGlucose: 5.0, monitorTimeMs: 0, valid: true, formulaFailed: false)
+        return pipeline.processFrame([reading], live: live, notify: false, receivedAtMs: Self.now, nowMs: Self.now)
+    }
+
+    func testRandomCountersNeverSwitchTheCeilingOff() {
+        var pipeline = pipelineAtCounter1000()
+        for dataNo in [51842, 9483, 39054, 17466, 2376, 63118] {
+            XCTAssertEqual(feed(&pipeline, dataNo: dataNo).dropped, 1)
+        }
+        XCTAssertFalse(pipeline.ceilingDistrusted)
+    }
+
+    func testACoherentStreamPastAStaleBoundStillSwitchesTheCeilingOff() {
+        var pipeline = pipelineAtCounter1000()
+        for dataNo in [20000, 20001, 20002] {
+            XCTAssertEqual(feed(&pipeline, dataNo: dataNo).dropped, 1)
+        }
+        XCTAssertTrue(pipeline.ceilingDistrusted)
+    }
+}

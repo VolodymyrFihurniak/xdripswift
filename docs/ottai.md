@@ -132,6 +132,12 @@ Deleting the peripheral deletes the item.
   near its arrival is stored as current; a later one comes back from history. Readings stored before the
   change keep their old times, and after the clock was set back the app treats them as the latest until
   the clock passes them.
+- **Another app on the sensor** (Glucy `bf5738a38`): the sensor keeps one session key per link, and
+  another app signing in to it (the maker's app on the same phone) replaces the key while the link stays
+  up. Live frames then decrypt to random counters. A counter that does not follow the last one is held;
+  three that agree with nothing drop the link and sign in again, after 2 s, 30 s, 2 min and then 5 min
+  while it keeps happening. Such frames no longer switch the counter ceiling off. Close the maker's app
+  if the device screen shows this.
 - **History gap fill**: one request after the first connection (the last day at most when nothing is
   stored, otherwise everything after the last stored counter), then a request when a live record shows
   that counters were skipped. Chunks of 270 records, 0.75 s apart, a 12 s page timeout, three retries;
@@ -144,7 +150,8 @@ Deleting the peripheral deletes the item.
 - The device screen's "Last link problem" line names what went wrong last (link lost, not an Ottai
   sensor, no material, sensor does not match the material, signature mismatch, notifications could not
   be switched on, setup timeout, a read failed, handshake rejected, session key failed, not activated,
-  ended, state unreadable, silent, no readings, frames could not be decrypted, no usable expression).
+  ended, state unreadable, silent, no readings, frames could not be decrypted, no usable expression,
+  another app using the sensor).
   A reading clears it.
 
 ## What differs from JugglucoNG because of iOS or the missing cloud

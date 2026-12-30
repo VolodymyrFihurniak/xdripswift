@@ -59,6 +59,8 @@ enum OttaiLinkProblem: String, Codable {
     case noReadings
     case frameNotDecryptable
     case noExpression
+    /// Live frames stopped following the counter: another app signed in and changed the key of this link.
+    case staleSessionKey
 }
 
 /// Everything the driver learns about one sensor, kept per Bluetooth address in UserDefaults so the
@@ -354,6 +356,13 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var noReadingsToken = 0
 
     private var released = false
+
+    // stale session key: the monitor is per link, the counts and the pause outlast it
+    private var sessionKeyMonitor = OttaiSessionKeyMonitor()
+    private var staleKeyRecoveries = 0
+    /// `uptimeMs()` before which iOS may not connect again (0 = no pause).
+    private var staleKeyNotBeforeMs: Int64 = 0
+    private var disconnectedPeripheral: CBPeripheral?
     private var phase: Phase = .connecting
     private var authStep: AuthStep = .idle
     private var characteristics = [CBUUID: CBCharacteristic]()
@@ -438,7 +447,11 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     /// The wall clock minus a clock that runs while the phone sleeps and is never set (JugglucoNG uses
     /// `elapsedRealtime`): it changes only when the phone clock is set.
     private func clockOffsetMs(at wallMs: Int64) -> Int64 {
-        return wallMs - Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000)
+        return wallMs - uptimeMs()
+    }
+
+    private func uptimeMs() -> Int64 {
+        return Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000)
     }
 
     private func nowMs() -> Int64 {
@@ -623,6 +636,7 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         }
         invalidateConnection()
         phase = .connecting
+        disconnectedPeripheral = peripheral
         super.centralManager(central, didDisconnectPeripheral: peripheral, error: error)
     }
 
@@ -631,6 +645,16 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         loadStateIfNeeded()
         if state.strangerRejected {
             logLine("in reconnectAfterDisconnect, this peripheral did not match the sensor material, not reconnecting")
+            return
+        }
+        let pauseMs = staleKeyNotBeforeMs - uptimeMs()
+        if pauseMs > 0, let peripheral = disconnectedPeripheral, currentMaterialAvailable() {
+            // iOS does the waiting, also while the app is suspended
+            central.connect(peripheral, options: [
+                CBConnectPeripheralOptionNotifyOnConnectionKey: true,
+                CBConnectPeripheralOptionNotifyOnDisconnectionKey: true,
+                CBConnectPeripheralOptionStartDelayKey: NSNumber(value: (pauseMs + 999) / 1000)
+            ])
             return
         }
         scheduleReconnect(central, delay: reconnectDelayForState())
@@ -707,6 +731,7 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         appTime3 = []
         appIndex = 0
         sessionKeyHex = ""
+        sessionKeyMonitor.reset()
         liveReadsInFlight = 0
         lastLiveNotifyAtMs = 0
         decryptFailuresInRow = 0
@@ -1331,6 +1356,21 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
 
+        if live, let dataNo = records.last.flatMap(OttaiParser.parseRecord)?.dataNo {
+            switch observeSessionKey(dataNo: dataNo, receivedAtMs: receivedAtMs) {
+            case .coherent:
+                break
+            case .incoherent:
+                state.learnedRecordSize = widthBeforeFrame
+                logLine("in handleGlucosePayload, live counter \(dataNo) does not follow the last one, frame held", type: .error)
+                return
+            case .staleSessionKey:
+                state.learnedRecordSize = widthBeforeFrame
+                recoverFromStaleSessionKey(dataNo: dataNo)
+                return
+            }
+        }
+
         let method = loaded.resolvedMethod
         let coefficients = loaded.coefficients
         let startMs = effectiveStartMs()
@@ -1384,6 +1424,10 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
             }
         }
         state.pipeline = pipeline.persisted
+        if live && !result.emitted.isEmpty {
+            staleKeyRecoveries = 0
+            staleKeyNotBeforeMs = 0
+        }
         persistState()
 
         deliver(result.emitted, live: live)
@@ -1412,6 +1456,30 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
             noteGap(start: range.lowerBound, endExclusive: range.upperBound)
             startNextGapIfIdle()
         }
+    }
+
+    /// The counter of a live frame against the last one the driver accepted.
+    private func observeSessionKey(dataNo: Int, receivedAtMs: Int64) -> OttaiSessionKeyMonitor.Verdict {
+        let persisted = pipeline.persisted
+        let accepted = persisted.lastAcceptedDataNo >= 0
+        let lastReadingMs = state.lastReadingDate.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0
+        return sessionKeyMonitor.observe(
+            latestDataNo: dataNo, nowMs: receivedAtMs,
+            knownAcceptedDataNo: accepted ? persisted.lastAcceptedDataNo : persisted.lastDataNo,
+            knownAcceptedAtMs: accepted ? persisted.lastAcceptedSampleMs : lastReadingMs)
+    }
+
+    /// Glucy bf5738a38: the sensor's key changed under this link, so the driver drops it and signs in again,
+    /// after a pause that grows while it keeps happening.
+    private func recoverFromStaleSessionKey(dataNo: Int) {
+        staleKeyRecoveries += 1
+        let delayMs = OttaiSessionKeyMonitor.reconnectDelayMs(attempt: staleKeyRecoveries)
+        staleKeyNotBeforeMs = uptimeMs() + delayMs
+        logLine("in recoverFromStaleSessionKey, stale session key \(staleKeyRecoveries) in a row (counter \(dataNo)), another app may be connected, reconnecting in \(delayMs / 1000) s", type: .error)
+        noteProblem(.staleSessionKey)
+        // nothing more is read with this key
+        sessionKeyHex = ""
+        disconnect()
     }
 
     // MARK: - history
