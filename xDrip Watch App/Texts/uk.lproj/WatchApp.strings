@@ -115,3 +115,17 @@
 "directWatchPending" = "Очікує";
 "directWatchKeepWatchAwakeForHandoff" = "Не дайте цьому екрану згаснути, доки перемикання не завершиться.";
 "directWatchOpenPhoneForHandoff" = "Відкрийте застосунок на iPhone і тримайте обидва пристрої поруч.";
+
+/* Watch treatment log */
+"watchLogCarbs" = "Вуглеводи";
+"watchLogInsulin" = "Інсулін";
+"watchLogSave" = "Зберегти";
+"watchLogDelete" = "Видалити";
+"watchLogDeleteEntry" = "Видалити цей запис?";
+"watchLogWaiting" = "Чекає на iPhone";
+"watchLogEmpty" = "Немає записів за 12 годин";
+"watchLogGrams" = "г";
+"watchLogUnits" = "ОД";
+"watchLogBasal" = "Базал";
+"watchLogBgCheck" = "Перевірка крові";
+"watchLogNote" = "Нотатка";

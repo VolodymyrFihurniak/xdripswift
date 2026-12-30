@@ -24,4 +24,52 @@ class Texts_WatchApp {
         return NSLocalizedString("noSensorData", tableName: filename, bundle: Bundle.main, value: "No sensor data", comment: "watch app - text for no sensor data")
     }()
 
+    static let watchLogCarbs: String = {
+        return NSLocalizedString("watchLogCarbs", tableName: filename, bundle: Bundle.main, value: "Carbs", comment: "watch app - button to log carbs")
+    }()
+
+    static let watchLogInsulin: String = {
+        return NSLocalizedString("watchLogInsulin", tableName: filename, bundle: Bundle.main, value: "Insulin", comment: "watch app - button to log insulin")
+    }()
+
+    static let watchLogSave: String = {
+        return NSLocalizedString("watchLogSave", tableName: filename, bundle: Bundle.main, value: "Save", comment: "watch app - save a logged treatment")
+    }()
+
+    static let watchLogDelete: String = {
+        return NSLocalizedString("watchLogDelete", tableName: filename, bundle: Bundle.main, value: "Delete", comment: "watch app - delete a logged treatment")
+    }()
+
+    static let watchLogDeleteEntry: String = {
+        return NSLocalizedString("watchLogDeleteEntry", tableName: filename, bundle: Bundle.main, value: "Delete this entry?", comment: "watch app - confirm deleting a treatment")
+    }()
+
+    static let watchLogWaiting: String = {
+        return NSLocalizedString("watchLogWaiting", tableName: filename, bundle: Bundle.main, value: "Waiting for iPhone", comment: "watch app - treatment not yet saved by the phone")
+    }()
+
+    static let watchLogEmpty: String = {
+        return NSLocalizedString("watchLogEmpty", tableName: filename, bundle: Bundle.main, value: "No entries in 12 hours", comment: "watch app - empty treatment list")
+    }()
+
+    static let watchLogGrams: String = {
+        return NSLocalizedString("watchLogGrams", tableName: filename, bundle: Bundle.main, value: "g", comment: "watch app - grams unit")
+    }()
+
+    static let watchLogUnits: String = {
+        return NSLocalizedString("watchLogUnits", tableName: filename, bundle: Bundle.main, value: "U", comment: "watch app - insulin unit")
+    }()
+
+    static let watchLogBasal: String = {
+        return NSLocalizedString("watchLogBasal", tableName: filename, bundle: Bundle.main, value: "Basal", comment: "watch app - basal injection row")
+    }()
+
+    static let watchLogBgCheck: String = {
+        return NSLocalizedString("watchLogBgCheck", tableName: filename, bundle: Bundle.main, value: "BG check", comment: "watch app - blood glucose check row")
+    }()
+
+    static let watchLogNote: String = {
+        return NSLocalizedString("watchLogNote", tableName: filename, bundle: Bundle.main, value: "Note", comment: "watch app - note row")
+    }()
+
 }

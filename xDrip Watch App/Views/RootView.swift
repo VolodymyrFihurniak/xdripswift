@@ -8,6 +8,9 @@
 
 import SwiftUI
 import Combine
+#if canImport(WatchKit)
+import WatchKit
+#endif
 
 struct RootView: View {
     var onCollectedReadings: () -> Void = {}
@@ -27,6 +30,10 @@ struct RootView: View {
     
     var body: some View {
         TabView(selection: $selectedPage) {
+            // treatment log, one swipe above the main page
+            WatchJournalView()
+                .tag(WatchAppPage.journal.rawValue)
+
             // normal main page
             MainView(hoursToShowIndex: $hoursToShowIndex, chartRangeEndDate: $chartEndDate)
                 .modifier(DirectWatchCollectionGesture())
@@ -63,6 +70,10 @@ struct RootView: View {
         .onChange(of: selectedPage, initial: true) { _, page in
             if page == WatchAppPage.agp.rawValue && scenePhase == .active { requestAGP() }
         }
+        // A new or removed mark must not wait for the next chart advance.
+        .onChange(of: watchState.treatmentJournal) { _, _ in
+            chartEndDate = max(chartEndDate, Date())
+        }
         .onChange(of: watchState.watchCollectionViewAvailable) { _, available in
             if !available && selectedPage == WatchAppPage.directWatch.rawValue {
                 selectedPage = WatchAppPage.main.rawValue
@@ -73,6 +84,7 @@ struct RootView: View {
                 let now = Date()
                 chartEndDate = max(now, watchState.bgReadingDate() ?? now)
                 refreshWatchState(at: now)
+                watchState.sendTreatmentCommands()
                 if selectedPage == WatchAppPage.agp.rawValue { requestAGP() }
                 watchState.directWatchCollector.foreground()
                 if watchState.watchCollectionConfigured && !watchState.directWatchCollector.isPaused {
@@ -119,6 +131,7 @@ private enum WatchAppPage: Int {
     case agp = 1
     case bigNumber = 2
     case directWatch = 3
+    case journal = 4
 }
 
 #if os(watchOS)
@@ -139,4 +152,161 @@ struct RootViewTabViewStyleModifier: ViewModifier {
 
 #Preview {
     RootView()
+}
+
+// MARK: - Treatment log (Glucy #1248)
+
+extension WatchTreatment.Kind: Identifiable {
+    var id: String { rawValue }
+}
+
+/// Carbs and insulin logged on the watch, above the last 12 hours of treatments.
+struct WatchJournalView: View {
+    @EnvironmentObject var watchState: WatchStateModel
+    @State private var entryKind: WatchTreatment.Kind?
+    @State private var deletion: WatchTreatment?
+
+    var body: some View {
+        let rows = watchState.treatmentJournal.rows(now: Date())
+        List {
+            Button { entryKind = .carbs } label: {
+                Label(Texts_WatchApp.watchLogCarbs, systemImage: GlucoseChartTreatmentStyle.carbsSymbol)
+                    .foregroundStyle(GlucoseChartTreatmentStyle.carbsColor)
+            }
+            Button { entryKind = .insulin } label: {
+                Label(Texts_WatchApp.watchLogInsulin, systemImage: GlucoseChartTreatmentStyle.bolusSymbol)
+                    .foregroundStyle(GlucoseChartTreatmentStyle.bolusColor)
+            }
+            if rows.isEmpty {
+                Text(Texts_WatchApp.watchLogEmpty)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(rows) { row in
+                WatchJournalRow(row: row)
+                    .onTapGesture {
+                        // Only entries logged on this watch can be deleted from it.
+                        if row.treatment.commandID != nil { deletion = row.treatment }
+                    }
+            }
+        }
+        .sheet(item: $entryKind) { WatchTreatmentEntryView(kind: $0) }
+        .confirmationDialog(Texts_WatchApp.watchLogDeleteEntry,
+                            isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+                            presenting: deletion) { treatment in
+            Button(Texts_WatchApp.watchLogDelete, role: .destructive) {
+                if let commandID = treatment.commandID { watchState.deleteTreatment(commandID: commandID) }
+            }
+        }
+    }
+}
+
+struct WatchJournalRow: View {
+    let row: WatchTreatmentJournal.Row
+    @EnvironmentObject var watchState: WatchStateModel
+
+    var body: some View {
+        HStack {
+            Image(systemName: symbol)
+                .foregroundStyle(color)
+            VStack(alignment: .leading) {
+                Text(title)
+                if row.isPending {
+                    Text(Texts_WatchApp.watchLogWaiting)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Text(Date(timeIntervalSince1970: row.treatment.date), style: .time)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var title: String {
+        let treatment = row.treatment
+        switch treatment.kind {
+        case .carbs:
+            return "\(treatment.value.formatted(.number.precision(.fractionLength(0)))) \(Texts_WatchApp.watchLogGrams)"
+        case .insulin:
+            return "\(treatment.value.formatted(.number.precision(.fractionLength(0...2)))) \(Texts_WatchApp.watchLogUnits)"
+        case .basalInjection:
+            return "\(Texts_WatchApp.watchLogBasal) \(treatment.value.formatted(.number.precision(.fractionLength(0...2)))) \(Texts_WatchApp.watchLogUnits)"
+        case .bgCheck:
+            return "\(Texts_WatchApp.watchLogBgCheck) \(treatment.value.mgDlToMmolAndToString(mgDl: watchState.isMgDl))"
+        case .note:
+            return treatment.note ?? Texts_WatchApp.watchLogNote
+        }
+    }
+
+    private var symbol: String {
+        switch row.treatment.kind {
+        case .carbs: return GlucoseChartTreatmentStyle.carbsSymbol
+        case .insulin: return GlucoseChartTreatmentStyle.bolusSymbol
+        case .basalInjection: return GlucoseChartTreatmentStyle.basalInjectionSymbol
+        case .bgCheck: return GlucoseChartTreatmentStyle.bgCheckSymbol
+        case .note: return GlucoseChartTreatmentStyle.noteSymbol
+        }
+    }
+
+    private var color: Color {
+        switch row.treatment.kind {
+        case .carbs: return GlucoseChartTreatmentStyle.carbsColor
+        case .insulin: return GlucoseChartTreatmentStyle.bolusColor
+        case .basalInjection: return GlucoseChartTreatmentStyle.basalInjectionColor
+        case .bgCheck: return GlucoseChartTreatmentStyle.bgCheckInnerColor
+        case .note: return GlucoseChartTreatmentStyle.noteColor
+        }
+    }
+}
+
+/// One amount, set with the buttons or the Digital Crown.
+struct WatchTreatmentEntryView: View {
+    let kind: WatchTreatment.Kind
+    @EnvironmentObject var watchState: WatchStateModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var amount: Double
+
+    init(kind: WatchTreatment.Kind) {
+        self.kind = kind
+        _amount = State(initialValue: WatchTreatmentInput.defaultAmount(kind))
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(kind == .insulin ? Texts_WatchApp.watchLogInsulin : Texts_WatchApp.watchLogCarbs)
+                .font(.headline)
+            HStack {
+                Button { amount = WatchTreatmentInput.stepped(amount, kind, up: false) } label: {
+                    Image(systemName: "minus")
+                }
+                Text(amountText)
+                    .font(.title3.monospacedDigit())
+                    .frame(maxWidth: .infinity)
+                    .focusable()
+                    .digitalCrownRotation($amount, from: WatchTreatmentInput.range(kind).lowerBound,
+                                          through: WatchTreatmentInput.range(kind).upperBound,
+                                          by: WatchTreatmentInput.crownStep(kind), sensitivity: .medium,
+                                          isContinuous: false, isHapticFeedbackEnabled: true)
+                Button { amount = WatchTreatmentInput.stepped(amount, kind, up: true) } label: {
+                    Image(systemName: "plus")
+                }
+            }
+            Button(Texts_WatchApp.watchLogSave) {
+                watchState.logTreatment(kind, value: amount)
+                #if os(watchOS)
+                WKInterfaceDevice.current().play(.success)
+                #endif
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    private var amountText: String {
+        let value = WatchTreatmentInput.rounded(amount, kind)
+        let unit = kind == .insulin ? Texts_WatchApp.watchLogUnits : Texts_WatchApp.watchLogGrams
+        return "\(value.formatted(.number.precision(.fractionLength(0...1)))) \(unit)"
+    }
 }
