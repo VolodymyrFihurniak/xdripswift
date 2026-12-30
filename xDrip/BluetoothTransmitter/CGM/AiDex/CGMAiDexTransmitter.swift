@@ -198,6 +198,8 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     private struct SampleToDeliver {
         let date: Date
         let mgdl: Float
+        /// Skin temperature of the same minute (`i2`), NaN when the sensor sent none.
+        var temperatureC: Float = .nan
     }
 
     // MARK: - timing
@@ -1386,7 +1388,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
         lastGlucoseTime = sampleDate
-        deliver([SampleToDeliver(date: sampleDate, mgdl: frame.glucoseMgDl)], live: true)
+        deliver([SampleToDeliver(date: sampleDate, mgdl: frame.glucoseMgDl, temperatureC: frame.temperatureC)], live: true)
     }
 
     /// 5-byte keepalive: bytes 1-2 are the battery voltage in millivolts, as the vendor driver reads them.
@@ -1756,7 +1758,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         }
 
         let samples = storable.map {
-            SampleToDeliver(date: start.addingTimeInterval(Double($0.offsetMinutes) * 60), mgdl: $0.glucoseMgDl)
+            SampleToDeliver(date: start.addingTimeInterval(Double($0.offsetMinutes) * 60), mgdl: $0.glucoseMgDl, temperatureC: $0.temperatureC)
         }
         if let newestOffset = storable.map({ $0.offsetMinutes }).max(), newestOffset > lastHistoryNewestOffset {
             lastHistoryNewestOffset = newestOffset
@@ -1796,6 +1798,13 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     // MARK: - delivery to xDrip
 
     private func deliver(_ samples: [SampleToDeliver], live: Bool) {
+        // kept for every minute, also one whose glucose is not delivered (display only)
+        if let address = deviceAddress {
+            SibionicsSkinTemperatureStore.record(
+                samples.compactMap { SibionicsSkinTemperatureStore.sample(date: $0.date, celsius: Double($0.temperatureC)) },
+                for: address
+            )
+        }
         let valid = samples.filter {
             Int($0.mgdl) >= AiDexHistoryMerge.minValidGlucoseMgDl && Int($0.mgdl) <= AiDexHistoryMerge.maxValidGlucoseMgDl
         }

@@ -925,8 +925,17 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
             softwareVersion: identity.software,
             warmupMinutes: profile.warmupMinutes
         ), record.subtype == ICanConstants.snSubtypeGlucose, let field = record.glucose else { return }
+        noteSkinTemperature(record)
         addHistorySample(sequence: record.sequence, mgdl: field.mgdl, now: Date())
         historyProgressed()
+    }
+
+    /// History records carry the skin temperature; live frames have zero fill there (display only).
+    private func noteSkinTemperature(_ record: ICanHistoryRecord) {
+        guard let address = deviceAddress, let temperature = record.temperatureC,
+              let date = ICanTimeline.resolve(sequence: record.sequence, now: Date(), clock: clock, requireRecent: false),
+              let sample = SibionicsSkinTemperatureStore.sample(date: date, celsius: Double(temperature)) else { return }
+        SibionicsSkinTemperatureStore.record([sample], for: address)
     }
 
     private func addHistorySample(sequence: Int, mgdl: Float, now: Date) {

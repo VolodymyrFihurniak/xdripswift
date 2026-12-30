@@ -17,7 +17,9 @@ sensor whose name looks like an AiDex sensor (`AiDEX…`, `LinX…`, `CGM…`, `
 `IndiaX-…`, `VitaTok-…`, `RXC-…`, or a name that carries an `X-…` serial) and connects to the one you tap.
 Scanning runs in the foreground only; once a sensor is known the app reconnects to that sensor's address. The device screen shows
 the model, serial, firmware, hardware, rated wear time, whether a pairing key is stored, session
-start, expected end, battery voltage, last reading and the last link problem.
+start, expected end, battery voltage, skin temperature, last reading and the last link problem. The
+skin temperature (the sensor's `i2` channel, live and from history) also shows as a card in
+**Statistics → Summary**; it is for information only.
 
 ## Before you scan
 
@@ -97,7 +99,6 @@ available.
 - Blood-glucose calibration (`0x25`..`0x27` are parsed, never sent), BloodControl and the retained
   calibration.
 - The adaptive algorithm (Adaptive V2) and the algorithm controller: the sensor's own value is used.
-- The skin temperature sidecar (`AiDexTemperatureStore`).
 - Resetting or unpairing from the app. To pair with a sensor again, remove the pairing in iOS
   Bluetooth settings and delete the peripheral here.
 - Backup or export of the PAIR key. A new phone pairs afresh.

@@ -27,7 +27,8 @@ been rejected before; it connects to the one you tap. Once a sensor is known the
 The device screen shows the Bluetooth name, the sensor state (not activated, running, ended), the
 session start and expected end, the lifetime the sensor itself reported, the sensor temperature, the
 last reading and the last link problem, and a second section for the sensor material (import from the
-clipboard, remove).
+clipboard, remove). The temperature also shows as a card in **Statistics → Summary**, for information
+only.
 
 ## Before you scan
 

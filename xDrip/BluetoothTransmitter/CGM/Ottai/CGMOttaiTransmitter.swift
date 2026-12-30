@@ -1741,6 +1741,11 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
             }
             deliverable.append(sample)
         }
+        if let address = deviceAddress {
+            SibionicsSkinTemperatureStore.record(deliverable.compactMap {
+                SibionicsSkinTemperatureStore.sample(date: Date(timeIntervalSince1970: Double($0.sampleMs) / 1000), celsius: $0.temperatureC)
+            }, for: address)
+        }
         guard !deliverable.isEmpty, let newest = deliverable.max(by: { $0.sampleMs < $1.sampleMs }) else { return }
         if live || newest.sampleMs >= streamingStartedAtMs { readingOnThisLink = true }
 

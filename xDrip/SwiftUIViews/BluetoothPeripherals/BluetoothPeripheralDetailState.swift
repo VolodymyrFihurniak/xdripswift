@@ -1315,6 +1315,17 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         )
     }
 
+    /// The last skin temperature the sensor at `address` reported, and how long ago.
+    private func skinTemperatureRow(id: String, address: String) -> BluetoothPeripheralDetailRow {
+        row(
+            id: id,
+            title: Texts_BluetoothPeripheralView.sibionicsSkinTemperature,
+            detail: SibionicsSkinTemperatureStore.latest(for: address).map {
+                "\(SibionicsSkinTemperatureStore.text($0.celsius)) · \(RelativeDateTimeFormatter().localizedString(for: $0.date, relativeTo: Date()))"
+            } ?? Texts_BluetoothPeripheralView.sibionicsNotReported
+        )
+    }
+
     /// What the sensor reported about itself: battery, Device Information, and the wire protocol
     /// and registration key group that produced readings.
     private func sibionicsDeviceInfoSection(address: String, isSibionics1: Bool) -> BluetoothPeripheralDetailSection {
@@ -1338,14 +1349,7 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             detailIndicator: battery.map { SettingsIndicator(color: $0.percentage <= 10 ? Color.red : $0.percentage <= 25 ? Color.orange : Color.green) }
         )) }
         // The sensor's own thermometer, from the minutes it reported (display only).
-        let skinTemperature = SibionicsSkinTemperatureStore.latest(for: address)
-        rows.append(row(
-            id: "sibionics-skin-temperature",
-            title: Texts_BluetoothPeripheralView.sibionicsSkinTemperature,
-            detail: skinTemperature.map {
-                "\(SibionicsSkinTemperatureStore.text($0.celsius)) · \(RelativeDateTimeFormatter().localizedString(for: $0.date, relativeTo: Date()))"
-            } ?? Texts_BluetoothPeripheralView.sibionicsNotReported
-        ))
+        rows.append(skinTemperatureRow(id: "sibionics-skin-temperature", address: address))
         let fields: [(Sibionics2DeviceStatus.Field, String)] = [
             (.modelNumber, Texts_BluetoothPeripheralView.sibionicsModel),
             (.firmwareRevision, Texts_BluetoothPeripheralView.sibionicsFirmware),
@@ -4126,6 +4130,12 @@ private extension BluetoothPeripheralDetailState {
             )
         ])
 
+        // only history records carry it, so the row appears once one has
+        let address = bluetoothPeripheral.blePeripheral.address
+        if SibionicsSkinTemperatureStore.latest(for: address) != nil {
+            rows.append(skinTemperatureRow(id: "ican-skin-temperature", address: address))
+        }
+
         return [
             BluetoothPeripheralDetailSection(
                 id: "ican",
@@ -4181,6 +4191,7 @@ private extension BluetoothPeripheralDetailState {
             row(id: "aidex-session-start", title: Texts_BluetoothPeripheralView.aiDexSessionStart, detail: state.sensorStartDate?.formatted()),
             row(id: "aidex-expected-end", title: Texts_BluetoothPeripheralView.aiDexExpectedEnd, detail: expectedEnd?.formatted()),
             row(id: "aidex-battery", title: Texts_BluetoothPeripheralView.aiDexBattery, detail: batteryDetail),
+            skinTemperatureRow(id: "aidex-skin-temperature", address: address),
             row(
                 id: "aidex-last-reading",
                 title: Texts_BluetoothPeripheralView.aiDexLastReading,
@@ -4273,6 +4284,7 @@ private extension BluetoothPeripheralDetailState {
                 detail: state.lastGlucoseId >= 0 ? String(state.lastGlucoseId) : nil
             ),
             row(id: "anytime-battery", title: Texts_BluetoothPeripheralView.anytimeBattery, detail: batteryDetail),
+            skinTemperatureRow(id: "anytime-skin-temperature", address: address),
             row(id: "anytime-last-reading", title: Texts_BluetoothPeripheralView.anytimeLastReading, detail: lastReadingDetail),
             row(id: "anytime-working-current", title: Texts_BluetoothPeripheralView.anytimeWorkingCurrent, detail: currentDetail(state.iwNa)),
             row(id: "anytime-baseline-current", title: Texts_BluetoothPeripheralView.anytimeBaselineCurrent, detail: currentDetail(state.ibNa)),

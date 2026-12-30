@@ -133,8 +133,11 @@ at `master`, so a new section opens only after it is merged.
   Support/sibionics-source, new session = new journal. `probeCodeDidChange` (sensitivity, model, GS3) replays
   the contiguous journal locally a day per step (`replayFromJournal`), then asks the sensor for newer minutes.
   Backups carry the journals (`BackupPayload.sibionicsSourceJournals`), restored by merge, phone wins.
-- **Skin temperature** (`SibionicsSkinTemperatureStore`, end of `Sibionics2ReadingBatchProcessor.swift`; JugglucoNG
-  `SensorTemperature` + Statistics temperature card; display only, never feeds glucose): recorded in `process` for every
+- **Skin temperature** (`SibionicsSkinTemperatureStore`, end of `Sibionics2ReadingBatchProcessor.swift`, used by every
+  sensor that reports one; JugglucoNG `SensorTemperature` + Statistics temperature card; display only, never feeds
+  glucose): AiDex records in `deliver` (live `i2` and 0x24 history), Anytime in `flushDeliveries`, Ottai in `deliver`,
+  iCan from encrypted history records only (live frames are zero there; its device row shows once one arrived; the
+  original-history temperature request is not ported). Sibionics records in `process` for every
   unique minute (live, history, journal replay), one sample per five-minute window (newest wins, keyed by time so replays
   never double count), last 48 h from the newest sample, one JSON per sensor in Application Support/`sibionics-temperature`,
   cleared with the peripheral. Shown as a row in the device info section and as a card in Statistics > CGM data (series of
@@ -547,7 +550,7 @@ v39 iCan + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.aiD
 factory-calibrated values, 1-minute readings). iOS has no bond-state API: "paired here" = a stored key, pairing happens on the first `F001` access, and the
 `F001` values bypass `super` (the base class traces every received value). F-series sensors (`AiDEX F-…`, cloud-provisioned keys) are refused with a clear
 link problem. Skipped on purpose: `AiDexCnCloudClient` (China cloud key endpoint, spoofed `X-Forwarded-For`; never port it), default-parameter provisioning,
-the wear-profile catalogue beyond each model's rated days, broadcast scan / `0x11` parser and BLE continuity sync, blood-glucose calibration / BloodControl, Adaptive V2, temperature sidecar,
+the wear-profile catalogue beyond each model's rated days, broadcast scan / `0x11` parser and BLE continuity sync, blood-glucose calibration / BloodControl, Adaptive V2,
 reset/unpair actions, PAIR key backup, history beyond 24 h.
 
 Anytime / Yuwell CGM (`docs/anytime.md`, JugglucoNG `drivers/anytime`; **uncompiled, never tried on a real sensor**):
