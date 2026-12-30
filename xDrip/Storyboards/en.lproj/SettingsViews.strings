@@ -1633,3 +1633,23 @@
 "reliability.silent.footer" = "These ring like a Clock alarm, even in Silent mode or during a Focus.";
 "reliability.silent.test" = "Test in 15 seconds";
 "reliability.silent.testTitle" = "Test alarm";
+
+/* History file import (Glucy, Juggluco, CSV) */
+"historyImport.title" = "Glucy, Juggluco or CSV file";
+"historyImport.chooseFiles" = "Choose Files";
+"historyImport.formats" = "History exported by Glucy or Juggluco, or a CSV with date, time and glucose columns.";
+"historyImport.count" = "Count";
+"historyImport.range" = "Range";
+"historyImport.skip" = "Do not import";
+"historyImport.labels" = "Juggluco Labels";
+"historyImport.labelsFooter" = "Exercise amounts are taken as minutes.";
+"historyImport.unsupported" = "Blood pressure and temp basal";
+"historyImport.localOnly" = "Imported data is not sent to Nightscout or Loop.";
+"historyImport.recentInsulin" = "Recent insulin doses count toward insulin on board.";
+"historyImport.nightscoutFirst" = "If you use Nightscout, set it up first, so its entries are not added twice.";
+"historyImport.done" = "Import Finished";
+"historyImport.alreadyThere" = "Already in the App";
+"historyImport.tooOld" = "Older Than Retention";
+"historyImport.tooOldFooter" = "Raise the retention period under Manage Data to keep older history.";
+"historyImport.nothing" = "There is nothing to import in these files.";
+"historyImport.unreadable" = "%@ has no columns the app can read.";

@@ -2105,3 +2105,23 @@
 "reliability.silent.test" = "Перевірити через 15 секунд";
 "reliability.silent.testTitle" = "Тестове оповіщення";
 "settingsviews_cleanDataCalibrationsDeleted" = "Калібрування видалено";
+
+/* History file import (Glucy, Juggluco, CSV) */
+"historyImport.title" = "Файл Glucy, Juggluco або CSV";
+"historyImport.chooseFiles" = "Вибрати файли";
+"historyImport.formats" = "Історія, експортована з Glucy чи Juggluco, або CSV зі стовпцями дати, часу та глюкози.";
+"historyImport.count" = "Кількість";
+"historyImport.range" = "Діапазон";
+"historyImport.skip" = "Не імпортувати";
+"historyImport.labels" = "Мітки Juggluco";
+"historyImport.labelsFooter" = "Кількість для тренувань вважається хвилинами.";
+"historyImport.unsupported" = "Тиск і тимчасовий базал";
+"historyImport.localOnly" = "Імпортовані дані не надсилаються в Nightscout і Loop.";
+"historyImport.recentInsulin" = "Недавні дози інсуліну враховуються в активному інсуліні.";
+"historyImport.nightscoutFirst" = "Якщо користуєтесь Nightscout, спершу налаштуйте його, щоб записи не задвоїлися.";
+"historyImport.done" = "Імпорт завершено";
+"historyImport.alreadyThere" = "Вже є в застосунку";
+"historyImport.tooOld" = "Старші за термін зберігання";
+"historyImport.tooOldFooter" = "Щоб зберегти старішу історію, збільште термін зберігання в «Керуванні даними».";
+"historyImport.nothing" = "У цих файлах немає чого імпортувати.";
+"historyImport.unreadable" = "У файлі %@ немає стовпців, які застосунок уміє читати.";

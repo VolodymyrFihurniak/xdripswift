@@ -78,6 +78,14 @@ that only show or check more, without touching alarms or uploads.
 | Libre 2 sensor status and last link problem | **Devices**, the Libre 2 screen | [Libre 2](../libre2-connection-and-status.md) |
 | Restart a Dexcom G6 session before it ends (off-label) | **Devices**, the G6 transmitter, **Session restart** | [G6 restart](../dexcom-g6-session-restart.md) |
 
+## Moving from Android
+
+Under **Settings → Data Management → Import Data**.
+
+| Feature | Where | More |
+| --- | --- | --- |
+| Bring readings and treatments from Glucy, Juggluco or a CSV file | **Glucy, Juggluco or CSV file** | [History import](../history-import.md) |
+
 ## Statistics and widgets
 
 | Feature | Where | More |

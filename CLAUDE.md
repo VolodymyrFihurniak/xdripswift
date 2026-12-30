@@ -764,6 +764,17 @@ Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncomp
 week at a time, treatments, two files in `tmp/csv-export`), the date screen at the end of `GenerateReportView.swift`, strings `common_csv_*`, tests
 `GlucoseCSVExportTests` at the end of `GMIStatisticsTests.swift`.
 
+## History import (Glucy, Juggluco, CSV)
+
+Settings → Data Management → Import Data → "Glucy, Juggluco or CSV file" (`docs/history-import.md`; **never compiled by Xcode or tried
+with a real export**). Everything is in `ImportDataView.swift`: `HistoryFileParser`/`HistoryFileRowReader` (columns found by header
+name), `HistoryImportPlanner` (the app's own data wins: 30 s window, periods covered at ≤ 15 min spacing; treatments within 60 s with
+the same amount), `HistoryImportWriter` (child context, batches of 1000, main then private save), the review screen. Imported readings
+carry `NightscoutImportService.fileImportedBgReadingIDPrefix` (`file-import:`), so `isImportedBgReadingID` keeps them off Nightscout and
+Loop; imported treatments are `uploaded = true` with `EmptyId`. Glucy quirk: since commit 33d9f86ce its CSV preset rows are one cell
+short of the header (read from the first filled cell after `RecordType`); Juggluco writes mg/dL for every glucose column but `mmol/L`.
+Tests `HistoryImportTests` (end of `DataManagementServiceTests.swift`), numbers from `tools/history_import_reference.py`.
+
 ## Localisation
 
 Ukrainian and English are complete; other languages are left as upstream has them. Every new
