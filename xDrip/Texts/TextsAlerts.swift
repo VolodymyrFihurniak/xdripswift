@@ -163,4 +163,32 @@ class Texts_Alerts {
         return NSLocalizedString("alertTypeWarning", tableName: filename, bundle: Bundle.main, value: "Warning", comment: "text to show a warning alarm type")
     }()
     
+    static let testAlarm: String = {
+        return NSLocalizedString("alerts_testAlarm", tableName: filename, bundle: Bundle.main, value: "Test alarm", comment: "Button and dialog title of the test of an alarm")
+    }()
+    
+    static let testAlarmNow: String = {
+        return NSLocalizedString("alerts_testAlarmNow", tableName: filename, bundle: Bundle.main, value: "Now", comment: "Test the alarm right away")
+    }()
+    
+    static let testAlarmDelayed: String = {
+        return NSLocalizedString("alerts_testAlarmDelayed", tableName: filename, bundle: Bundle.main, value: "In 10 seconds (lock the phone)", comment: "Test the alarm after a moment")
+    }()
+    
+    static let testAlarmMarker: String = {
+        return NSLocalizedString("alerts_testAlarmMarker", tableName: filename, bundle: Bundle.main, value: "TEST", comment: "Marks the title of a test alarm")
+    }()
+    
+    static let testAlarmDetail: String = {
+        return NSLocalizedString("alerts_testAlarmDetail", tableName: filename, bundle: Bundle.main, value: "Test alarm: nothing is snoozed", comment: "Shown on the screen of a test alarm")
+    }()
+    
+    static let testAlarmSounding: String = {
+        return NSLocalizedString("alerts_testAlarmSounding", tableName: filename, bundle: Bundle.main, value: "An alarm is sounding. Test when it has stopped.", comment: "Why no test was made")
+    }()
+    
+    static let testAlarmQuiet: String = {
+        return NSLocalizedString("alerts_testAlarmQuiet", tableName: filename, bundle: Bundle.main, value: "Quiet window: no sound or vibration now, a real alarm would be the same.", comment: "The test is silent because of the quiet window")
+    }()
+    
 }

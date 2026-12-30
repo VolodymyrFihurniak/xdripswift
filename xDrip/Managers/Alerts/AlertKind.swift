@@ -1652,6 +1652,27 @@ extension UNNotificationSetting {
     }
 }
 
+// MARK: - Glucose context
+
+extension AlertKind {
+    /// Glucose alarms show the value and its chart; device, calibration and missing data warnings stay text only.
+    var includesGlucose: Bool {
+        switch self {
+        case .verylow, .low, .high, .veryhigh, .fastdrop, .fastrise, .predictedLow, .predictedHigh, .persistentHigh:
+            return true
+        case .missedreading, .calibration, .batterylow, .phonebatterylow, .notlooping,
+             .sensorTransmitterFailure, .dexcomG5BatteryLow, .dexcomG7BatteryLow, .sensorEndingSoon, .sensorExpectedExpiry:
+            return false
+        }
+    }
+
+    /// What a test of this alarm says after its title: the latest value, as a real glucose alarm does.
+    func testAlarmBody(lastBgReading: BgReading?) -> String {
+        guard includesGlucose, let lastBgReading else { return "" }
+        return createAlertBodyForBgReadingAlerts(bgReading: lastBgReading, alertKind: self)
+    }
+}
+
 // MARK: - Vibrate first
 
 /// Vibrate first (Settings > Alerts and notifications > Alerting): an immediate alarm only vibrates for a few seconds
@@ -1673,6 +1694,38 @@ enum AlarmVibrateFirstPolicy {
 
     static func isNotification(_ identifier: String, of kind: AlertKind) -> Bool {
         identifier == kind.notificationIdentifier() || identifier == delayedSoundIdentifier(for: kind)
+    }
+}
+
+// MARK: - Test alarm
+
+/// "Test alarm" in an alarm's schedule: the alarm arrives as a real one does, and nothing is snoozed or recorded.
+enum AlarmTestPolicy {
+    /// Marks the content of a test notification.
+    static let userInfoKey = "testAlarm"
+    static let identifierPrefix = "testAlarm."
+    /// The "lock the phone" test waits this long.
+    static let delaySeconds: TimeInterval = 10
+    /// The sound of a test stops by itself, even for an alarm type that repeats until answered.
+    static let maximumSoundSeconds: TimeInterval = 30
+
+    static func identifier(for kind: AlertKind) -> String {
+        identifierPrefix + String(kind.rawValue)
+    }
+
+    /// The second notification of a test that vibrates first.
+    static func delayedSoundIdentifier(for kind: AlertKind) -> String {
+        identifier(for: kind) + ".delayedSound"
+    }
+
+    /// The alarm a test notification stands for, nil for every other notification.
+    static func kind(of identifier: String) -> AlertKind? {
+        AlertKind.allCases.first { identifier == self.identifier(for: $0) || identifier == delayedSoundIdentifier(for: $0) }
+    }
+
+    /// What the test says: the alarm's own title, marked as a test.
+    static func title(_ alarmTitle: String, marker: String) -> String {
+        marker + ": " + alarmTitle.trimmingCharacters(in: .whitespaces)
     }
 }
 

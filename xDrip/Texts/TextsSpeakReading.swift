@@ -158,6 +158,10 @@ public static func setLanguageCode(code:String?) {
 
     /// The name a fired alarm is announced with. Nil for the alarms that are not spoken: device,
     /// calibration, battery and sensor expiry warnings.
+    static var testAlarm: String {
+        NSLocalizedString("alarm_test", tableName: filename, bundle: bundle!, value: "Test alarm", comment: "Said before the name of a tested alarm")
+    }
+
     static func alarmName(_ kind: AlertKind) -> String? {
         switch kind {
         case .verylow:

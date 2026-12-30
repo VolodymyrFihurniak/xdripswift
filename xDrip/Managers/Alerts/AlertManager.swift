@@ -8,6 +8,7 @@ import CoreData
 import os
 import UserNotifications
 import SwiftUI
+import UIKit
 
 /// Notification operations used by alerts and their tests.
 protocol AlertNotificationScheduling: AnyObject {
@@ -28,6 +29,35 @@ protocol SystemAlarmScheduling: AnyObject {
     func schedule(_ kind: AlertKind, at date: Date, title: String, soundFileName: String?, onFailure: (() -> Void)?)
     /// Silences and removes the system alarm of this kind.
     func cancel(_ kind: AlertKind)
+    /// An alarm a moment ahead that stands for no planned alarm, so that its Stop snoozes nothing.
+    func scheduleTest(after seconds: TimeInterval, title: String, soundFileName: String?)
+}
+
+extension SystemAlarmScheduling {
+    func scheduleTest(after seconds: TimeInterval, title: String, soundFileName: String?) {}
+}
+
+/// What happens to a requested test alarm.
+enum AlarmTestOutcome: Equatable {
+    case raised
+    /// The quiet window holds back sound and vibration now, as it would for a real alarm.
+    case quietWindow
+    /// A real alarm is sounding, so nothing is tested.
+    case alarmSounding
+}
+
+/// "Test alarm" on an alarm's schedule screen.
+struct AlarmTestRequest {
+    let kind: AlertKind
+    let alertType: AlertType
+    /// Seconds before the alarm is raised, so that the phone can be locked first.
+    let delay: TimeInterval
+    /// Called at once, on the main thread, with what happens.
+    let completion: (AlarmTestOutcome) -> Void
+}
+
+extension Notification.Name {
+    static let testAlarmRequested = Notification.Name("testAlarmRequested")
 }
 
 /// has a function to check if an alert needs to be raised, and also raised the alert notification if needed.
@@ -83,13 +113,15 @@ public class AlertManager: NSObject {
         let alertType: AlertType
         let entry: AlertEntry?
         let repeats: Bool
+        /// A test never protects itself from a real alarm.
+        var isTest = false
     }
 
     private var activeAlarm: AlarmPlayback?
     private var alarmConfigurationObserver: NSObjectProtocol?
 
     var protectedAlarmNotificationIdentifier: String? {
-        guard let activeAlarm, activeAlarm.repeats else { return nil }
+        guard let activeAlarm, activeAlarm.repeats, !activeAlarm.isTest else { return nil }
         return activeAlarm.kind.notificationIdentifier()
     }
 
@@ -107,6 +139,9 @@ public class AlertManager: NSObject {
     /// Reads fired alarms aloud
     private let alarmSpeaker: AlarmSpeaking
     private var systemAlarmStopObserver: NSObjectProtocol?
+    private var testAlarmObserver: NSObjectProtocol?
+    /// Keeps the app running while a delayed test waits.
+    private var testAlarmTask = UIBackgroundTaskIdentifier.invalid
 
     /// Last immediate Not Looping notification created during this app run.
     /// This throttles repeats without marking the alert as user-snoozed.
@@ -180,6 +215,12 @@ public class AlertManager: NSObject {
             self?.applySystemAlarmStops()
         }
         applySystemAlarmStops()
+
+        // "Test alarm" was tapped on an alarm's schedule screen.
+        testAlarmObserver = NotificationCenter.default.addObserver(forName: .testAlarmRequested, object: nil, queue: .main) { [weak self] notification in
+            guard let self, let request = notification.object as? AlarmTestRequest else { return }
+            request.completion(self.handle(request))
+        }
     }
     
     // MARK: - public functions
@@ -194,7 +235,8 @@ public class AlertManager: NSObject {
         // Keep the repeating alarm available for snoozing from its notification.
         validateRepeatingAlarm()
         let delayedSoundIdentifiers = AlertKind.allCases.map { AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: $0) }
-        uNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers: alertNotificationIdentifers.filter { $0 != protectedAlarmNotificationIdentifier } + delayedSoundIdentifiers)
+        let testIdentifiers = AlertKind.allCases.flatMap { [AlarmTestPolicy.identifier(for: $0), AlarmTestPolicy.delayedSoundIdentifier(for: $0)] }
+        uNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers: alertNotificationIdentifers.filter { $0 != protectedAlarmNotificationIdentifier } + delayedSoundIdentifiers + testIdentifiers)
         
         // Do not return early for Snooze All. Each enabled alert must still evaluate its condition so
         // the consumer log can explain that a real alarm condition was suppressed by the snooze.
@@ -486,6 +528,13 @@ public class AlertManager: NSObject {
     /// - returns:
     ///     - PickerViewData : contains data that user needs to pick from, nil means nothing to pick from
     public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) -> PickerViewData? {
+        // A test is silenced and, when tapped, shown; it snoozes nothing.
+        if let kind = AlarmTestPolicy.kind(of: response.notification.request.identifier) {
+            stopTestAlarm(kind: kind)
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return nil }
+            return createPickerViewData(forAlertKind: kind, content: response.notification.request.content, actionHandler: nil, cancelHandler: nil, isTest: true)
+        }
+
         // declare returnValue
         var returnValue: PickerViewData?
         
@@ -590,6 +639,14 @@ public class AlertManager: NSObject {
     /// - returns:
     ///     - PickerViewData : contains data that user needs to pick from, nil means nothing to pick from
     public func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) -> PickerViewData? {
+        let identifier = notification.request.identifier
+        if let kind = AlarmTestPolicy.kind(of: identifier) {
+            // The app is open: a test is still heard, so the sound of its notification plays.
+            completionHandler(notification.request.content.sound == nil ? [] : [.sound])
+            guard identifier == AlarmTestPolicy.identifier(for: kind) else { return nil }
+            return createPickerViewData(forAlertKind: kind, content: notification.request.content, actionHandler: nil, cancelHandler: nil, isTest: true)
+        }
+
         // declare returnValue
         var returnValue: PickerViewData?
         
@@ -632,7 +689,7 @@ public class AlertManager: NSObject {
     ///     - content : possible this pickerViewData is requested after user clicked an alert notification, in that case content is the content of that notification. It allows to re-use the sound, delay, etc. If nil then this is used for presnooze
     ///     - actionHandler : optional closure to execute after user clicks the ok button, the snooze it'self will be done by the pickerViewData, can be used for example to change the contents of a cell
     ///     - cancelHandler : optional closure to execute after user clicks the cancel button.
-    public func createPickerViewData(forAlertKind alertKind: AlertKind, content: UNNotificationContent?, actionHandler: (() -> Void)?, cancelHandler: (() -> Void)?) -> PickerViewData {
+    public func createPickerViewData(forAlertKind alertKind: AlertKind, content: UNNotificationContent?, actionHandler: (() -> Void)?, cancelHandler: (() -> Void)?, isTest: Bool = false) -> PickerViewData {
         // find the default snooze period, so we can set selectedRow in the pickerviewdata
         let defaultSnoozePeriodInMinutes = Int(alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: alertKind, forWhen: Date(), alertTypesAccessor: alertTypesAccessor).currentAlertEntry.alertType.snoozeperiod)
         
@@ -649,9 +706,16 @@ public class AlertManager: NSObject {
             }
         }
         
-        let pickerViewData = PickerViewData(withMainTitle: alertKind.configurationTitle(), withSubTitle: Texts_Alerts.selectSnoozeTime, withData: ConstantsAlerts.snoozeValueStrings, selectedRow: defaultRow, withPriority: .high, actionButtonText: Texts_Alerts.snooze, cancelButtonText: Texts_Common.Cancel, isFullScreen: true,
+        let pickerViewData = PickerViewData(withMainTitle: alertKind.configurationTitle(), withSubTitle: isTest ? Texts_Alerts.testAlarmDetail : Texts_Alerts.selectSnoozeTime, withData: ConstantsAlerts.snoozeValueStrings, selectedRow: defaultRow, withPriority: .high, actionButtonText: Texts_Alerts.snooze, cancelButtonText: Texts_Common.Cancel, isFullScreen: true,
                               onActionClick: {
                                   (snoozeIndex: Int) in
+            
+                                  // a test snoozes nothing
+                                  if isTest {
+                                      self.stopTestAlarm(kind: alertKind)
+                                      actionHandler?()
+                                      return
+                                  }
             
                                   // if sound is currently playing then stop it
                                   self.stopAlarmSound(alertKind: alertKind, cycleID: pickerCycleID)
@@ -701,6 +765,12 @@ public class AlertManager: NSObject {
                               onCancelClick: {
                                   () in
             
+                                  if isTest {
+                                      self.stopTestAlarm(kind: alertKind)
+                                      cancelHandler?()
+                                      return
+                                  }
+            
                                   // if sound is currently playing then stop it
                                   self.stopAlarmSound(alertKind: alertKind, cycleID: pickerCycleID)
             
@@ -718,6 +788,7 @@ public class AlertManager: NSObject {
             pickerViewData.alarmKind = alertKind
             pickerViewData.alarmDetail = content.userInfo[Self.alarmDetailKey] as? String
         }
+        pickerViewData.isTest = isTest
         return pickerViewData
     }
     
@@ -842,9 +913,9 @@ public class AlertManager: NSObject {
 
     /// Keep a repeating alarm audible unless an equally urgent or more urgent sound replaces it.
     func presentImmediateSound(alertKind: AlertKind, alertType: AlertType, entry: AlertEntry?, soundFileName: String?, content: UNMutableNotificationContent,
-                               soundDelay: TimeInterval = 0) {
+                               soundDelay: TimeInterval = 0, isTest: Bool = false) {
         guard soundFileName != "" else { return }
-        if let active = activeAlarm, active.repeats {
+        if let active = activeAlarm, active.repeats, !active.isTest {
             if active.kind == alertKind {
                 soundPlayer?.retryInterruptedPlayback()
                 return
@@ -852,7 +923,8 @@ public class AlertManager: NSObject {
             guard alertKind.alertUrgencyType().rawValue <= active.kind.alertUrgencyType().rawValue else { return }
         }
 
-        stopAlarmSound()
+        // A test must not cancel the sound a real alarm has still to make.
+        if !isTest { stopAlarmSound() }
         guard alertType.overridemute else {
             let sound = soundFileName.map { UNNotificationSound(named: UNNotificationSoundName($0)) } ?? .default
             guard soundDelay > 0 else {
@@ -860,7 +932,8 @@ public class AlertManager: NSObject {
                 return
             }
             // Vibrate first: this notification only vibrates, a second one brings the sound.
-            scheduleDelayedSound(alertKind, sound: sound, content: content, after: soundDelay)
+            let identifier = isTest ? AlarmTestPolicy.delayedSoundIdentifier(for: alertKind) : AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: alertKind)
+            scheduleDelayedSound(identifier: identifier, sound: sound, content: content, after: soundDelay)
             content.sound = UNNotificationSound(named: UNNotificationSoundName(AlarmSoundFiles.silence))
             return
         }
@@ -868,7 +941,7 @@ public class AlertManager: NSObject {
         let cycleID = UUID().uuidString
         let repeats = alertType.repeatSound && alertKind != .sensorTransmitterFailure
             && !alertKind.isSensorExpiryReminder && alertKind != .missedreading
-        activeAlarm = AlarmPlayback(kind: alertKind, cycleID: cycleID, alertType: alertType, entry: entry, repeats: repeats)
+        activeAlarm = AlarmPlayback(kind: alertKind, cycleID: cycleID, alertType: alertType, entry: entry, repeats: repeats, isTest: isTest)
         content.userInfo[Self.playbackCycleKey] = cycleID
         let repeatVibration: (() -> Void)? = alertType.vibrate ? { [weak alertType] in
             if alertType?.vibrate == true { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
@@ -882,12 +955,12 @@ public class AlertManager: NSObject {
 
     /// The second notification of an alarm that vibrates first. It is not removed when pending alarms are rebuilt,
     /// only when the alarm is answered or another sound takes its place.
-    private func scheduleDelayedSound(_ kind: AlertKind, sound: UNNotificationSound, content: UNMutableNotificationContent, after delay: TimeInterval) {
+    private func scheduleDelayedSound(identifier: String, sound: UNNotificationSound, content: UNMutableNotificationContent, after delay: TimeInterval) {
         guard let delayed = content.mutableCopy() as? UNMutableNotificationContent else { return }
         delayed.sound = sound
         delayed.attachments = []
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
-        let request = UNNotificationRequest(identifier: AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: kind), content: delayed, trigger: trigger)
+        let request = UNNotificationRequest(identifier: identifier, content: delayed, trigger: trigger)
         uNUserNotificationCenter.add(request) { error in
             if let error {
                 trace("in scheduleDelayedSound, could not add the notification: %{public}@", log: self.log,
@@ -898,7 +971,9 @@ public class AlertManager: NSObject {
 
     private func cancelDelayedSounds(_ alertKind: AlertKind?) {
         let kinds = alertKind.map { [$0] } ?? Array(AlertKind.allCases)
-        uNUserNotificationCenter.removePendingNotificationRequests(withIdentifiers: kinds.map { AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: $0) })
+        uNUserNotificationCenter.removePendingNotificationRequests(withIdentifiers: kinds.flatMap {
+            [AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: $0), AlarmTestPolicy.delayedSoundIdentifier(for: $0)]
+        })
     }
 
     /// Ignore actions from notifications or pickers created for an older alarm.
@@ -992,14 +1067,117 @@ public class AlertManager: NSObject {
         uNUserNotificationCenter.add(UNNotificationRequest(identifier: alertKind.notificationIdentifier(), content: content, trigger: nil), withCompletionHandler: nil)
     }
 
+    // MARK: - test alarm
+
+    /// A request from an alarm's schedule screen: the test comes now, or after the phone had time to be locked.
+    private func handle(_ request: AlarmTestRequest) -> AlarmTestOutcome {
+        guard request.delay > 0 else { return raiseTestAlarm(alertKind: request.kind, alertType: request.alertType) }
+        if let activeAlarm, !activeAlarm.isTest { return .alarmSounding }
+        endTestAlarmTask()
+        testAlarmTask = UIApplication.shared.beginBackgroundTask(withName: "testAlarm") { [weak self] in
+            self?.endTestAlarmTask()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + request.delay) { [weak self] in
+            self?.raiseTestAlarm(alertKind: request.kind, alertType: request.alertType)
+            self?.endTestAlarmTask()
+        }
+        let delivery = ExperimentalQuietWindow.delivery(for: request.kind, at: Date().addingTimeInterval(request.delay))
+        return delivery.allowsSound ? .raised : .quietWindow
+    }
+
+    private func endTestAlarmTask() {
+        guard testAlarmTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(testAlarmTask)
+        testAlarmTask = .invalid
+    }
+
+    /// Presents an alarm of this kind and type as a real one arrives: notification, sound, vibration, voice and system
+    /// alarm. Nothing is snoozed, recorded or escalated, and a real alarm takes its place at once.
+    @discardableResult
+    func raiseTestAlarm(alertKind: AlertKind, alertType: AlertType) -> AlarmTestOutcome {
+        validateRepeatingAlarm()
+        if let activeAlarm {
+            guard activeAlarm.isTest else { return .alarmSounding }
+            stopTestAlarm(kind: activeAlarm.kind)
+        }
+
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+        let lastBgReading = bgReadingsAccessor.getLatestBgReadings(limit: 1, howOld: nil, forSensor: nil, ignoreRawData: true, ignoreCalculatedValue: false).first
+        let content = makeAlarmContent(alertKind: alertKind, alertType: alertType, alertTitle: alertKind.alertTitle(),
+                                       alertBody: alertKind.testAlarmBody(lastBgReading: lastBgReading), isMgDl: isMgDl)
+        content.title = AlarmTestPolicy.title(content.title, marker: Texts_Alerts.testAlarmMarker)
+        content.userInfo[AlarmTestPolicy.userInfoKey] = true
+        content.userInfo[Self.alarmDetailKey] = Texts_Alerts.testAlarmDetail
+
+        // The missed reading alarm is only ever a planned notification, the others are immediate.
+        let isPlanned = alertKind == .missedreading
+        var soundToSet = resolvedSoundFileName(for: alertType)
+        if soundToSet == nil, alertType.overridemute, !isPlanned { soundToSet = "xdripalert.aif" }
+        let quietDelivery = ExperimentalQuietWindow.delivery(for: alertKind, at: Date())
+        let ringsSystemAlarm = SystemAlarmPolicy.kinds.contains(alertKind) && quietDelivery.allowsSound && soundToSet != ""
+            && systemAlarms.canRing(alertKind)
+        let soundDelay = isPlanned ? 0 : AlarmVibrateFirstPolicy.soundDelay(
+            configured: UserDefaults.standard.alarmSoundDelaySeconds, kind: alertKind, vibrates: alertType.vibrate,
+            soundFileName: soundToSet, allowsVibration: quietDelivery.allowsVibration, ringsSystemAlarm: ringsSystemAlarm)
+
+        if ringsSystemAlarm {
+            systemAlarms.scheduleTest(after: 1, title: content.title, soundFileName: SystemAlarmPolicy.soundFileName(soundToSet))
+        }
+        if !quietDelivery.allowsSound || (ringsSystemAlarm && !isPlanned) {
+            content.sound = nil
+        } else if isPlanned {
+            if soundToSet != "" { content.sound = UNNotificationSound(named: UNNotificationSoundName(soundToSet ?? "")) }
+        } else {
+            presentImmediateSound(alertKind: alertKind, alertType: alertType, entry: nil, soundFileName: soundToSet, content: content,
+                                  soundDelay: soundDelay, isTest: true)
+        }
+        if quietDelivery.allowsSound, soundToSet != "", !ringsSystemAlarm, !isPlanned {
+            let spokenGlucose = alertKind.includesGlucose ? lastBgReading?.unitizedString(unitIsMgDl: isMgDl) : nil
+            speakAlarm(alertKind, glucose: spokenGlucose, after: soundDelay + ConstantsAlerts.spokenAlarmDelayInSeconds, isTest: true)
+        }
+
+        // A sound that repeats until answered stops by itself in a test.
+        if let cycleID = content.userInfo[Self.playbackCycleKey] as? String {
+            DispatchQueue.main.asyncAfter(deadline: .now() + AlarmTestPolicy.maximumSoundSeconds) { [weak self] in
+                guard self?.activeAlarm?.cycleID == cycleID else { return }
+                self?.stopTestAlarm(kind: alertKind)
+            }
+        }
+
+        let identifier = AlarmTestPolicy.identifier(for: alertKind)
+        uNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers: [identifier])
+        uNUserNotificationCenter.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { [log] error in
+            if let error {
+                trace("in raiseTestAlarm, could not add the notification: %{public}@", log: log, category: ConstantsLog.categoryAlertManager,
+                      type: .error, error.localizedDescription)
+            }
+        }
+        if alertType.vibrate, quietDelivery.allowsVibration {
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        }
+        trace("in raiseTestAlarm, tested alert '%{public}@'", log: log, category: ConstantsLog.categoryAlertManager, type: .info,
+              alertKind.descriptionForLogging())
+        return quietDelivery.allowsSound ? .raised : .quietWindow
+    }
+
+    /// Silences a test. A real alarm keeps its sound.
+    private func stopTestAlarm(kind: AlertKind) {
+        alarmSpeaker.cancel(kind: kind)
+        uNUserNotificationCenter.removePendingNotificationRequests(withIdentifiers: [AlarmTestPolicy.delayedSoundIdentifier(for: kind)])
+        guard let active = activeAlarm, active.isTest, active.kind == kind else { return }
+        activeAlarm = nil
+        soundPlayer?.stopPlaying()
+    }
+
     // MARK: - spoken alarms
 
     /// Reads a fired alarm aloud when the person switched that on, unless a more urgent alarm keeps sounding.
-    private func speakAlarm(_ kind: AlertKind, glucose: String?, after delay: TimeInterval) {
+    private func speakAlarm(_ kind: AlertKind, glucose: String?, after delay: TimeInterval, isTest: Bool = false) {
         guard UserDefaults.standard.speakAlarms else { return }
-        if let activeAlarm, activeAlarm.repeats, activeAlarm.kind != kind { return }
+        if let activeAlarm, activeAlarm.repeats, !activeAlarm.isTest, activeAlarm.kind != kind { return }
         Texts_SpeakReading.setLanguageCode(code: UserDefaults.standard.speakReadingLanguageCode)
-        guard let text = BGReadingSpeaker.alarmText(kind: kind, glucose: glucose) else { return }
+        guard var text = BGReadingSpeaker.alarmText(kind: kind, glucose: glucose) else { return }
+        if isTest { text = Texts_SpeakReading.testAlarm + ". " + text }
         alarmSpeaker.announce(text, kind: kind, after: delay) { [weak self] speaking in
             self?.soundPlayer?.setDucked(speaking)
         }
@@ -1193,7 +1371,7 @@ public class AlertManager: NSObject {
         let (currentAlertEntry, nextAlertEntry) = alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: alertKind, forWhen: Date(), alertTypesAccessor: alertTypesAccessor)
         
         validateRepeatingAlarm()
-        if activeAlarm?.kind == alertKind, activeAlarm?.repeats == true { return false }
+        if activeAlarm?.kind == alertKind, activeAlarm?.repeats == true, activeAlarm?.isTest == false { return false }
 
         // first we'll check if the user has intentionally disabled the alert kind. If so, then just return without doing any more
         if currentAlertEntry.isDisabled {
@@ -1354,126 +1532,10 @@ public class AlertManager: NSObject {
                 }
             }
 
-            // create the content for the alert notification, set body and text, category and also attachments and userInfo dict if available
-            let content = UNMutableNotificationContent()
-            
-            // keep not looping minimal. Other alerts keep the shared prefix, title and value format
-            if let alertTitle = alertTitle, let alertBody = alertBody {
-                if alertKind == .notlooping {
-                    content.title = alertTitle
-                } else {
-                    content.title = alertKind.alertUrgencyType().alertTitlePrefix + " " + alertTitle.uppercased() + " " + alertBody
-                }
-            }
-            
-            // Only glucose thresholds and rate-of-change alerts need glucose context.
-            // Device, calibration and missing-data warnings remain text-only.
-            let includesGlucose: Bool
-            switch alertKind {
-            case .verylow, .low, .high, .veryhigh, .fastdrop, .fastrise, .predictedLow, .predictedHigh, .persistentHigh:
-                includesGlucose = true
-            case .missedreading, .calibration, .batterylow, .phonebatterylow, .notlooping,
-                 .sensorTransmitterFailure, .dexcomG5BatteryLow, .dexcomG7BatteryLow, .sensorEndingSoon, .sensorExpectedExpiry:
-                includesGlucose = false
-            }
-
-            // now let's start creating the custom content
-            var alertNotificationDictionary = AlertNotificationDictionary()
-            
-            alertNotificationDictionary.alertTitle = alertKind.alertTitle().uppercased()
-            alertNotificationDictionary.alertUrgencyTypeRawValue = alertKind.alertUrgencyType().rawValue
-            
-            // Supply glucose values and timestamps only to alerts that use the expanded chart.
-            let hoursOfBgReadingsToSend: Double = ConstantsGlucoseChartSwiftUI.hoursToShowNotificationExpanded
-            
-            let bgReadings = includesGlucose ? bgReadingsAccessor.getLatestBgReadings(limit: nil, fromDate: Date().addingTimeInterval(-3600 * hoursOfBgReadingsToSend), forSensor: nil, ignoreRawData: true, ignoreCalculatedValue: false) : []
-            
-            if bgReadings.count > 0 {
-                alertNotificationDictionary.isMgDl = isMgDl
-                alertNotificationDictionary.slopeOrdinal = 0
-                alertNotificationDictionary.deltaValueInUserUnit = 0
-                alertNotificationDictionary.urgentLowLimitInMgDl = UserDefaults.standard.urgentLowMarkValue
-                alertNotificationDictionary.lowLimitInMgDl = UserDefaults.standard.lowMarkValue
-                alertNotificationDictionary.urgentHighLimitInMgDl = UserDefaults.standard.urgentHighMarkValue
-                alertNotificationDictionary.highLimitInMgDl = UserDefaults.standard.highMarkValue
-                
-                // add delta and slope if available
-                if bgReadings.count > 1 {
-                    var previousValueInUserUnit = 0.0
-                    var actualValueInUserUnit = 0.0
-                    
-                    previousValueInUserUnit = bgReadings[1].finalValue.mgDlToMmol(mgDl: isMgDl)
-                    actualValueInUserUnit = bgReadings[0].finalValue.mgDlToMmol(mgDl: isMgDl)
-                    
-                    // if the values are in mmol/L, then round them to the nearest decimal point in order to get the same precision out of the next operation
-                    if !isMgDl {
-                        previousValueInUserUnit = (previousValueInUserUnit * 10).rounded() / 10
-                        actualValueInUserUnit = (actualValueInUserUnit * 10).rounded() / 10
-                    }
-                    
-                    alertNotificationDictionary.deltaValueInUserUnit = actualValueInUserUnit - previousValueInUserUnit
-                    
-                    alertNotificationDictionary.slopeOrdinal = bgReadings[0].slopeOrdinal()
-                }
-                
-                // create a new array, append all data and then assign that to the dictionary
-                var bgReadingValues: [Double] = []
-                var bgReadingDatesAsDouble: [Double] = []
-                
-                for bgReading in bgReadings {
-                    bgReadingValues.append(bgReading.finalValue)
-                    bgReadingDatesAsDouble.append(bgReading.timeStamp.timeIntervalSince1970)
-                }
-                
-                alertNotificationDictionary.bgReadingValues = bgReadingValues
-                alertNotificationDictionary.bgReadingDatesAsDouble = bgReadingDatesAsDouble
-            }
-            
-            // check that we can correctly serialize the dictionary data and if so, add it to the notification content
-            if let userInfo = alertNotificationDictionary.asDictionary {
-                content.userInfo = userInfo
-            }
-            // The alarm screen repeats what a predicted or persistent alarm says beyond the value.
-            if let alertBody, alertKind == .predictedLow || alertKind == .predictedHigh || alertKind == .persistentHigh {
-                content.userInfo[Self.alarmDetailKey] = alertBody.trimmingCharacters(in: .whitespaces)
-            }
-            
-            // Render only for a glucose alert that will actually be submitted. A failed render
-            // must omit the thumbnail rather than attach an image from an earlier reading.
-            // Rendering is optional: never block a background caller waiting for the UI thread.
-            if includesGlucose, !bgReadings.isEmpty, Thread.isMainThread {
-                // Reuse the expanded-chart fetch, but retain the thumbnail's shorter history window.
-                let thumbnailStart = Date().addingTimeInterval(-3600 * ConstantsGlucoseChartSwiftUI.hoursToShowNotificationThumbnailImage)
-                let thumbnailReadings = bgReadings.filter { $0.timeStamp >= thumbnailStart }
-                let chart = GlucoseChartView(glucoseChartType: .notificationImageThumbnail,
-                    bgReadingValues: thumbnailReadings.map(\.finalValue), bgReadingDates: thumbnailReadings.map(\.timeStamp),
-                    isMgDl: isMgDl, urgentLowLimitInMgDl: UserDefaults.standard.urgentLowMarkValue,
-                    lowLimitInMgDl: UserDefaults.standard.lowMarkValue, highLimitInMgDl: UserDefaults.standard.highMarkValue,
-                    urgentHighLimitInMgDl: UserDefaults.standard.urgentHighMarkValue, liveActivityType: .normal,
-                    hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: nil,
-                    overrideChartWidth: nil, highContrast: nil)
-                let imageData = thumbnailReadings.isEmpty ? nil : MainActor.assumeIsolated { ImageRenderer(content: chart).uiImage?.pngData() }
-                if let imageData {
-                    let thumbnailURL = URL.documentsDirectory.appendingPathComponent("\(ConstantsGlucoseChartSwiftUI.filenameNotificationThumbnailImage).png")
-                    do {
-                        try imageData.write(to: thumbnailURL)
-                        content.attachments = [try UNNotificationAttachment(identifier: "thumbnail", url: thumbnailURL, options: [UNNotificationAttachmentOptionsThumbnailHiddenKey: false])]
-                    } catch {
-                        trace("in checkAlerts, failed to create notification thumbnail: %{public}@", log: log, category: ConstantsLog.categoryAlertManager, type: .error, error.localizedDescription)
-                    }
-                }
-            }
-
-            // Every alert category requests dismissal callbacks so an explicit swipe-away can enter
-            // the Activity Log. Alerts configured for snooze additionally expose the Snooze action.
-            content.categoryIdentifier = applicableAlertType.snooze
-                ? (includesGlucose ? snoozeCategoryIdentifier : textOnlySnoozeCategoryIdentifier)
-                : dismissCategoryIdentifier
-
-            // Time-sensitive alarms break through a Focus and the notification summary (Settings > Alerts and notifications >
-            // Reliability check). Without the capability in the build iOS treats the level as active.
-            let interruptionLevel = alertKind.notificationInterruptionLevel()
-            content.interruptionLevel = interruptionLevel
+            let content = makeAlarmContent(alertKind: alertKind, alertType: applicableAlertType, alertTitle: alertTitle, alertBody: alertBody,
+                                           isMgDl: isMgDl)
+            let includesGlucose = alertKind.includesGlucose
+            let interruptionLevel = content.interruptionLevel
 
             // The sound
             // depending on mute override off or on, the sound will either be added to the notification content, or will be played by code here respectively - except if delayInSecondsToUse > 0, in which case we must use the sound in the notification
@@ -1631,6 +1693,122 @@ public class AlertManager: NSObject {
         }
     }
     
+    /// The notification of an alarm: title, what the alarm screen and the expanded chart need, thumbnail, category and level.
+    private func makeAlarmContent(alertKind: AlertKind, alertType: AlertType, alertTitle: String?, alertBody: String?,
+                                  isMgDl: Bool) -> UNMutableNotificationContent {
+        // create the content for the alert notification, set body and text, category and also attachments and userInfo dict if available
+        let content = UNMutableNotificationContent()
+        
+        // keep not looping minimal. Other alerts keep the shared prefix, title and value format
+        if let alertTitle = alertTitle, let alertBody = alertBody {
+            if alertKind == .notlooping {
+                content.title = alertTitle
+            } else {
+                content.title = alertKind.alertUrgencyType().alertTitlePrefix + " " + alertTitle.uppercased() + " " + alertBody
+            }
+        }
+        
+        let includesGlucose = alertKind.includesGlucose
+
+        // now let's start creating the custom content
+        var alertNotificationDictionary = AlertNotificationDictionary()
+        
+        alertNotificationDictionary.alertTitle = alertKind.alertTitle().uppercased()
+        alertNotificationDictionary.alertUrgencyTypeRawValue = alertKind.alertUrgencyType().rawValue
+        
+        // Supply glucose values and timestamps only to alerts that use the expanded chart.
+        let hoursOfBgReadingsToSend: Double = ConstantsGlucoseChartSwiftUI.hoursToShowNotificationExpanded
+        
+        let bgReadings = includesGlucose ? bgReadingsAccessor.getLatestBgReadings(limit: nil, fromDate: Date().addingTimeInterval(-3600 * hoursOfBgReadingsToSend), forSensor: nil, ignoreRawData: true, ignoreCalculatedValue: false) : []
+        
+        if bgReadings.count > 0 {
+            alertNotificationDictionary.isMgDl = isMgDl
+            alertNotificationDictionary.slopeOrdinal = 0
+            alertNotificationDictionary.deltaValueInUserUnit = 0
+            alertNotificationDictionary.urgentLowLimitInMgDl = UserDefaults.standard.urgentLowMarkValue
+            alertNotificationDictionary.lowLimitInMgDl = UserDefaults.standard.lowMarkValue
+            alertNotificationDictionary.urgentHighLimitInMgDl = UserDefaults.standard.urgentHighMarkValue
+            alertNotificationDictionary.highLimitInMgDl = UserDefaults.standard.highMarkValue
+            
+            // add delta and slope if available
+            if bgReadings.count > 1 {
+                var previousValueInUserUnit = 0.0
+                var actualValueInUserUnit = 0.0
+                
+                previousValueInUserUnit = bgReadings[1].finalValue.mgDlToMmol(mgDl: isMgDl)
+                actualValueInUserUnit = bgReadings[0].finalValue.mgDlToMmol(mgDl: isMgDl)
+                
+                // if the values are in mmol/L, then round them to the nearest decimal point in order to get the same precision out of the next operation
+                if !isMgDl {
+                    previousValueInUserUnit = (previousValueInUserUnit * 10).rounded() / 10
+                    actualValueInUserUnit = (actualValueInUserUnit * 10).rounded() / 10
+                }
+                
+                alertNotificationDictionary.deltaValueInUserUnit = actualValueInUserUnit - previousValueInUserUnit
+                
+                alertNotificationDictionary.slopeOrdinal = bgReadings[0].slopeOrdinal()
+            }
+            
+            // create a new array, append all data and then assign that to the dictionary
+            var bgReadingValues: [Double] = []
+            var bgReadingDatesAsDouble: [Double] = []
+            
+            for bgReading in bgReadings {
+                bgReadingValues.append(bgReading.finalValue)
+                bgReadingDatesAsDouble.append(bgReading.timeStamp.timeIntervalSince1970)
+            }
+            
+            alertNotificationDictionary.bgReadingValues = bgReadingValues
+            alertNotificationDictionary.bgReadingDatesAsDouble = bgReadingDatesAsDouble
+        }
+        
+        // check that we can correctly serialize the dictionary data and if so, add it to the notification content
+        if let userInfo = alertNotificationDictionary.asDictionary {
+            content.userInfo = userInfo
+        }
+        // The alarm screen repeats what a predicted or persistent alarm says beyond the value.
+        if let alertBody, alertKind == .predictedLow || alertKind == .predictedHigh || alertKind == .persistentHigh {
+            content.userInfo[Self.alarmDetailKey] = alertBody.trimmingCharacters(in: .whitespaces)
+        }
+        
+        // Render only for a glucose alert that will actually be submitted. A failed render
+        // must omit the thumbnail rather than attach an image from an earlier reading.
+        // Rendering is optional: never block a background caller waiting for the UI thread.
+        if includesGlucose, !bgReadings.isEmpty, Thread.isMainThread {
+            // Reuse the expanded-chart fetch, but retain the thumbnail's shorter history window.
+            let thumbnailStart = Date().addingTimeInterval(-3600 * ConstantsGlucoseChartSwiftUI.hoursToShowNotificationThumbnailImage)
+            let thumbnailReadings = bgReadings.filter { $0.timeStamp >= thumbnailStart }
+            let chart = GlucoseChartView(glucoseChartType: .notificationImageThumbnail,
+                bgReadingValues: thumbnailReadings.map(\.finalValue), bgReadingDates: thumbnailReadings.map(\.timeStamp),
+                isMgDl: isMgDl, urgentLowLimitInMgDl: UserDefaults.standard.urgentLowMarkValue,
+                lowLimitInMgDl: UserDefaults.standard.lowMarkValue, highLimitInMgDl: UserDefaults.standard.highMarkValue,
+                urgentHighLimitInMgDl: UserDefaults.standard.urgentHighMarkValue, liveActivityType: .normal,
+                hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: nil,
+                overrideChartWidth: nil, highContrast: nil)
+            let imageData = thumbnailReadings.isEmpty ? nil : MainActor.assumeIsolated { ImageRenderer(content: chart).uiImage?.pngData() }
+            if let imageData {
+                let thumbnailURL = URL.documentsDirectory.appendingPathComponent("\(ConstantsGlucoseChartSwiftUI.filenameNotificationThumbnailImage).png")
+                do {
+                    try imageData.write(to: thumbnailURL)
+                    content.attachments = [try UNNotificationAttachment(identifier: "thumbnail", url: thumbnailURL, options: [UNNotificationAttachmentOptionsThumbnailHiddenKey: false])]
+                } catch {
+                    trace("in checkAlerts, failed to create notification thumbnail: %{public}@", log: log, category: ConstantsLog.categoryAlertManager, type: .error, error.localizedDescription)
+                }
+            }
+        }
+
+        // Every alert category requests dismissal callbacks so an explicit swipe-away can enter
+        // the Activity Log. Alerts configured for snooze additionally expose the Snooze action.
+        content.categoryIdentifier = alertType.snooze
+            ? (includesGlucose ? snoozeCategoryIdentifier : textOnlySnoozeCategoryIdentifier)
+            : dismissCategoryIdentifier
+
+        // Time-sensitive alarms break through a Focus and the notification summary (Settings > Alerts and notifications >
+        // Reliability check). Without the capability in the build iOS treats the level as active.
+        content.interruptionLevel = alertKind.notificationInterruptionLevel()
+        return content
+    }
+
     // helper method used during intialization of AlertManager
     private func initAlertNotificationIdentiferArray() {
         for alertKind in AlertKind.allCases {
@@ -1698,6 +1876,7 @@ public class AlertManager: NSObject {
     deinit {
         if let alarmConfigurationObserver { NotificationCenter.default.removeObserver(alarmConfigurationObserver) }
         if let systemAlarmStopObserver { NotificationCenter.default.removeObserver(systemAlarmStopObserver) }
+        if let testAlarmObserver { NotificationCenter.default.removeObserver(testAlarmObserver) }
         ApplicationManager.shared.removeClosureToRunWhenAppWillEnterForeground(key: applicationManagerKeyStopPlayingSound)
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.snoozeAllAlertsUntilDate.rawValue)
         UserDefaults.standard.removeObserver(self, forKeyPath: UserDefaults.Key.missedReadingAlertChanged.rawValue)
@@ -1817,12 +1996,12 @@ final class AlarmKitCenter: SystemAlarmScheduling {
     }
 
     /// An alarm a few seconds ahead with no alarm behind it, to try the sound from the settings screen.
-    func scheduleTest(after seconds: TimeInterval, title: String) {
+    func scheduleTest(after seconds: TimeInterval, title: String, soundFileName: String? = nil) {
 #if canImport(AlarmKit)
         if #available(iOS 26.0, *) {
             enqueue { [self] in
                 do {
-                    _ = try await AlarmManager.shared.schedule(id: UUID(), configuration: configuration(at: Date().addingTimeInterval(seconds), title: title, soundFileName: nil, stopKind: nil))
+                    _ = try await AlarmManager.shared.schedule(id: UUID(), configuration: configuration(at: Date().addingTimeInterval(seconds), title: title, soundFileName: soundFileName, stopKind: nil))
                 } catch {
                     trace("unable to plan the test system alarm: %{public}@", log: log, category: ConstantsLog.categoryAlertManager, type: .error, error.localizedDescription)
                 }

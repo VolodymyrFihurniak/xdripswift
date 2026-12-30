@@ -55,3 +55,4 @@
 "alarm_predictedlow" = "Прогнозована гіпоглікемія";
 "alarm_predictedhigh" = "Прогнозована гіперглікемія";
 "alarm_persistenthigh" = "Глюкоза тримається високою";
+"alarm_test" = "Перевірка тривоги";

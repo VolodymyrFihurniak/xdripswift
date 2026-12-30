@@ -23,3 +23,4 @@
 "alarm_predictedlow" = "Low predicted";
 "alarm_predictedhigh" = "High predicted";
 "alarm_persistenthigh" = "Glucose stays high";
+"alarm_test" = "Test alarm";

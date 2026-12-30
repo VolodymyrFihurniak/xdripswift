@@ -210,6 +210,10 @@ struct RootTabDependencies {
     }
 
     func presentPicker(_ pickerViewData: PickerViewData) {
+        // A test never takes the place of a real alarm that is still shown.
+        let showsRealAlarm = [alarmScreen?.pickerViewData, pickerData?.pickerViewData].contains { $0?.alarmKind != nil && $0?.isTest == false }
+        if pickerViewData.isTest, showsRealAlarm { return }
+
         // A fired alarm gets the full alarm screen while "Large Snooze Screen" is on.
         guard let kind = pickerViewData.alarmKind, UserDefaults.standard.preferLargeSnoozeScreen else {
             pickerData = SnoozePickerData(pickerViewData)
