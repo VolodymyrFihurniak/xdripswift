@@ -593,7 +593,8 @@ per-address state and the rejected-address list in UserDefaults, `OttaiMaterials
 screen fills, adopted by the first sensor whose signature matches; all cleared with the peripheral; vectors in `OttaiProtocolTests`/`OttaiFormulaTests`/`OttaiSessionTests`
 come from the unchanged Kotlin run on the JVM). Own Core Data entity `Ottai` (model `xdrip v43 Ottai` = v42 MQ + entity, only a link to `BLEPeripheral`),
 `BluetoothPeripheralType.ottaiType`, `CGMTransmitterType.ottai` (`FactoryValueXDripCalibrator`, 1-minute readings, `sensorWarmupDurationInMinutes()` 0, the pipeline withholds the first
-10 minutes). **The six authentication keys and the per-sensor glucose coefficients exist only in the vendor cloud** (account that owns the sensor), so the driver never
+10 minutes). Cold sensors (Glucy 5961c59cf): no temperature floor (only above 45 °C is refused); a record below 15 °C is believed only from a frame shown to be cut at its record width
+(`OttaiPipeline.framingShown`), else neither stored nor settled and, for a notification, polled again in 5 s; warm-up is counter < 10; one pipeline per driver (`beginSession` per link). **The six authentication keys and the per-sensor glucose coefficients exist only in the vendor cloud** (account that owns the sensor), so the driver never
 contacts it and **shows a sensor as unsupported until the user imports the material** (JugglucoNG's portable JSON v1 from the clipboard, device screen or add screen);
 nothing is guessed. Never port the cloud client (`OttaiCloudClient` sends spoofed forwarded-IP headers), `OttaiNetSecurity`, `OttaiRegionalTransport` or the phone-number login. A first signature that does
 not match the material rejects the peripheral for good (address kept in `OttaiDeviceStore.rejectedAddresses`, max 20; importing other material forgives it); the manager

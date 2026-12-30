@@ -167,8 +167,7 @@ final class OttaiSessionTests: XCTestCase {
         var pipelines: [String: OttaiPipeline] = [:]
         for scenario in OttaiSessionVectors.scenarios {
             let f = scenario.components(separatedBy: "|")
-            let override: Int64? = Int64(f[3])! >= 0 ? Int64(f[3])! : nil
-            pipelines[f[0]] = OttaiPipeline(activeTimeMs: Int64(f[1])!, warmupAnchorOverrideMs: override)
+            pipelines[f[0]] = OttaiPipeline(activeTimeMs: Int64(f[1])!)
         }
         XCTAssertEqual(pipelines.count, 9)
         var checked = 0
@@ -235,7 +234,7 @@ final class OttaiSessionTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(OttaiPersistedPipeline.self, from: data), persisted)
     }
 
-    func testResetTransientStateKeepsAnchorsAndBaseline() {
+    func testANewSessionKeepsAnchorsAndBaseline() {
         var pipeline = OttaiPipeline(activeTimeMs: 0)
         let record = OttaiRecord(dataNo: 300, voltage: 0, runtimeSec: 18000, rawCurrent: 10000, temperatureC: 32, recordBytes: [UInt8](repeating: 0, count: 12))
         let reading = OttaiReading(record: record, adjustGlucose: 5.0, monitorTimeMs: 0, valid: true, formulaFailed: false)
@@ -244,12 +243,12 @@ final class OttaiSessionTests: XCTestCase {
         XCTAssertEqual(pipeline.lastDataNo, 300)
         let start = pipeline.streamStartMs
         XCTAssertGreaterThan(start, 0)
-        pipeline.resetTransientState()
+        pipeline.beginSession()
         XCTAssertEqual(pipeline.streamStartMs, start)
         XCTAssertEqual(pipeline.lastDataNo, 300)
         XCTAssertEqual(pipeline.persisted.lastAcceptedDataNo, 300)
-        XCTAssertEqual(pipeline.consecutiveContinuityRejects, 0)
-        XCTAssertFalse(pipeline.streamNotifyPhaseKnown)
+        XCTAssertEqual(pipeline.lastLiveFrameAtMs, 0)
+        XCTAssertEqual(pipeline.consecutiveCeilingFullDrops, 0)
     }
 
     // MARK: history chain
@@ -352,6 +351,237 @@ final class OttaiSessionTests: XCTestCase {
         XCTAssertEqual(window.states[0], OttaiHistoryWindow.settled)
         XCTAssertTrue(window.covers(start: 10, endExclusive: 13))
         XCTAssertFalse(window.covers(start: 10, endExclusive: 12))
+    }
+}
+
+// MARK: - Cold sensors: the record width must be shown (Glucy `OttaiRecordWidthTests`)
+
+/// The driver's payload path as far as the pipeline: decryption, width learning, framing, the formula and the
+/// frame's books, as `CGMOttaiTransmitter.handleGlucosePayload` runs it. Expectations are Glucy's.
+final class OttaiRecordWidthTests: XCTestCase {
+
+    private static let key = String(repeating: "0", count: 32)
+    private static let deviceVersion = "E1.1.4(V1.7.S2530.1)"
+    private static let coefficients = "0.1,0.5,18.5,0.0000,-0.0017,0.5010,0.1098,0.015,0.95,0.8,1.1,0.05,172800,1"
+        .split(separator: ",").compactMap { Double($0) }
+    private static let now: Int64 = 1_760_000_000_000
+
+    private var pipeline = OttaiPipeline()
+    private var learned = 0
+    private var activeTimeMs: Int64 = 0
+
+    /// A sensor activated `minutes` before now.
+    private func useSensor(minutes: Int, learned: Int = 0) {
+        activeTimeMs = Self.now - Int64(minutes) * 60_000
+        pipeline = OttaiPipeline(activeTimeMs: activeTimeMs)
+        self.learned = learned
+    }
+
+    @discardableResult
+    private func deliver(_ page: [UInt8], live: Bool, notify: Bool = false) throws -> OttaiFrameResult {
+        let cipher = try XCTUnwrap(OttaiCrypto.encryptPayload(page, sessionKeyHex: Self.key))
+        let payload = try XCTUnwrap(OttaiCrypto.decryptPayload(cipher, sessionKeyHex: Self.key))
+        learned = OttaiParser.learnedRecordSize(after: payload, deviceVersion: Self.deviceVersion, current: learned)
+        let records = OttaiParser.frameRecords(payload, deviceVersion: Self.deviceVersion, learned: learned > 0 ? learned : nil)
+        let method = OttaiMethodDefaults.standard14CoefficientMethod
+        let readings = (live ? Array(records.suffix(1)) : records).compactMap {
+            OttaiParser.toReading($0, method: method, coefficients: Self.coefficients, activeTimeMs: activeTimeMs)
+        }
+        return pipeline.processFrame(
+            readings, live: live, notify: notify, receivedAtMs: Self.now, nowMs: Self.now,
+            cut: OttaiFrameCut(payloadLength: payload.count, records: records)
+        )
+    }
+
+    private func header(_ front: Int) -> [UInt8] {
+        return [0, 0, 0, 0, UInt8(front & 0xFF), UInt8((front >> 8) & 0xFF), 0, 0]
+    }
+
+    private func le(_ value: Int) -> [UInt8] {
+        return [UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)]
+    }
+
+    /// 8 byte records: voltage, runtime (3 bytes), current, temperature in hundredths of a degree.
+    private func eightBytePage(_ front: Int, raws: [Int], centi: Int) -> [UInt8] {
+        var page = header(front)
+        for (index, raw) in raws.enumerated() {
+            let runtime = (front + index) * 60 + 13
+            page += [0x1E, UInt8((runtime >> 16) & 0xFF), UInt8(runtime & 0xFF), UInt8((runtime >> 8) & 0xFF)]
+            page += le(raw) + le(centi)
+        }
+        return page
+    }
+
+    private func eightBytePage(_ front: Int, _ count: Int, raw: Int, centi: Int) -> [UInt8] {
+        return eightBytePage(front, raws: [Int](repeating: raw, count: count), centi: centi)
+    }
+
+    /// 9 byte records of the low current fixture: current, five bytes, temperature.
+    private func nineBytePage(_ front: Int, raws: [Int], centis: [Int]) -> [UInt8] {
+        var page = header(front)
+        for (raw, centi) in zip(raws, centis) { page += le(raw) + [0x44, 0xE0, 0x89, 0x8A, 0x13] + le(centi) }
+        return page
+    }
+
+    private func nineBytePage(_ front: Int, _ count: Int, raw: Int, centi: Int) -> [UInt8] {
+        return nineBytePage(front, raws: [Int](repeating: raw, count: count), centis: [Int](repeating: centi, count: count))
+    }
+
+    /// A live notification of a 9 byte sensor: one record and seven bytes of padding.
+    private func nineByteNotify(_ dataNo: Int, raw: Int, centi: Int) -> [UInt8] {
+        return nineBytePage(dataNo, 1, raw: raw, centi: centi) + [UInt8](repeating: 0, count: 7)
+    }
+
+    func testAColdSlotOfALiveReadAtAGuessedWidthIsNotPublished() throws {
+        // 8 byte records, a learned width of 9, a low current stretch: read at 9, the last slot takes the
+        // next record's current (900) for its temperature, 9.00 C.
+        let front = 4320
+        let page = eightBytePage(front, 7, raw: 900, centi: 3100)
+        XCTAssertNil(OttaiParser.contentRecordSize(page))
+        let slot = try XCTUnwrap(OttaiParser.frameRecords(page, learned: 9).last.flatMap(OttaiParser.parseRecord))
+        XCTAssertEqual(slot.temperatureC, 9.0, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(slot.rawCurrent, OttaiOutputFilter.minRawCurrent)
+        useSensor(minutes: front + 6, learned: 9)
+        try deliver(page, live: true)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+    }
+
+    func testAColdReadingIsKeptFromANotifyAndFromAFrameCutAtItsWidth() throws {
+        let front = 4320
+        useSensor(minutes: front + 12)
+        // One record: nothing to misframe.
+        try deliver(eightBytePage(front, 1, raw: 12_000, centi: 900), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front)
+        // A polled read of 9 byte records.
+        try deliver(nineBytePage(front + 1, 9, raw: 12_000, centi: 900), live: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 9)
+        // The two record answer to a short gap proves no width by its content.
+        let pair = nineBytePage(front + 10, 2, raw: 12_000, centi: 900)
+        XCTAssertNil(OttaiParser.contentRecordSize(pair))
+        let result = try deliver(pair, live: false)
+        XCTAssertEqual(pipeline.lastDataNo, front + 11)
+        XCTAssertEqual(result.settled, [front + 10, front + 11])
+    }
+
+    func testAHistoryFrameCutAtALearnedWrongWidthIsLeftForARetry() throws {
+        let front = 4320
+        useSensor(minutes: front + 12, learned: 9)
+        let result = try deliver(eightBytePage(front, 7, raw: 900, centi: 3100), live: false)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertEqual(result.settled, [])
+    }
+
+    func testANotifyRefusedForItsWidthDoesNotHoldThePollDown() throws {
+        let front = 4320
+        useSensor(minutes: front + 6, learned: 9)
+        let result = try deliver(eightBytePage(front, 7, raw: 900, centi: 3100), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertEqual(result.notifyPoll, .askNow)
+    }
+
+    func testAColdFrameCutAtItsWidthKeepsItsReadingsBesideLowCurrentRecords() throws {
+        // Half the records fail the vendor gate on current; the frame still holds together.
+        let front = 4320
+        useSensor(minutes: front + 6)
+        let result = try deliver(
+            nineBytePage(front, raws: [950, 12_000, 950, 12_500], centis: [900, 900, 900, 900]), live: false
+        )
+        XCTAssertEqual(pipeline.lastDataNo, front + 3)
+        XCTAssertEqual(result.settled, [front, front + 1, front + 2, front + 3])
+    }
+
+    func testOlderHistoryCannotEvictTheEvidenceForAColdLiveNotify() throws {
+        let front = 4320
+        useSensor(minutes: front + 12, learned: 9)
+        try deliver(nineBytePage(front, 9, raw: 12_000, centi: 900), live: true)
+        for page in 0..<4 {
+            try deliver(nineBytePage(front - 200 + page * 18, 18, raw: 12_000, centi: 3100), live: false)
+        }
+        let result = try deliver(nineByteNotify(front + 9, raw: 12_000, centi: 905), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 9)
+        XCTAssertEqual(result.notifyPoll, .holdsDown)
+    }
+
+    func testASingleColdRecordIsBelievedOnlyWhenItContinuesAFramedOne() throws {
+        let front = 4320
+        useSensor(minutes: front + 12, learned: 9)
+        // One record and its padding: nothing in the frame shows its width.
+        var result = try deliver(nineByteNotify(front + 9, raw: 12_000, centi: 900), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertEqual(result.notifyPoll, .askNow)
+        // The polled read that shows it.
+        try deliver(nineBytePage(front, 9, raw: 12_000, centi: 900), live: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 8)
+        result = try deliver(nineByteNotify(front + 9, raw: 12_000, centi: 905), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 9)
+        XCTAssertEqual(result.notifyPoll, .holdsDown)
+        // A record that jumps away from it is not, nor one too far from any framed record.
+        try deliver(nineByteNotify(front + 10, raw: 12_000, centi: 1_400), live: true, notify: true)
+        try deliver(nineByteNotify(front + 20, raw: 12_000, centi: 905), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 9)
+        // Exactly 3 C below the only framed record in reach still continues it (9.05 - 6.05 > 3.0 in doubles).
+        try deliver(nineByteNotify(front + 14, raw: 12_000, centi: 605), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 14)
+    }
+
+    func testAShortFrameOfNineByteRecordsAtALearnedEightIsLeftForARetry() throws {
+        let front = 4320
+        useSensor(minutes: front + 6, learned: 8)
+        let page = nineBytePage(front, 2, raw: 900, centi: 900)
+        XCTAssertNil(OttaiParser.contentRecordSize(page))
+        XCTAssertFalse(OttaiParser.frameRecords(page, learned: 8).compactMap(OttaiParser.parseRecord)
+            .allSatisfy(OttaiParser.isRecordSane))
+        let result = try deliver(page, live: false)
+        XCTAssertEqual(result.settled, [])
+    }
+
+    func testPaddingAfterTheLastRecordDoesNotMakeAColdFrameDoubtful() throws {
+        let front = 4320
+        useSensor(minutes: front + 6)
+        try deliver(eightBytePage(front, 3, raw: 12_000, centi: 900) + [UInt8](repeating: 0, count: 8), live: false)
+        XCTAssertEqual(pipeline.lastDataNo, front + 2)
+    }
+
+    func testAFrameThatWinsTheWrongWidthWithThreeInFourValidIsStillDoubtful() throws {
+        let front = 3295
+        useSensor(minutes: front + 12)
+        let page = eightBytePage(front, 5, raw: 900, centi: 3100)
+        XCTAssertEqual(OttaiParser.contentRecordSize(page), 9)
+        let result = try deliver(page, live: false)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertEqual(result.settled, [])
+    }
+
+    func testAFrameCutAtTheWrongWidthThatPassesTheVendorGateIsStillDoubtful() throws {
+        // Read at 9, five of six slots pass the vendor gate, and one reads 12.9 C.
+        let front = 1132
+        useSensor(minutes: front + 12)
+        let page = eightBytePage(front, raws: [900, 900, 900, 900, 1030, 0x0405, 900], centi: 3100)
+        XCTAssertEqual(OttaiParser.contentRecordSize(page), 9)
+        let result = try deliver(page, live: false)
+        for dataNo in [front + 1, front + 4, front + 5] {
+            XCTAssertTrue(result.arrived.contains(dataNo))
+            XCTAssertFalse(result.settled.contains(dataNo))
+        }
+    }
+
+    func testAHistoryAnswerOfPaddingOnlyIsSettledAtOnce() throws {
+        let front = 4320
+        useSensor(minutes: front + 6, learned: 8)
+        let result = try deliver(header(front) + [UInt8](repeating: 0, count: 16), live: false)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertFalse(result.arrived.isEmpty)
+        XCTAssertEqual(result.settled, result.arrived)
+    }
+
+    func testAFastColdDropInALongFrameIsStored() throws {
+        // Into cold water: 4 C a minute, below the 15 C the width doubt guards.
+        let front = 4320
+        useSensor(minutes: front + 6, learned: 9)
+        try deliver(
+            nineBytePage(front, raws: [Int](repeating: 12_000, count: 5), centis: [1700, 1300, 900, 900, 900]), live: false
+        )
+        XCTAssertEqual(pipeline.lastDataNo, front + 4)
     }
 }
 
@@ -489,17 +719,17 @@ enum OttaiSessionVectors {
         "POLLDOWN|last|true"
     ]
 
-    /// `name|activeTimeMs|nowMs|warmupAnchorOverrideMs (-1 = none)`
+    /// `name|activeTimeMs|nowMs`
     static let scenarios: [String] = [
-        "anchor|0|1760000000000|-1",
-        "known|1759740800000|1760000000000|-1",
-        "continuity|0|1760000000000|-1",
-        "history|1759992800000|1760000000000|-1",
-        "misframed|1759996400000|1760000000000|-1",
-        "ahead|0|1760000000000|-1",
-        "noanchor|0|1760000000000|-1",
-        "evict|0|1760000000000|-1",
-        "warmup|0|1760000000000|1759998200000"
+        "anchor|0|1760000000000",
+        "known|1759740800000|1760000000000",
+        "continuity|0|1760000000000",
+        "history|1759992800000|1760000000000",
+        "misframed|1759996400000|1760000000000",
+        "ahead|0|1760000000000",
+        "noanchor|0|1760000000000",
+        "evict|0|1760000000000",
+        "warmup|0|1760000000000"
     ]
 
     /// `name|step|live|notify|receivedAtMs|nowMs|methodBlank|readings|emitted|misframed|dropped|arrived|settled|state|trace`;
@@ -526,7 +756,9 @@ enum OttaiSessionVectors {
         "continuity|5|1|1|1760000300000|1760000300000|0|305:402099999999999a:13120:4040000000000000:18300:0:1|1760000300000:43156667:305:13120:1|0|0|305|305|305,1759982000000,1,1759982000000,305,1760000300000,4104cccd,13120,0,305,1760000300000,0,0,1,1760000300000|A:305:1760000300000",
         "continuity|6|1|1|1760000360000|1760000360000|0|306:4020cccccccccccd:13140:4040000000000000:18360:0:1|1760000360000:43173333:306:13140:1|0|0|306|306|306,1759982000000,1,1759982000000,306,1760000360000,41066666,13140,0,306,1760000360000,0,0,1,1760000360000|A:306:1760000360000",
         "continuity|7|1|0|1760000370000|1760000370000|0|306:4020cccccccccccd:13140:4040000000000000:18360:0:1|1760000360000:43173333:306:13140:1|0|0|306|306|306,1759982000000,1,1759982000000,306,1760000360000,41066666,13140,0,306,1760000360000,0,0,1,1760000370000|A:306:1760000360000",
-        "history|0|0|0|1760000000000|1760000000000|0|20:4014000000000000:10000:4040000000000000:1200:1759994000000:1;21:4014666666666666:10040:4040000000000000:1260:1759994060000:1;22:4022000000000000:14000:4040000000000000:1320:1759994120000:1;23:4014cccccccccccd:10080:4040000000000000:1380:1759994180000:1;24:4014cccccccccccd:10090:4040000000000000:1440:1759994240000:1;25:4015333333333333:800:4040000000000000:1500:1759994300000:1;26:4015333333333333:10100:4049000000000000:1560:1759994360000:1;27:0000000000000000:10100:4040000000000000:1620:1759994420000:1;28:401599999999999a:10110:4040000000000000:1680:1759994480000:1;65535:401599999999999a:10110:4040000000000000:3932100:1763924900000:0;620:4016000000000000:10120:4040000000000000:37200:1760030000000:1|1759994000000:42b40000:20:10000:0,1759994060000:42b79999:21:10040:0,1759994180000:42bb3333:23:10080:0,1759994240000:42bb3333:24:10090:0,1759994480000:42c26667:28:10110:0|0|2|20,21,22,23,24,25,26,27,28|20,21,22,23,24,25,26,27,28|28,1759992800000,0,1759992800000,28,1759994480000,40accccd,10110,0,28,1759994480000,0,0,0,0|A:20:1759994000000,A:21:1759994060000,R:22:continuity-prev,A:23:1759994180000,A:24:1759994240000,R:25:hard-raw=800,R:26:hard-temp=50.0,R:27:hard-glucose=0.0,A:28:1759994480000",
+        // Settled differs from the Kotlin harness since Glucy 5961c59cf: a frame with records past the ceiling
+        // (65535 and 620 here) is width-doubtful, so the ones refused on their merits are not settled.
+        "history|0|0|0|1760000000000|1760000000000|0|20:4014000000000000:10000:4040000000000000:1200:1759994000000:1;21:4014666666666666:10040:4040000000000000:1260:1759994060000:1;22:4022000000000000:14000:4040000000000000:1320:1759994120000:1;23:4014cccccccccccd:10080:4040000000000000:1380:1759994180000:1;24:4014cccccccccccd:10090:4040000000000000:1440:1759994240000:1;25:4015333333333333:800:4040000000000000:1500:1759994300000:1;26:4015333333333333:10100:4049000000000000:1560:1759994360000:1;27:0000000000000000:10100:4040000000000000:1620:1759994420000:1;28:401599999999999a:10110:4040000000000000:1680:1759994480000:1;65535:401599999999999a:10110:4040000000000000:3932100:1763924900000:0;620:4016000000000000:10120:4040000000000000:37200:1760030000000:1|1759994000000:42b40000:20:10000:0,1759994060000:42b79999:21:10040:0,1759994180000:42bb3333:23:10080:0,1759994240000:42bb3333:24:10090:0,1759994480000:42c26667:28:10110:0|0|2|20,21,22,23,24,25,26,27,28|20,21,23,24,28|28,1759992800000,0,1759992800000,28,1759994480000,40accccd,10110,0,28,1759994480000,0,0,0,0|A:20:1759994000000,A:21:1759994060000,R:22:continuity-prev,A:23:1759994180000,A:24:1759994240000,R:25:hard-raw=800,R:26:hard-temp=50.0,R:27:hard-glucose=0.0,A:28:1759994480000",
         "history|1|0|0|1760000001000|1760000001000|0|2:4022000000000000:14000:4040000000000000:120:1759992920000:1;3:4014000000000000:10000:4040000000000000:180:1759992980000:1;4:4014000000000000:10010:4040000000000000:240:1759993040000:1||0|0|2,3,4|2,3,4|28,1759992800000,0,1759992800000,28,1759994480000,40accccd,10110,0,28,1759994480000,0,0,0,0|R:2:warmup,R:3:warmup,R:4:warmup",
         "misframed|0|0|0|1760000000000|1760000000000|0|100:0000000000000000:200:4058c00000000000:6000:1760002400000:1;101:0000000000000000:201:4058c00000000000:6060:1760002460000:1;102:0000000000000000:202:4058c00000000000:6120:1760002520000:1;103:0000000000000000:203:4058c00000000000:6180:1760002580000:1;104:0000000000000000:204:4058c00000000000:6240:1760002640000:1;105:0000000000000000:205:4058c00000000000:6300:1760002700000:1;106:0000000000000000:206:4058c00000000000:6360:1760002760000:1;107:0000000000000000:207:4058c00000000000:6420:1760002820000:1;108:0000000000000000:208:4058c00000000000:6480:1760002880000:1;109:0000000000000000:209:4058c00000000000:6540:1760002940000:1||1|0|||-1,0,0,1759996400000,-1,0,00000000,0,0,-1,0,0,0,0,0|",
         "misframed|1|1|1|1760000000000|1760000000000|0|5000:4014000000000000:10000:4040000000000000:300000:1760296400000:1||0|1|||-1,0,0,1759996400000,-1,0,00000000,0,0,-1,0,1,0,0,0|",

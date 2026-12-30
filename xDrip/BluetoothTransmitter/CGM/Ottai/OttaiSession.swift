@@ -232,6 +232,11 @@ struct OttaiLruMap<Value> {
         storage.removeAll()
     }
 
+    /// Whether any entry matches; looking does not count as use.
+    func contains(where predicate: (Int, Value) -> Bool) -> Bool {
+        return storage.contains { predicate($0.key, $0.value) }
+    }
+
     private mutating func touch(_ key: Int) {
         if let index = order.firstIndex(of: key) { order.remove(at: index) }
         order.append(key)
@@ -265,6 +270,22 @@ struct OttaiPersistedPipeline: Codable, Equatable {
     var lastAcceptedRawCurrent = 0
 }
 
+/// The frame as the width check sees it: the decrypted payload's length and the records it was cut into.
+struct OttaiFrameCut: Equatable {
+    let payloadLength: Int
+    /// The 12 byte parser records of `OttaiParser.frameRecords`.
+    let records: [[UInt8]]
+}
+
+/// What a live notification means for the safety-net poll.
+enum OttaiNotifyPoll: Equatable {
+    case unchanged
+    /// It brought a sample: the poll stands down.
+    case holdsDown
+    /// Its sample was refused for the width: a polled read should show it soon.
+    case askNow
+}
+
 /// What a decoded frame did.
 struct OttaiFrameResult: Equatable {
     var emitted: [OttaiEmitted] = []
@@ -277,8 +298,9 @@ struct OttaiFrameResult: Equatable {
     /// Of those, the ones that were stored or refused on their own merits.
     var settled: [Int] = []
     /// One line per record decision, for the trace and the tests: `A:` accepted, `R:` refused, `I:` invalid,
-    /// `N:` no method, `S:` no time anchor.
+    /// `W:` cold and the record width is in doubt, `N:` no method, `S:` no time anchor.
     var trace: [String] = []
+    var notifyPoll = OttaiNotifyPoll.unchanged
 }
 
 /// JugglucoNG's path from a decoded frame to a publishable reading: the ceiling filter, the sample
@@ -288,8 +310,6 @@ struct OttaiPipeline {
     var persisted: OttaiPersistedPipeline
     /// The activation start from the sensor material, or the one confirmed from the stream; 0 = unknown.
     var activeTimeMs: Int64
-    /// When set, the warm-up counts from this instant instead of `activeTimeMs`.
-    var warmupAnchorOverrideMs: Int64?
 
     // transient
     private(set) var streamNotifyPhaseKnown = false
@@ -304,6 +324,10 @@ struct OttaiPipeline {
     private(set) var lastEvaluatedSampleMs: Int64 = 0
     private(set) var consecutiveCeilingFullDrops = 0
     private(set) var ceilingDistrusted = false
+    /// Temperatures of the records of frames shown to be cut at their width, live and history kept apart
+    /// so that a long backfill never evicts the evidence for the next live notification.
+    private var liveTemperatures = OttaiLruMap<Double>(capacity: 64)
+    private var historyTemperatures = OttaiLruMap<Double>(capacity: 64)
 
     private struct RejectedSample {
         let rawCurrent: Int
@@ -317,30 +341,23 @@ struct OttaiPipeline {
     }
 
     private static let mgdlPerMmol: Float = 18.0
+    /// How far a lone record may be from a framed one for that to vouch for its width.
+    private static let framedTemperatureMaxGap = 5
 
-    init(persisted: OttaiPersistedPipeline = OttaiPersistedPipeline(), activeTimeMs: Int64 = 0, warmupAnchorOverrideMs: Int64? = nil) {
+    init(persisted: OttaiPersistedPipeline = OttaiPersistedPipeline(), activeTimeMs: Int64 = 0) {
         self.persisted = persisted
         self.activeTimeMs = activeTimeMs
-        self.warmupAnchorOverrideMs = warmupAnchorOverrideMs
     }
 
     var lastDataNo: Int { return persisted.lastDataNo }
     var streamStartMs: Int64 { return persisted.streamStartMs }
     var streamStartReliable: Bool { return persisted.streamStartReliable }
 
-    /// A new connection starts the transient state over (the anchors and the gate baseline stay).
-    mutating func resetTransientState() {
-        streamNotifyPhaseKnown = false
-        acceptedLiveSampleTimes.removeAll()
-        pendingConfirmedStartMs = 0
-        pendingConfirmedDataNo = -1
-        arrivalStartCorrection = OttaiArrivalStartCorrection()
-        recentlyRejected.removeAll()
-        consecutiveContinuityRejects = 0
-        lastEvaluatedDataNo = -1
-        lastEvaluatedSampleMs = 0
+    /// JugglucoNG keeps the pipeline for the driver's lifetime; a new link only starts the ceiling's counts
+    /// over (the anchors, the gate baseline and the framing evidence stay).
+    mutating func beginSession() {
         consecutiveCeilingFullDrops = 0
-        ceilingDistrusted = false
+        lastLiveFrameAtMs = 0
     }
 
     private var effectiveActiveTimeMs: Int64 {
@@ -349,17 +366,13 @@ struct OttaiPipeline {
         return 0
     }
 
-    private var warmupAnchorMs: Int64 {
-        if let override = warmupAnchorOverrideMs { return override }
-        return max(activeTimeMs, 0)
-    }
-
     // MARK: frame
 
     /// The part of JugglucoNG's `handleGlucosePayload` after the frame was decrypted and framed.
     /// `methodBlank` is true when the sensor material holds no expression.
     mutating func processFrame(
-        _ readings: [OttaiReading], live: Bool, notify: Bool, receivedAtMs: Int64, nowMs: Int64, methodBlank: Bool = false
+        _ readings: [OttaiReading], live: Bool, notify: Bool, receivedAtMs: Int64, nowMs: Int64, methodBlank: Bool = false,
+        cut: OttaiFrameCut? = nil
     ) -> OttaiFrameResult {
         var result = OttaiFrameResult()
         if !live && OttaiOutputFilter.isMisframedFrame(readings) {
@@ -369,16 +382,32 @@ struct OttaiPipeline {
         let ceiling = dataNoCeiling(live: live, nowMs: nowMs)
         let plausible = ceiling == Int.max ? readings : readings.filter { $0.record.dataNo <= ceiling }
         result.dropped = readings.count - plausible.count
+        // A slot read at the wrong width can decode cold. A cold record is believed only from a frame shown
+        // to be cut at its width; until then it is neither stored nor settled.
+        var widthDoubtful = result.dropped > 0
+        if !widthDoubtful, let cut = cut { widthDoubtful = !framingShown(cut, live: live) }
+        func refusedForWidth(_ reading: OttaiReading) -> Bool {
+            return widthDoubtful && reading.record.temperatureC < OttaiOutputFilter.misframedCountedMinTemperatureC
+        }
+        // Nor does a refused notification stand in for the polled read that can show the width.
+        if live && notify && OttaiTiming.notifyHoldsPollDown(plausible), let last = plausible.last {
+            result.notifyPoll = refusedForWidth(last) ? .askNow : .holdsDown
+        }
         noteCeilingOutcome(offered: readings.count, kept: plausible.count, ceiling: ceiling)
         if live && !plausible.isEmpty { lastLiveFrameAtMs = receivedAtMs }
         for (index, reading) in plausible.enumerated() {
             if !reading.valid {
                 result.trace.append("I:\(reading.record.dataNo)")
-                if !methodBlank { result.settled.append(reading.record.dataNo) }
+                // at a doubtful width a record can decode invalid for being cut wrong
+                if !methodBlank && !widthDoubtful { result.settled.append(reading.record.dataNo) }
                 continue
             }
             if methodBlank {
                 result.trace.append("N:\(reading.record.dataNo)")
+                continue
+            }
+            if refusedForWidth(reading) {
+                result.trace.append("W:\(reading.record.dataNo)")
                 continue
             }
             var refused = false
@@ -390,10 +419,46 @@ struct OttaiPipeline {
                 result.emitted.append(emitted)
                 result.trace.append("A:\(emitted.dataNo):\(emitted.sampleMs)")
             }
-            if emitted != nil || refused { result.settled.append(reading.record.dataNo) }
+            if emitted != nil || (refused && !widthDoubtful) { result.settled.append(reading.record.dataNo) }
         }
         result.arrived = plausible.map { $0.record.dataNo }
         return result
+    }
+
+    // MARK: record width
+
+    /// JugglucoNG `framingShown`: whether the frame was cut at its real record width. The body holds one
+    /// record and nothing else, or the frame reads as one slowly changing temperature, or its single record
+    /// continues one of such a frame. All-zero slots are padding. The vendor gate count does not show it: a
+    /// frame cut at the wrong width can pass three in four.
+    private mutating func framingShown(_ cut: OttaiFrameCut, live: Bool) -> Bool {
+        let slots = cut.records.compactMap(OttaiParser.parseRecord).filter { record in
+            !record.recordBytes[4..<OttaiParser.parserRecordSize].allSatisfy { $0 == 0 }
+        }
+        let shown: Bool
+        if slots.isEmpty || cut.payloadLength - OttaiParser.headerSize < OttaiParser.bleRecordSizeE12 {
+            shown = true
+        } else if slots.count == 1 {
+            let only = slots[0]
+            let continues = { (dataNo: Int, celsius: Double) -> Bool in
+                let gap = abs(only.dataNo - dataNo)
+                return gap >= 1 && gap <= Self.framedTemperatureMaxGap &&
+                    OttaiOutputFilter.withinTemperatureStep(only.temperatureC, celsius, maxStepC: OttaiOutputFilter.maxTemperatureStepC)
+            }
+            shown = liveTemperatures.contains(where: continues) || historyTemperatures.contains(where: continues)
+        } else {
+            shown = OttaiOutputFilter.isTemperatureContinuous(slots)
+        }
+        if shown {
+            for record in slots {
+                if live {
+                    liveTemperatures.put(record.dataNo, record.temperatureC)
+                } else {
+                    historyTemperatures.put(record.dataNo, record.temperatureC)
+                }
+            }
+        }
+        return shown
     }
 
     // MARK: ceiling
@@ -450,9 +515,7 @@ struct OttaiPipeline {
             trace.append("S:\(dataNo):no-anchor")
             return nil
         }
-        if OttaiConstants.isWithinWarmup(activationStartMs: warmupAnchorMs, sampleMs: sampleMs) {
-            return refuse("warmup")
-        }
+        if OttaiConstants.isWarmupRecord(dataNo) { return refuse("warmup") }
         if let reason = continuityRejectReason(reading, mmol: mmol, sampleMs: sampleMs, live: live, batch: batch, batchIndex: batchIndex) {
             consecutiveContinuityRejects += 1
             noteContinuityEvaluated(dataNo: dataNo, sampleMs: sampleMs)

@@ -289,11 +289,12 @@ final class OttaiProtocolTests: XCTestCase {
         }
     }
 
-    func testWarmupWindow() {
-        for line in OttaiProtocolVectors.warmup {
-            let f = V.fields(line)
-            XCTAssertEqual(V.flag(OttaiConstants.isWithinWarmup(activationStartMs: Int64(f[0]) ?? 0, sampleMs: Int64(f[1]) ?? 0)), f[2], line)
-        }
+    /// The warm-up is the record's own counter (Glucy `isWarmupRecord`): a phone clock cannot move it.
+    func testWarmupRecords() {
+        XCTAssertTrue(OttaiConstants.isWarmupRecord(0))
+        XCTAssertTrue(OttaiConstants.isWarmupRecord(9))
+        XCTAssertFalse(OttaiConstants.isWarmupRecord(10))
+        XCTAssertFalse(OttaiConstants.isWarmupRecord(-1))
     }
 
     func testCommandStatus() {
@@ -346,6 +347,63 @@ final class OttaiProtocolTests: XCTestCase {
                 if expectedPrefix == "raw" { XCTAssertEqual(reason, f[3], line) }
             }
         }
+    }
+
+    // MARK: - Cold sensors (Glucy 5961c59cf, `OttaiOutputFilterTests`)
+
+    private func filterRecord(raw: Int = 12_000, temp: Double = 32.0) -> OttaiRecord {
+        return OttaiRecord(
+            dataNo: 100, voltage: 0, runtimeSec: 6_000, rawCurrent: raw, temperatureC: temp,
+            recordBytes: [UInt8](repeating: 0, count: 12)
+        )
+    }
+
+    private func filterReading(raw: Int, temp: Double, glucose: Double = 4.5) -> OttaiReading {
+        return OttaiReading(
+            record: filterRecord(raw: raw, temp: temp), adjustGlucose: glucose, monitorTimeMs: 0, valid: true, formulaFailed: false
+        )
+    }
+
+    /// A sensor outdoors in winter really sits below 15 C: its readings must publish.
+    func testAColdSensorPassesTheHardGate() {
+        XCTAssertNil(OttaiOutputFilter.hardRejectReason(filterRecord(temp: 14.9), mmol: 7.4))
+        XCTAssertNil(OttaiOutputFilter.hardRejectReason(filterRecord(temp: 0.0), mmol: 7.4))
+        XCTAssertEqual(OttaiOutputFilter.hardRejectReason(filterRecord(temp: -40.0), mmol: 7.4), "temp=-40.0")
+        XCTAssertEqual(OttaiOutputFilter.hardRejectReason(filterRecord(temp: 45.1), mmol: 7.4), "temp=45.1")
+    }
+
+    func testAColdButCorrectlyFramedFrameIsNotMisframed() {
+        // 18 records at 11-14 C sit below the count's bound, 2 are at 15.5 C: every record is real.
+        let readings = (0..<20).map { index in
+            filterReading(raw: 7_691, temp: index < 2 ? 15.5 : 11.0 + Double(index % 4), glucose: 6.2)
+        }
+        XCTAssertFalse(OttaiOutputFilter.isMisframedFrame(readings))
+    }
+
+    func testColdDecodingSlotsDoNotHideAWrongWidth() {
+        // An 8 byte page read at width 9: besides 2 coincidences, 4 slots decode 1-10 C with a valid raw.
+        // They pass the hard gate now that it has no 15 C floor, but must not count for the frame.
+        let readings = (0..<17).map { index -> OttaiReading in
+            let temp = index < 2 ? 29.6 : (index < 6 ? 1.0 + 3.0 * Double(index - 2) : 463.6)
+            return filterReading(raw: 17_017, temp: temp)
+        }
+        XCTAssertTrue(OttaiOutputFilter.isMisframedFrame(readings))
+    }
+
+    func testTemperatureContinuityAllowsThreeDegreesAStepInAShortFrame() {
+        let records = { (temps: [Double]) in temps.map { self.filterRecord(temp: $0) } }
+        XCTAssertFalse(OttaiOutputFilter.isTemperatureContinuous(records([30.0])))
+        XCTAssertTrue(OttaiOutputFilter.isTemperatureContinuous(records([30.0, 27.0, 24.0, 21.0])))
+        XCTAssertFalse(OttaiOutputFilter.isTemperatureContinuous(records([30.0, 27.0, 23.99, 21.0])))
+        // Exactly 3 C in hundredths, though not in doubles (4.15 - 1.15 > 3.0).
+        XCTAssertTrue(OttaiOutputFilter.isTemperatureContinuous(records([4.15, 1.15])))
+    }
+
+    func testTemperatureContinuityAllowsTenDegreesAStepInALongFrame() {
+        let records = { (temps: [Double]) in temps.map { self.filterRecord(temp: $0) } }
+        XCTAssertTrue(OttaiOutputFilter.isTemperatureContinuous(records([30.0, 20.0, 13.0, 9.0, 9.0])))
+        XCTAssertFalse(OttaiOutputFilter.isTemperatureContinuous(records([30.0, 19.99, 13.0, 9.0, 9.0])))
+        XCTAssertTrue(OttaiOutputFilter.isTemperatureContinuous(records([16.01, 6.01, 5.0, 4.0, 3.0])))
     }
 
     func testOneMinuteRawExcursion() {
@@ -760,18 +818,6 @@ enum OttaiProtocolVectors {
         "5|1|1296000000",
     ]
 
-    static let warmup: [String] = [
-        "0|5|false",
-        "1000|0|false",
-        "1000|1000|true",
-        "1000|600999|true",
-        "1000|601000|false",
-        "1000|601001|false",
-        "1700000000000|1700000300000|true",
-        "1700000000000|1700000600000|false",
-        "-1|5|false",
-    ]
-
     static let commandStatus: [String] = [
         "-1|false",
         "0|true",
@@ -836,7 +882,7 @@ enum OttaiProtocolVectors {
         "1000|4040000000000000|40eccccd|NULL",
         "12000|4046800000000000|40eccccd|NULL",
         "12000|40468ccccccccccd|40eccccd|temp=45.1",
-        "12000|402dcccccccccccd|40eccccd|temp=14.9",
+        "12000|402dcccccccccccd|40eccccd|NULL",
         "12000|402e000000000000|40eccccd|NULL",
         "12000|c044000000000000|40eccccd|temp=-40.0",
         "12000|7ff8000000000000|40eccccd|temp=NaN",

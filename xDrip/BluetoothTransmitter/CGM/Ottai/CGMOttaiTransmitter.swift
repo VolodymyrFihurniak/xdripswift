@@ -328,6 +328,8 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     private static let initialHistoryMinSensorAgeMs: Int64 = 3 * 60_000
     private static let emptyLiveHistoryDelay: TimeInterval = 1.8
     private static let postHistoryLiveDelay: TimeInterval = 1
+    /// JugglucoNG: a cold notification whose width is in doubt is followed by a polled read.
+    private static let doubtfulNotifyPollDelay: TimeInterval = 5
     private static let noReadingsTimeout: TimeInterval = 300
     private static let maxDecryptFailuresBeforeProblem = 3
     private static let maxPendingGaps = 8
@@ -371,7 +373,9 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var materials: OttaiMaterials?
     private var materialsFromPending = false
 
+    /// Lives as long as the driver, as in JugglucoNG; rebuilt only for the material of another sensor.
     private var pipeline = OttaiPipeline()
+    private var pipelineSensorId: String?
     private var liveDelivered = OttaiLruMap<Int64>(capacity: 64)
 
     // handshake
@@ -799,7 +803,13 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         sessionBegun = true
 
         let activeTimeMs = loaded.activeTimeMs > 0 ? loaded.activeTimeMs : state.pipeline.confirmedActiveTimeMs
-        pipeline = OttaiPipeline(persisted: state.pipeline, activeTimeMs: activeTimeMs)
+        if pipelineSensorId == loaded.sensorId {
+            pipeline.beginSession()
+            pipeline.activeTimeMs = activeTimeMs
+        } else {
+            pipeline = OttaiPipeline(persisted: state.pipeline, activeTimeMs: activeTimeMs)
+            pipelineSensorId = loaded.sensorId
+        }
         phase = .settingUp
         logLine("in servicesDiscovered, services ready, switching notifications on")
 
@@ -1267,9 +1277,8 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     /// JugglucoNG `learnRecordSize`: a payload that proves its layout fixes it, a short one proves nothing.
     private func learnRecordSize(_ payload: [UInt8], deviceVersion: String) {
-        let decisive = OttaiParser.contentRecordSize(payload)
-            ?? (state.learnedRecordSize == 0 ? OttaiParser.decisiveRecordSize(payload, deviceVersion: deviceVersion) : nil)
-        guard let size = decisive, size != state.learnedRecordSize else { return }
+        let size = OttaiParser.learnedRecordSize(after: payload, deviceVersion: deviceVersion, current: state.learnedRecordSize)
+        guard size != state.learnedRecordSize else { return }
         logLine("in learnRecordSize, record size \(size) (was \(state.learnedRecordSize))")
         state.learnedRecordSize = size
     }
@@ -1329,14 +1338,10 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
                 OttaiParser.toReading($0, method: method, coefficients: coefficients, activeTimeMs: startMs)
             }
         }
-        if live && notify && OttaiTiming.notifyHoldsPollDown(readings) {
-            lastLiveNotifyAtMs = receivedAtMs
-        }
-
         let previousDataNo = pipeline.lastDataNo
         let result = pipeline.processFrame(
             readings, live: live, notify: notify, receivedAtMs: receivedAtMs, nowMs: receivedAtMs,
-            methodBlank: OttaiFormula.isBlank(method)
+            methodBlank: OttaiFormula.isBlank(method), cut: OttaiFrameCut(payloadLength: payload.count, records: records)
         )
         if result.misframed {
             // a frame cut at the wrong width is judged whole and never trains the next one
@@ -1344,6 +1349,15 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
             state.learnedRecordSize = widthBeforeFrame
             abandonHistoryWindow()
             return
+        }
+        switch result.notifyPoll {
+        case .unchanged:
+            break
+        case .holdsDown:
+            lastLiveNotifyAtMs = receivedAtMs
+        case .askNow:
+            lastLiveNotifyAtMs = 0
+            scheduleLivePoll(after: Self.doubtfulNotifyPollDelay)
         }
         if result.dropped > 0 {
             logLine("in handleGlucosePayload, \(kind) frame dropped \(result.dropped) records past the counter ceiling", type: .error)

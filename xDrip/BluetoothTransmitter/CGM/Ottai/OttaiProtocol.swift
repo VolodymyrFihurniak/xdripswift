@@ -232,8 +232,10 @@ enum OttaiConstants {
     }
 
     /// Whether a sample falls inside the post-activation settling window. Pass 0 to disable the gate.
-    static func isWithinWarmup(activationStartMs: Int64, sampleMs: Int64) -> Bool {
-        return activationStartMs > 0 && sampleMs > 0 && sampleMs < activationStartMs + warmupSuppressMs
+    /// Glucy `isWarmupRecord`: the electrode has not settled during the first ten records. Judged by the
+    /// record's own counter, so a history replay, a phone clock step and a restart all agree.
+    static func isWarmupRecord(_ dataNo: Int) -> Bool {
+        return dataNo >= 0 && Int64(dataNo) * 60_000 < warmupSuppressMs
     }
 
     /// Sensor command state: 0 to 2 need activation, 3 is activated, 4 and above ended.
@@ -632,6 +634,14 @@ enum OttaiParser {
             vendorValidCount(payload, recordSize: bleRecordSizeE12, currentLow: 0, temperatureLow: 7),
             vendorValidCount(payload, recordSize: bleRecordSize, currentLow: 4, temperatureLow: 6)
         )
+    }
+
+    /// JugglucoNG `learnRecordSize`: content that proves its layout fixes it, a short payload proves nothing.
+    /// The version string may only seed a width nothing has proved yet.
+    static func learnedRecordSize(after payload: [UInt8], deviceVersion: String, current: Int) -> Int {
+        let decisive = contentRecordSize(payload)
+            ?? (current == 0 ? decisiveRecordSize(payload, deviceVersion: deviceVersion) : nil)
+        return decisive ?? current
     }
 
     /// The layout this payload can prove, or nil: a confirmed version string proves it, otherwise
@@ -1099,7 +1109,9 @@ enum OttaiOutputFilter {
 
     static let minRawCurrent = 1_000
     static let maxTemperatureC = 45.0
-    static let minTemperatureC = 15.0
+    /// A sensor outdoors in winter really sits below 15 C, so there is no floor above freezing. The
+    /// temperature is an unsigned field: garbage decodes high (185-421 C), and the maximum refuses it.
+    static let minTemperatureC = 0.0
     static let maxGlucoseMmol: Float = 40.0
     /// A one minute point moving this far while the electrode current jumps this much is noise.
     static let singleSampleDeltaMmol: Float = 1.5
@@ -1107,12 +1119,22 @@ enum OttaiOutputFilter {
     static let misframedMinRecords = 8
     static let impossibleTemperatureLowC = 0.0
     static let impossibleTemperatureHighC = 60.0
+    /// A record read at the wrong width can decode 0-15 C, so `isMisframedFrame` counts a record as passing
+    /// only from here up, and a colder record is believed only from a frame shown to be cut at its width.
+    static let misframedCountedMinTemperatureC = 15.0
+    /// Largest step between two neighbouring records of a frame cut at its real width; in a frame of
+    /// `longFrameSlots` or more the looser limit applies (skin in cold water cools faster than 3 C a minute).
+    static let maxTemperatureStepC = 3.0
+    static let maxLongFrameTemperatureStepC = 10.0
+    static let longFrameSlots = 5
 
     /// True when a history frame is almost certainly decoded at the wrong record width: nearly all of
     /// it fails the hard gate and most temperatures are physically impossible.
     static func isMisframedFrame(_ readings: [OttaiReading]) -> Bool {
         if readings.count < misframedMinRecords { return false }
-        let accepted = readings.filter { hardRejectReason($0.record, mmol: Float($0.adjustGlucose)) == nil }.count
+        let accepted = readings.filter {
+            $0.record.temperatureC >= misframedCountedMinTemperatureC && hardRejectReason($0.record, mmol: Float($0.adjustGlucose)) == nil
+        }.count
         if accepted * 4 >= readings.count { return false }
         let impossible = readings.filter { isImpossibleTemperature($0.record.temperatureC) }.count
         return impossible * 2 > readings.count
@@ -1131,6 +1153,19 @@ enum OttaiOutputFilter {
             return "temp=\(record.temperatureC)"
         }
         return nil
+    }
+
+    /// Whether `records` (padding left out) read as one slowly changing temperature.
+    static func isTemperatureContinuous(_ records: [OttaiRecord]) -> Bool {
+        let maxStepC = records.count >= longFrameSlots ? maxLongFrameTemperatureStepC : maxTemperatureStepC
+        return records.count >= 2 && zip(records, records.dropFirst()).allSatisfy {
+            withinTemperatureStep($0.temperatureC, $1.temperatureC, maxStepC: maxStepC)
+        }
+    }
+
+    /// Temperatures sent in hundredths of a degree differ by at most `maxStepC`, compared in hundredths.
+    static func withinTemperatureStep(_ a: Double, _ b: Double, maxStepC: Double) -> Bool {
+        return (abs(a - b) * 100).rounded() <= (maxStepC * 100).rounded()
     }
 
     static func isOneMinuteRawExcursion(candidateMmol: Float, candidateRaw: Int, baselineMmol: Float, baselineRaw: Int) -> Bool {

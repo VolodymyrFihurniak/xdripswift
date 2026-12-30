@@ -108,13 +108,20 @@ Deleting the peripheral deletes the item.
   minute) against a stream clock that is corrected from the arrival time, not from the arrival time
   itself, so history and live values share one timeline.
 - **The pipeline** (the same gates as JugglucoNG): a counter too far ahead of the stream clock is
-  dropped, the first ten minutes after activation are decoded but never published, the glucose
+  dropped, the first ten records (counter 0 to 9) are decoded but never published, the glucose
   expression is evaluated by a small stack machine (the standard 14-coefficient expression is used
   when only coefficients exist), and the output gate refuses glucose above 40 mmol/L, a raw current
-  below 1000 and a temperature outside 15 to 45 °C. A continuity gate also refuses a one-minute point
+  below 1000 and a temperature above 45 °C. A continuity gate also refuses a one-minute point
   that moves by 1.5 mmol/L or more while the current jumps by 18 % or more; after three refusals in a
   row it yields and re-baselines on the next sample, so a genuine level change is not refused for good.
   Readings are one per minute.
+- **Cold sensors** (Glucy `5961c59cf`): there is no lower temperature limit, because a sensor outdoors
+  in winter really sits below 15 °C and refusing it lost those minutes for good. A record below 15 °C
+  can also come from a frame cut at the wrong record width, so it is believed only when the frame is
+  shown to be cut at its real width (a body of one record, or a temperature that runs on from record to
+  record, or a lone record continuing such a frame). Otherwise it is neither stored nor settled, a later
+  history or polled read decides, and a cold notification is followed by a poll 5 s later. The record
+  width is learned from content; the version string only seeds it while nothing is known.
 - **History gap fill**: one request after the first connection (the last day at most when nothing is
   stored, otherwise everything after the last stored counter), then a request when a live record shows
   that counters were skipped. Chunks of 270 records, 0.75 s apart, a 12 s page timeout, three retries;
