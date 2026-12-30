@@ -109,6 +109,7 @@ struct GlucoseChartView: View {
     private var therapySeries = TherapyChartSeries()
     private var renderBasalDownwards = false
     private var experimentalPlotData = GlucoseChartExperimentalPlots()
+    private var suppliedTreatmentPoints: GlucoseChartTreatmentPoints?
     private var cursorSelection: GlucoseChartCursor?
     private var cursorGeometry: GlucoseChartCursorGeometry?
 
@@ -314,6 +315,13 @@ struct GlucoseChartView: View {
     func experimentalPlots(_ plots: GlucoseChartExperimentalPlots) -> Self {
         var view = self
         view.experimentalPlotData = plots
+        return view
+    }
+
+    /// Treatment marks for a chart without a cached state: the watch app's (Glucy #1248).
+    func treatmentMarks(_ points: GlucoseChartTreatmentPoints?) -> Self {
+        var view = self
+        view.suppliedTreatmentPoints = points
         return view
     }
 
@@ -833,7 +841,8 @@ struct GlucoseChartView: View {
     var body: some View {
         let additionalValues = additionalBgReadingDataSets.flatMap { $0.bgReadingValues }
         let visibleTreatmentPoints = showsTreatments
-            ? chartState?.treatmentPoints.filter(from: visibleStartDate, to: visibleEndDate) ?? GlucoseChartTreatmentPoints()
+            ? (chartState?.treatmentPoints ?? suppliedTreatmentPoints)?.filter(from: visibleStartDate, to: visibleEndDate)
+                ?? GlucoseChartTreatmentPoints()
             : GlucoseChartTreatmentPoints()
         let visibleCalibrationPoints = chartState?.calibrationPoints.filter { $0.date >= visibleStartDate && $0.date <= visibleEndDate } ?? []
         let basalValues = visibleTreatmentPoints.basalRenderableValues
@@ -990,7 +999,7 @@ struct GlucoseChartView: View {
             //
             // The state manager has already produced scheduled and temporary basal step/fill points,
             // so the view only chooses the mark type and visual style.
-            if chartState != nil {
+            if chartState != nil || suppliedTreatmentPoints != nil {
                 ForEach(visibleTreatmentPoints.basalRateFill) { point in
                     AreaMark(x: .value("Time", point.date),
                              yStart: .value("BG", basalLayout.baseline),
@@ -1121,7 +1130,7 @@ struct GlucoseChartView: View {
             }
 
             // Calibration and BG check markers sit above glucose points.
-            if chartState != nil {
+            if chartState != nil || suppliedTreatmentPoints != nil {
                 borderedCircleMarks(points: visibleCalibrationPoints, outerColor: GlucoseChartTreatmentStyle.calibrationOuterColor, innerColor: GlucoseChartTreatmentStyle.calibrationInnerColor, outerScale: GlucoseChartTreatmentStyle.calibrationOuterScale, innerScale: GlucoseChartTreatmentStyle.calibrationInnerScale)
 
                 treatmentSymbolMarks(points: visibleTreatmentPoints.bgChecks.filter { domain.contains($0.yValue) }, systemImage: GlucoseChartTreatmentStyle.bgCheckSymbol, size: { _ in treatmentSymbolSize() }, color: GlucoseChartTreatmentStyle.bgCheckInnerColor, labelPosition: nil)
@@ -1427,7 +1436,10 @@ struct GlucoseChartView: View {
         // Use the runtime version, including when a newer Xcode builds for older devices.
         // Keep the original note annotations below OS 27 rather than relying on overlays
         // outside an empty symbol. OS 27 needs the overlay to avoid displaced annotations.
-        if usesNoteSymbolOverlay {
+        if chartState == nil {
+            // The watch chart has no room for vertical note text.
+            treatmentSymbolMarks(points: points, systemImage: GlucoseChartTreatmentStyle.noteSymbol, size: { _ in treatmentSymbolSize() }, color: GlucoseChartTreatmentStyle.noteColor, labelPosition: nil)
+        } else if usesNoteSymbolOverlay {
             treatmentSymbolMarks(points: points, systemImage: nil, size: { _ in 0 }, color: GlucoseChartTreatmentStyle.noteColor, labelPosition: .top, verticalLabel: true)
         } else {
             ForEach(points) { point in
@@ -1462,7 +1474,8 @@ struct GlucoseChartView: View {
                 .symbol {
                     Group {
                         if let systemImage {
-                            ChartTreatmentSymbol(systemImage: systemImage, size: size(point.treatmentValue), color: color)
+                            // Smaller markers on the watch chart, which has no cached state.
+                            ChartTreatmentSymbol(systemImage: systemImage, size: size(point.treatmentValue) * (chartState == nil ? 0.75 : 1), color: color)
                         } else {
                             // A zero-size anchor places note labels directly above the glucose value.
                             Color.clear.frame(width: 0, height: 0)
@@ -1493,7 +1506,7 @@ struct GlucoseChartView: View {
     /// a marker's width become one marker at the newest of them, labelled with their total and count
     /// ("7.5 ×3"). Only the main chart groups; the total also sets the marker's size.
     private func groupedTreatmentPoints(_ points: [GlucoseChartTreatmentPoint], fractionDigits: Int, idPrefix: String) -> [GlucoseChartTreatmentPoint] {
-        guard usesMainChartYAxisContext, points.count > 1 else { return points }
+        guard usesMainChartYAxisContext || suppliedTreatmentPoints != nil, points.count > 1 else { return points }
         let pointsPerSecond = chartWidth / max(visibleEndDate.timeIntervalSince(visibleStartDate), 60)
         return GlucoseChartExperimentalPlots.grouped(points, minimumSeconds: GlucoseChartExperimentalPlots.markerGroupingWidth / max(pointsPerSecond, 0.000001),
                                                      fractionDigits: fractionDigits, idPrefix: idPrefix)
