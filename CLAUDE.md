@@ -753,6 +753,22 @@ A newer notification of the same alarm replaces the actions in place (`AlarmScre
 reading. Snooze and close run the picker's own handlers, so sound, system alarm and escalation behave as before. `LargeSnoozePickerView` is left in
 place for upstream merges.
 
+## Alarm voice, sounds and notifications
+
+`docs/alarms-and-notifications.md` (ideas from Glucy; **uncompiled, never tried on a phone**). Rows under Alarms → "Behaviour and voice",
+in the alarm type editor, the alarm entry editor and Notifications.
+- Spoken alarms: `AlarmSpeaker` (end of `BGReadingSpeaker.swift`), glucose alarms only, 3 s after the sound, ducks the app's player.
+- Own sounds: `AlarmSoundFiles` / `CustomAlarmSounds` (top of `SoundPlayer.swift`), `Library/Sounds/custom~<name>.caf`; always resolve an
+  alarm type's sound with `AlarmSoundFiles.fileName(forSoundName:)`. Not in backups; AlarmKit does not play them.
+- Vibrate first: `AlarmVibrateFirstPolicy`; a sound that does not override mute comes as a second notification (`.delayedSound` identifier).
+- Test alarm: `AlarmTestPolicy` / `AlertManager.raiseTestAlarm`, identifiers `testAlarm.<kind>`; it snoozes and records nothing.
+- "Repeat only after recovery": `AlarmRearmPolicy` (episodes in UserDefaults, excluded from backups); Urgent Low is never quietened.
+- Sensor connect chime: `SensorConnectionSoundPolicy` (end of the Bluetooth transmitter delegate file), pause of 11 min.
+- IOB and COB in the reading notification: `TherapyMetricsSnapshot.notificationText`, `TherapyMetricsManager.loadedSnapshot`.
+- Car connect announcement: `VehicleModeRules.shouldAnnounceOnCar`, `BGReadingSpeaker.speakOnCarConnection`.
+- Time zone: `CustomReminder.follow` (whole-day periods keep their time of day), `CustomReminderScheduler.refreshIfTimeZoneChanged`
+  at launch, on the system notification and at every reading.
+
 ## Vehicle mode
 
 Settings → Alerts and notifications → Vehicle mode (`docs/vehicle-mode.md`, xDrip+ `VehicleMode` / `ActivityRecognizedService`; no JugglucoNG counterpart;

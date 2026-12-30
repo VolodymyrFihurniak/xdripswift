@@ -156,12 +156,12 @@ public static func setLanguageCode(code:String?) {
 
     // MARK: - spoken alarms
 
-    /// The name a fired alarm is announced with. Nil for the alarms that are not spoken: device,
-    /// calibration, battery and sensor expiry warnings.
     static var testAlarm: String {
         NSLocalizedString("alarm_test", tableName: filename, bundle: bundle!, value: "Test alarm", comment: "Said before the name of a tested alarm")
     }
 
+    /// The name a fired alarm is announced with. Nil for the alarms that are not spoken: device,
+    /// calibration, battery and sensor expiry warnings.
     static func alarmName(_ kind: AlertKind) -> String? {
         switch kind {
         case .verylow:
