@@ -43,6 +43,8 @@ enum VehicleModeKey {
     static let raiseLow = "vehicleModeRaiseLow"
     /// Speak every new reading while driving. Off by default.
     static let speak = "vehicleModeSpeak"
+    /// Read the newest value once when the phone connects to the car. Off by default.
+    static let speakOnConnect = "vehicleModeSpeakOnConnect"
     /// A notification when vehicle mode starts. On by default (xDrip+ plays a chime).
     static let notify = "vehicleModeNotify"
     /// Repeat the notification every 90 minutes of driving. On by default (xDrip+ `repeat_sound_in_vehicle_mode`).
@@ -54,6 +56,8 @@ enum VehicleModeKey {
 extension Notification.Name {
     /// Posted on the main thread when vehicle mode starts or ends.
     static let vehicleModeDidChange = Notification.Name("vehicleModeDidChange")
+    /// Posted on the main thread when the phone starts to play to the car and the value should be read.
+    static let vehicleModeCarConnected = Notification.Name("vehicleModeCarConnected")
 }
 
 // MARK: - Pure types
@@ -251,6 +255,16 @@ enum VehicleModeRules {
     static func effectiveLowThreshold(kind: AlertKind, valueMgDl: Double, vehicleModeActive: Bool, raiseLow: Bool) -> Double {
         vehicleModeActive && raiseLow && raisesLowLimit(kind) ? valueMgDl + lowThresholdOffsetMgDl : valueMgDl
     }
+
+    /// An audio route that flaps (a phone call, a car restart) does not read the value again.
+    static let carAnnouncementGap: TimeInterval = 10 * 60
+
+    /// The value is read once when the phone starts to play to the car.
+    static func shouldAnnounceOnCar(wasConnected: Bool, isConnected: Bool, lastAnnouncedAt: Date?, now: Date) -> Bool {
+        guard isConnected, !wasConnected else { return false }
+        guard let lastAnnouncedAt else { return true }
+        return now.timeIntervalSince(lastAnnouncedAt) >= carAnnouncementGap
+    }
 }
 
 // MARK: - Facade
@@ -267,6 +281,7 @@ enum VehicleMode {
     static var detectsCarAudio: Bool { flag(VehicleModeKey.detectCarAudio, defaultValue: false) }
     static var raisesLowLimits: Bool { flag(VehicleModeKey.raiseLow, defaultValue: false) }
     static var speaksReadingsSetting: Bool { flag(VehicleModeKey.speak, defaultValue: false) }
+    static var speaksOnCarConnection: Bool { isEnabled && detectsCarAudio && flag(VehicleModeKey.speakOnConnect, defaultValue: false) }
     static var notifiesOnStart: Bool { flag(VehicleModeKey.notify, defaultValue: true) }
     static var repeatsNotice: Bool { flag(VehicleModeKey.repeatNotice, defaultValue: true) }
 
@@ -343,6 +358,7 @@ final class VehicleModeManager {
     private var started = false
     private var isUpdating = false
     private var lastQuery: Date?
+    private var lastCarAnnouncement: Date?
     private var appliedConfiguration: String?
     private var recheck: DispatchWorkItem?
 
@@ -503,6 +519,12 @@ final class VehicleModeManager {
         guard new != old else { return }
         let changed = new.isActive != old.isActive
         VehicleMode.save(new)
+        if VehicleMode.speaksOnCarConnection,
+           VehicleModeRules.shouldAnnounceOnCar(wasConnected: old.audioActive, isConnected: new.audioActive, lastAnnouncedAt: lastCarAnnouncement, now: now) {
+            lastCarAnnouncement = now
+            // one turn later: at launch this runs before the app is listening
+            DispatchQueue.main.async { NotificationCenter.default.post(name: .vehicleModeCarConnected, object: nil) }
+        }
         guard changed else { return }
         if new.isActive {
             trace("in VehicleModeManager, vehicle mode started (motion %{public}@, car audio %{public}@)", log: log, category: ConstantsLog.categoryVehicleMode, type: .info, new.motionActive.description, new.audioActive.description)
@@ -586,6 +608,8 @@ struct VehicleModeSettingsProvider: SettingsNativeSectionProvider {
             return [
                 Self.toggleRow(id: "vehicleMode.detectCarAudio", title: VehicleModeText.text("detectCarAudio", "Detect car audio"),
                                key: VehicleModeKey.detectCarAudio, defaultValue: false, reloads: true, isVisible: enabled),
+                Self.toggleRow(id: "vehicleMode.speakOnConnect", title: VehicleModeText.text("speakOnConnect", "Speak the value on connecting"),
+                               key: VehicleModeKey.speakOnConnect, defaultValue: false, isVisible: enabled && VehicleMode.detectsCarAudio),
                 SettingsRow(id: "vehicleMode.carDevice", title: VehicleModeText.text("carDevice", "Car Bluetooth device"),
                             detail: VehicleMode.carAudioName.isEmpty ? VehicleModeText.text("notSet", "Not set") : VehicleMode.carAudioName,
                             accessory: .disclosure, isVisible: enabled && VehicleMode.detectsCarAudio, reloadScope: .all,

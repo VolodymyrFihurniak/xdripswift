@@ -25,6 +25,12 @@ class BGReadingSpeaker:NSObject {
     /// timestamp of last spoken reading, initially set to 1 jan 1970
     private var timeStampLastSpokenReading:Date
     
+    /// when something was last said, so that two announcements of the same reading do not follow each other
+    private var lastSpeechAt:Date?
+    
+    /// keeps the app running while the car announcement waits and speaks
+    private var carSpeechTask:UIBackgroundTaskIdentifier = .invalid
+    
     /// to solve problem that sometemes UserDefaults key value changes is triggered twice for just one change
     private let keyValueObserverTimeKeeper:KeyValueObserverTimeKeeper = KeyValueObserverTimeKeeper()
     
@@ -122,6 +128,35 @@ class BGReadingSpeaker:NSObject {
         timeStampLastSpokenReading = bgReadingToSpeak.timeStamp
     }
 
+    /// Reads the newest value once when the phone connects to the car (vehicle mode), whatever the
+    /// schedule and interval say.
+    func speakOnCarConnection() {
+        endCarSpeechTask()
+        carSpeechTask = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endCarSpeechTask() }
+        // the car needs a moment to switch to the phone's audio, or it cuts the first words
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.sayLatestReadingForCar()
+            // long enough for the sentence
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.endCarSpeechTask() }
+        }
+    }
+
+    private func sayLatestReadingForCar() {
+        if sharedSoundPlayer.isPlaying() || AlarmSpeaker.shared.isAnnouncing { return }
+        // the automatic announcement of a new reading may have come first
+        if let lastSpeechAt, Date().timeIntervalSince(lastSpeechAt) < 30 { return }
+        let readings = bgReadingsAccessor.get2LatestBgReadings(minimumTimeIntervalInMinutes: 4.0)
+        guard let reading = readings.first, Date().timeIntervalSince(reading.timeStamp) <= 11 * 60 else { return }
+        say(text: Self.readingText(readings), language: Texts_SpeakReading.languageCode)
+        timeStampLastSpokenReading = reading.timeStamp
+    }
+
+    private func endCarSpeechTask() {
+        guard carSpeechTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(carSpeechTask)
+        carSpeechTask = .invalid
+    }
+
     /// Use the same wording for automatic readings and the settings preview.
     private static func readingText(_ readings: [BgReading]) -> String {
         let reading = readings[0]
@@ -215,6 +250,7 @@ class BGReadingSpeaker:NSObject {
         utterance.pitchMultiplier = 1
         utterance.voice = AVSpeechSynthesisVoice(language: language)
         syn.speak(utterance)
+        lastSpeechAt = Date()
 
     }
 

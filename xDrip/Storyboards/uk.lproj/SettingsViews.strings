@@ -76,6 +76,7 @@
 "vehicleMode.motionUnavailable" = "Недоступно на цьому телефоні";
 "vehicleMode.motionFooter" = "iOS розпізнає тип руху (ходьба, біг, велосипед, авто) на телефоні й потребує доступу до «Руху й фітнесу». Ходьба або зупинка від п'яти хвилин завершує режим водіння.";
 "vehicleMode.detectCarAudio" = "Визначати аудіо авто";
+"vehicleMode.speakOnConnect" = "Озвучити значення при підключенні";
 "vehicleMode.carDevice" = "Bluetooth-пристрій авто";
 "vehicleMode.notSet" = "Не задано";
 "vehicleMode.carDeviceMessage" = "Назва Bluetooth-аудіопристрою вашого авто. Спершу підключіть телефон до авто, і його назва підставиться сама. Залиште порожнім, щоб забути.";
@@ -2109,6 +2110,8 @@
 "alarms.speak" = "Озвучувати тривоги";
 "alarms.behaviour.footer" = "Голос чути навіть у беззвучному режимі. Дуже низька глюкоза звучить одразу й повторюється завжди.";
 "alarms.rearmAfterRecovery" = "Повторно лише після норми";
+"sensorConnection.sound" = "Звук при підключенні сенсора";
+"sensorConnection.title" = "Сенсор підключено";
 "alarms.vibrateFirst" = "Спочатку вібрація";
 "alarms.vibrateFirst.off" = "Вимкнено";
 "alarms.vibrateFirst.seconds" = "%d секунд";

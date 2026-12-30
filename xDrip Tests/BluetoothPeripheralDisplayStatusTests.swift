@@ -433,3 +433,36 @@ private final class ConnectionStatusCGMDelegateStub: CGMTransmitterDelegate {
     func cgmTransmitterInfoReceived(glucoseData: inout [GlucoseData], transmitterBatteryInfo: TransmitterBatteryInfo?, sensorAge: TimeInterval?) {}
     func errorOccurred(xDripError: XdripError) {}
 }
+
+/// The sound for a sensor that connects again after a pause.
+final class SensorConnectionSoundPolicyTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func plays(connectionChange: TimeInterval?, reading: TimeInterval?) -> Bool {
+        SensorConnectionSoundPolicy.shouldPlay(
+            lastChange: connectionChange.map { now.addingTimeInterval(-$0) },
+            lastReading: reading.map { now.addingTimeInterval(-$0) },
+            now: now
+        )
+    }
+
+    func testTheFirstConnectionOfASensorIsHeard() {
+        XCTAssertTrue(plays(connectionChange: nil, reading: nil))
+        XCTAssertTrue(plays(connectionChange: nil, reading: 60))
+    }
+
+    func testASensorThatWasGoneElevenMinutesIsHeard() {
+        XCTAssertTrue(plays(connectionChange: 660, reading: 660))
+        XCTAssertFalse(plays(connectionChange: 659, reading: 659))
+        XCTAssertTrue(plays(connectionChange: 1_200, reading: nil))
+    }
+
+    func testASensorThatConnectsForEveryReadingStaysQuiet() {
+        XCTAssertFalse(plays(connectionChange: 270, reading: 300))
+    }
+
+    func testRecentReadingsMeanThereWasNoPause() {
+        // The app was closed while connected: the last connection change is old, the readings are not.
+        XCTAssertFalse(plays(connectionChange: 7_200, reading: 60))
+    }
+}

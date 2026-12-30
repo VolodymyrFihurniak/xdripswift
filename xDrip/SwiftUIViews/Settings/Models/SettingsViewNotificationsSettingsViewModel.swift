@@ -74,6 +74,19 @@ class SettingsViewNotificationsSettingsViewModel: NSObject, SettingsViewModelPro
                     title: Texts_SettingsView.settingsviews_IntervalTitle,
                     detail: notificationIntervalDetailText,
                     action: .textEntry(notificationIntervalTextEntry)
+                ),
+                SettingsRow(
+                    id: "notifications.sensorConnectionSound",
+                    title: Texts_SettingsView.sensorConnectedSound,
+                    control: .toggle(
+                        isOn: { UserDefaults.standard.sensorConnectionSound },
+                        setIsOn: { isOn in
+                            trace("sensorConnectionSound changed by user to %{public}@", log: self.log, category: ConstantsLog.categorySettingsViewNotificationsSettingsViewModel, type: .info, isOn.description)
+                            UserDefaults.standard.sensorConnectionSound = isOn
+                        }
+                    ),
+                    // a follower has no sensor link of its own
+                    isVisible: UserDefaults.standard.isMaster
                 )
             ]
         case .appBadge:
