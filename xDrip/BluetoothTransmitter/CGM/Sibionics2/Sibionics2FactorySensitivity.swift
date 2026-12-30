@@ -349,7 +349,7 @@ enum SibionicsSensorLabel {
             return .failure(.notSibionicsLabel)
         }
         let gtin = String(cleaned[gtinRange])
-        guard gtin.hasPrefix(gtinPrefix), hasValidCheckDigit(gtin), nativeName(cleaned) != nil else {
+        guard isSibionicsGTIN(gtin), nativeName(cleaned) != nil else {
             return .failure(.notSibionicsLabel)
         }
         return .success((cleaned, String(cleaned[serialRange])))
@@ -376,6 +376,11 @@ enum SibionicsSensorLabel {
         }
         guard window.count == 16 else { return nil }
         return String(window.filter { $0.isASCII && ($0.isLetter || $0.isNumber) })
+    }
+
+    /// A Sibionics GTIN with a right check digit.
+    static func isSibionicsGTIN(_ gtin: String) -> Bool {
+        gtin.hasPrefix(gtinPrefix) && hasValidCheckDigit(gtin)
     }
 
     private static func hasValidCheckDigit(_ gtin: String) -> Bool {
