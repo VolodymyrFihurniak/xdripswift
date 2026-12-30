@@ -97,6 +97,13 @@ at `master`, so a new section opens only after it is merged.
   says itself whether it accepts the address in the request echo (`AA55 07 01 01` yes, `00 00` no,
   `echoAcceptsAddress`): yes confirms it, no tries the next candidate at once in the same connection
   (after a refusal the sensor sends nothing, so a background app is never woken to try again).
+- **New session** (`Sibionics2ReadingBatchProcessor.showsNewSession`, JugglucoNG
+  `SibionicsSessionPolicy.restartedSessionStartMs`): a current minute 0/1, or a minute up to the saved one whose
+  implied start (time − index minutes) is ≥ 1 h later than the known start and after the last minute held.
+  **Never decide it from minutes past the saved one**: a Sibionics 2 stood at one index for about 5 days and then
+  counted on, and the old start-shift check took that for a reset and re-read the sensor in a loop (7.4.0 (45)).
+  xDrip asks from the saved minute itself, so `lastDeliveredDate` is kept to skip it. The reference never re-sends
+  it. Uncompiled by Xcode until CI runs; never tried on the sensor that showed it.
 - **Algorithm**: V116A for Sibionics 2 and EU/Hematonix, V115G for Chinese S1. Unusable minutes
   advance the cursor (do not filter by temperature/impedance — that stalled history).
 - **Sensitivity**: S2 = probe code (14 chars) → label short code → BLE name → `0316015A`.

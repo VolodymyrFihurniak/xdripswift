@@ -71,11 +71,7 @@ struct Sibionics2ReadingBatchProcessor {
                                              for: deviceIdentifier)
 
         let inferredStartDate = Self.sensorStartDate(for: firstReading)
-        let didResetSession = shouldResetSession(
-            inferredStartDate: inferredStartDate,
-            firstReadingIndex: firstReading.index
-        )
-        if didResetSession {
+        if showsNewSession(uniqueReadings, receivedAt: receivedAt) {
             processor.reset()
             readingState = nil
             replayTargetIndex = nil
@@ -106,7 +102,10 @@ struct Sibionics2ReadingBatchProcessor {
             return []
         }
 
-        let sensorStartDate = readingState?.sensorStartDate ?? inferredStartDate
+        // Until a minute has been processed, the saved start is only what the request for history
+        // was worked out from. The history itself says when the session began.
+        let processedStartDate = readingState?.lastDeliveredIndex == nil ? nil : readingState?.sensorStartDate
+        let sensorStartDate = processedStartDate ?? inferredStartDate
         let lastIndex = readingState?.lastDeliveredIndex.map { Int($0) } ??
             (canBootstrapHistory ? firstReading.index - 1 : 0)
         let pendingReadings = uniqueReadings.filter { $0.index > lastIndex }
@@ -150,7 +149,8 @@ struct Sibionics2ReadingBatchProcessor {
             lastDeliveredIndex: UInt16(exactly: latestProcessedIndex),
             processorSnapshot: processor.snapshot(),
             sensorStartDate: sensorStartDate,
-            replayTargetIndex: replayTargetIndex.flatMap { UInt16(exactly: $0) }
+            replayTargetIndex: replayTargetIndex.flatMap { UInt16(exactly: $0) },
+            lastDeliveredDate: newReadings.last?.eventTime
         )
         readingState = state
         stateStore.save(state, for: deviceIdentifier)
@@ -191,30 +191,46 @@ struct Sibionics2ReadingBatchProcessor {
             lastDeliveredIndex: state.lastDeliveredIndex,
             processorSnapshot: state.processorSnapshot,
             sensorStartDate: state.sensorStartDate,
-            replayTargetIndex: replayTargetIndex.flatMap { UInt16(exactly: $0) }
+            replayTargetIndex: replayTargetIndex.flatMap { UInt16(exactly: $0) },
+            lastDeliveredDate: state.lastDeliveredDate
         )
         readingState = updated
         stateStore.save(updated, for: deviceIdentifier)
     }
 
-    private func shouldResetSession(inferredStartDate: Date, firstReadingIndex: Int) -> Bool {
-        guard let savedStartDate = readingState?.sensorStartDate else { return false }
-        let difference = inferredStartDate.timeIntervalSince(savedStartDate)
-        guard difference.isFinite else { return false }
-
-        // The sensor's minute index can drift from wall time by tens of minutes
-        // over a long session. A later index alone is not a new sensor.
-        let lastIndex = Int(readingState?.lastDeliveredIndex ?? 0)
-        let observedAge = Double(max(firstReadingIndex, lastIndex)) * Sibionics2SensorProfile.sampleInterval
-        let driftTolerance = min(
-            Sibionics2ConnectionPolicy.maximumSessionStartDrift,
-            max(Sibionics2ConnectionPolicy.sessionStartDateTolerance,
-                observedAge * Sibionics2ConnectionPolicy.indexAgeDriftRatio)
-        )
-        let tolerance = firstReadingIndex > lastIndex
-            ? max(Sibionics2ConnectionPolicy.minimumForwardProgressDrift, driftTolerance)
-            : driftTolerance
-        return abs(difference) > tolerance
+    /// Whether the batch shows that the sensor began a new session, as JugglucoNG
+    /// `SibionicsSessionPolicy.restartedSessionStartMs` decides it.
+    ///
+    /// A minute past the saved one never does, whatever its time: a sensor can stop counting for
+    /// days and then carry on with the next index, so the session start its later minutes point to
+    /// moves by the length of the pause. A reset restarts the index instead. It shows as the first
+    /// minute arriving now, or as a minute up to the saved one from a session that began after the
+    /// last minute held.
+    private func showsNewSession(_ readings: [Sibionics2RawReading], receivedAt: Date) -> Bool {
+        // While history is still being asked for, the minute it is asked up to stands for the saved one.
+        guard let state = readingState,
+              let savedIndex = state.lastDeliveredIndex.map({ Int($0) }) ?? replayTargetIndex else { return false }
+        return readings.contains { reading in
+            let age = receivedAt.timeIntervalSince(reading.eventTime)
+            if reading.index <= 1, savedIndex > 1, age <= Sibionics2ConnectionPolicy.currentMinuteMaximumAge,
+               age >= -Sibionics2ConnectionPolicy.currentMinuteMaximumLead {
+                return true
+            }
+            guard reading.index <= savedIndex, let savedStart = state.sensorStartDate else { return false }
+            // xDrip asks from the saved minute itself (JugglucoNG from the one after it), so that one
+            // comes back on every connection. A new session only has minutes recorded after it.
+            if let lastDate = state.lastDeliveredDate,
+               reading.eventTime.timeIntervalSince(lastDate) <= Sibionics2SensorProfile.sampleInterval {
+                return false
+            }
+            let start = Self.sensorStartDate(for: reading)
+            let indexDate = savedStart.addingTimeInterval(TimeInterval(savedIndex) * Sibionics2SensorProfile.sampleInterval)
+            let lastHeld = max(state.lastDeliveredDate ?? indexDate, indexDate)
+            return start >= Sibionics2ConnectionPolicy.earliestSessionStart
+                && start <= receivedAt.addingTimeInterval(Sibionics2ConnectionPolicy.maximumFutureSessionStart)
+                && start.timeIntervalSince(savedStart) >= Sibionics2ConnectionPolicy.minimumSessionStartShift
+                && start >= lastHeld.addingTimeInterval(-Sibionics2ConnectionPolicy.lastMinuteSlack)
+        }
     }
 
     private static func sensorStartDate(for reading: Sibionics2RawReading) -> Date {

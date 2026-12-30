@@ -1031,33 +1031,155 @@ final class Sibionics2RegistrationAndDeliveryTests: XCTestCase {
         try assertIncompleteSnapshotCanReplayEarlyHistory(snapshot: Data([0xFF, 0x00]), address: "sensor-rejected-snapshot")
     }
 
-    func testHigherIndexFromNewSessionRequestsHistoryReplayFromZero() throws {
-        let rows = try fixtureRows()
-        let (suiteName, defaults, stateStore) = try isolatedStateStore()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let address = "sensor-reset-above-saved-index"
-        let savedProcessor = processor(through: 5, rows: rows)
+    /// A Sibionics 2 was seen to stand at one minute index for almost five days and then count on from it.
+    private let countingPause: TimeInterval = 4 * 24 * 60 * 60 + 22 * 60 * 60
+
+    /// Minute `index` of a sensor that stood still for `countingPause` after minute `stoppedAt`.
+    private func pausedReading(_ index: Int, stoppedAt: Int, rows: [FixtureRow]) -> Sibionics2RawReading {
+        rows[index - 1].reading(
+            eventTime: sensorStartDate.addingTimeInterval(TimeInterval(index * 60) + (index > stoppedAt ? countingPause : 0)),
+            sensorStartDate: sensorStartDate
+        )
+    }
+
+    private func savedSession(
+        through index: Int, rows: [FixtureRow], address: String, stateStore: Sibionics2ReadingStateStore
+    ) {
         stateStore.save(
             Sibionics2ReadingState(
-                lastDeliveredIndex: 5,
-                processorSnapshot: savedProcessor.snapshot(),
+                lastDeliveredIndex: UInt16(index),
+                processorSnapshot: processor(through: index, rows: rows).snapshot(),
                 sensorStartDate: sensorStartDate
             ),
             for: address
         )
+    }
 
-        var batchProcessor = Sibionics2ReadingBatchProcessor(
-            deviceIdentifier: address,
-            stateStore: stateStore,
-            processor: Sibionics2GlucoseProcessor(sensitivity: 1.44)
+    private func reconnectedProcessor(
+        _ address: String, _ stateStore: Sibionics2ReadingStateStore
+    ) -> Sibionics2ReadingBatchProcessor {
+        Sibionics2ReadingBatchProcessor(deviceIdentifier: address, stateStore: stateStore,
+                                        processor: Sibionics2GlucoseProcessor(sensitivity: 1.44))
+    }
+
+    func testSensorThatStoppedCountingKeepsItsSession() throws {
+        let rows = try fixtureRows()
+        let (suiteName, defaults, stateStore) = try isolatedStateStore()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let address = "counting-pause"
+        savedSession(through: 20, rows: rows, address: address, stateStore: stateStore)
+
+        // The sensor answers from the saved index on; minute 21 comes days after minute 20.
+        var subject = reconnectedProcessor(address, stateStore)
+        let page = (20...30).map { pausedReading($0, stoppedAt: 20, rows: rows) }
+        XCTAssertEqual(subject.process(page, receivedAt: page[10].eventTime).map(\.timeStamp),
+                       page.dropFirst().reversed().map(\.eventTime))
+
+        // The next connection starts with the saved minute again, which is now days later than
+        // the session start and its index say.
+        subject = reconnectedProcessor(address, stateStore)
+        let next = [30, 31].map { pausedReading($0, stoppedAt: 20, rows: rows) }
+        XCTAssertEqual(subject.process(next, receivedAt: next[1].eventTime).map(\.timeStamp), [next[1].eventTime])
+        XCTAssertFalse(subject.requiresHistoryReplay)
+        XCTAssertEqual(stateStore.load(for: address)?.lastDeliveredIndex, 31)
+        XCTAssertEqual(stateStore.load(for: address)?.sensorStartDate, sensorStartDate)
+
+        // A minute further on while others are still missing keeps what is known about the saved one.
+        let live = pausedReading(40, stoppedAt: 20, rows: rows)
+        XCTAssertTrue(subject.process([live], receivedAt: live.eventTime).isEmpty)
+        subject = reconnectedProcessor(address, stateStore)
+        let rest = (31...40).map { pausedReading($0, stoppedAt: 20, rows: rows) }
+        XCTAssertEqual(subject.process(rest, receivedAt: live.eventTime).count, 9)
+        XCTAssertFalse(subject.requiresHistoryReplay)
+        XCTAssertEqual(stateStore.load(for: address)?.sensorStartDate, sensorStartDate)
+    }
+
+    func testLiveMinuteAfterACountingPauseAsksOnlyForTheMissingMinutes() throws {
+        let rows = try fixtureRows()
+        let (suiteName, defaults, stateStore) = try isolatedStateStore()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let address = "counting-pause-gap"
+        savedSession(through: 20, rows: rows, address: address, stateStore: stateStore)
+        var subject = reconnectedProcessor(address, stateStore)
+
+        let live = pausedReading(40, stoppedAt: 20, rows: rows)
+        XCTAssertTrue(subject.process([live], receivedAt: live.eventTime).isEmpty)
+        XCTAssertTrue(subject.requiresHistoryReplay)
+        XCTAssertEqual(stateStore.load(for: address)?.lastDeliveredIndex, 20)
+        XCTAssertEqual(stateStore.load(for: address)?.replayTargetIndex, 40)
+        XCTAssertEqual(stateStore.load(for: address)?.sensorStartDate, sensorStartDate)
+    }
+
+    /// The state a build that took the pause for a new sensor was left in while it read the sensor again
+    /// and again: waiting for history, with a session start worked out from a minute after the pause.
+    func testHistoryReadAcrossACountingPauseEndsAfterOnePass() throws {
+        let rows = try fixtureRows()
+        let (suiteName, defaults, stateStore) = try isolatedStateStore()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let address = "counting-pause-loop"
+        stateStore.save(
+            Sibionics2ReadingState(
+                lastDeliveredIndex: nil,
+                processorSnapshot: Sibionics2GlucoseProcessor(sensitivity: 1.44).snapshot(),
+                sensorStartDate: sensorStartDate.addingTimeInterval(countingPause),
+                replayTargetIndex: 121
+            ),
+            for: address
         )
+        var subject = reconnectedProcessor(address, stateStore)
+        let history = (1...121).map { pausedReading($0, stoppedAt: 100, rows: rows) }
+        let receivedAt = history[120].eventTime
+
+        XCTAssertEqual(subject.process(Array(history[0..<100]), receivedAt: receivedAt).first?.timeStamp,
+                       history[99].eventTime)
+        XCTAssertEqual(subject.state?.sensorStartDate, sensorStartDate,
+                       "The first minute of the history says when the session began")
+        XCTAssertEqual(subject.process(Array(history[100...]), receivedAt: receivedAt).count, 21)
+        XCTAssertFalse(subject.requiresHistoryReplay)
+        XCTAssertEqual(stateStore.load(for: address)?.lastDeliveredIndex, 121)
+
+        subject = reconnectedProcessor(address, stateStore)
+        XCTAssertTrue(subject.process([history[120]], receivedAt: receivedAt).isEmpty)
+        XCTAssertFalse(subject.requiresHistoryReplay)
+        XCTAssertEqual(stateStore.load(for: address)?.lastDeliveredIndex, 121)
+        XCTAssertEqual(stateStore.load(for: address)?.sensorStartDate, sensorStartDate)
+    }
+
+    /// An earlier build could also save a minute from after the pause together with the old session start.
+    func testSavedMinuteFromAfterACountingPauseRecovers() throws {
+        let rows = try fixtureRows()
+        let (suiteName, defaults, stateStore) = try isolatedStateStore()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let address = "counting-pause-old-state"
+        savedSession(through: 120, rows: rows, address: address, stateStore: stateStore)
+        var subject = reconnectedProcessor(address, stateStore)
+        let history = (1...121).map { pausedReading($0, stoppedAt: 100, rows: rows) }
+        let receivedAt = history[120].eventTime
+
+        _ = subject.process([history[119], history[120]], receivedAt: receivedAt)
+        _ = subject.process(Array(history[0..<100]), receivedAt: receivedAt)
+        _ = subject.process(Array(history[100...]), receivedAt: receivedAt)
+
+        XCTAssertFalse(subject.requiresHistoryReplay)
+        XCTAssertEqual(stateStore.load(for: address)?.lastDeliveredIndex, 121)
+        XCTAssertEqual(stateStore.load(for: address)?.sensorStartDate, sensorStartDate)
+        XCTAssertTrue(subject.process([history[120]], receivedAt: receivedAt).isEmpty)
+        XCTAssertFalse(subject.requiresHistoryReplay)
+        XCTAssertEqual(stateStore.load(for: address)?.lastDeliveredIndex, 121)
+    }
+
+    func testNewSessionSeenAtTheSavedIndexRequestsHistoryReplayFromZero() throws {
+        let rows = try fixtureRows()
+        let (suiteName, defaults, stateStore) = try isolatedStateStore()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let address = "sensor-reset-above-saved-index"
+        savedSession(through: 5, rows: rows, address: address, stateStore: stateStore)
+        var batchProcessor = reconnectedProcessor(address, stateStore)
         let newSessionStart = sensorStartDate.addingTimeInterval(30 * 24 * 60 * 60)
-        let laterReading = rows[19].reading(
-            eventTime: newSessionStart.addingTimeInterval(20 * 60),
-            sensorStartDate: newSessionStart
-        )
+        // Asked for minute 5 on, a sensor that was reset long ago sends the new session's minutes.
+        let page = rows[4..<20].map { $0.reading(sensorStartDate: newSessionStart) }
 
-        XCTAssertTrue(batchProcessor.process([laterReading], receivedAt: newSessionStart).isEmpty)
+        XCTAssertTrue(batchProcessor.process(page, receivedAt: page[15].eventTime).isEmpty)
         XCTAssertTrue(batchProcessor.requiresHistoryReplay)
         let pendingState = try XCTUnwrap(batchProcessor.state)
         XCTAssertNil(pendingState.lastDeliveredIndex)
@@ -1070,6 +1192,41 @@ final class Sibionics2RegistrationAndDeliveryTests: XCTestCase {
 
         let earlyHistory = rows.prefix(20).map { $0.reading(sensorStartDate: newSessionStart) }
         _ = batchProcessor.process(earlyHistory, receivedAt: newSessionStart.addingTimeInterval(30 * 60))
+        XCTAssertFalse(batchProcessor.requiresHistoryReplay)
+        XCTAssertEqual(batchProcessor.state?.lastDeliveredIndex, 20)
+        XCTAssertEqual(batchProcessor.state?.sensorStartDate, newSessionStart)
+    }
+
+    func testResetSensorAnsweringAnOldIndexWithItsCurrentMinuteStartsANewSession() throws {
+        let rows = try fixtureRows()
+        let (suiteName, defaults, stateStore) = try isolatedStateStore()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let address = "sensor-reset-current-minute"
+        savedSession(through: 127, rows: rows, address: address, stateStore: stateStore)
+        var batchProcessor = reconnectedProcessor(address, stateStore)
+        let newSessionStart = sensorStartDate.addingTimeInterval(30 * 24 * 60 * 60)
+        let current = rows[19].reading(sensorStartDate: newSessionStart)
+
+        XCTAssertTrue(batchProcessor.process([current], receivedAt: current.eventTime).isEmpty)
+        XCTAssertTrue(batchProcessor.requiresHistoryReplay)
+        XCTAssertNil(batchProcessor.state?.lastDeliveredIndex)
+        XCTAssertEqual(batchProcessor.state?.sensorStartDate, newSessionStart)
+        XCTAssertEqual(batchProcessor.state?.replayTargetIndex, 20)
+    }
+
+    func testResetDuringTheFirstHistoryDownloadDropsTheOldRequest() throws {
+        let rows = try fixtureRows()
+        let (suiteName, defaults, stateStore) = try isolatedStateStore()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        var batchProcessor = reconnectedProcessor("sensor-reset-while-downloading", stateStore)
+        let late = rows[129].reading(sensorStartDate: sensorStartDate)
+        XCTAssertTrue(batchProcessor.process([late], receivedAt: late.eventTime).isEmpty)
+        XCTAssertTrue(batchProcessor.requiresHistoryReplay)
+
+        let newSessionStart = sensorStartDate.addingTimeInterval(30 * 24 * 60 * 60)
+        let page = rows.prefix(20).map { $0.reading(sensorStartDate: newSessionStart) }
+        XCTAssertEqual(batchProcessor.process(page, receivedAt: page[19].eventTime).first?.timeStamp,
+                       page[19].eventTime)
         XCTAssertFalse(batchProcessor.requiresHistoryReplay)
         XCTAssertEqual(batchProcessor.state?.lastDeliveredIndex, 20)
         XCTAssertEqual(batchProcessor.state?.sensorStartDate, newSessionStart)

@@ -352,9 +352,18 @@ enum Sibionics2ConnectionPolicy {
     static let maximumHistoryReconnectAttempts = 2
 
     static let sessionStartDateTolerance = 10 * Sibionics2Time.secondsPerMinute
-    static let maximumSessionStartDrift = 6 * Sibionics2Time.secondsPerHour
-    static let minimumForwardProgressDrift = 2 * Sibionics2Time.secondsPerHour
-    static let indexAgeDriftRatio = 0.01
+
+    // How a new sensor session is recognised: JugglucoNG `SibionicsSessionPolicy` and `isV120Current`.
+    /// A session that starts less than this after the known one is not a new session.
+    static let minimumSessionStartShift = Sibionics2Time.secondsPerHour
+    /// Slack between the last minute held and the start of a later session.
+    static let lastMinuteSlack = 30 * Sibionics2Time.secondsPerMinute
+    static let maximumFutureSessionStart = 5 * Sibionics2Time.secondsPerMinute
+    /// 2000-01-01. An earlier session start comes from a clock that was never set.
+    static let earliestSessionStart = Date(timeIntervalSince1970: 946_684_800)
+    /// How old, and how far ahead of the phone, a minute may be and still be the current one.
+    static let currentMinuteMaximumAge: TimeInterval = 90
+    static let currentMinuteMaximumLead = 10 * Sibionics2Time.secondsPerMinute
 }
 
 /// Stable-session thresholds used by automatic reset.

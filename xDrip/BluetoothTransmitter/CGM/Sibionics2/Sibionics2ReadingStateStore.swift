@@ -5,17 +5,22 @@ struct Sibionics2ReadingState: Codable {
     let processorSnapshot: Data?
     let sensorStartDate: Date?
     let replayTargetIndex: UInt16?
+    /// The sensor's own time of the minute at `lastDeliveredIndex`. After a pause in the sensor's
+    /// counting, the session start and the index alone give a time that is too early by that pause.
+    let lastDeliveredDate: Date?
 
     init(
         lastDeliveredIndex: UInt16?,
         processorSnapshot: Data?,
         sensorStartDate: Date?,
-        replayTargetIndex: UInt16? = nil
+        replayTargetIndex: UInt16? = nil,
+        lastDeliveredDate: Date? = nil
     ) {
         self.lastDeliveredIndex = lastDeliveredIndex
         self.processorSnapshot = processorSnapshot
         self.sensorStartDate = sensorStartDate
         self.replayTargetIndex = replayTargetIndex
+        self.lastDeliveredDate = lastDeliveredDate
     }
 }
 
