@@ -278,7 +278,7 @@ remote values. Uncompiled, never tried on a real Nightscout or a JugglucoNG phon
 
 Trend engine (`TrendEngine`, `CausalGlucoseFilter`, `ExperimentalTrendEngine` at the end of ExperimentalTherapy.swift;
 JugglucoNG `logic/TrendEngine.kt`, `CausalGlucoseFilter.kt`, `TrendWindows.kt`; keys `experimentalTrendEngine` and
-`experimentalTrendEngineCausalFilter`, both off): for Sibionics 1/2 in master mode only (`cgmTransmitterType == .sibionics2`) it
+`experimentalTrendEngineCausalFilter`, both off): for every sensor in master mode (JugglucoNG applies it to every sensor) it
 overwrites `calculatedValueSlope`/`hideSlope` at the end of `BgPostProcessingManager.recomputeSlopes` (it runs after every new
 reading and every replay and replaces the slope `Calibrator.findSlope` gave at creation, which only the Loop-delay minute list
 still sees), with a cadence-scaled, recency-weighted regression over the readings before each

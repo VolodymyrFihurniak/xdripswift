@@ -4677,13 +4677,14 @@ enum CausalGlucoseFilter {
     }
 }
 
-/// How the fork applies `TrendEngine` (fork code, not in JugglucoNG): the slope and arrow of Sibionics
-/// readings only. Fast Drop and Fast Rise, the delta, every glucose value and every upload of a value are
+/// How the fork applies `TrendEngine` (fork code, not in JugglucoNG): the slope and arrow of the readings of
+/// a sensor this phone reads. Fast Drop and Fast Rise, the delta, every glucose value and every upload of a value are
 /// untouched, and the arrow keeps xDrip's own thresholds (stored slope in mg/dL per millisecond).
 enum ExperimentalTrendEngine {
-    /// Only a Sibionics 1 or 2 sensor read by this phone: both are `CGMTransmitterType.sibionics2`.
+    /// Any sensor this phone reads itself, as JugglucoNG applies the engine to every sensor; a follower's
+    /// readings keep their source's trend.
     static func appliesTo(isMaster: Bool, cgmTransmitterType: CGMTransmitterType?) -> Bool {
-        isMaster && cgmTransmitterType == .sibionics2
+        isMaster && cgmTransmitterType != nil
     }
 
     static func isActive(defaults: UserDefaults = .standard) -> Bool {

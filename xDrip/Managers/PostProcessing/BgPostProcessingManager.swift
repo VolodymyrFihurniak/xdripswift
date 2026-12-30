@@ -1210,7 +1210,7 @@ class BgPostProcessingManager {
             previousVisibleBgReadings.append(bgReading)
         }
 
-        // Experimental (JugglucoNG TrendEngine, Sibionics only, off by default): the trend comes from a
+        // Experimental (JugglucoNG TrendEngine, off by default): the trend comes from a
         // weighted regression over the recent readings instead of one older reading. Values are untouched.
         if ExperimentalTrendEngine.isActive() {
             ExperimentalTrendEngine.apply(to: bgReadings, causalFilter: UserDefaults.standard.experimentalTrendEngineCausalFilter)

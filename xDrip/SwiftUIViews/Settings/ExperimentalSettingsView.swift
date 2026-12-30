@@ -26,7 +26,7 @@ extension SettingsViewGroupedSettingsViewModel {
                 ),
                 SettingsGroupedRow(
                     id: "experimental.trend",
-                    title: ExperimentalTexts.text("trendGroup", "Trend (Sibionics)"),
+                    title: ExperimentalTexts.text("trendGroup", "Trend"),
                     detail: { UserDefaults.standard.experimentalTrendEngine ? Texts_Common.on : Texts_Common.off },
                     settingsScreen: { ExperimentalSettingsViewModel.trendScreen }
                 ),
@@ -78,8 +78,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
 
     /// JugglucoNG's trend engine and its causal filter.
     static var trendScreen: SettingsScreen {
-        SettingsScreen(title: ExperimentalTexts.text("trendGroup", "Trend (Sibionics)"),
-                       introduction: { ExperimentalTexts.text("trendIntroduction", "Experimental. For Sibionics 1 and 2 only: changes the trend and the arrow, never the glucose value.") },
+        SettingsScreen(title: ExperimentalTexts.text("trendGroup", "Trend"),
+                       introduction: { ExperimentalTexts.text("trendIntroduction", "Experimental. Changes the trend and the arrow of a sensor this phone reads, never the glucose value.") },
                        providers: { [ExperimentalSettingsViewModel(group: .trend)] })
     }
 
@@ -289,7 +289,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                      setIsOn: { UserDefaults.standard.experimentalSensorDayCounter = $0 }))
     }
 
-    /// JugglucoNG's trend engine for the slope and arrow of Sibionics readings. Values are untouched.
+    /// JugglucoNG's trend engine for the slope and arrow of the sensor's readings. Values are untouched.
     static func trendEngineRow() -> SettingsRow {
         SettingsRow(id: "experimental.trendEngine", title: ExperimentalTexts.text("trendEngine", "Trend engine"),
                     control: .toggle(isOn: { UserDefaults.standard.experimentalTrendEngine },
@@ -866,7 +866,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         case .homeSensor:
             return ExperimentalTexts.text("sensorFooter", "Shows the sensor's age on Home as “Day N / total” instead of days and hours.")
         case .trend:
-            return ExperimentalTexts.text("trendFooter", "Trend engine works out the trend from a regression over the recent readings, as JugglucoNG does, instead of comparing two readings. It does nothing for other sensors. Values, uploads, the delta and the Fast Drop and Fast Rise alarms are not changed.")
+            return ExperimentalTexts.text("trendFooter", "Trend engine works out the trend from a regression over the recent readings, as JugglucoNG does, instead of comparing two readings. It does nothing in follower mode. Values, uploads, the delta and the Fast Drop and Fast Rise alarms are not changed.")
                 + "\n\n" + ExperimentalTexts.text("trendCausalFooter", "Causal filter first smooths the readings with JugglucoNG's filter, which adds some lag to the trend. It never changes a shown or uploaded value and needs the trend engine.")
         case .predictionMain:
             return ExperimentalTexts.text("predictionMainFooter", "Follow the trend continues the recent rise or fall that your treatments do not explain, fading over about an hour. The forecast starts only from a reading at most 15 minutes old.")
