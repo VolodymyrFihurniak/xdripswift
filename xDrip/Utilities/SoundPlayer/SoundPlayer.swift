@@ -14,6 +14,21 @@ protocol AlarmAudioPlaying: AnyObject {
 
 extension AVAudioPlayer: AlarmAudioPlaying {}
 
+/// Where an alarm sound file is: the bundled sounds first, then the ones the person imported.
+enum AlarmSoundFiles {
+    /// iOS looks here, besides the app bundle, for the sound of a notification.
+    static var importedDirectory: URL {
+        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Sounds", isDirectory: true)
+    }
+
+    static func url(for fileName: String, bundle: Bundle = .main, imported: URL = AlarmSoundFiles.importedDirectory) -> URL? {
+        guard !fileName.isEmpty else { return nil }
+        if let bundled = bundle.url(forResource: fileName, withExtension: "") { return bundled }
+        let file = imported.appendingPathComponent(fileName)
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+}
+
 /// Plays audio through the playback session, overriding the silent switch.
 class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryPlaySound)
