@@ -288,6 +288,16 @@ extension UserDefaults {
         case snoozeAllAlertsUntilDate = "snoozeAllAlertsUntilDate"
         /// whether alert-triggered snooze sheets should use the oversized presentation
         case preferLargeSnoozeScreen = "preferLargeSnoozeScreen"
+        /// whether fired alarms are also read aloud
+        case speakAlarms = "speakAlarms"
+        /// seconds a fired alarm only vibrates before it sounds, 0 when it sounds at once
+        case alarmSoundDelaySeconds = "alarmSoundDelaySeconds"
+        /// whether an answered Low or High alarm waits for glucose to recover before it can fire again
+        case alarmRearmAfterRecovery = "alarmRearmAfterRecovery"
+        /// the Low and High alarms answered in the current episode: alarm kind raw value to time of the last reading
+        case alarmAnsweredEpisodes = "alarmAnsweredEpisodes"
+        /// whether a sensor that connects again after a pause is announced with a sound
+        case sensorConnectionSound = "sensorConnectionSound"
 
         // Housekeeper settings
 
@@ -1984,6 +1994,36 @@ extension UserDefaults {
         set {
             set(newValue, forKey: Key.preferLargeSnoozeScreen.rawValue)
         }
+    }
+
+    /// Fired alarms are read aloud with their name and value. Off by default.
+    var speakAlarms: Bool {
+        get { bool(forKey: Key.speakAlarms.rawValue) }
+        set { set(newValue, forKey: Key.speakAlarms.rawValue) }
+    }
+
+    /// Seconds a fired alarm only vibrates before it sounds, 0 when it sounds at once (the default).
+    var alarmSoundDelaySeconds: Int {
+        get { integer(forKey: Key.alarmSoundDelaySeconds.rawValue) }
+        set { set(newValue, forKey: Key.alarmSoundDelaySeconds.rawValue) }
+    }
+
+    /// An answered Low or High alarm stays quiet until glucose has recovered. Off by default.
+    var alarmRearmAfterRecovery: Bool {
+        get { bool(forKey: Key.alarmRearmAfterRecovery.rawValue) }
+        set { set(newValue, forKey: Key.alarmRearmAfterRecovery.rawValue) }
+    }
+
+    /// The answered Low and High alarms of the current episode, see `alarmRearmAfterRecovery`.
+    var alarmAnsweredEpisodes: [String: Double] {
+        get { dictionary(forKey: Key.alarmAnsweredEpisodes.rawValue) as? [String: Double] ?? [:] }
+        set { set(newValue, forKey: Key.alarmAnsweredEpisodes.rawValue) }
+    }
+
+    /// A sound when a sensor connects again after a pause. Off by default.
+    var sensorConnectionSound: Bool {
+        get { bool(forKey: Key.sensorConnectionSound.rawValue) }
+        set { set(newValue, forKey: Key.sensorConnectionSound.rawValue) }
     }
 
 

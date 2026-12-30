@@ -9,6 +9,7 @@ import UIKit
 final class RepeatingAlarmTests: XCTestCase {
     private final class Audio: AlarmAudioPlaying {
         var numberOfLoops = 0
+        var volume: Float = 1
         weak var delegate: AVAudioPlayerDelegate?
         var starts = 0
         var stops = 0

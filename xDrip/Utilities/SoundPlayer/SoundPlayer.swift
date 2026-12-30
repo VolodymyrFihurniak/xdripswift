@@ -5,6 +5,7 @@ import os
 /// Allows playback and cancellation to be tested without producing audio.
 protocol AlarmAudioPlaying: AnyObject {
     var numberOfLoops: Int { get set }
+    var volume: Float { get set }
     var delegate: AVAudioPlayerDelegate? { get set }
     func play() -> Bool
     func pause()
@@ -19,7 +20,13 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     // Audio route negotiation must not block the main thread.
     private static let activationQueue = DispatchQueue(label: "SoundPlayer.audioSessionActivation")
 
+    /// Silence that keeps the app running while a delayed sound waits for its time.
+    private static let silenceFileName = "20ms-of-silence.caf"
+
     private var audioPlayer: AlarmAudioPlaying?
+    /// The sound that waits while the phone only vibrates.
+    private var delayedPlayer: AlarmAudioPlaying?
+    private var cancelDelayedStart: (() -> Void)?
     private var playbackID: UUID?
     private var activationID: UUID?
     private var repeats = false
@@ -33,15 +40,18 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     private let activateSession: (@escaping (Error?) -> Void) -> Void
     private let makePlayer: (URL) throws -> AlarmAudioPlaying
     private let scheduleVibration: (@escaping () -> Void) -> (() -> Void)
+    private let scheduleStart: (TimeInterval, @escaping () -> Void) -> (() -> Void)
 
     init(
         activateSession: @escaping (@escaping (Error?) -> Void) -> Void = SoundPlayer.activateAudioSession,
         makePlayer: @escaping (URL) throws -> AlarmAudioPlaying = { try AVAudioPlayer(contentsOf: $0) },
-        scheduleVibration: @escaping (@escaping () -> Void) -> (() -> Void) = SoundPlayer.scheduleRepeatedVibration
+        scheduleVibration: @escaping (@escaping () -> Void) -> (() -> Void) = SoundPlayer.scheduleRepeatedVibration,
+        scheduleStart: @escaping (TimeInterval, @escaping () -> Void) -> (() -> Void) = SoundPlayer.scheduleOnce
     ) {
         self.activateSession = activateSession
         self.makePlayer = makePlayer
         self.scheduleVibration = scheduleVibration
+        self.scheduleStart = scheduleStart
         super.init()
         observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notification in
             guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -77,11 +87,22 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
         return { timer.cancel() }
     }
 
-    /// Play the file once unless repetition is requested.
-    func playSound(soundFileName: String, repeatSound: Bool = false, repeatVibration: (() -> Void)? = nil, onFinished: (() -> Void)? = nil) {
+    private static func scheduleOnce(after delay: TimeInterval, action: @escaping () -> Void) -> (() -> Void) {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + delay)
+        timer.setEventHandler(handler: action)
+        timer.resume()
+        return { timer.cancel() }
+    }
+
+    /// Play the file once unless repetition is requested. With `startDelay` the phone only vibrates
+    /// (when `repeatVibration` is given) until then, while silence keeps the app running.
+    func playSound(soundFileName: String, repeatSound: Bool = false, repeatVibration: (() -> Void)? = nil,
+                   startDelay: TimeInterval = 0, onFinished: (() -> Void)? = nil) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in
-                self?.playSound(soundFileName: soundFileName, repeatSound: repeatSound, repeatVibration: repeatVibration, onFinished: onFinished)
+                self?.playSound(soundFileName: soundFileName, repeatSound: repeatSound, repeatVibration: repeatVibration,
+                                startDelay: startDelay, onFinished: onFinished)
             }
             return
         }
@@ -91,16 +112,51 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
         self.repeatVibration = repeatVibration
         completion = onFinished
         do {
-            guard let url = Bundle.main.url(forResource: soundFileName, withExtension: "") else {
-                throw CocoaError(.fileNoSuchFile)
+            let sound = try preparedPlayer(for: soundFileName, loops: repeatSound)
+            if startDelay > 0 {
+                delayedPlayer = sound
+                audioPlayer = try preparedPlayer(for: Self.silenceFileName, loops: true)
+                let waitingID = playbackID
+                cancelDelayedStart = scheduleStart(startDelay) { [weak self] in self?.startDelayedSound(waitingID) }
+            } else {
+                audioPlayer = sound
             }
-            audioPlayer = try makePlayer(url)
-            audioPlayer?.delegate = self
-            audioPlayer?.numberOfLoops = repeatSound ? -1 : 0
             activateAndPlay()
         } catch {
             playbackFailed(error)
         }
+    }
+
+    private func preparedPlayer(for soundFileName: String, loops: Bool) throws -> AlarmAudioPlaying {
+        guard let url = AlarmSoundFiles.url(for: soundFileName) else { throw CocoaError(.fileNoSuchFile) }
+        let player = try makePlayer(url)
+        player.delegate = self
+        player.numberOfLoops = loops ? -1 : 0
+        return player
+    }
+
+    /// The vibration-only part is over: the alarm sound takes the place of the silence.
+    private func startDelayedSound(_ waitingID: UUID?) {
+        guard let waitingID, playbackID == waitingID, let sound = delayedPlayer else { return }
+        delayedPlayer = nil
+        cancelDelayedStart?()
+        cancelDelayedStart = nil
+        stopRepeatedVibration()
+        audioPlayer?.stop()
+        audioPlayer?.delegate = nil
+        audioPlayer = sound
+        activationID = nil
+        repeatVibration?()
+        activateAndPlay()
+    }
+
+    /// Lets a spoken announcement be heard over the sound.
+    func setDucked(_ ducked: Bool) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.setDucked(ducked) }
+            return
+        }
+        audioPlayer?.volume = ducked ? 0.2 : 1
     }
 
     private func activateAndPlay() {
@@ -128,7 +184,8 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func startRepeatedVibration() {
         stopRepeatedVibration()
-        guard repeats, repeatVibration != nil, let playbackID, !paused, !interrupted else { return }
+        // While a delayed sound waits, the phone vibrates even for an alarm that does not repeat.
+        guard repeats || delayedPlayer != nil, repeatVibration != nil, let playbackID, !paused, !interrupted else { return }
         // Ignore callbacks queued before a pause or a replacement alarm.
         let vibrationID = UUID()
         self.vibrationID = vibrationID
@@ -185,6 +242,10 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             return
         }
         stopRepeatedVibration()
+        cancelDelayedStart?()
+        cancelDelayedStart = nil
+        delayedPlayer?.delegate = nil
+        delayedPlayer = nil
         repeatVibration = nil
         playbackID = nil
         activationID = nil
@@ -206,7 +267,7 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             stopRepeatedVibration()
             activationID = nil
             audioPlayer?.pause()
-            if !repeats { stopPlaying() }
+            if !repeats && delayedPlayer == nil { stopPlaying() }
         case .ended:
             let wasInterrupted = interrupted
             interrupted = false
@@ -239,6 +300,7 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     deinit {
+        cancelDelayedStart?()
         cancelVibration?()
         observers.forEach(NotificationCenter.default.removeObserver)
         audioPlayer?.stop()

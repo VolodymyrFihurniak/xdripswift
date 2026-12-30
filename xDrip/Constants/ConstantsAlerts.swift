@@ -6,6 +6,9 @@ enum ConstantsAlerts {
     /// - to avoid that a specific alert gets raised for instance every minute, this is the default delay used
     /// - the actual delay used is first read from UserDefaults (settings), if not present then this value here is used
     static let defaultDelayBetweenAlertsOfSameKindInMinutes = 5
+
+    /// an alarm is read aloud this long after its sound began, so that the alarm tone is heard first
+    static let spokenAlarmDelayInSeconds: TimeInterval = 3
     
     /// when the snooze all picker is brought up, this will be the default selected mute time
     /// unlike the specific alarms, we'll set this to a longer period such as 6 hours

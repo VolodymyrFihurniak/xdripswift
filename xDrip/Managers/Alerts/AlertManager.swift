@@ -104,6 +104,8 @@ public class AlertManager: NSObject {
 
     /// System alarms for the alarms that ring through Silent mode
     private let systemAlarms: SystemAlarmScheduling
+    /// Reads fired alarms aloud
+    private let alarmSpeaker: AlarmSpeaking
     private var systemAlarmStopObserver: NSObjectProtocol?
 
     /// Last immediate Not Looping notification created during this app run.
@@ -118,7 +120,8 @@ public class AlertManager: NSObject {
     
     // MARK: - initializer
     
-    init(coreDataManager: CoreDataManager, soundPlayer: SoundPlayer?, notificationCenter: AlertNotificationScheduling = UNUserNotificationCenter.current(), systemAlarms: SystemAlarmScheduling = AlarmKitCenter.shared) {
+    init(coreDataManager: CoreDataManager, soundPlayer: SoundPlayer?, notificationCenter: AlertNotificationScheduling = UNUserNotificationCenter.current(), systemAlarms: SystemAlarmScheduling = AlarmKitCenter.shared,
+         alarmSpeaker: AlarmSpeaking = AlarmSpeaker.shared) {
         // initialize properties
         self.bgReadingsAccessor = BgReadingsAccessor(coreDataManager: coreDataManager)
         self.alertTypesAccessor = AlertTypesAccessor(coreDataManager: coreDataManager)
@@ -129,6 +132,7 @@ public class AlertManager: NSObject {
         self.soundPlayer = soundPlayer
         self.uNUserNotificationCenter = notificationCenter
         self.systemAlarms = systemAlarms
+        self.alarmSpeaker = alarmSpeaker
         self.coreDataManager = coreDataManager
         
         // call super.init
@@ -871,6 +875,8 @@ public class AlertManager: NSObject {
 
     /// Ignore actions from notifications or pickers created for an older alarm.
     func stopAlarmSound(alertKind: AlertKind? = nil, cycleID: String? = nil, content: UNNotificationContent? = nil) {
+        // An answered or replaced alarm is no longer read aloud.
+        alarmSpeaker.cancel(kind: alertKind)
         if let alertKind {
             guard let active = activeAlarm, active.kind == alertKind else { return }
             let expectedCycleID = cycleID ?? (content?.userInfo[Self.playbackCycleKey] as? String)
@@ -950,10 +956,24 @@ public class AlertManager: NSObject {
     }
 
     /// iOS refused the system alarm: rings as the app always does, replacing the silent notification.
-    private func ringWithoutSystemAlarm(alertKind: AlertKind, alertType: AlertType, entry: AlertEntry, soundFileName: String?, content: UNNotificationContent) {
+    private func ringWithoutSystemAlarm(alertKind: AlertKind, alertType: AlertType, entry: AlertEntry, soundFileName: String?, content: UNNotificationContent, spokenGlucose: String?) {
         guard let content = content.mutableCopy() as? UNMutableNotificationContent else { return }
         presentImmediateSound(alertKind: alertKind, alertType: alertType, entry: entry, soundFileName: soundFileName, content: content)
+        if soundFileName != "" { speakAlarm(alertKind, glucose: spokenGlucose, after: ConstantsAlerts.spokenAlarmDelayInSeconds) }
         uNUserNotificationCenter.add(UNNotificationRequest(identifier: alertKind.notificationIdentifier(), content: content, trigger: nil), withCompletionHandler: nil)
+    }
+
+    // MARK: - spoken alarms
+
+    /// Reads a fired alarm aloud when the person switched that on, unless a more urgent alarm keeps sounding.
+    private func speakAlarm(_ kind: AlertKind, glucose: String?, after delay: TimeInterval) {
+        guard UserDefaults.standard.speakAlarms else { return }
+        if let activeAlarm, activeAlarm.repeats, activeAlarm.kind != kind { return }
+        Texts_SpeakReading.setLanguageCode(code: UserDefaults.standard.speakReadingLanguageCode)
+        guard let text = BGReadingSpeaker.alarmText(kind: kind, glucose: glucose) else { return }
+        alarmSpeaker.announce(text, kind: kind, after: delay) { [weak self] speaking in
+            self?.soundPlayer?.setDucked(speaking)
+        }
     }
 
     // MARK: - private helper functions
@@ -1497,6 +1517,13 @@ public class AlertManager: NSObject {
                 content.sound = UNNotificationSound(named: UNNotificationSoundName(""))
             }
 
+            // Spoken alarms (Settings > Alerts and notifications > Alerting): the name and the value, a moment after
+            // the sound began. A system alarm rings over the app's voice, so nothing is said then.
+            let spokenGlucose = includesGlucose ? lastBgReading?.unitizedString(unitIsMgDl: isMgDl) : nil
+            if delayInSecondsToUse == 0, quietDelivery.allowsSound, soundToSet != "", !ringsSystemAlarm {
+                speakAlarm(alertKind, glucose: spokenGlucose, after: ConstantsAlerts.spokenAlarmDelayInSeconds)
+            }
+
             // create the trigger, only for notifications with delay
             var trigger: UNTimeIntervalNotificationTrigger?
             if delayInSecondsToUse > 0 {
@@ -1534,7 +1561,7 @@ public class AlertManager: NSObject {
                                           soundFileName: SystemAlarmPolicy.soundFileName(soundToSet), onFailure: nil)
                 } else if !systemAlarms.isRinging(alertKind) {
                     systemAlarms.schedule(alertKind, at: Date(), title: content.title, soundFileName: SystemAlarmPolicy.soundFileName(soundToSet)) { [weak self] in
-                        self?.ringWithoutSystemAlarm(alertKind: alertKind, alertType: applicableAlertType, entry: currentAlertEntry, soundFileName: soundToSet, content: content)
+                        self?.ringWithoutSystemAlarm(alertKind: alertKind, alertType: applicableAlertType, entry: currentAlertEntry, soundFileName: soundToSet, content: content, spokenGlucose: spokenGlucose)
                     }
                 }
             } else if SystemAlarmPolicy.kinds.contains(alertKind) {

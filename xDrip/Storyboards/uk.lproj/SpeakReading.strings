@@ -44,3 +44,14 @@
 
 /// For speak reading functionality
 "trendsingleup" = "суттєво вгору";
+
+/// spoken names of alarms
+"alarm_verylow" = "Дуже низька глюкоза";
+"alarm_low" = "Низька глюкоза";
+"alarm_high" = "Висока глюкоза";
+"alarm_veryhigh" = "Дуже висока глюкоза";
+"alarm_fastdrop" = "Глюкоза швидко падає";
+"alarm_fastrise" = "Глюкоза швидко росте";
+"alarm_predictedlow" = "Прогнозована гіпоглікемія";
+"alarm_predictedhigh" = "Прогнозована гіперглікемія";
+"alarm_persistenthigh" = "Глюкоза тримається високою";

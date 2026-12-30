@@ -2104,3 +2104,7 @@
 "reliability.silent.test" = "Перевірити через 15 секунд";
 "reliability.silent.testTitle" = "Тестове оповіщення";
 "settingsviews_cleanDataCalibrationsDeleted" = "Калібрування видалено";
+
+"alarms.behaviour.section" = "Поведінка та озвучення";
+"alarms.speak" = "Озвучувати тривоги";
+"alarms.behaviour.footer" = "Голос чути навіть у беззвучному режимі.";

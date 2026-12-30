@@ -828,6 +828,12 @@ class Texts_SettingsView {
         return NSLocalizedString("openNightscout", tableName: filename, bundle: Bundle.main, value: "Open Nightscout", comment: "nightscout settings, when clicking the cell, open the nightscout url")
     }()
 
+    // MARK: - Alarm behaviour (Alerts and notifications > Alerting)
+
+    static let alarmBehaviourSectionTitle = NSLocalizedString("alarms.behaviour.section", tableName: filename, bundle: .main, value: "Behaviour and voice", comment: "Section of the alarm settings: how fired alarms behave and sound.")
+    static let speakAlarms = NSLocalizedString("alarms.speak", tableName: filename, bundle: .main, value: "Speak alarms", comment: "Switch: fired alarms are read aloud with their name and value.")
+    static let alarmBehaviourFooter = NSLocalizedString("alarms.behaviour.footer", tableName: filename, bundle: .main, value: "Speech is heard even in Silent mode.", comment: "Footer of the alarm behaviour section.")
+
     // MARK: - Section Speak
 
     static let labelSpeakIntroduction = NSLocalizedString("speak.introduction", tableName: filename, bundle: .main, value: "Speak Introduction", comment: "Include the opening words before the glucose value.")

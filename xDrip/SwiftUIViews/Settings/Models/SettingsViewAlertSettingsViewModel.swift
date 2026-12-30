@@ -21,12 +21,16 @@ fileprivate enum Setting:Int, CaseIterable {
 
     /// Selects the oversized picker for snoozing an active alarm.
     case preferLargeSnoozeScreen = 5
+
+    /// Reads fired alarms aloud.
+    case speakAlarms = 6
     
 }
 
 enum AlertSettingsRowGroup {
     case alertTypes
     case alerts
+    case behaviour
     case sensorHealth
     case volumeTests
 }
@@ -46,6 +50,8 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
         switch rowGroup {
         case .alertTypes, .alerts:
             return nil
+        case .behaviour:
+            return Texts_SettingsView.alarmBehaviourSectionTitle
         case .sensorHealth:
             return nil
         case .volumeTests:
@@ -59,6 +65,8 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
             return Texts_SettingsView.alertTypesSectionFooter
         case .alerts:
             return Texts_SettingsView.alertsSectionFooter
+        case .behaviour:
+            return Texts_SettingsView.alarmBehaviourFooter
         case .sensorHealth:
             return Texts_SettingsView.sensorHealthNotificationsFooter
         case .volumeTests:
@@ -81,6 +89,10 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
                     index: Setting.preferLargeSnoozeScreen.rawValue,
                     sectionID: sectionID
                 )
+            ]
+        case .behaviour:
+            return [
+                nativeSettingsRow(id: "alerts.speakAlarms", index: Setting.speakAlarms.rawValue, sectionID: sectionID)
             ]
         case .sensorHealth:
             return [
@@ -133,6 +145,11 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
                 isOn: { UserDefaults.standard.preferLargeSnoozeScreen },
                 setIsOn: { UserDefaults.standard.preferLargeSnoozeScreen = $0 }
             )
+        case .speakAlarms:
+            return SettingsToggleControl(
+                isOn: { UserDefaults.standard.speakAlarms },
+                setIsOn: { UserDefaults.standard.speakAlarms = $0 }
+            )
         default:
             return nil
         }
@@ -149,6 +166,8 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
         case .sensorHealthNotifications:
             return .nothing
         case .preferLargeSnoozeScreen:
+            return .nothing
+        case .speakAlarms:
             return .nothing
             
         case .volumeTestSoundPlayer:
@@ -218,6 +237,8 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
             return Texts_SettingsView.sensorHealthNotifications
         case .preferLargeSnoozeScreen:
             return Texts_SettingsView.preferLargeSnoozeScreen
+        case .speakAlarms:
+            return Texts_SettingsView.speakAlarms
             
         case .volumeTestSoundPlayer:
             return Texts_SettingsView.volumeTestSoundPlayer
@@ -238,7 +259,7 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
             
             return .disclosure
 
-        case .sensorHealthNotifications, .preferLargeSnoozeScreen:
+        case .sensorHealthNotifications, .preferLargeSnoozeScreen, .speakAlarms:
             return .none
             
         case .volumeTestSoundPlayer, .volumeTestiOSSound:

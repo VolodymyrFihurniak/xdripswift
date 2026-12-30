@@ -1632,3 +1632,7 @@
 "reliability.silent.footer" = "These ring like a Clock alarm, even in Silent mode or during a Focus.";
 "reliability.silent.test" = "Test in 15 seconds";
 "reliability.silent.testTitle" = "Test alarm";
+
+"alarms.behaviour.section" = "Behaviour and voice";
+"alarms.speak" = "Speak alarms";
+"alarms.behaviour.footer" = "Speech is heard even in Silent mode.";
