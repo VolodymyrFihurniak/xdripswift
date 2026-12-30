@@ -1680,9 +1680,9 @@ enum SystemAlarmPolicy {
     }
 
     /// The sound iOS is asked to play for an alarm type's sound file: one of the app's .caf files, else nil for the
-    /// system's alarm sound (AlarmKit is reported not to play .aif files).
+    /// system's alarm sound (AlarmKit is reported not to play .aif files, nor sounds imported into Library/Sounds).
     static func soundFileName(_ fileName: String?) -> String? {
-        guard let fileName, fileName.hasSuffix(".caf") else { return nil }
+        guard let fileName, fileName.hasSuffix(".caf"), !CustomAlarmSounds.isCustom(fileName: fileName) else { return nil }
         return fileName
     }
 

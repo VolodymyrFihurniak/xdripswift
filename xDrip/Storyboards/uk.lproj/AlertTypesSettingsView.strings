@@ -55,3 +55,9 @@
 
 /* Fork: Ukrainian translation completed */
 "alerttypesettingsview_nosound" = "Без звуку";
+"alerttypesettingsview_ownsounds" = "Власні звуки";
+"alerttypesettingsview_addsoundfromfile" = "Додати з файлу";
+"alerttypesettingsview_ownsoundsfooter" = "Використовуються перші 30 секунд.";
+"alerttypesettingsview_deleteownsound" = "Видалити %@?";
+"alerttypesettingsview_deleteownsoundmessage" = "Типи тривог із цим звуком гратимуть звук xDrip.";
+"alerttypesettingsview_ownsoundimportfailed" = "Цей файл не можна використати як звук тривоги.";

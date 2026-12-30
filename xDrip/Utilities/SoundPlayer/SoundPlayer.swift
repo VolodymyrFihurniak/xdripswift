@@ -18,7 +18,9 @@ extension AVAudioPlayer: AlarmAudioPlaying {}
 enum AlarmSoundFiles {
     /// iOS looks here, besides the app bundle, for the sound of a notification.
     static var importedDirectory: URL {
-        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Sounds", isDirectory: true)
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library", isDirectory: true)
+        return library.appendingPathComponent("Sounds", isDirectory: true)
     }
 
     static func url(for fileName: String, bundle: Bundle = .main, imported: URL = AlarmSoundFiles.importedDirectory) -> URL? {
@@ -26,6 +28,104 @@ enum AlarmSoundFiles {
         if let bundled = bundle.url(forResource: fileName, withExtension: "") { return bundled }
         let file = imported.appendingPathComponent(fileName)
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    /// The file behind an alarm type's sound name: a built-in sound, else an imported one, else the xDrip sound.
+    static func fileName(forSoundName name: String, imported: URL = AlarmSoundFiles.importedDirectory) -> String {
+        let builtIn = ConstantsSounds.allSoundsBySoundNameAndFileName()
+        if let index = builtIn.soundNames.firstIndex(of: name) { return builtIn.fileNames[index] }
+        let custom = CustomAlarmSounds.fileName(for: name)
+        if FileManager.default.fileExists(atPath: imported.appendingPathComponent(custom).path) { return custom }
+        return ConstantsSounds.getSoundFile(forSound: .xdripalert)
+    }
+}
+
+/// Alarm sounds the person imported from a file. iOS plays a notification sound only when it is shorter than
+/// 30 seconds and PCM, so every import becomes a 16-bit CAF in Library/Sounds, named `custom~<name>.caf`.
+/// The alarm type stores the name, as it does for the built-in sounds.
+enum CustomAlarmSounds {
+    static let filePrefix = "custom~"
+    static let maximumDuration: TimeInterval = 29.5
+    private static let maximumNameLength = 40
+
+    enum ImportError: Error {
+        case unreadable
+    }
+
+    static func isCustom(fileName: String) -> Bool { fileName.hasPrefix(filePrefix) }
+
+    static func fileName(for name: String) -> String { "\(filePrefix)\(name).caf" }
+
+    static func names(in directory: URL = AlarmSoundFiles.importedDirectory) -> [String] {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return files.filter { $0.hasPrefix(filePrefix) && $0.hasSuffix(".caf") }
+            .map { String($0.dropFirst(filePrefix.count).dropLast(4)) }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// The imported file's own name, fit for a file name and different from every `taken` sound name.
+    static func uniqueName(for original: String, taken: [String]) -> String {
+        let unsafe = CharacterSet(charactersIn: "/:\\").union(.controlCharacters)
+        var base = original.components(separatedBy: unsafe).joined(separator: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasPrefix(".") { base.removeFirst() }
+        base = String(base.prefix(maximumNameLength)).trimmingCharacters(in: .whitespaces)
+        if base.isEmpty { base = "Sound" }
+        let used = Set(taken.map { $0.lowercased() })
+        var name = base
+        var number = 2
+        while used.contains(name.lowercased()) {
+            name = "\(base) \(number)"
+            number += 1
+        }
+        return name
+    }
+
+    /// Copies at most the first 29.5 seconds of an audio file into Library/Sounds and returns the sound's name.
+    /// `reserved` are names that mean something else in the sound list.
+    static func importSound(from source: URL, reserved: [String] = [], into directory: URL = AlarmSoundFiles.importedDirectory) throws -> String {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+
+        let input = try AVAudioFile(forReading: source)
+        let format = input.processingFormat
+        guard input.length > 0, format.sampleRate > 0, format.channelCount <= 2 else { throw ImportError.unreadable }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = uniqueName(for: source.deletingPathExtension().lastPathComponent,
+                              taken: ConstantsSounds.allSoundsBySoundNameAndFileName().soundNames + names(in: directory) + reserved)
+        let destination = directory.appendingPathComponent(fileName(for: name))
+        do {
+            try copy(input, format: format, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        return name
+    }
+
+    /// The output file is closed when this returns.
+    private static func copy(_ input: AVAudioFile, format: AVAudioFormat, to destination: URL) throws {
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
+        ]
+        let output = try AVAudioFile(forWriting: destination, settings: settings,
+                                     commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else { throw ImportError.unreadable }
+        let end = min(input.length, AVAudioFramePosition(maximumDuration * format.sampleRate))
+        while input.framePosition < end {
+            try input.read(into: buffer, frameCount: AVAudioFrameCount(min(8192, end - input.framePosition)))
+            if buffer.frameLength == 0 { break }
+            try output.write(from: buffer)
+        }
+    }
+
+    static func delete(_ name: String, from directory: URL = AlarmSoundFiles.importedDirectory) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(fileName(for: name)))
     }
 }
 

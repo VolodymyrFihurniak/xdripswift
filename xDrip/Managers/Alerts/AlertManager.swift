@@ -410,20 +410,12 @@ public class AlertManager: NSObject {
         presentImmediateSound(alertKind: .sensorTransmitterFailure, alertType: alertType, entry: nil, soundFileName: resolvedSoundFileName(for: alertType), content: content)
     }
 
-    /// Resolves the user-facing Alarm Type sound name to its bundled sound file.
+    /// Resolves the user-facing Alarm Type sound name to its sound file: a built-in one or one imported from a file.
     /// Nil means the default iOS sound and an empty string means no sound.
     func resolvedSoundFileName(for alertType: AlertType) -> String? {
         guard let configuredName = alertType.soundname else { return nil }
         guard !configuredName.isEmpty else { return "" }
-
-        for sound in ConstantsSounds.allCases {
-            let components = sound.rawValue.split(separator: "/", maxSplits: 1).map(String.init)
-            if components.count == 2, components[0] == configuredName {
-                return components[1]
-            }
-        }
-
-        return "xdripalert.aif"
+        return AlarmSoundFiles.fileName(forSoundName: configuredName)
     }
 
     /// Check the OS-AID loop-cycle alarm using the latest Nightscout device-status snapshot.
@@ -1452,42 +1444,8 @@ public class AlertManager: NSObject {
             // soundToSet is the sound that will be played,
             // if soundToSet is nil ==> then default sound must be used,
             // if soundToSet = "" , empty string ==> no sound needs to be played
-            // Start with default sound
-            var soundToSet: String?
-            
-            // if applicableAlertType.soundname is nil, then keep soundToSet nil, otherwise find the sound file name
-            if let alertTypeSoundName = applicableAlertType.soundname {
-                if alertTypeSoundName == "" {
-                    // no sound to play
-                    soundToSet = ""
-                } else {
-                    // a sound name has been found in the alertType different from empty string (ie a sound must be played and it's not the default iOS sound)
-                    // need to find the corresponding sound file name in ConstantsSounds
-                    // start by setting it to to xdripalert, because the soundname found in the alert type might not be found in the list of sounds stored in the resources (although that shouldn't happen)
-                    soundToSet = "xdripalert.aif"
-                    soundloop: for sound in ConstantsSounds.allCases {
-                        // ConstantsSounds defines available sounds. Per case there a string which is the soundname as shown in the UI and the filename of the sound in the Resources folder, seperated by backslash
-                        // get array of indexes, of location of "/"
-                        let indexOfBackSlash = sound.rawValue.indexes(of: "/")
-                        // define range to get the soundname (as shown in UI)
-                        let soundNameRange = sound.rawValue.startIndex..<indexOfBackSlash[0]
-                        // now get the soundName in a string
-                        let soundName = String(sound.rawValue[soundNameRange])
-                        // check if it matches the soundname in the alerttype
-                        if soundName == alertTypeSoundName {
-                            // get indexOfBackSlash[0] + 1 because we don't need to backslash
-                            let indexOfBackSlashPlusOne = sound.rawValue.index(after: indexOfBackSlash[0])
-                            // get the range of the filename where the sound is stored
-                            let soundFileNameRange = indexOfBackSlashPlusOne..<sound.rawValue.endIndex
-                            // now get the filename
-                            soundToSet = String(sound.rawValue[soundFileNameRange])
-                            break soundloop
-                        }
-                    }
-                }
-            }
-            // now we have the name of the file that has the soundfilename, we'll use it later to assign it to the content
-            
+            var soundToSet = resolvedSoundFileName(for: applicableAlertType)
+
             // if soundToSet == nil, it means user selected the default iOS sound in the alert type, however we don't have the mp3, so if override mute is on and delayInSeconds = nil, then we need to be able to play the sound here with the soundplayer, so we set soundToSet to xdrip sound
             if soundToSet == nil && applicableAlertType.overridemute && delayInSecondsToUse == 0 {
                 soundToSet = "xdripalert.aif"

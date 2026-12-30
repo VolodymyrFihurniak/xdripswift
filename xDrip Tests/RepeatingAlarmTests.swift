@@ -28,6 +28,8 @@ final class RepeatingAlarmTests: XCTestCase {
         var players = [Audio]()
         var vibrationEvents = [() -> Void]()
         var vibrationCancellations = 0
+        var delayedStarts = [() -> Void]()
+        var delayedStartCancellations = 0
         lazy var sound = SoundPlayer(activateSession: { [unowned self] in self.activations.append($0) }, makePlayer: { [unowned self] _ in
             let audio = Audio()
             self.players.append(audio)
@@ -35,6 +37,9 @@ final class RepeatingAlarmTests: XCTestCase {
         }, scheduleVibration: { [unowned self] action in
             self.vibrationEvents.append(action)
             return { [weak self] in self?.vibrationCancellations += 1 }
+        }, scheduleStart: { [unowned self] _, action in
+            self.delayedStarts.append(action)
+            return { [weak self] in self?.delayedStartCancellations += 1 }
         })
         func activate() { activations.removeFirst()(nil) }
     }
@@ -52,6 +57,46 @@ final class RepeatingAlarmTests: XCTestCase {
         XCTAssertEqual(h.players[0].stops, 1)
         XCTAssertTrue(h.sound.isPlaying())
         h.sound.stopPlaying()
+    }
+
+    func testDelayedSoundVibratesFirstThenTakesThePlaceOfTheSilence() {
+        let h = AudioHarness()
+        var vibrations = 0
+        h.sound.playSound(soundFileName: "xdripalert.aif", repeatVibration: { vibrations += 1 }, startDelay: 10)
+        let sound = h.players[0]
+        let silence = h.players[1]
+        XCTAssertEqual(sound.numberOfLoops, 0)
+        XCTAssertEqual(silence.numberOfLoops, -1)
+        h.activate()
+        XCTAssertEqual(silence.starts, 1)
+        XCTAssertEqual(sound.starts, 0)
+        // Even an alarm that does not repeat vibrates until its sound starts.
+        XCTAssertEqual(h.vibrationEvents.count, 1)
+        h.vibrationEvents[0]()
+        XCTAssertEqual(vibrations, 1)
+        h.delayedStarts[0]()
+        XCTAssertEqual(silence.stops, 1)
+        XCTAssertEqual(vibrations, 2)
+        h.activate()
+        XCTAssertEqual(sound.starts, 1)
+        XCTAssertEqual(h.vibrationEvents.count, 1)
+        h.sound.setDucked(true)
+        XCTAssertEqual(sound.volume, 0.2)
+        h.sound.setDucked(false)
+        XCTAssertEqual(sound.volume, 1)
+        h.sound.stopPlaying()
+    }
+
+    func testAnswerDuringTheDelayNeverStartsTheSound() {
+        let h = AudioHarness()
+        h.sound.playSound(soundFileName: "xdripalert.aif", repeatSound: true, startDelay: 5)
+        h.activate()
+        h.sound.stopPlaying()
+        XCTAssertEqual(h.delayedStartCancellations, 1)
+        h.delayedStarts[0]()
+        XCTAssertTrue(h.activations.isEmpty)
+        XCTAssertEqual(h.players[0].starts, 0)
+        XCTAssertFalse(h.sound.isPlaying())
     }
 
     func testStoppedOrSupersededActivationCannotStart() {
@@ -917,5 +962,34 @@ final class AlarmScreenTests: XCTestCase {
                                   onActionClick: { _ in }, onCancelClick: nil, didSelectRowHandler: nil)
         data.alarmKind = kind
         return data
+    }
+}
+
+final class CustomAlarmSoundTests: XCTestCase {
+    func testImportedNamesAreSafeAndUnique() {
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "Rooster", taken: []), "Rooster")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "rooster", taken: ["Rooster"]), "rooster 2")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "Rooster", taken: ["rooster", "Rooster 2"]), "Rooster 3")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "a/b:c", taken: []), "a-b-c")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "  .  ", taken: []), "Sound")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: String(repeating: "x", count: 60), taken: []).count, 40)
+    }
+
+    func testImportedSoundsAreListedFoundAndDeleted() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for file in [CustomAlarmSounds.fileName(for: "b"), CustomAlarmSounds.fileName(for: "A"), "other.caf"] {
+            try Data([0]).write(to: directory.appendingPathComponent(file))
+        }
+        XCTAssertEqual(CustomAlarmSounds.names(in: directory), ["A", "b"])
+        XCTAssertEqual(AlarmSoundFiles.fileName(forSoundName: "A", imported: directory), "custom~A.caf")
+        XCTAssertEqual(AlarmSoundFiles.fileName(forSoundName: "Gone", imported: directory), "xdripalert.aif")
+        XCTAssertEqual(AlarmSoundFiles.fileName(forSoundName: "Nightguard", imported: directory), "Nightguard.caf")
+        XCTAssertNotNil(AlarmSoundFiles.url(for: "custom~A.caf", imported: directory))
+        XCTAssertNil(AlarmSoundFiles.url(for: "custom~Gone.caf", imported: directory))
+        XCTAssertNil(SystemAlarmPolicy.soundFileName("custom~A.caf"))
+        CustomAlarmSounds.delete("A", from: directory)
+        XCTAssertEqual(CustomAlarmSounds.names(in: directory), ["b"])
     }
 }

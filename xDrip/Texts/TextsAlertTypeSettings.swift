@@ -69,6 +69,20 @@ class Texts_AlertTypeSettingsView {
     static let confirmDeletionAlertType: String = {
         return NSLocalizedString("confirmdeletionalerttype", tableName: filename, bundle: Bundle.main, value: "Delete Alarm Type: ", comment: "when trying to delete an alert type, user needs to confirm first, this is the message")
     }()
+
+    // MARK: - sounds imported from files
+
+    static let ownSounds = NSLocalizedString("alerttypesettingsview_ownsounds", tableName: filename, bundle: .main, value: "Own sounds", comment: "row and screen with the alarm sounds imported from files")
+
+    static let addSoundFromFile = NSLocalizedString("alerttypesettingsview_addsoundfromfile", tableName: filename, bundle: .main, value: "Add from file", comment: "button that imports an audio file as alarm sound")
+
+    static let ownSoundsFooter = NSLocalizedString("alerttypesettingsview_ownsoundsfooter", tableName: filename, bundle: .main, value: "The first 30 seconds are used.", comment: "footer of the imported alarm sounds screen")
+
+    static let deleteOwnSound = NSLocalizedString("alerttypesettingsview_deleteownsound", tableName: filename, bundle: .main, value: "Delete %@?", comment: "confirmation before an imported alarm sound is deleted, the argument is its name")
+
+    static let deleteOwnSoundMessage = NSLocalizedString("alerttypesettingsview_deleteownsoundmessage", tableName: filename, bundle: .main, value: "Alarm types that use it play the xDrip sound.", comment: "what happens to alarm types that used a deleted imported sound")
+
+    static let ownSoundImportFailed = NSLocalizedString("alerttypesettingsview_ownsoundimportfailed", tableName: filename, bundle: .main, value: "This file cannot be used as an alarm sound.", comment: "an imported audio file could not be converted")
     
 
 
