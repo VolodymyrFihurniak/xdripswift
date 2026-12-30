@@ -153,6 +153,34 @@ final class AnytimeDriverTests: XCTestCase {
         XCTAssertFalse(AnytimeConfiguration.ct5EstimatesFromCurrent(for: address))
     }
 
+    func testCalibrationSwitchStaysOnOnceTheTransmitterMayHoldAValue() {
+        let address = "anytime-test-calibrate"
+        AnytimeDeviceStore.clear(address: address)
+        defer { AnytimeDeviceStore.clear(address: address) }
+        func state() -> AnytimeDeviceState { AnytimeDeviceStore.load(address: address) }
+        XCTAssertNil(state().calibratesInSensor)
+
+        AnytimeDeviceStore.setCalibratesInSensor(true, address: address)
+        XCTAssertEqual(state().calibratesInSensor, true)
+
+        AnytimeDeviceStore.update(address: address) { $0.sensorCalibrationLocked = true }
+        AnytimeDeviceStore.setCalibratesInSensor(false, address: address)
+        XCTAssertEqual(state().calibratesInSensor, true)
+
+        // written and not yet answered: it may arrive
+        AnytimeDeviceStore.update(address: address) {
+            $0.sensorCalibrationLocked = nil
+            $0.calibrationOutcome = .sent
+        }
+        AnytimeDeviceStore.setCalibratesInSensor(false, address: address)
+        XCTAssertEqual(state().calibratesInSensor, true)
+
+        AnytimeDeviceStore.update(address: address) { $0.calibrationOutcome = .notSent }
+        AnytimeDeviceStore.setCalibratesInSensor(false, address: address)
+        XCTAssertEqual(state().calibratesInSensor, false)
+        XCTAssertNil(state().calibrationOutcome)
+    }
+
     func testUnknownAddressHasNoCt5Secrets() {
         let address = "anytime-test-no-secrets"
         AnytimeCt5SecretStore.clear(address: address)

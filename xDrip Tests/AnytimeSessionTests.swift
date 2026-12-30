@@ -1297,3 +1297,186 @@ final class AnytimeSessionTests: XCTestCase {
         XCTAssertEqual(estimate((0..<5).map { point(Int64($0) * 60_000, 7 + Float($0) * 0.07) }), "1032805421/872076263", "oneMinute")
     }
 }
+
+/// The fingerstick written into a CT5 transmitter. The readings' trend and noise in mg/dL were computed with a
+/// Python port of the estimator (slope in mmol/L per minute: rising 0.07407, falling -0.07407, noise of the
+/// noisy set 0.32991 mmol/L, noise of the steady set 0.02749).
+final class AnytimeSensorCalibrationTests: XCTestCase {
+
+    private typealias Reading = AnytimeSensorCalibration.Reading
+
+    private let now: Int64 = 1_700_000_000_000
+
+    private func series(_ values: [Float], everyMinutes: Int64 = 3, endingAt end: Int64? = nil) -> [Reading] {
+        let last = end ?? now
+        return values.enumerated().map { index, value in
+            Reading(timestampMs: last - Int64(values.count - 1 - index) * everyMinutes * 60_000, mgdl: value)
+        }
+    }
+
+    private func refusal(_ readings: [Reading], glucose: Int = 150, lastId: Int = 500, ageHours: Int = 48, streaming: Bool = true) -> AnytimeSensorCalibration.Outcome? {
+        return AnytimeSensorCalibration.refusal(
+            glucoseMgDl: glucose,
+            lastGlucoseId: lastId,
+            sensorAgeHours: ageHours,
+            trend: AnytimeSensorCalibration.trend(of: readings, nowMs: now),
+            isStreaming: streaming
+        )
+    }
+
+    func testAStableSensorTakesTheValue() {
+        XCTAssertNil(refusal(series([100, 101, 100, 101, 100, 101, 100])))
+        XCTAssertNil(refusal([]), "too little history does not block")
+        XCTAssertNil(refusal(series([100, 180])), "two readings cannot tell a trend")
+    }
+
+    func testAMovingOrNoisyTraceIsRefused() {
+        XCTAssertEqual(refusal(series([100, 104, 108, 112, 116])), .unstableTrend, "rising")
+        XCTAssertEqual(refusal(series([130, 126, 122, 118, 114])), .unstableTrend, "falling")
+        XCTAssertEqual(refusal(series([100, 112, 100, 112, 100, 112, 100])), .noisy)
+    }
+
+    func testOnlyTheLastTwentyMinutesCount() {
+        let readings = series([300, 280, 260], endingAt: now - 30 * 60_000) + series([110, 110, 110, 110])
+        XCTAssertNil(refusal(readings))
+    }
+
+    func testTheGatesAreAskedInTheOriginalOrder() {
+        let rising = series([100, 104, 108, 112, 116])
+        XCTAssertEqual(refusal(rising, glucose: 19), .outOfRange)
+        XCTAssertEqual(refusal(rising, glucose: 601), .outOfRange)
+        XCTAssertNil(refusal([], glucose: 20))
+        XCTAssertNil(refusal([], glucose: 600))
+        XCTAssertEqual(refusal(rising, lastId: -1, ageHours: 0), .noReading)
+        XCTAssertEqual(refusal(rising, ageHours: 23), .tooEarly)
+        XCTAssertEqual(refusal(rising, ageHours: -1), .tooEarly, "a session start that is not known")
+        XCTAssertNil(refusal([], lastId: 0, ageHours: 24))
+        XCTAssertEqual(refusal(rising, streaming: false), .unstableTrend)
+        XCTAssertEqual(refusal([], streaming: false), .notSent)
+    }
+
+    func testOnlyAValueThatMayBeInTheTransmitterBlocksXdripsOwnCalibration() {
+        let outcomes: [AnytimeSensorCalibration.Outcome] = [.queued, .sent, .accepted, .unanswered, .notSent, .outOfRange, .noReading, .tooEarly, .unstableTrend, .noisy]
+        XCTAssertEqual(outcomes.filter { $0.mayBeInTransmitter }, [.accepted, .unanswered])
+        XCTAssertEqual(AnytimeSensorCalibration.Outcome.queued.settledAfterARestart, .notSent)
+        XCTAssertEqual(AnytimeSensorCalibration.Outcome.sent.settledAfterARestart, .unanswered)
+        XCTAssertEqual(AnytimeSensorCalibration.Outcome.accepted.settledAfterARestart, .accepted)
+        XCTAssertEqual(AnytimeSensorCalibration.Outcome.tooEarly.settledAfterARestart, .tooEarly)
+    }
+}
+
+/// "Restart sensor" on a CT5, following JugglucoNG `resetSensor` and its answers.
+final class AnytimeCt5EndCycleTests: XCTestCase {
+
+    private typealias Cycle = AnytimeCt5EndCycle
+
+    /// Feeds the events in order and returns every answer.
+    private func run(_ events: [Cycle.Event], cycle: inout Cycle, hasCipher: Bool = true, hasKr: Bool = true) -> [Cycle.Step] {
+        return events.map { cycle.handle($0, hasCipher: hasCipher, hasKr: hasKr) }
+    }
+
+    func testAnAcknowledgedUnbindEndsTheSession() {
+        var cycle = Cycle()
+        XCTAssertEqual(cycle.frame, .checkId)
+        XCTAssertEqual(run([.checkIdAnswered(ok: true), .unbindAcknowledged], cycle: &cycle), [.send(.unbind), .ended])
+    }
+
+    func testARejectedIdentityKeepsTheSession() {
+        var cycle = Cycle()
+        XCTAssertEqual(run([.checkIdAnswered(ok: false)], cycle: &cycle), [.refused])
+    }
+
+    func testSilenceIsCheckedAgainstTheBindFlagAndAnUnboundTransmitterEnds() {
+        var cycle = Cycle()
+        let steps = run([.checkIdAnswered(ok: true), .noAnswer, .bindStateAnswered(isBound: false)], cycle: &cycle)
+        XCTAssertEqual(steps, [.send(.unbind), .send(.bindState), .ended])
+    }
+
+    func testARefusedUnbindTriesTheOtherFramesAndThenTheTemporaryIdAgain() {
+        var cycle = Cycle()
+        let steps = run([
+            .checkIdAnswered(ok: true),
+            .noAnswer,
+            .bindStateAnswered(isBound: true),
+            .noAnswer,
+            .bindStateAnswered(isBound: true),
+            .genericUnbindAnswered,
+            .bindStateAnswered(isBound: true),
+            .parametersAnswered(ok: true),
+            .noAnswer,
+            .bindStateAnswered(isBound: false)
+        ], cycle: &cycle)
+        XCTAssertEqual(steps, [
+            .send(.unbind),
+            .send(.bindState),
+            .send(.unbindSummed),
+            .send(.bindState),
+            .send(.unbindGeneric),
+            .send(.bindState),
+            .send(.setParameters),
+            .send(.unbind),
+            .send(.bindState),
+            .ended
+        ])
+    }
+
+    func testStillBoundAfterTheSecondPassStopsAtOnce() {
+        var cycle = Cycle()
+        let steps = run([
+            .checkIdAnswered(ok: true),
+            .noAnswer, .bindStateAnswered(isBound: true),
+            .noAnswer, .bindStateAnswered(isBound: true),
+            .noAnswer, .bindStateAnswered(isBound: true),
+            .parametersAnswered(ok: true),
+            .noAnswer, .bindStateAnswered(isBound: true)
+        ], cycle: &cycle)
+        XCTAssertEqual(Array(steps.suffix(3)), [.send(.unbind), .send(.bindState), .refused])
+    }
+
+    func testWithoutASensorCodeTheTransmitterIsAskedForItOnce() {
+        var cycle = Cycle()
+        let refusedEverything: [Cycle.Event] = [
+            .checkIdAnswered(ok: true),
+            .noAnswer, .bindStateAnswered(isBound: true),
+            .noAnswer, .bindStateAnswered(isBound: true),
+            .noAnswer, .bindStateAnswered(isBound: true)
+        ]
+        XCTAssertEqual(run(refusedEverything, cycle: &cycle, hasKr: false).last, .send(.querySsn))
+        XCTAssertEqual(cycle.handle(.ssnAnswered, hasCipher: true, hasKr: true), .send(.setParameters))
+
+        var again = Cycle()
+        _ = run(refusedEverything, cycle: &again, hasKr: false)
+        XCTAssertEqual(again.handle(.ssnAnswered, hasCipher: true, hasKr: false), .refused)
+
+        var noKey = Cycle()
+        XCTAssertEqual(run(refusedEverything, cycle: &noKey, hasCipher: false).last, .refused)
+    }
+
+    func testAnswersNobodyWaitsForChangeNothing() {
+        var cycle = Cycle()
+        let steps = run([.bindStateAnswered(isBound: false), .ssnAnswered, .parametersAnswered(ok: true), .checkIdAnswered(ok: true), .checkIdAnswered(ok: true)], cycle: &cycle)
+        XCTAssertEqual(steps, [.wait, .wait, .wait, .send(.unbind), .wait])
+    }
+
+    func testLostAnswersAndDroppedFramesFail() {
+        for events: [Cycle.Event] in [
+            [.noAnswer],
+            [.frameDropped],
+            [.checkIdAnswered(ok: true), .frameDropped],
+            [.checkIdAnswered(ok: true), .noAnswer, .noAnswer],
+            [.checkIdAnswered(ok: true), .noAnswer, .bindStateAnswered(isBound: nil)]
+        ] {
+            var cycle = Cycle()
+            XCTAssertEqual(run(events, cycle: &cycle).last, .failed, "\(events)")
+        }
+        var cycle = Cycle()
+        let steps = run([
+            .checkIdAnswered(ok: true),
+            .noAnswer, .bindStateAnswered(isBound: true),
+            .noAnswer, .bindStateAnswered(isBound: true),
+            .noAnswer, .bindStateAnswered(isBound: true),
+            .parametersAnswered(ok: false)
+        ], cycle: &cycle)
+        XCTAssertEqual(steps.last, .failed, "a malformed answer to the temporary id")
+    }
+}

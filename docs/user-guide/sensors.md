@@ -37,7 +37,7 @@ Sibionics has its own [calibration methods](../sibionics2-troubleshooting.md#cal
 
 For iCan, AiDex, Anytime, Ottai, CareSens Air and Sibionics GS3 China a fingerstick entered with the calibration button
 shifts the sensor's value inside the app; nothing is written to the sensor. MQ and SmartGuide are
-different, see their sections.
+different, see their sections, and so is an Anytime CT5 with **Calibrate in the transmitter** on.
 
 To calibrate, press and hold the sensor button at the top of **Home**. To remove a calibration, tap
 the sensor button, open the entry under **Calibration History** and swipe the calibration away
@@ -108,6 +108,11 @@ Details: [AiDex](../aidex.md).
   slope, so values can be less accurate. Enter the new code with each new sensor.
 - **Estimate from current after rated life** (CT5, off by default) keeps showing an estimate after the
   sensor has stopped computing glucose. These look like normal readings. Do not dose on them.
+- **Calibrate in the transmitter** (CT5, on its device screen, off by default): a fingerstick is written into
+  the transmitter and cannot be taken back. xDrip applies no calibration of its own while it is on. It is
+  accepted only 24 hours after the session starts and while glucose is stable.
+- **Restart sensor** (CT5, same place) ends the transmitter's session and starts a new one. Readings you
+  already have stay in the app. Neither action has been tried on a real sensor.
 
 Details: [Anytime](../anytime.md).
 

@@ -95,15 +95,19 @@ enum CGMTransmitterCalibrationStatus: Equatable {
     case completedLow
     case rejected(DexcomG7CalibrationRejectionReason)
     case notPermitted
+    /// Accepted by a sensor that reports no confidence.
+    case completed
+    /// Not known to be in the sensor, with the reason to show.
+    case failed(String)
 
     /// Groups detailed transmitter responses into the three states shown by the status indicator.
     var indicatorColor: DexcomSensorStatusIndicatorColor {
         switch self {
         case .queued, .sentAwaitingResponse, .processing:
             return .yellow
-        case .completedHigh, .completedLow:
+        case .completedHigh, .completedLow, .completed:
             return .green
-        case .rejected, .notPermitted:
+        case .rejected, .notPermitted, .failed:
             return .red
         }
     }
@@ -116,11 +120,11 @@ enum CGMTransmitterCalibrationStatus: Equatable {
             return Texts_HomeView.sensorManagementCalibrationSentShort
         case .processing:
             return Texts_HomeView.sensorManagementCalibrationProcessing
-        case .completedHigh, .completedLow:
+        case .completedHigh, .completedLow, .completed:
             return Texts_HomeView.sensorManagementCalibrationCompletedShort
         case .rejected:
             return Texts_HomeView.sensorManagementCalibrationRejectedShort
-        case .notPermitted:
+        case .notPermitted, .failed:
             return Texts_HomeView.sensorManagementCalibrationErrorShort
         }
     }
@@ -129,7 +133,7 @@ enum CGMTransmitterCalibrationStatus: Equatable {
         switch self {
         case .queued, .sentAwaitingResponse, .processing, .notPermitted:
             return true
-        case .completedHigh, .completedLow, .rejected:
+        case .completedHigh, .completedLow, .rejected, .completed, .failed:
             return false
         }
     }
@@ -138,7 +142,7 @@ enum CGMTransmitterCalibrationStatus: Equatable {
         switch self {
         case .queued, .sentAwaitingResponse, .processing:
             return true
-        case .completedHigh, .completedLow, .rejected, .notPermitted:
+        case .completedHigh, .completedLow, .rejected, .notPermitted, .completed, .failed:
             return false
         }
     }
@@ -152,6 +156,8 @@ enum CGMTransmitterCalibrationStatus: Equatable {
         case .completedLow: return "completed with low confidence"
         case let .rejected(reason): return "rejected: \(reason.traceDescription)"
         case .notPermitted: return "calibration not permitted"
+        case .completed: return "completed"
+        case .failed: return "failed"
         }
     }
 }

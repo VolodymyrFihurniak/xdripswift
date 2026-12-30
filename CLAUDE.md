@@ -188,7 +188,7 @@ curve used by Sibionics 2 in xDrip+ mode; the slope limits hold the slope at 1, 
 is written to the sensor). Before this they used `NoCalibrator`, whose calibration rows have slope 0, intercept 0 and zero confidences
 (`Calibration.isNoCalibratorPlaceholder`): the entered value moved no reading, and `firstCalibrationForActiveSensor` (confidence != 0) never
 found it, so the second and later fingersticks were dropped without a message. MQ and SmartGuide keep `NoCalibrator` because their drivers apply the
-fingerstick themselves (`calibrate(calibration:)`). Rules that came out of that:
+fingerstick themselves (`calibrate(calibration:)`), and so does an Anytime CT5 set to "Calibrate in the transmitter" (see Anytime below). Rules that came out of that:
 - `RootApplicationCoordinator.calibrationsForCurveFitting` hides placeholder rows from a curve-fitting calibrator (old sensors still
   have them); `submitCalibrationValue` falls back to the oldest stored calibration when no calibration has confidence (MQ, Dexcom G7) and
   answers `sensorManagementCalibrationNeedsReadings` instead of "saved" when the calibrator creates nothing.
@@ -581,8 +581,11 @@ an opt-in toggle, off by default, because the estimates look like ordinary readi
 the transmitter's own answer. CT5 identity frames (`0x30/0x31/0x38/0x3F`) bypass `super.didUpdateValueFor`. The CT4 box code can be typed or scanned
 (`AnytimeQr.checkSensorCode` = JugglucoNG's setup wizard; add screen section, held until a sensor is picked, or device screen; `AnytimeDeviceState.qrEnteredAtMs`; it sets
 MK4 `K0` for later records and the voltage mode of an unbound handshake, is never written to the transmitter, and is dropped on a new session entered before the old
-session's last reading; scanner is the shared `SensorLabelScannerView` + `SensorLabelScanRequest`, also used by Sibionics). Skipped on purpose: fingerstick calibration,
-reset/unbind/end-cycle commands, CT5 credential export, `tryCt4HandshakeFallback`, the Room import buffer, the older-history
+session's last reading; scanner is the shared `SensorLabelScannerView` + `SensorLabelScanRequest`, also used by Sibionics). CT5 only, second section of the device screen (Glucy
+`pushReferenceBg` / `resetSensor`): "Calibrate in the transmitter" (off by default; `calibratesInSensor` makes `getCalibrator` pick `NoCalibrator` and meter readings are never
+written; gates `AnytimeSensorCalibration.refusal`; status through `transmitterCalibrationStatus()` with `.completed`/`.failed`, the same cases as the AiDex branch; locked once the
+value may be in the transmitter, until a new session) and "Restart sensor" (`AnytimeCt5EndCycle`, then erase the session and CT5 secrets, reconnect after 15 s; handshake
+answers are ignored while it runs). Never tried. Skipped on purpose: CT2/CT4 transmitter calibration and reset/unbind (Glucy offers a restart for CT5 only), CT5 credential export, `tryCt4HandshakeFallback`, the Room import buffer, the older-history
 background pass, the persisted interrupted-backfill record of CT2/CT4, periodic telemetry for CT2/CT5.
 
 MQ / Glutec CGM (`docs/mq.md`, JugglucoNG `drivers/mq`; **uncompiled, never tried on a real sensor**):

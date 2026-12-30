@@ -2315,10 +2315,13 @@ import AppIntents
 
         case .iCan, .aiDex, .anytime, .ottai, .careSensAir, .sibionicsGs3China:
             // The driver delivers the sensor's own mg/dL value (iCan, AiDex: factory calibration, Anytime: transmitter value on CT5 or the
-            // vendor models on CT2 and CT4, Ottai: the sensor's expression and coefficients, Sibionics GS3 China: the sensor's own value). Nothing can be written to these sensors, so a
+            // vendor models on CT2 and CT4, Ottai: the sensor's expression and coefficients, Sibionics GS3 China: the sensor's own value). A
             // fingerstick is applied by xDrip's weighted calibration on top of that value, as for Sibionics 2. `NoCalibrator` stored
             // calibrations with slope 0 and intercept 0 here, which moved no reading (and the second one was dropped).
-            calibrator = Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")
+            // Only a CT5 set to "Calibrate in the transmitter" takes the value itself; xDrip's own curve on top would count it twice.
+            calibrator = (cgmTransmitter as? CGMAnytimeTransmitter)?.calibratesInSensor == true
+                ? NoCalibrator()
+                : Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")
 
         case .mq:
             // The driver's own port of the transmitter algorithm turns the raw current into mg/dL; a fingerstick moves its reference inside the driver, xDrip's calibrator is not used.
@@ -3192,6 +3195,8 @@ import AppIntents
               let activeSensor = activeSensor,
               MeterCalibration.supports(cgmTransmitter.cgmTransmitterType()),
               cgmTransmitter.overruleIsWebOOPEnabled(),
+              // a meter value is never written into a transmitter without the person entering it
+              (cgmTransmitter as? CGMAnytimeTransmitter)?.calibratesInSensor != true,
               cgmTransmitter.transmitterCalibrationStatus()?.preventsCalibrationSubmission != true else {
             trace("in evaluateMeterCalibration, no active sensor that a meter reading can calibrate, reading dropped", log: self.log, category: ConstantsLog.categoryRootView, type: .info)
             MeterCalibrationStore.conclude(candidate, result: MeterCalibration.Reason.unsupported.rawValue)

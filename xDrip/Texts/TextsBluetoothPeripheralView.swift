@@ -764,6 +764,44 @@ extension Texts_BluetoothPeripheralView {
     static let anytimeProblemNoData = NSLocalizedString("anytime.problemNoData", tableName: filename, bundle: .main, value: "No sensor data while connected", comment: "Anytime link problem")
     static let anytimeProblemHistoryFailed = NSLocalizedString("anytime.problemHistoryFailed", tableName: filename, bundle: .main, value: "History download did not finish", comment: "Anytime link problem")
     static let anytimeProblemSensorRestarted = NSLocalizedString("anytime.problemSensorRestarted", tableName: filename, bundle: .main, value: "The sensor's record counter went back: treated as a new session", comment: "Anytime link problem")
+    static let anytimeCalibrateInSensor = NSLocalizedString("anytime.calibrateInSensor", tableName: filename, bundle: .main, value: "Calibrate in the transmitter", comment: "Anytime device screen switch: fingersticks are written into the transmitter")
+    static let anytimeCalibrateInSensorMessage = NSLocalizedString("anytime.calibrateInSensorMessage", tableName: filename, bundle: .main, value: "Each fingerstick you enter is written into the transmitter and cannot be taken back. xDrip's own calibrations stop applying to new readings of this sensor. Once a value is in the transmitter, this stays on until a new session.\n\nNot yet tested on a real sensor.", comment: "Anytime alert before turning on calibration in the transmitter")
+    static let anytimeCalibrateInSensorTurnOn = NSLocalizedString("anytime.calibrateInSensorTurnOn", tableName: filename, bundle: .main, value: "Turn On", comment: "Anytime alert button turning on calibration in the transmitter")
+    static let anytimeRestart = NSLocalizedString("anytime.restart", tableName: filename, bundle: .main, value: "Restart sensor", comment: "Anytime device screen button and alert title")
+    static let anytimeRestartMessage = NSLocalizedString("anytime.restartMessage", tableName: filename, bundle: .main, value: "End the current transmitter session and start a fresh pairing cycle? Existing glucose history will stay in the app.\n\nNot yet tested on a real sensor.", comment: "Anytime alert before the restart")
+    static let anytimeRestartAccepted = NSLocalizedString("anytime.restartAccepted", tableName: filename, bundle: .main, value: "The transmitter ended the session. Keep the app open: it reconnects in about 15 seconds and starts a new one.", comment: "Anytime restart result")
+    static let anytimeRestartRefused = NSLocalizedString("anytime.restartRefused", tableName: filename, bundle: .main, value: "The transmitter refused the restart. Nothing changed.", comment: "Anytime restart result")
+    static let anytimeRestartNotConfirmed = NSLocalizedString("anytime.restartNotConfirmed", tableName: filename, bundle: .main, value: "The transmitter did not confirm the restart. Check the session start after it reconnects.", comment: "Anytime restart result")
+    static let anytimeRestartNotConnected = NSLocalizedString("anytime.restartNotConnected", tableName: filename, bundle: .main, value: "Not sent: the transmitter is not connected.", comment: "Anytime restart result")
+    static let anytimeRestartNoIdentity = NSLocalizedString("anytime.restartNoIdentity", tableName: filename, bundle: .main, value: "Not sent: this phone has no pairing data for this transmitter.", comment: "Anytime restart result")
+    static let anytimeCalibrationNotSent = NSLocalizedString("anytime.calibrationNotSent", tableName: filename, bundle: .main, value: "Not sent: the transmitter was not reachable. Enter the value again.", comment: "Anytime calibration written into the transmitter: it could not be written")
+    static let anytimeCalibrationUnanswered = NSLocalizedString("anytime.calibrationUnanswered", tableName: filename, bundle: .main, value: "The transmitter did not answer. It may still have taken the value.", comment: "Anytime calibration written into the transmitter: no reply")
+    static let anytimeCalibrationNoReading = NSLocalizedString("anytime.calibrationNoReading", tableName: filename, bundle: .main, value: "Not sent: waiting for the first reading.", comment: "Anytime calibration refused before sending")
+    static let anytimeCalibrationTooEarly = NSLocalizedString("anytime.calibrationTooEarly", tableName: filename, bundle: .main, value: "Not sent: calibration is possible 24 hours after the session starts.", comment: "Anytime calibration refused before sending")
+    static let anytimeCalibrationUnstableTrend = NSLocalizedString("anytime.calibrationUnstableTrend", tableName: filename, bundle: .main, value: "Not sent: wait for a stable trend.", comment: "Anytime calibration refused before sending")
+    static let anytimeCalibrationNoisy = NSLocalizedString("anytime.calibrationNoisy", tableName: filename, bundle: .main, value: "Not sent: the signal is too noisy.", comment: "Anytime calibration refused before sending")
+
+    static func anytimeRestartResult(_ result: AnytimeRestartResult) -> String {
+        switch result {
+        case .accepted: return anytimeRestartAccepted
+        case .refused: return anytimeRestartRefused
+        case .notConfirmed: return anytimeRestartNotConfirmed
+        case .notConnected: return anytimeRestartNotConnected
+        case .noIdentity: return anytimeRestartNoIdentity
+        }
+    }
+
+    /// Why a fingerstick entered for the transmitter is not known to be in it.
+    static func anytimeCalibrationFailure(_ outcome: AnytimeSensorCalibration.Outcome) -> String {
+        switch outcome {
+        case .unanswered: return anytimeCalibrationUnanswered
+        case .noReading: return anytimeCalibrationNoReading
+        case .tooEarly: return anytimeCalibrationTooEarly
+        case .unstableTrend: return anytimeCalibrationUnstableTrend
+        case .noisy: return anytimeCalibrationNoisy
+        case .queued, .sent, .accepted, .outOfRange, .notSent: return anytimeCalibrationNotSent
+        }
+    }
 
     static func anytimeProblem(_ problem: AnytimeLinkProblem) -> String {
         switch problem {

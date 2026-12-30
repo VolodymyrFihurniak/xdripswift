@@ -18,8 +18,11 @@
 //    timeout for the back-off only, and the CT5 session material is "held here" when it is in the Keychain.
 //  - Persistence is UserDefaults JSON per Bluetooth address (`AnytimeDeviceStore`); the CT5 cipher key and
 //    its identity bytes live in the Keychain (`AnytimeCt5SecretStore`) and never reach a trace.
-//  - Readings go straight to xDrip; JugglucoNG's Room import buffer, raw JNI window, fingerstick
-//    calibration, reset / unbind / end-cycle commands and the older-history background pass are not ported.
+//  - Readings go straight to xDrip; JugglucoNG's Room import buffer, raw JNI window and the older-history
+//    background pass are not ported.
+//  - Of its maintenance actions, two exist on a CT5, the only family that computes glucose in the transmitter:
+//    a fingerstick written into it (off by default) and "Restart sensor" (the end cycle). Its `0x11` reset and
+//    unbind of the other families are not offered, as in JugglucoNG's own screens.
 //
 //  Never compiled here and never tried on a real sensor.
 //
@@ -44,6 +47,16 @@ enum AnytimeLinkProblem: String, Codable {
     case noData
     case historyFailed
     case sensorRestarted
+}
+
+/// What became of "Restart sensor", for the device screen.
+enum AnytimeRestartResult: Equatable {
+    case accepted
+    case refused
+    case notConfirmed
+    case notConnected
+    /// This phone does not hold what the transmitter needs to identify it.
+    case noIdentity
 }
 
 /// Everything the driver learns about one sensor, kept per Bluetooth address in UserDefaults so the
@@ -86,6 +99,13 @@ struct AnytimeDeviceState: Codable, Equatable {
     var skippedIds: [Int] = []
     var problem: AnytimeLinkProblem?
     var problemDate: Date?
+    // All optional: states stored by an earlier build have none of them.
+    /// Fingersticks are written into a CT5 transmitter instead of xDrip calibrating its values.
+    var calibratesInSensor: Bool?
+    /// The transmitter may hold a value written from here: switching back would stack xDrip's calibration on top.
+    var sensorCalibrationLocked: Bool?
+    var calibrationOutcome: AnytimeSensorCalibration.Outcome?
+    var calibrationOutcomeDate: Date?
 }
 
 extension AnytimeDeviceState {
@@ -124,6 +144,18 @@ enum AnytimeDeviceStore {
         defer { lock.unlock() }
         UserDefaults.standard.removeObject(forKey: keyPrefix + address)
         AnytimeConfiguration.clear(address: address)
+    }
+
+    /// The device screen's switch. It cannot be turned off once the transmitter may hold a value.
+    static func setCalibratesInSensor(_ enabled: Bool, address: String) {
+        update(address: address) {
+            if !enabled {
+                guard $0.sensorCalibrationLocked != true, $0.calibrationOutcome != .sent else { return }
+                $0.calibrationOutcome = nil
+                $0.calibrationOutcomeDate = nil
+            }
+            $0.calibratesInSensor = enabled
+        }
     }
 
     private static func loadUnlocked(address: String) -> AnytimeDeviceState {
@@ -262,6 +294,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         case freshBackfill
         case reconnectBackfill
         case gapResume
+        case endCycleDisconnect
     }
 
     private struct PendingWrite {
@@ -310,6 +343,10 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     /// iOS may suspend the app a few seconds after a disconnect, so a reconnect never waits longer.
     private static let maxReconnectDelay: TimeInterval = 8
     private static let protocolFrameTimeout: TimeInterval = 8
+    private static let calibrationTag = "ct5-inputBg"
+    private static let endCycleTagPrefix = "ct5-endCycle"
+    private static let endCycleDisconnectDelay: TimeInterval = 0.75
+    private static let endCycleReconnectDelay: TimeInterval = 15
     private static let notifyFallbackDelay: TimeInterval = 6
     private static let writeStaleSeconds: TimeInterval = 5
     private static let writeNoResponseSpacing: TimeInterval = 0.06
@@ -454,6 +491,14 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     // delivery
     private var deliveryBuffer = [SampleToDeliver]()
+
+    // fingersticks written into a CT5, and its restart
+    /// The readings of the last 20 minutes, to tell whether the trace is steady enough for a fingerstick.
+    private var recentReadings = [AnytimeSensorCalibration.Reading]()
+    private var endCycle: AnytimeCt5EndCycle?
+    private var endCycleCompletion: ((AnytimeRestartResult) -> Void)?
+    /// Set by an accepted restart: nothing more is read from this link, and the new bind waits until then.
+    private var reconnectNotBefore: Date?
 
     // MARK: - initialization
 
@@ -721,6 +766,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     override func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        reconnectNotBefore = nil
         resetConnectionState()
         restoreStateIfNeeded()
         connectMode.onConnected(usedAutoConnect: false)
@@ -751,7 +797,10 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         guard !released else { return }
         let connectDelay = connectMode.retryDelayMs(baseDelayMs: Self.activeSessionReconnectDelayMs, readingIntervalMs: intervalMs)
         let sessionDelay = sessionChurn.retryDelayMs(baseDelayMs: Self.activeSessionReconnectDelayMs)
-        let wait = min(Double(max(connectDelay, sessionDelay)) / 1000, Self.maxReconnectDelay)
+        var wait = min(Double(max(connectDelay, sessionDelay)) / 1000, Self.maxReconnectDelay)
+        if let notBefore = reconnectNotBefore {
+            wait = max(wait, notBefore.timeIntervalSinceNow)
+        }
         logLine("in reconnectAfterDisconnect, reconnecting in \(wait) s (failed sessions \(sessionChurn.consecutiveFailedSessions), connect timeouts \(connectMode.consecutiveConnectTimeouts))")
         runOnCentralQueue(after: wait) { [weak self] in
             guard let self = self, !self.released else { return }
@@ -785,6 +834,11 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     private func invalidateConnection() {
+        // a value still waiting in the queue never left, one that was written may be in the transmitter
+        if let outcome = loadState()?.calibrationOutcome, outcome.settledAfterARestart != outcome {
+            settleCalibration(outcome.settledAfterARestart)
+        }
+        if endCycle != nil { finishEndCycle(.notConfirmed) }
         connectionGeneration += 1
         writeQueue.removeAll()
         activeWrite = nil
@@ -999,6 +1053,11 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         guard !released, commandCharacteristic != nil else { return }
         if writeInFlight || protocolResponseInFlight || writeQueue.isEmpty { return }
         let pending = writeQueue.removeFirst()
+        // switched off while the fingerstick waited: it is not written
+        if pending.tag == Self.calibrationTag && !calibratesInSensor {
+            drainWriteQueue()
+            return
+        }
         guard let characteristic = commandCharacteristic else {
             handleDroppedWrite(pending, reason: "write characteristic unavailable", recoverControlWrite: false)
             return
@@ -1018,6 +1077,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             handleDroppedWrite(pending, reason: "write refused (\(pending.tag))", recoverControlWrite: phase == .handshaking)
             return
         }
+        if pending.tag == Self.calibrationTag { settleCalibration(.sent) }
         if withResponse {
             // the confirmation releases the slot; the timer only guards against one that never comes
             schedule(.writeStale, after: Self.writeStaleSeconds) { [weak self] in
@@ -1027,6 +1087,8 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
                 let stale = self.activeWrite
                 self.activeWrite = nil
                 if let stale = stale {
+                    // never confirmed: it may have arrived all the same
+                    if stale.tag == Self.calibrationTag { self.settleCalibration(.unanswered) }
                     self.handleDroppedWrite(stale, reason: "write callback timed out", recoverControlWrite: !AnytimeHistoryPolicy.isBackfillWriteTag(stale.tag))
                 }
                 self.drainWriteQueue()
@@ -1069,6 +1131,10 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         if pending.expectResponse, !pending.bytes.isEmpty, protocolResponseRequestOpcode == pending.bytes[0] {
             releaseProtocolResponseSlot(nil)
         }
+        if pending.tag == Self.calibrationTag, let outcome = loadState()?.calibrationOutcome, outcome == .queued || outcome == .sent {
+            settleCalibration(.notSent)
+        }
+        if pending.tag.hasPrefix(Self.endCycleTagPrefix) { driveEndCycle(.frameDropped) }
         if AnytimeHistoryPolicy.isBackfillWriteTag(pending.tag) {
             if isCt2 { ct2SentinelAmbiguous = true }
             cancel(.historyPullTimeout)
@@ -1122,6 +1188,14 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             if history != nil && phase == .streaming {
                 scheduleHistoryStep()
             }
+            return
+        }
+        if tag == Self.calibrationTag {
+            if loadState()?.calibrationOutcome == .sent { settleCalibration(.unanswered) }
+            return
+        }
+        if tag.hasPrefix(Self.endCycleTagPrefix) {
+            driveEndCycle(.noAnswer)
             return
         }
         if tag.hasPrefix("setDate") || tag.hasPrefix("ct2-setDate") {
@@ -1250,6 +1324,8 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     private func handleFrame(_ bytes: [UInt8]) {
+        // the session that was just ended is not read any more
+        guard reconnectNotBefore == nil else { return }
         let opcode = bytes[0]
         releaseProtocolResponseSlot(opcode)
         dispatch(opcode, bytes)
@@ -1323,13 +1399,15 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         if opcode == AnytimeOpcode.rxCt5PushGlucose || opcode == AnytimeOpcode.rxCt5Series {
             ct5LastDataRxAtMs = nowMs()
         }
+        // while a restart runs, the start-up handshake does not go on underneath it: `init` would start a measurement
+        let restarting = endCycle != nil
         switch opcode {
         case AnytimeOpcode.rxSetDateAckA, AnytimeOpcode.rxSetDateAckB:
-            handleCt5DateResponse(data)
+            if !restarting { handleCt5DateResponse(data) }
         case AnytimeOpcode.rxCheck:
-            handleCt5CheckResponse(data)
+            if !restarting { handleCt5CheckResponse(data) }
         case AnytimeOpcode.txCt5SetId:
-            handleCt5SetIdResponse(data)
+            if !restarting { handleCt5SetIdResponse(data) }
         case AnytimeOpcode.rxCt5CheckId:
             handleCt5CheckIdResponse(data)
         case AnytimeOpcode.rxCt5PushGlucose:
@@ -1341,11 +1419,18 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         case AnytimeOpcode.rxCt5QuerySsn:
             handleCt5QuerySsnResponse(data)
         case AnytimeOpcode.rxInit:
-            enterStreaming("Init OK")
-        case AnytimeOpcode.rxLowPowerAck, AnytimeOpcode.rxInputBgAck, AnytimeOpcode.rxUnbindAck,
-             AnytimeOpcode.rxReset, AnytimeOpcode.rxUnbindAckGeneric:
-            // acknowledgements of commands this driver never sends, or a bind state nobody asked for
-            logLine("CT5 acknowledgement \(String(format: "0x%02X", Int(opcode))) ignored", type: .debug)
+            if !restarting { enterStreaming("Init OK") }
+        case AnytimeOpcode.rxInputBgAck:
+            handleInputBgAck()
+        case AnytimeOpcode.rxUnbindAck:
+            if endCycle != nil && AnytimeFrames.verifySum(data) { driveEndCycle(.unbindAcknowledged) }
+        case AnytimeOpcode.rxUnbindAckGeneric:
+            driveEndCycle(.genericUnbindAnswered)
+        case AnytimeOpcode.rxReset:
+            // CT5 answers its bind-state query with this opcode
+            driveEndCycle(.bindStateAnswered(isBound: AnytimeFrames.parseCt5BindState(data)?.isBound))
+        case AnytimeOpcode.rxLowPowerAck:
+            break
         default:
             return false
         }
@@ -1508,6 +1593,10 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             && data[0] == AnytimeOpcode.rxCt5CheckId
             && AnytimeFrames.verifySum(data)
             && data[5] == 1
+        if let cycle = endCycle {
+            if cycle.frame == .checkId { driveEndCycle(.checkIdAnswered(ok: ok)) }
+            return
+        }
         if ok {
             logLine("CT5 identity check OK")
             ct5ReconnectDateAfterIdentity = true
@@ -1566,6 +1655,10 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             persistState()
             logLine("CT5 SSN gave no K/R; using the default K=\(calibration.k) R=\(calibration.r)", type: .error)
         }
+        if let cycle = endCycle {
+            if cycle.frame == .querySsn { driveEndCycle(.ssnAnswered) }
+            return
+        }
         if ct5TempId.isEmpty { _ = generateCt5TempId() }
         persistSecrets()
         writeFrame(
@@ -1576,6 +1669,11 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     private func handleCt5SetParametersResponse(_ data: [UInt8]) {
+        // registering the temporary id again must not go on into the bind either
+        if let cycle = endCycle {
+            if cycle.frame == .setParameters { driveEndCycle(.parametersAnswered(ok: data.count == 14 && AnytimeFrames.verifySum(data))) }
+            return
+        }
         guard data.count == 14, AnytimeFrames.verifySum(data) else {
             logLine("Bad CT5 setParameters response", type: .error)
             return
@@ -1731,6 +1829,17 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     private func clearStaleRuntimeStateBeforeLiveRecord(_ liveId: Int) {
         guard AnytimeHistoryPolicy.liveIdLooksRolledBack(liveId: liveId, previousMaxId: lastGlucoseId, rollbackThreshold: Self.glucoseIdRollbackThreshold) else { return }
         logLine("Detected an Anytime glucose-id rollback (live \(liveId), previous \(lastGlucoseId)); clearing the session state", type: .error)
+        // the transmitter can take a new sensor, and the code entered for the old one would mislead it
+        if let enteredAtMs = qrEnteredAtMs, AnytimeQr.sensorCodeIsStale(enteredAtMs: enteredAtMs, previousReadingAtMs: lastGlucoseAtMs) {
+            applyEnteredSensorCode(nil, atMs: nowMs())
+        }
+        clearSessionState()
+        noteProblem(.sensorRestarted)
+        persistState()
+    }
+
+    /// Everything that belongs to one session of the transmitter.
+    private func clearSessionState() {
         stopHistoryBackfill(remember: false)
         ct5HighestImportedId = -1
         ct5PendingGapFromId = -1
@@ -1744,10 +1853,6 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         processedIds.removeAll()
         caughtUpCooldown.clear()
         lastGlucoseId = -1
-        // the transmitter can take a new sensor, and the code entered for the old one would mislead it
-        if let enteredAtMs = qrEnteredAtMs, AnytimeQr.sensorCodeIsStale(enteredAtMs: enteredAtMs, previousReadingAtMs: lastGlucoseAtMs) {
-            applyEnteredSensorCode(nil, atMs: nowMs())
-        }
         lastGlucoseAtMs = 0
         lastMgdl = nil
         lastWasEstimate = false
@@ -1758,8 +1863,13 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         restoredGlucoseState = false
         algorithmSession.clear()
         ct5LiveClock.reset()
-        noteProblem(.sensorRestarted)
-        persistState()
+        recentReadings.removeAll()
+        // a new session holds none of the values written before it
+        updateState {
+            $0.sensorCalibrationLocked = nil
+            $0.calibrationOutcome = nil
+            $0.calibrationOutcomeDate = nil
+        }
     }
 
     // MARK: - glucose: CT2 and CT4 raw records
@@ -2212,6 +2322,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             }
             return false
         }
+        noteRecentReading(sampleMs: sampleMs, mgdl: output.mgdl)
         if sampleMs >= lastGlucoseAtMs {
             lastGlucoseAtMs = sampleMs
             lastMgdl = output.mgdl
@@ -2810,6 +2921,186 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         if telemetryLivePushesUntilCheck == 0 {
             telemetryLivePushesUntilCheck = -1
             armTelemetryCheck(1)
+        }
+    }
+
+    // MARK: - fingersticks written into a CT5
+
+    private func noteRecentReading(sampleMs: Int64, mgdl: Float) {
+        recentReadings.append(AnytimeSensorCalibration.Reading(timestampMs: sampleMs, mgdl: mgdl))
+        if let newest = recentReadings.map({ $0.timestampMs }).max() {
+            recentReadings.removeAll { newest - $0.timestampMs > AnytimeSensorCalibration.trendWindowMs }
+        }
+    }
+
+    /// The device screen's "Calibrate in the transmitter"; read on the main thread to choose the calibrator.
+    var calibratesInSensor: Bool {
+        return loadState()?.calibratesInSensor == true
+    }
+
+    /// A fingerstick goes into the transmitter only while that switch is on; otherwise xDrip applies it itself.
+    func calibrate(calibration: Calibration) {
+        // read here: the object belongs to the caller's context
+        let glucoseMgDl = Int(calibration.bg.rounded())
+        runOnCentralQueue { [weak self] in
+            self?.writeSensorCalibration(glucoseMgDl)
+        }
+    }
+
+    func transmitterCalibrationStatus() -> CGMTransmitterCalibrationStatus? {
+        guard let state = loadState(), state.calibratesInSensor == true,
+              let outcome = state.calibrationOutcome, let since = state.calibrationOutcomeDate,
+              Date().timeIntervalSince(since) < AnytimeSensorCalibration.statusLifetime else { return nil }
+        switch outcome {
+        case .queued: return .queued
+        case .sent: return .sentAwaitingResponse
+        case .accepted: return .completed
+        case .outOfRange: return .rejected(.outsideRange)
+        case .unanswered, .notSent, .noReading, .tooEarly, .unstableTrend, .noisy:
+            return .failed(Texts_BluetoothPeripheralView.anytimeCalibrationFailure(outcome))
+        }
+    }
+
+    private func writeSensorCalibration(_ glucoseMgDl: Int) {
+        guard !released, calibratesInSensor else { return }
+        let now = nowMs()
+        let refusal = AnytimeSensorCalibration.refusal(
+            glucoseMgDl: glucoseMgDl,
+            lastGlucoseId: lastGlucoseId,
+            sensorAgeHours: sensorStartMs > 0 ? Int((now - sensorStartMs) / 3_600_000) : -1,
+            trend: AnytimeSensorCalibration.trend(of: recentReadings, nowMs: now),
+            isStreaming: isCt5 && phase == .streaming
+        )
+        if let refusal = refusal {
+            logLine("in writeSensorCalibration, \(glucoseMgDl) mg/dL not written: \(refusal.rawValue)", type: .error)
+            settleCalibration(refusal)
+            return
+        }
+        logLine("in writeSensorCalibration, writing \(glucoseMgDl) mg/dL into the transmitter")
+        settleCalibration(.queued)
+        if !writeFrame(AnytimeFrames.Builders.ct5InputBgMg(glucoseMgDl), tag: Self.calibrationTag) {
+            settleCalibration(.notSent)
+        }
+    }
+
+    /// JugglucoNG takes any `0x09` answer as the acceptance.
+    private func handleInputBgAck() {
+        let outcome = loadState()?.calibrationOutcome
+        guard outcome == .sent || outcome == .unanswered else {
+            logLine("CT5 acknowledgement 0x09 ignored", type: .debug)
+            return
+        }
+        logLine("Fingerstick accepted by the transmitter")
+        settleCalibration(.accepted)
+    }
+
+    private func settleCalibration(_ outcome: AnytimeSensorCalibration.Outcome) {
+        updateState {
+            $0.calibrationOutcome = outcome
+            $0.calibrationOutcomeDate = Date()
+            if outcome.mayBeInTransmitter { $0.sensorCalibrationLocked = true }
+        }
+    }
+
+    // MARK: - CT5 restart
+
+    /// The device screen's "Restart sensor" (the end cycle). The completion reports on the main thread.
+    func restartSensor(completion: @escaping (AnytimeRestartResult) -> Void) {
+        runOnCentralQueue { [weak self] in
+            guard let self = self else {
+                DispatchQueue.main.async { completion(.notConnected) }
+                return
+            }
+            self.startEndCycle(completion: completion)
+        }
+    }
+
+    private func startEndCycle(completion: @escaping (AnytimeRestartResult) -> Void) {
+        // a second tap while one runs: the first one reports
+        guard endCycle == nil else { return }
+        guard !released, isCt5, reconnectNotBefore == nil,
+              phase == .streaming || phase == .handshaking else {
+            DispatchQueue.main.async { completion(.notConnected) }
+            return
+        }
+        guard ct5RandomB?.count == 4, ct5TempId.count == 4 else {
+            DispatchQueue.main.async { completion(.noIdentity) }
+            return
+        }
+        logLine("in startEndCycle, ending the transmitter session")
+        endCycle = AnytimeCt5EndCycle()
+        endCycleCompletion = completion
+        sendEndCycleFrame(.checkId)
+    }
+
+    private func sendEndCycleFrame(_ frame: AnytimeCt5EndCycle.Frame) {
+        let bytes: [UInt8]?
+        let name: String
+        switch frame {
+        case .checkId:
+            bytes = ct5RandomB.flatMap { AnytimeFrames.Builders.ct5CheckId(randomB: $0) }
+            name = "checkID"
+        case .unbind:
+            bytes = AnytimeFrames.Builders.ct5EndCycle(tempId: ct5TempId)
+            name = "unbind"
+        case .unbindSummed:
+            bytes = AnytimeFrames.Builders.unbindSummed()
+            name = "unbindSummed"
+        case .unbindGeneric:
+            bytes = AnytimeFrames.Builders.unbindGeneric()
+            name = "unbindGeneric"
+        case .bindState:
+            bytes = AnytimeFrames.Builders.ct5BindStateQuery()
+            name = "bindState"
+        case .querySsn:
+            bytes = AnytimeFrames.Builders.ct5QuerySsn()
+            name = "querySSN"
+        case .setParameters:
+            bytes = qr.flatMap { AnytimeFrames.Builders.ct5SetParameters(k: $0.k, r: $0.r, cipherKey: ct5CipherKey, tempId: ct5TempId) }
+            name = "reRegisterId"
+        }
+        let secret = frame == .checkId || frame == .unbind || frame == .querySsn || frame == .setParameters
+        if !writeFrame(bytes, tag: "\(Self.endCycleTagPrefix)-\(name)", secret: secret) {
+            driveEndCycle(.frameDropped)
+        }
+    }
+
+    private func driveEndCycle(_ event: AnytimeCt5EndCycle.Event) {
+        guard var cycle = endCycle else { return }
+        let step = cycle.handle(event, hasCipher: hasCt5Cipher, hasKr: qr?.hasTransmitterKr == true)
+        endCycle = cycle
+        switch step {
+        case let .send(frame): sendEndCycleFrame(frame)
+        case .ended: completeEndCycle()
+        case .refused: finishEndCycle(.refused)
+        case .failed: finishEndCycle(.notConfirmed)
+        case .wait: break
+        }
+    }
+
+    private func finishEndCycle(_ result: AnytimeRestartResult) {
+        logLine("in finishEndCycle, \(result)")
+        endCycle = nil
+        guard let completion = endCycleCompletion else { return }
+        endCycleCompletion = nil
+        DispatchQueue.main.async { completion(result) }
+    }
+
+    /// The transmitter is unbound: the session and its key go, and the new bind waits for it.
+    private func completeEndCycle() {
+        finishEndCycle(.accepted)
+        clearSessionState()
+        bound = false
+        ct5CipherKey = -1
+        ct5RandomA = nil
+        ct5RandomB = nil
+        ct5TempId = ""
+        persistSecrets()
+        persistState()
+        reconnectNotBefore = Date().addingTimeInterval(Self.endCycleReconnectDelay)
+        problemNotedOnThisLink = true
+        schedule(.endCycleDisconnect, after: Self.endCycleDisconnectDelay) { [weak self] in
+            self?.disconnect()
         }
     }
 

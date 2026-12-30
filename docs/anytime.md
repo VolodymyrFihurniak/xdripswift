@@ -130,6 +130,30 @@ one as estimated.
 
 Do not dose insulin on these values without checking.
 
+## Calibrate in the transmitter and restart (CT5)
+
+A CT5 computes glucose itself, so it is the only Anytime family that can take a fingerstick or be restarted
+from the app. Both actions are in the second part of its device screen, ported from Glucy (JugglucoNG).
+**Neither has been tried on a real sensor.**
+
+**Calibrate in the transmitter** (off by default, turning it on asks first):
+
+- A fingerstick entered with the calibration button is written into the transmitter (`0x09`), and any `0x09`
+  answer counts as the acceptance. xDrip applies no calibration of its own to that sensor while the switch is
+  on, and a Bluetooth meter reading is never written, only a value the person enters.
+- It is written only while the transmitter is streaming, at least 24 hours after the session started, with a
+  trace that over the last 20 minutes is neither moving (0.06 mmol/L per minute or more) nor noisy (0.2 mmol/L
+  or more), and only between 20 and 600 mg/dL. Otherwise Sensor Management says why it was not sent. The value
+  stays in xDrip's calibration history either way.
+- Once the transmitter may hold a value (accepted, or written and not answered), the switch stays on until a
+  new session: a restart, or the record counter going back.
+
+**Restart sensor** ends the transmitter's session so that a new one can be bound: identity check, the three
+unbind frames in turn, the bind flag when there is no answer, and one new registration of the temporary id
+before giving up. When the transmitter confirms, the session and its key are erased here, the link is dropped
+and the new bind starts about 15 seconds later. Readings already in xDrip stay. While it runs, the start-up
+handshake does not go on underneath it, so it cannot start a measurement.
+
 ## What is not done
 
 Deliberate differences from JugglucoNG. Each one is a gap to close with a real sensor in hand.
@@ -138,8 +162,10 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
   port with a documented deviation the author could not reproduce (a `rand()`/`time()` driven
   perturbation) and was never compared with a real CT3 capture. The fork refuses these names
   rather than show a guess; JugglucoNG's linear K/R fallback is ported but never presented as glucose.
-- **Fingerstick calibration inside the driver** (`inputBg`) and the calibration-acceptance UI. A fingerstick entered in xDrip is applied by xDrip's own weighted calibration on top of the driver's value.
-- Reset, unbind and end-cycle commands from the app.
+- **Fingerstick calibration inside the transmitter for CT2 and CT4.** Their glucose is computed on the phone, so a
+  fingerstick entered in xDrip is applied by xDrip's own weighted calibration on top of the driver's value (CT4's
+  model ignores a reference written to the transmitter).
+- Reset and unbind commands for CT2 and CT4: JugglucoNG offers a restart for CT5 only.
 - CT5 credential export and import (`AnytimeCt5CredentialFile`), so a new phone cannot take over a
   bound CT5 without unbinding it first.
 - `tryCt4HandshakeFallback`, the service-discovery recovery and the older-history background pass.
@@ -152,7 +178,7 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
 | What | Where |
 | --- | --- |
 | Frames, CT5 cipher, sensor code parser, family table, profiles | `xDrip/BluetoothTransmitter/CGM/Anytime/AnytimeProtocol.swift` |
-| Retry, history, clock, raw scale, calibration and trend policies | `xDrip/BluetoothTransmitter/CGM/Anytime/AnytimeSession.swift` |
+| Retry, history, clock, raw scale, calibration and trend policies, the restart steps | `xDrip/BluetoothTransmitter/CGM/Anytime/AnytimeSession.swift` |
 | CT2 / CT4 / CT5 glucose paths, MK4 calibrator | `xDrip/BluetoothTransmitter/CGM/Anytime/AnytimeAlgorithm.swift` |
 | Connection, state store, CT5 secret store, settings, link problems | `xDrip/BluetoothTransmitter/CGM/Anytime/CGMAnytimeTransmitter.swift` |
 | Peripheral and Core Data entity | `xDrip/BluetoothPeripheral/CGM/Anytime/`, `xDrip/Core Data/classes/Anytime+*.swift`, model `xdrip v41 Anytime` |
@@ -162,7 +188,8 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
 
 The Core Data entity (`Anytime`, model `xdrip v41 Anytime` = v40 AiDex + this entity) only links to
 its `BLEPeripheral`. The type is `BluetoothPeripheralType.anytimeType` (raw value `Anytime`) and
-`CGMTransmitterType.anytime` (`FactoryValueXDripCalibrator`: the values are the transmitter's or the driver's own, a fingerstick entered in xDrip moves them by an offset).
+`CGMTransmitterType.anytime` (`FactoryValueXDripCalibrator`: the values are the transmitter's or the driver's own, a fingerstick entered in xDrip moves them by an offset;
+`NoCalibrator` while a CT5 calibrates in the transmitter).
 
 ## Notes for the next driver
 

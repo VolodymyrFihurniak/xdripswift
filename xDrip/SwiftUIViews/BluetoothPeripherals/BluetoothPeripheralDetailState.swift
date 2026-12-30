@@ -4335,7 +4335,94 @@ private extension BluetoothPeripheralDetailState {
             footer: family == .ct5 ? Texts_BluetoothPeripheralView.anytimeSectionFooter : Texts_BluetoothPeripheralView.untestedSensorFooter,
             rows: rows
         ))
+        // Only a CT5 computes glucose in the transmitter, so only there is a fingerstick or a restart worth sending.
+        if family == .ct5 {
+            sections.append(BluetoothPeripheralDetailSection(
+                id: "anytime-actions",
+                title: nil,
+                rows: [
+                    toggleRow(
+                        id: "anytime-calibrate-in-sensor",
+                        title: Texts_BluetoothPeripheralView.anytimeCalibrateInSensor,
+                        isOn: state.calibratesInSensor == true,
+                        // Once the transmitter may hold a value, xDrip's own calibrations must not be applied on top of it.
+                        isEnabled: state.sensorCalibrationLocked != true && state.calibrationOutcome != .sent,
+                        setValue: { [weak self] isOn in
+                            self?.setAnytimeCalibratesInSensor(isOn, for: bluetoothPeripheral)
+                        }
+                    ),
+                    row(
+                        id: "anytime-restart",
+                        title: Texts_BluetoothPeripheralView.anytimeRestart,
+                        showsDisclosure: true,
+                        action: { [weak self] in
+                            self?.confirmAnytimeRestart(for: bluetoothPeripheral)
+                        }
+                    )
+                ]
+            ))
+        }
         return sections
+    }
+
+    /// Switching on asks first: what is written into the transmitter cannot be taken back. Switching off is immediate.
+    func setAnytimeCalibratesInSensor(_ isOn: Bool, for bluetoothPeripheral: BluetoothPeripheral) {
+        let address = bluetoothPeripheral.blePeripheral.address
+        let apply = { [weak self] in
+            AnytimeDeviceStore.setCalibratesInSensor(isOn, address: address)
+            // The calibrator depends on this switch.
+            self?.bluetoothPeripheralManager?.cgmConfigurationDidChange(for: bluetoothPeripheral)
+            self?.refresh()
+        }
+
+        guard isOn else {
+            apply()
+            return
+        }
+
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.anytimeCalibrateInSensor,
+            message: Texts_BluetoothPeripheralView.anytimeCalibrateInSensorMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.anytimeCalibrateInSensorTurnOn,
+            primaryAction: apply,
+            secondaryButtonTitle: Texts_Common.Cancel,
+            secondaryAction: { [weak self] in
+                self?.refresh()
+            }
+        )
+    }
+
+    /// Asks before the transmitter session is ended, then says what the transmitter answered.
+    func confirmAnytimeRestart(for bluetoothPeripheral: BluetoothPeripheral) {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.anytimeRestart,
+            message: Texts_BluetoothPeripheralView.anytimeRestartMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.anytimeRestart,
+            primaryAction: { [weak self] in
+                guard let self = self else { return }
+                let show: (AnytimeRestartResult) -> Void = { [weak self] result in
+                    // The alert view clears `pendingAlert` right after the button action, so the result is
+                    // shown on a later turn of the main queue.
+                    DispatchQueue.main.async { [weak self] in
+                        self?.pendingAlert = BluetoothPeripheralDetailAlert(
+                            title: Texts_BluetoothPeripheralView.anytimeRestart,
+                            message: Texts_BluetoothPeripheralView.anytimeRestartResult(result)
+                        )
+                        self?.refresh()
+                    }
+                }
+                let transmitter = self.bluetoothPeripheralManager?.getBluetoothTransmitter(
+                    for: bluetoothPeripheral,
+                    createANewOneIfNecesssary: false
+                ) as? CGMAnytimeTransmitter
+                guard let anytimeTransmitter = transmitter else {
+                    show(.notConnected)
+                    return
+                }
+                anytimeTransmitter.restartSensor(completion: show)
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
     }
 
     // MARK: - Anytime CT4 box code
