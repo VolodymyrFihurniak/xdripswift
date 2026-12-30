@@ -162,3 +162,11 @@
 "watchPhoneUnreachable" = "iPhone is not reachable";
 "watchMinutes" = "min";
 "watchHours" = "h";
+"watchSensor" = "Sensor";
+"watchSensorAge" = "Age";
+"watchSensorRemaining" = "Left";
+"watchNoisySignal" = "Noisy signal";
+"watchReadings" = "Readings";
+"watchCalibrate" = "Calibrate";
+"watchCalibrationSaved" = "Calibration saved";
+"watchDays" = "d";

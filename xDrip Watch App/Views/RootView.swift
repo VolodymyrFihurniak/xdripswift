@@ -49,6 +49,10 @@ struct RootView: View {
                 .modifier(DirectWatchCollectionGesture())
                 .tag(WatchAppPage.bigNumber.rawValue)
 
+            // sensor status and recent readings
+            WatchReadingsView()
+                .tag(WatchAppPage.readings.rawValue)
+
             if watchState.watchCollectionViewAvailable {
                 DirectWatchCollectionView(collector: watchState.directWatchCollector, onCollectedReadings: onCollectedReadings, onAlerts: onAlerts)
                     .tag(WatchAppPage.directWatch.rawValue)
@@ -132,6 +136,7 @@ private enum WatchAppPage: Int {
     case bigNumber = 2
     case directWatch = 3
     case journal = 4
+    case readings = 5
 }
 
 #if os(watchOS)
@@ -369,5 +374,150 @@ struct WatchAlarmsView: View {
 
     private func duration(_ minutes: Int) -> String {
         minutes < 60 ? "\(minutes) \(Texts_WatchApp.watchMinutes)" : "\(minutes / 60) \(Texts_WatchApp.watchHours)"
+    }
+}
+
+// MARK: - Readings, sensor status and calibration
+
+/// The sensor's state and Glucy's Wear "Readings", with a fingerstick calibration when the iPhone can take one.
+struct WatchReadingsView: View {
+    @EnvironmentObject var watchState: WatchStateModel
+    @State private var showsCalibration = false
+
+    var body: some View {
+        List {
+            Section(Texts_WatchApp.watchSensor) {
+                if !watchState.activeSensorDescription.isEmpty {
+                    Text(watchState.activeSensorDescription)
+                }
+                if let issue = watchState.sensorIssue {
+                    Label(issue, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.yellow)
+                }
+                // Raw noise states from elevated upwards, as the iPhone shows them.
+                if let noise = watchState.sensorNoiseStateRawValue, noise >= 2 {
+                    Label(Texts_WatchApp.watchNoisySignal, systemImage: "waveform.path")
+                        .foregroundStyle(.yellow)
+                }
+                if watchState.sensorAgeInMinutes > 0 {
+                    LabeledContent(Texts_WatchApp.watchSensorAge, value: duration(watchState.sensorAgeInMinutes))
+                }
+                if watchState.sensorAgeInMinutes > 0, watchState.sensorMaxAgeInMinutes > watchState.sensorAgeInMinutes {
+                    LabeledContent(Texts_WatchApp.watchSensorRemaining,
+                                   value: duration(watchState.sensorMaxAgeInMinutes - watchState.sensorAgeInMinutes))
+                }
+                if let lastReading = watchState.bgReadingDate() {
+                    LabeledContent(Texts_WatchApp.lastReading) {
+                        Text(lastReading, style: .time)
+                    }
+                }
+                if watchState.calibrationOffer != nil {
+                    Button { showsCalibration = true } label: {
+                        Label(Texts_WatchApp.watchCalibrate, systemImage: "drop.fill")
+                    }
+                }
+            }
+            Section(Texts_WatchApp.watchReadings) {
+                ForEach(WatchReadingRow.rows(dates: watchState.bgReadingDates, values: watchState.bgReadingValues)) { row in
+                    HStack {
+                        Text(row.date, style: .time)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if let change = row.change {
+                            Text(changeText(change))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(row.value.mgDlToMmolAndToString(mgDl: watchState.isMgDl))
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(color(row.value))
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showsCalibration) {
+            WatchCalibrationView(latestMgDl: watchState.bgReadingValues.first, isMgDl: watchState.isMgDl)
+                .environmentObject(watchState)
+        }
+        .alert(watchState.calibrationResult ?? "",
+               isPresented: Binding(get: { watchState.calibrationResult != nil },
+                                    set: { if !$0 { watchState.calibrationResult = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    private func duration(_ minutes: Double) -> String {
+        let total = Int(minutes)
+        let days = total / (24 * 60), hours = total % (24 * 60) / 60
+        if days > 0 { return "\(days) \(Texts_WatchApp.watchDays) \(hours) \(Texts_WatchApp.watchHours)" }
+        return "\(hours) \(Texts_WatchApp.watchHours) \(total % 60) \(Texts_WatchApp.watchMinutes)"
+    }
+
+    private func changeText(_ change: Double) -> String {
+        let value = change.mgDlToMmol(mgDl: watchState.isMgDl)
+        return value.formatted(.number.precision(.fractionLength(watchState.isMgDl ? 0 : 1)).sign(strategy: .always(includingZero: false)))
+    }
+
+    private func color(_ value: Double) -> Color {
+        if value <= watchState.urgentLowLimitInMgDl || value >= watchState.urgentHighLimitInMgDl { return .red }
+        if value <= watchState.lowLimitInMgDl || value >= watchState.highLimitInMgDl { return .yellow }
+        return .green
+    }
+}
+
+struct WatchCalibrationView: View {
+    let isMgDl: Bool
+    @EnvironmentObject var watchState: WatchStateModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var value: Double
+    @State private var confirming = false
+
+    init(latestMgDl: Double?, isMgDl: Bool) {
+        self.isMgDl = isMgDl
+        let latest = latestMgDl.map { $0.mgDlToMmol(mgDl: isMgDl) } ?? .nan
+        _value = State(initialValue: WatchCalibrationInput.rounded(latest, isMgDl: isMgDl))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                Text(Texts_WatchApp.watchCalibrate)
+                    .font(.headline)
+                HStack {
+                    Button { step(by: -1) } label: { Image(systemName: "minus") }
+                    Text(valueText)
+                        .font(.title3.monospacedDigit())
+                        .frame(maxWidth: .infinity)
+                        .focusable()
+                        .digitalCrownRotation($value, from: WatchCalibrationInput.range(isMgDl: isMgDl).lowerBound,
+                                              through: WatchCalibrationInput.range(isMgDl: isMgDl).upperBound,
+                                              by: WatchCalibrationInput.step(isMgDl: isMgDl), sensitivity: .medium,
+                                              isContinuous: false, isHapticFeedbackEnabled: true)
+                    Button { step(by: 1) } label: { Image(systemName: "plus") }
+                }
+                Button(Texts_WatchApp.watchCalibrate) { confirming = true }
+                    .buttonStyle(.borderedProminent)
+                if let warning = watchState.calibrationOffer?.warning {
+                    Text(warning)
+                        .font(.caption2)
+                        .foregroundStyle(.yellow)
+                }
+            }
+        }
+        .confirmationDialog("\(Texts_WatchApp.watchCalibrate) \(valueText)?", isPresented: $confirming, titleVisibility: .visible) {
+            Button(Texts_WatchApp.watchCalibrate) {
+                watchState.calibrate(value: WatchCalibrationInput.rounded(value, isMgDl: isMgDl))
+                dismiss()
+            }
+        }
+    }
+
+    private func step(by steps: Double) {
+        value = WatchCalibrationInput.rounded(value + steps * WatchCalibrationInput.step(isMgDl: isMgDl), isMgDl: isMgDl)
+    }
+
+    private var valueText: String {
+        WatchCalibrationInput.rounded(value, isMgDl: isMgDl).formatted(.number.precision(.fractionLength(isMgDl ? 0 : 1)))
     }
 }

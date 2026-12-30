@@ -100,4 +100,36 @@ class Texts_WatchApp {
         return NSLocalizedString("watchHours", tableName: filename, bundle: Bundle.main, value: "h", comment: "watch app - hours unit")
     }()
 
+    static let watchSensor: String = {
+        return NSLocalizedString("watchSensor", tableName: filename, bundle: Bundle.main, value: "Sensor", comment: "watch app - sensor section")
+    }()
+
+    static let watchSensorAge: String = {
+        return NSLocalizedString("watchSensorAge", tableName: filename, bundle: Bundle.main, value: "Age", comment: "watch app - sensor age")
+    }()
+
+    static let watchSensorRemaining: String = {
+        return NSLocalizedString("watchSensorRemaining", tableName: filename, bundle: Bundle.main, value: "Left", comment: "watch app - sensor life left")
+    }()
+
+    static let watchNoisySignal: String = {
+        return NSLocalizedString("watchNoisySignal", tableName: filename, bundle: Bundle.main, value: "Noisy signal", comment: "watch app - noisy sensor warning")
+    }()
+
+    static let watchReadings: String = {
+        return NSLocalizedString("watchReadings", tableName: filename, bundle: Bundle.main, value: "Readings", comment: "watch app - recent readings section")
+    }()
+
+    static let watchCalibrate: String = {
+        return NSLocalizedString("watchCalibrate", tableName: filename, bundle: Bundle.main, value: "Calibrate", comment: "watch app - fingerstick calibration")
+    }()
+
+    static let watchCalibrationSaved: String = {
+        return NSLocalizedString("watchCalibrationSaved", tableName: filename, bundle: Bundle.main, value: "Calibration saved", comment: "watch app - calibration accepted by the phone")
+    }()
+
+    static let watchDays: String = {
+        return NSLocalizedString("watchDays", tableName: filename, bundle: Bundle.main, value: "d", comment: "watch app - days unit")
+    }()
+
 }

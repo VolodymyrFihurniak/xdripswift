@@ -62,6 +62,10 @@ struct WatchStatus: WatchPayload, Equatable {
     /// Alarms the watch app can snooze, and the end of "snooze all".
     var alarms: [WatchAlarm]? = nil
     var snoozeAllUntil: Double? = nil
+    /// Present while the iPhone can take a fingerstick calibration now.
+    var calibration: WatchCalibrationOffer? = nil
+    /// Title of the sensor problem the iPhone's Home shows, if any.
+    var sensorIssue: String? = nil
 }
 
 /// current BG chart data used to manage watch views
@@ -469,5 +473,93 @@ struct WatchSnoozeCommand: Codable, Equatable {
     /// Sent within the last five minutes, for at most the longest snooze the phone offers.
     func isCurrent(now: Date) -> Bool {
         abs(now.timeIntervalSince1970 - sentAt) <= 300 && (0...10080).contains(minutes)
+    }
+}
+
+// MARK: - Recent readings on the watch
+
+/// A row of the watch's reading list: Glucy's Wear "Readings", the newest 48 with their change.
+struct WatchReadingRow: Equatable, Identifiable {
+    var date: Date
+    var value: Double
+    /// Difference from the reading before; nil when that is more than 16 minutes older or missing.
+    var change: Double?
+    var id: Date { date }
+
+    static let listedCount = 48
+
+    /// `dates` and `values` are newest first.
+    static func rows(dates: [Date], values: [Double], limit: Int = listedCount) -> [WatchReadingRow] {
+        let count = min(dates.count, values.count)
+        return (0..<min(count, limit)).map { index in
+            var change: Double?
+            if index + 1 < count, dates[index].timeIntervalSince(dates[index + 1]) <= 16 * 60 {
+                change = values[index] - values[index + 1]
+            }
+            return WatchReadingRow(date: dates[index], value: values[index], change: change)
+        }
+    }
+}
+
+// MARK: - Fingerstick calibration from the watch
+
+struct WatchCalibrationOffer: Codable, Equatable {
+    /// Why now may be a poor moment (unsteady glucose, noisy sensor); nil when it is fine.
+    var warning: String?
+}
+
+/// The watch's calibration picker, in the user's unit. The iPhone checks the value again.
+enum WatchCalibrationInput {
+    static func range(isMgDl: Bool) -> ClosedRange<Double> {
+        isMgDl ? 40...400 : 2.2...22.2
+    }
+
+    static func step(isMgDl: Bool) -> Double {
+        isMgDl ? 1 : 0.1
+    }
+
+    static func rounded(_ value: Double, isMgDl: Bool) -> Double {
+        guard value.isFinite else { return isMgDl ? 100 : 5.5 }
+        let scale: Double = isMgDl ? 1 : 10
+        let clamped = min(max(value, range(isMgDl: isMgDl).lowerBound), range(isMgDl: isMgDl).upperBound)
+        return (clamped * scale).rounded() / scale
+    }
+}
+
+/// A fingerstick typed on the watch. It is only sent live: the iPhone calibrates the latest reading with it,
+/// so a value delivered later would calibrate the wrong reading.
+struct WatchCalibrationCommand: Codable, Equatable {
+    static let payloadKey = "watchCalibrationCommand"
+    /// Reply key with the iPhone's refusal, absent on success.
+    static let problemKey = "watchCalibrationProblem"
+
+    /// In the watch's unit.
+    var value: Double
+    var isMgDl: Bool
+    /// Seconds since 1970.
+    var sentAt: Double
+
+    init(value: Double, isMgDl: Bool, sentAt: Double) {
+        self.value = value
+        self.isMgDl = isMgDl
+        self.sentAt = sentAt
+    }
+
+    var payload: [String: Any] {
+        guard let data = try? JSONEncoder().encode(self),
+              let dictionary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
+        return [Self.payloadKey: dictionary]
+    }
+
+    init?(payload: [String: Any]) {
+        guard let dictionary = payload[Self.payloadKey] as? [String: Any], JSONSerialization.isValidJSONObject(dictionary),
+              let data = try? JSONSerialization.data(withJSONObject: dictionary),
+              let command = try? JSONDecoder().decode(WatchCalibrationCommand.self, from: data) else { return nil }
+        self = command
+    }
+
+    /// Sent within the last two minutes with a usable number.
+    func isCurrent(now: Date) -> Bool {
+        abs(now.timeIntervalSince1970 - sentAt) <= 120 && value.isFinite && value > 0
     }
 }

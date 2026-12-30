@@ -2409,6 +2409,30 @@ final class WatchTreatmentTests: XCTestCase {
         XCTAssertEqual(points([treatment(.carbs, at: 0)], readings: []).carbs.map(\.yValue), [148.8])
     }
 
+    func testRecentReadingRowsShowTheNewestWithTheirChange() {
+        // Newest first, as the watch keeps them: 0, 1, 2 and 30 minutes ago.
+        let rows = WatchReadingRow.rows(dates: [now(), now(-60), now(-120), now(-1800)], values: [120, 115, 118, 90], limit: 3)
+        XCTAssertEqual(rows.map(\.date), [now(), now(-60), now(-120)])
+        XCTAssertEqual(rows.map(\.value), [120, 115, 118])
+        // A gap of more than 16 minutes gives no change.
+        XCTAssertEqual(rows.map(\.change), [5, -3, nil])
+        XCTAssertEqual(WatchReadingRow.rows(dates: [], values: [], limit: 48), [])
+    }
+
+    func testWatchCalibrationValuesAndCommands() {
+        XCTAssertEqual(WatchCalibrationInput.rounded(6.44, isMgDl: false), 6.4)
+        XCTAssertEqual(WatchCalibrationInput.rounded(1, isMgDl: false), 2.2)
+        XCTAssertEqual(WatchCalibrationInput.rounded(401, isMgDl: true), 400)
+        XCTAssertEqual(WatchCalibrationInput.rounded(.nan, isMgDl: true), 100)
+        XCTAssertEqual(WatchCalibrationInput.rounded(.nan, isMgDl: false), 5.5)
+        let command = WatchCalibrationCommand(value: 6.4, isMgDl: false, sentAt: t0)
+        XCTAssertEqual(WatchCalibrationCommand(payload: command.payload), command)
+        XCTAssertNil(WatchCalibrationCommand(payload: ["watchSnoozeCommand": [:]]))
+        XCTAssertTrue(command.isCurrent(now: now(120)))
+        XCTAssertFalse(command.isCurrent(now: now(121)))
+        XCTAssertFalse(WatchCalibrationCommand(value: -1, isMgDl: true, sentAt: t0).isCurrent(now: now()))
+    }
+
     func testSnoozeCommandsAreOnlyAcceptedRightAway() {
         let snooze = WatchSnoozeCommand(kind: 1, minutes: 30, sentAt: t0)
         XCTAssertEqual(WatchSnoozeCommand(payload: snooze.payload), snooze)

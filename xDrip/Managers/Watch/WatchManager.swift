@@ -34,6 +34,9 @@ final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
     /// Set by the coordinator, which owns the alarm manager.
     var watchAlarms: (() -> [WatchAlarm])?
     var applyWatchSnooze: ((WatchSnoozeCommand) -> Void)?
+    var watchCalibrationOffer: (() -> WatchCalibrationOffer?)?
+    var applyWatchCalibration: ((WatchCalibrationCommand) -> String?)?
+    var sensorIssueTitle: (() -> String?)?
     private var treatmentRecorder: WatchTreatmentRecorder { WatchTreatmentRecorder(coreDataManager: coreDataManager) }
     private var directWatchObservers: [NSObjectProtocol] = []
     private var lastWatchUploadStatus: [DirectWatchUploadService: DirectWatchUploadServiceStatus] = [:]
@@ -708,6 +711,8 @@ final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
 
         status.alarms = watchAlarms?()
         status.snoozeAllUntil = UserDefaults.standard.snoozeAllAlertsUntilDate.flatMap { $0 > Date() ? $0.timeIntervalSince1970 : nil }
+        status.calibration = watchCalibrationOffer?()
+        status.sensorIssue = sensorIssueTitle?()
         return status
     }
 
@@ -918,6 +923,24 @@ final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// A fingerstick from the watch app, answered with the refusal, if any, and the resulting status.
+    private func receiveWatchCalibration(_ command: WatchCalibrationCommand, reply: @escaping ([String: Any]) -> Void) {
+        DispatchQueue.main.async {
+            trace("Watch calibration received", log: self.log, category: ConstantsLog.categoryWatchManager, type: .info)
+            let unavailable = Texts_HomeView.sensorManagementCalibrationUnavailable
+            let problem: String?
+            if command.isCurrent(now: Date()), let apply = self.applyWatchCalibration {
+                problem = apply(command)
+            } else {
+                problem = unavailable
+            }
+            self.status = self.currentStatus()
+            var response: [String: Any] = self.status.asDictionary.map { ["status": $0] } ?? [:]
+            if let problem { response[WatchCalibrationCommand.problemKey] = problem }
+            reply(response)
+        }
+    }
+
     /// Commands from the watch log. A live message is answered with the resulting status.
     private func receiveWatchTreatments(_ commands: [WatchTreatmentCommand], reply: (([String: Any]) -> Void)?) {
         DispatchQueue.main.async {
@@ -1118,6 +1141,10 @@ extension WatchManager: WCSessionDelegate {
         }
         if let command = WatchSnoozeCommand(payload: message) {
             receiveWatchSnooze(command, reply: replyHandler)
+            return
+        }
+        if let command = WatchCalibrationCommand(payload: message) {
+            receiveWatchCalibration(command, reply: replyHandler)
             return
         }
         let message = DirectWatchCompatibility.normalized(message)

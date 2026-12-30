@@ -136,3 +136,11 @@
 "watchPhoneUnreachable" = "iPhone недоступний";
 "watchMinutes" = "хв";
 "watchHours" = "год";
+"watchSensor" = "Сенсор";
+"watchSensorAge" = "Вік";
+"watchSensorRemaining" = "Залишилось";
+"watchNoisySignal" = "Зашумлений сигнал";
+"watchReadings" = "Показники";
+"watchCalibrate" = "Калібрувати";
+"watchCalibrationSaved" = "Калібрування збережено";
+"watchDays" = "д";

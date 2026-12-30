@@ -172,6 +172,10 @@ private struct WatchAGPProfilePoint {
     @Published private(set) var alarms: [WatchAlarm] = []
     @Published private(set) var snoozeAllUntil: Date?
     @Published var snoozeFailed = false
+    @Published private(set) var calibrationOffer: WatchCalibrationOffer?
+    /// The iPhone's answer to a calibration, to show once.
+    @Published var calibrationResult: String?
+    @Published private(set) var sensorIssue: String?
     private static let treatmentJournalKey = "watchTreatmentJournal"
 
     // we use the following to record when the user has manually requested a state update on each view so that we can trigger the animation on just this view
@@ -994,6 +998,8 @@ private struct WatchAGPProfilePoint {
         phoneStatusGeneratedAt = generatedAt
         receiveTreatments(from: dictionary)
         receiveAlarms(from: dictionary)
+        calibrationOffer = (dictionary["calibration"] as? [String: Any]).map { WatchCalibrationOffer(warning: $0["warning"] as? String) }
+        sensorIssue = dictionary["sensorIssue"] as? String
         phoneStatus = (dictionary["isMgDl"] as? Bool ?? true, dictionary["lowLimitInMgDl"] as? Double ?? 70,
             dictionary["highLimitInMgDl"] as? Double ?? 180, dictionary["keepAliveIsDisabled"] as? Bool ?? false,
             dictionary["sensorAgeInMinutes"] as? Double ?? 0)
@@ -1397,6 +1403,23 @@ extension WatchStateModel {
             DispatchQueue.main.async { self?.receiveLivePhoneMessage(reply) }
         }, errorHandler: { [weak self] _ in
             DispatchQueue.main.async { self?.snoozeFailed = true }
+        })
+    }
+
+    /// Sends a fingerstick, in the watch's unit, to the iPhone. Only sent live, never queued.
+    func calibrate(value: Double) {
+        guard session.activationState == .activated, session.isReachable else {
+            calibrationResult = Texts_WatchApp.watchPhoneUnreachable
+            return
+        }
+        let command = WatchCalibrationCommand(value: value, isMgDl: isMgDl, sentAt: Date().timeIntervalSince1970)
+        session.sendMessage(command.payload, replyHandler: { [weak self] reply in
+            DispatchQueue.main.async {
+                self?.receiveLivePhoneMessage(reply)
+                self?.calibrationResult = reply[WatchCalibrationCommand.problemKey] as? String ?? Texts_WatchApp.watchCalibrationSaved
+            }
+        }, errorHandler: { [weak self] _ in
+            DispatchQueue.main.async { self?.calibrationResult = Texts_WatchApp.watchPhoneUnreachable }
         })
     }
 
