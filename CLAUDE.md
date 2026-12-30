@@ -406,8 +406,10 @@ Outbound API (`docs/outbound-api.md`, JugglucoNG `OutboundApi`, Settings → Sha
 `OutboundApiSettingsView.swift`. Hooked in `RootApplicationCoordinator.processNewGlucoseData` beside the Dexcom Share upload (foreground or BLE wake,
 with a background task); `ExperimentalPowerSaving` raises the interval to 5 min unless urgent. Token, URL and headers live in the Keychain
 (`OutboundApiKeychainSecretStore`, one item per destination), config/state in UserDefaults `outboundApiDestinations` / `outboundApiState`, all excluded
-from backups. iOS has no timer, so JugglucoNG's stale/missed message is a note posted before the next reading (`gapNotice`), never on time. Not ported:
-IOB/COB/raw/battery tokens, retries, Activity Log entries. Never compiled or tried against Telegram.
+from backups. iOS has no timer, so JugglucoNG's stale/missed message is a note posted before the next reading (`gapNotice`), never on time.
+Placeholders `{raw}`, `{iob}`, `{cob}`, `{temp}`, `{battery}` and per insulin (`OutboundApiInsulinTokens`, `OutboundApiExtrasReader`) read only
+what a template names; tests `OutboundApiExtraTokenTests` (passed with Swift on Linux, numbers from `tools/outbound_tokens_reference.py`). Not
+ported: retries, Activity Log entries. Never tried against Telegram.
 Third destination **InfluxDB** (`docs/outbound-api.md` "InfluxDB", port of xDrip+ `InfluxDBUploader`, `OutboundApiPreset.influxDB`, **uncompiled, never tried against a
 server**): `OutboundApiInflux` builds line protocol with xDrip+'s measurements/tags/field names AND field types (`glucose`: floats + `rssi=100i`, `noise=1i`, string
 `direction`; `meter`; `calibration` with `scale=1i`; an integer field must stay an integer or InfluxDB refuses the point) and `POST <address>/write?db=&rp=&precision=ms`
