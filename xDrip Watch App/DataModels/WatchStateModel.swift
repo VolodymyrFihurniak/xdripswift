@@ -168,6 +168,10 @@ private struct WatchAGPProfilePoint {
     /// Treatments from the iPhone and the entries this watch still has to deliver (Glucy #1248).
     @Published private(set) var treatmentJournal = WatchTreatmentJournal()
     @Published private(set) var showsTreatmentsOnChart = true
+    /// The iPhone's enabled alarms, for snoozing from the watch.
+    @Published private(set) var alarms: [WatchAlarm] = []
+    @Published private(set) var snoozeAllUntil: Date?
+    @Published var snoozeFailed = false
     private static let treatmentJournalKey = "watchTreatmentJournal"
 
     // we use the following to record when the user has manually requested a state update on each view so that we can trigger the animation on just this view
@@ -989,6 +993,7 @@ private struct WatchAGPProfilePoint {
 
         phoneStatusGeneratedAt = generatedAt
         receiveTreatments(from: dictionary)
+        receiveAlarms(from: dictionary)
         phoneStatus = (dictionary["isMgDl"] as? Bool ?? true, dictionary["lowLimitInMgDl"] as? Double ?? 70,
             dictionary["highLimitInMgDl"] as? Double ?? 180, dictionary["keepAliveIsDisabled"] as? Bool ?? false,
             dictionary["sensorAgeInMinutes"] as? Double ?? 0)
@@ -1379,6 +1384,28 @@ extension WatchStateModel {
                         saved: status["savedTreatmentCommands"] as? [String] ?? [],
                         deleted: status["deletedTreatmentCommands"] as? [String] ?? [])
         storeTreatmentJournal(journal)
+    }
+
+    /// Snoozes an alarm, or all of them with a nil kind, on the iPhone. Only sent live, never queued.
+    func snoozeAlarm(_ kind: Int?, minutes: Int) {
+        guard session.activationState == .activated, session.isReachable else {
+            snoozeFailed = true
+            return
+        }
+        let command = WatchSnoozeCommand(kind: kind, minutes: minutes, sentAt: Date().timeIntervalSince1970)
+        session.sendMessage(command.payload, replyHandler: { [weak self] reply in
+            DispatchQueue.main.async { self?.receiveLivePhoneMessage(reply) }
+        }, errorHandler: { [weak self] _ in
+            DispatchQueue.main.async { self?.snoozeFailed = true }
+        })
+    }
+
+    private func receiveAlarms(from status: [String: Any]) {
+        guard let list = status["alarms"] as? [[String: Any]],
+              let data = try? JSONSerialization.data(withJSONObject: list),
+              let decoded = try? JSONDecoder().decode([WatchAlarm].self, from: data) else { return }
+        alarms = decoded
+        snoozeAllUntil = (status["snoozeAllUntil"] as? Double).map { Date(timeIntervalSince1970: $0) }
     }
 
     private func restoreTreatmentJournal() {

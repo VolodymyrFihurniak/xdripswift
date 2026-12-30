@@ -165,6 +165,7 @@ struct WatchJournalView: View {
     @EnvironmentObject var watchState: WatchStateModel
     @State private var entryKind: WatchTreatment.Kind?
     @State private var deletion: WatchTreatment?
+    @State private var showsAlarms = false
 
     var body: some View {
         let rows = watchState.treatmentJournal.rows(now: Date())
@@ -176,6 +177,10 @@ struct WatchJournalView: View {
             Button { entryKind = .insulin } label: {
                 Label(Texts_WatchApp.watchLogInsulin, systemImage: GlucoseChartTreatmentStyle.bolusSymbol)
                     .foregroundStyle(GlucoseChartTreatmentStyle.bolusColor)
+            }
+            Button { showsAlarms = true } label: {
+                Label(Texts_WatchApp.watchAlarms,
+                      systemImage: watchState.snoozeAllUntil.map { $0 > Date() } == true ? "bell.slash.fill" : "bell.fill")
             }
             if rows.isEmpty {
                 Text(Texts_WatchApp.watchLogEmpty)
@@ -190,7 +195,8 @@ struct WatchJournalView: View {
                     }
             }
         }
-        .sheet(item: $entryKind) { WatchTreatmentEntryView(kind: $0) }
+        .sheet(item: $entryKind) { WatchTreatmentEntryView(kind: $0).environmentObject(watchState) }
+        .sheet(isPresented: $showsAlarms) { WatchAlarmsView().environmentObject(watchState) }
         .confirmationDialog(Texts_WatchApp.watchLogDeleteEntry,
                             isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
                             presenting: deletion) { treatment in
@@ -308,5 +314,60 @@ struct WatchTreatmentEntryView: View {
         let value = WatchTreatmentInput.rounded(amount, kind)
         let unit = kind == .insulin ? Texts_WatchApp.watchLogUnits : Texts_WatchApp.watchLogGrams
         return "\(value.formatted(.number.precision(.fractionLength(0...1)))) \(unit)"
+    }
+}
+
+// MARK: - Alarm snooze
+
+private struct WatchSnoozeTarget {
+    /// `AlertKind` raw value; nil for all alarms.
+    var kind: Int?
+    var title: String
+    var isSnoozed: Bool
+}
+
+/// The iPhone's enabled alarms; tapping one snoozes it there.
+struct WatchAlarmsView: View {
+    @EnvironmentObject var watchState: WatchStateModel
+    @State private var target: WatchSnoozeTarget?
+
+    var body: some View {
+        List {
+            row(title: Texts_WatchApp.watchAllAlarms, until: watchState.snoozeAllUntil, kind: nil)
+            ForEach(watchState.alarms) { alarm in
+                row(title: alarm.title, until: alarm.snoozedUntil.map { Date(timeIntervalSince1970: $0) }, kind: alarm.id)
+            }
+        }
+        .confirmationDialog(target?.title ?? "",
+                            isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
+                            titleVisibility: .visible, presenting: target) { target in
+            ForEach([15, 30, 60, 120, 240], id: \.self) { minutes in
+                Button(duration(minutes)) { watchState.snoozeAlarm(target.kind, minutes: minutes) }
+            }
+            if target.isSnoozed {
+                Button(Texts_WatchApp.watchEndSnooze) { watchState.snoozeAlarm(target.kind, minutes: 0) }
+            }
+        }
+        .alert(Texts_WatchApp.watchPhoneUnreachable, isPresented: $watchState.snoozeFailed) {
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    private func row(title: String, until: Date?, kind: Int?) -> some View {
+        let snoozed = until.map { $0 > Date() } ?? false
+        return Button { target = WatchSnoozeTarget(kind: kind, title: title, isSnoozed: snoozed) } label: {
+            VStack(alignment: .leading) {
+                Label(title, systemImage: snoozed ? "bell.slash.fill" : "bell")
+                if snoozed, let until {
+                    Text("\(Texts_WatchApp.watchSnoozedUntil) \(until.formatted(date: Calendar.current.isDateInToday(until) ? .omitted : .abbreviated, time: .shortened))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func duration(_ minutes: Int) -> String {
+        minutes < 60 ? "\(minutes) \(Texts_WatchApp.watchMinutes)" : "\(minutes / 60) \(Texts_WatchApp.watchHours)"
     }
 }

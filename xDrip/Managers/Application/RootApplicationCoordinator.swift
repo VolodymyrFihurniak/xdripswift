@@ -1078,6 +1078,12 @@ import AppIntents
         watchManager?.importDirectWatchReadings = { [weak self] readings in
             self?.importDirectWatchReadings(readings) ?? []
         }
+        watchManager?.watchAlarms = { [weak self] in
+            self?.alertManager?.watchAlarms() ?? []
+        }
+        watchManager?.applyWatchSnooze = { [weak self] command in
+            self?.alertManager?.apply(command)
+        }
         watchManager?.singleLink.readWatchCollectionAdjustment = { [weak self] binding in
             self?.bgPostProcessingManager?.watchCollectionAdjustment(forSensorID: binding.sensorSessionID)
         }

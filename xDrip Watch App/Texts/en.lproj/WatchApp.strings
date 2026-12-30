@@ -155,3 +155,10 @@
 "watchLogBasal" = "Basal";
 "watchLogBgCheck" = "BG check";
 "watchLogNote" = "Note";
+"watchAlarms" = "Alarms";
+"watchAllAlarms" = "All alarms";
+"watchSnoozedUntil" = "Snoozed until";
+"watchEndSnooze" = "End snooze";
+"watchPhoneUnreachable" = "iPhone is not reachable";
+"watchMinutes" = "min";
+"watchHours" = "h";

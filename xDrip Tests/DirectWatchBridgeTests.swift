@@ -2408,4 +2408,16 @@ final class WatchTreatmentTests: XCTestCase {
         XCTAssertEqual(yValues(maximum: 300), [352.8, 247.2])
         XCTAssertEqual(points([treatment(.carbs, at: 0)], readings: []).carbs.map(\.yValue), [148.8])
     }
+
+    func testSnoozeCommandsAreOnlyAcceptedRightAway() {
+        let snooze = WatchSnoozeCommand(kind: 1, minutes: 30, sentAt: t0)
+        XCTAssertEqual(WatchSnoozeCommand(payload: snooze.payload), snooze)
+        let all = WatchSnoozeCommand(kind: nil, minutes: 0, sentAt: t0)
+        XCTAssertEqual(WatchSnoozeCommand(payload: all.payload), all)
+        XCTAssertNil(WatchSnoozeCommand(payload: ["watchTreatmentCommands": [["id": "a"]]]))
+        XCTAssertTrue(snooze.isCurrent(now: now(299)))
+        XCTAssertFalse(snooze.isCurrent(now: now(301)))
+        XCTAssertFalse(WatchSnoozeCommand(kind: 1, minutes: -1, sentAt: t0).isCurrent(now: now()))
+        XCTAssertFalse(WatchSnoozeCommand(kind: 1, minutes: 10081, sentAt: t0).isCurrent(now: now()))
+    }
 }

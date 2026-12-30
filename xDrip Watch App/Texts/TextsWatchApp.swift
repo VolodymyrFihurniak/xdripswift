@@ -72,4 +72,32 @@ class Texts_WatchApp {
         return NSLocalizedString("watchLogNote", tableName: filename, bundle: Bundle.main, value: "Note", comment: "watch app - note row")
     }()
 
+    static let watchAlarms: String = {
+        return NSLocalizedString("watchAlarms", tableName: filename, bundle: Bundle.main, value: "Alarms", comment: "watch app - alarm snooze list")
+    }()
+
+    static let watchAllAlarms: String = {
+        return NSLocalizedString("watchAllAlarms", tableName: filename, bundle: Bundle.main, value: "All alarms", comment: "watch app - snooze all alarms")
+    }()
+
+    static let watchSnoozedUntil: String = {
+        return NSLocalizedString("watchSnoozedUntil", tableName: filename, bundle: Bundle.main, value: "Snoozed until", comment: "watch app - alarm snoozed until a time")
+    }()
+
+    static let watchEndSnooze: String = {
+        return NSLocalizedString("watchEndSnooze", tableName: filename, bundle: Bundle.main, value: "End snooze", comment: "watch app - end an alarm snooze")
+    }()
+
+    static let watchPhoneUnreachable: String = {
+        return NSLocalizedString("watchPhoneUnreachable", tableName: filename, bundle: Bundle.main, value: "iPhone is not reachable", comment: "watch app - a live request could not be sent")
+    }()
+
+    static let watchMinutes: String = {
+        return NSLocalizedString("watchMinutes", tableName: filename, bundle: Bundle.main, value: "min", comment: "watch app - minutes unit")
+    }()
+
+    static let watchHours: String = {
+        return NSLocalizedString("watchHours", tableName: filename, bundle: Bundle.main, value: "h", comment: "watch app - hours unit")
+    }()
+
 }

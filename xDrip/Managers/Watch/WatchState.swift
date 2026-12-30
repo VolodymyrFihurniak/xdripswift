@@ -59,6 +59,9 @@ struct WatchStatus: WatchPayload, Equatable {
     var smallBolusTreatmentThreshold: Double? = nil
     var smallCarbTreatmentThreshold: Double? = nil
     var useSmallDoseTreatmentScale: Bool? = nil
+    /// Alarms the watch app can snooze, and the end of "snooze all".
+    var alarms: [WatchAlarm]? = nil
+    var snoozeAllUntil: Double? = nil
 }
 
 /// current BG chart data used to manage watch views
@@ -419,5 +422,52 @@ enum WatchTreatmentPlacement {
     /// The amount alone, as the phone chart labels it.
     private static func label(_ treatment: WatchTreatment) -> String {
         treatment.value.formatted(.number.precision(.fractionLength(0...(treatment.kind == .insulin ? 2 : 0))))
+    }
+}
+
+// MARK: - Alarm snooze from the watch
+
+/// An alarm the watch app can snooze.
+struct WatchAlarm: Codable, Equatable, Identifiable {
+    /// `AlertKind` raw value.
+    var id: Int
+    var title: String
+    /// Seconds since 1970; nil when not snoozed.
+    var snoozedUntil: Double?
+}
+
+/// A snooze chosen in the watch app. It is only sent live: applied hours late, it would silence alarms unexpectedly.
+struct WatchSnoozeCommand: Codable, Equatable {
+    static let payloadKey = "watchSnoozeCommand"
+
+    /// `AlertKind` raw value; nil for all alarms.
+    var kind: Int?
+    /// 0 ends the snooze.
+    var minutes: Int
+    /// When the watch asked, in seconds since 1970.
+    var sentAt: Double
+
+    init(kind: Int?, minutes: Int, sentAt: Double) {
+        self.kind = kind
+        self.minutes = minutes
+        self.sentAt = sentAt
+    }
+
+    var payload: [String: Any] {
+        guard let data = try? JSONEncoder().encode(self),
+              let dictionary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
+        return [Self.payloadKey: dictionary]
+    }
+
+    init?(payload: [String: Any]) {
+        guard let dictionary = payload[Self.payloadKey] as? [String: Any], JSONSerialization.isValidJSONObject(dictionary),
+              let data = try? JSONSerialization.data(withJSONObject: dictionary),
+              let command = try? JSONDecoder().decode(WatchSnoozeCommand.self, from: data) else { return nil }
+        self = command
+    }
+
+    /// Sent within the last five minutes, for at most the longest snooze the phone offers.
+    func isCurrent(now: Date) -> Bool {
+        abs(now.timeIntervalSince1970 - sentAt) <= 300 && (0...10080).contains(minutes)
     }
 }

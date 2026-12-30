@@ -30,7 +30,10 @@ struct DirectWatchImportBatch {
 final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
     /// Returns only identities confirmed in the phone's persistent glucose store.
     var importDirectWatchReadings: (([DirectWatchBgReading]) -> [String])?
-    private var treatmentStatusScheduled = false
+    private var statusUpdateScheduled = false
+    /// Set by the coordinator, which owns the alarm manager.
+    var watchAlarms: (() -> [WatchAlarm])?
+    var applyWatchSnooze: ((WatchSnoozeCommand) -> Void)?
     private var treatmentRecorder: WatchTreatmentRecorder { WatchTreatmentRecorder(coreDataManager: coreDataManager) }
     private var directWatchObservers: [NSObjectProtocol] = []
     private var lastWatchUploadStatus: [DirectWatchUploadService: DirectWatchUploadServiceStatus] = [:]
@@ -179,8 +182,8 @@ final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
         directWatchObservers.append(NotificationCenter.default.addObserver(forName: .NSManagedObjectContextDidSave, object: nil, queue: nil) { [weak self] notification in
             let keys = [NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey]
             let objects = keys.flatMap { notification.userInfo?[$0] as? Set<NSManagedObject> ?? [] }
-            if objects.contains(where: { $0 is TreatmentEntry }) {
-                DispatchQueue.main.async { self?.scheduleTreatmentStatusUpdate() }
+            if objects.contains(where: { $0 is TreatmentEntry || $0 is SnoozeParameters }) {
+                DispatchQueue.main.async { self?.scheduleStatusUpdate() }
             }
             guard objects.contains(where: { $0 is AlertEntry || $0 is Sensor }) else { return }
             DispatchQueue.main.async { self?.sendDirectWatchConfiguration(refreshSingleLink: true) }
@@ -702,6 +705,9 @@ final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
         let ledger = recorder.ledger
         status.savedTreatmentCommands = ledger.saved(now: Date())
         status.deletedTreatmentCommands = ledger.deleted(now: Date())
+
+        status.alarms = watchAlarms?()
+        status.snoozeAllUntil = UserDefaults.standard.snoozeAllAlertsUntilDate.flatMap { $0 > Date() ? $0.timeIntervalSince1970 : nil }
         return status
     }
 
@@ -884,18 +890,31 @@ final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
         processWatchUpdate(updateTypes: [.status, .bgReadings], forceComplicationUpdate: forceComplicationUpdate)
     }
 
-    // MARK: - Watch treatment log
+    // MARK: - Watch treatment log and alarms
 
-    /// A treatment saved anywhere in the app reaches an open watch app without waiting for the next reading.
-    /// An unreachable watch gets it with the next reading's status, so that transfers do not pile up.
-    private func scheduleTreatmentStatusUpdate() {
-        guard !treatmentStatusScheduled else { return }
-        treatmentStatusScheduled = true
+    /// A treatment or snooze saved anywhere in the app reaches an open watch app without waiting for the next
+    /// reading. An unreachable watch gets it with the next reading's status, so that transfers do not pile up.
+    private func scheduleStatusUpdate() {
+        guard !statusUpdateScheduled else { return }
+        statusUpdateScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self else { return }
-            self.treatmentStatusScheduled = false
+            self.statusUpdateScheduled = false
             guard self.session.activationState == .activated, self.session.isReachable else { return }
             self.processWatchUpdate(updateTypes: [.status], forceComplicationUpdate: false)
+        }
+    }
+
+    /// A snooze from the watch app, answered with the resulting status.
+    private func receiveWatchSnooze(_ command: WatchSnoozeCommand, reply: @escaping ([String: Any]) -> Void) {
+        DispatchQueue.main.async {
+            if command.isCurrent(now: Date()) {
+                trace("Watch snooze: kind %{public}@ for %{public}@ minutes", log: self.log, category: ConstantsLog.categoryWatchManager, type: .info,
+                      command.kind?.description ?? "all", command.minutes.description)
+                self.applyWatchSnooze?(command)
+            }
+            self.status = self.currentStatus()
+            reply(self.status.asDictionary.map { ["status": $0] } ?? [:])
         }
     }
 
@@ -1095,6 +1114,10 @@ extension WatchManager: WCSessionDelegate {
         let commands = WatchTreatmentCommand.commands(in: message)
         if !commands.isEmpty {
             receiveWatchTreatments(commands, reply: replyHandler)
+            return
+        }
+        if let command = WatchSnoozeCommand(payload: message) {
+            receiveWatchSnooze(command, reply: replyHandler)
             return
         }
         let message = DirectWatchCompatibility.normalized(message)

@@ -129,3 +129,10 @@
 "watchLogBasal" = "Базал";
 "watchLogBgCheck" = "Перевірка крові";
 "watchLogNote" = "Нотатка";
+"watchAlarms" = "Тривоги";
+"watchAllAlarms" = "Усі тривоги";
+"watchSnoozedUntil" = "Відкладено до";
+"watchEndSnooze" = "Скасувати відкладення";
+"watchPhoneUnreachable" = "iPhone недоступний";
+"watchMinutes" = "хв";
+"watchHours" = "год";
