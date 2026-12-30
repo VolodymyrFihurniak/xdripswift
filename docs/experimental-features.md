@@ -113,6 +113,37 @@ A value moves off its line, above the highest reading or below the lowest, when 
 and two values of nearly equal lines move apart. The cards at the top left of the chart (insulin on board, legends, dose
 hint) start to the right of the values. Widgets, Live Activity, the watch and the landscape view do not show them.
 
+## Workout, sensor start and site change marks
+
+Glucy's activity ribbon and event lines, on by default. Charts that show treatments also show:
+
+- an exercise entry of a minute or more, as a bar near the top from its start to its end. A higher intensity makes a
+  thicker, stronger bar, and a long enough bar has its minutes written under it;
+- a new sensor, as a dashed line with an icon: the app's own sensor start or a "Sensor Start" treatment (two reports
+  within 30 minutes count as one);
+- an infusion site change, as a dashed line with its own icon.
+
+## Glucose colours and dot size
+
+Glucy's glucose colours, under **Chart and Home → Colours and dot size**. Choose a palette (Standard, Muted, Vibrant,
+Aurora, GDH, or a colour-blind friendly one built from Okabe and Ito's colours), or change any of the five bands (urgent
+low, low, in range, high, urgent high). Choosing a palette drops your own colours. Which value falls into which band
+does not change.
+
+The colours reach the chart, the current value on Home, the readings list, the contact image, the widgets, the Live
+Activity, the notification charts, the watch app and its complication. The **dot size** (50 to 200 %) changes the main
+chart only.
+
+## Jump to a date
+
+A calendar button on the main chart, on by default. Pick a day between the first reading and today and the chart shows
+the middle of that day. **Now** returns to the current reading.
+
+## Quick log button
+
+A **+** button on the main chart that opens a new treatment, the same entry as on the Treatments tab. On by default
+(Glucy has it off by default).
+
 ## Chart cursor
 
 JugglucoNG's scrub cursor, on by default. Touch the glucose line (within 26 points; JugglucoNG
