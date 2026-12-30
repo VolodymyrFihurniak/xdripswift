@@ -8,6 +8,9 @@
 
 import AppIntents
 import Foundation
+import os
+import UIKit
+import WidgetKit
 
 struct AppsShortcuts: AppShortcutsProvider {
     @AppShortcutsBuilder
@@ -223,5 +226,124 @@ struct LogTreatmentFromTextIntent: AppIntent {
         }
         let summary = result.treatments.map { TreatmentDictationFormat.summary($0, isMgDl: isMgDl) }.joined(separator: ", ")
         return .result(dialog: "Logged \(summary)")
+    }
+}
+
+// MARK: - Control Center (iOS 18)
+
+/// Carries out what the Control Center controls ask and publishes the state they show (docs/control-center.md).
+/// The controls' intents reach it through `ControlCenterBridge`, in the app's process.
+@MainActor final class ControlCenterController: NSObject, ControlCenterHandling {
+    static let shared = ControlCenterController()
+
+    /// The settings whose change can alter what a control shows.
+    private static let observedKeys = [
+        UserDefaults.Key.snoozeAllAlertsUntilDate.rawValue,
+        UserDefaults.Key.speakReadings.rawValue,
+        ExperimentalQuietWindow.untilKey,
+        RestrictedMode.pinKey
+    ]
+
+    private let defaults: UserDefaults
+    private let sharedDefaults: UserDefaults?
+    private let bundleIdentifier: String
+    private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryAlertManager)
+
+    /// Presents the carbs entry. Set by `start`.
+    weak var rootTabStateModel: RootTabStateModel?
+
+    init(defaults: UserDefaults = .standard,
+         sharedDefaults: UserDefaults? = UserDefaults(suiteName: Bundle.main.appGroupSuiteName),
+         bundleIdentifier: String = Bundle.main.mainAppBundleIdentifier) {
+        self.defaults = defaults
+        self.sharedDefaults = sharedDefaults
+        self.bundleIdentifier = bundleIdentifier
+        super.init()
+    }
+
+    /// Called once at launch, before a control's intent can run.
+    func start(rootTabStateModel: RootTabStateModel) {
+        self.rootTabStateModel = rootTabStateModel
+        ControlCenterBridge.handler = self
+        for key in Self.observedKeys {
+            defaults.addObserver(self, forKeyPath: key, options: .new, context: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(applicationDidBecomeActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+        publishState()
+    }
+
+    nonisolated override func observeValue(forKeyPath keyPath: String?, of object: Any?,
+                                           change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        Task { @MainActor [weak self] in self?.publishState() }
+    }
+
+    @objc private func applicationDidBecomeActive() {
+        publishState()
+    }
+
+    /// Writes what the controls show to the app group, and reloads them when that changed. Also called with
+    /// every reading, so that a window which ran out is shown as off.
+    func publishState(now: Date = Date()) {
+        let state = ControlCenterState(
+            snoozeAllUntil: defaults.snoozeAllAlertsUntilDate,
+            quietWindowUntil: ExperimentalQuietWindow.until(now: now, defaults: defaults),
+            speakReadings: defaults.speakReadings,
+            quietWindowLocked: RestrictedMode.pin(defaults: defaults) != nil
+        ).normalized(at: now)
+        guard state.save(to: sharedDefaults, bundleIdentifier: bundleIdentifier) else { return }
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
+        }
+    }
+
+    /// As the Snooze All switch of the snooze screen.
+    func setSnoozeAll(_ isOn: Bool, minutes: Int) {
+        let now = Date()
+        let isRunning = (defaults.snoozeAllAlertsUntilDate ?? .distantPast) > now
+        switch ControlCenterChange(turnOn: isOn, isRunning: isRunning) {
+        case .start:
+            defaults.snoozeAllAlertsFromDate = now
+            defaults.snoozeAllAlertsUntilDate = now.addingTimeInterval(TimeInterval(minutes * 60))
+            // The alert manager answers the escalation when it sees this change; it may not exist yet when
+            // the control launched the app.
+            AlarmEscalationStore.shared.acknowledge(kinds: nil)
+            trace("control center: snooze all on for %{public}@ minutes", log: log, category: ConstantsLog.categoryAlertManager, type: .info, minutes.description)
+        case .end:
+            defaults.snoozeAllAlertsFromDate = nil
+            defaults.snoozeAllAlertsUntilDate = nil
+            trace("control center: snooze all off", log: log, category: ConstantsLog.categoryAlertManager, type: .info)
+        case .nothing:
+            break
+        }
+        publishState()
+    }
+
+    /// As the quiet window screen; restricted mode keeps a window from being started here.
+    func setQuietWindow(_ isOn: Bool, minutes: Int) {
+        let change = ControlCenterChange(turnOn: isOn,
+                                         isRunning: ExperimentalQuietWindow.until(defaults: defaults) != nil,
+                                         isLocked: RestrictedMode.pin(defaults: defaults) != nil)
+        switch change {
+        case .start:
+            QuietWindowNotice.started(until: ExperimentalQuietWindow.start(minutes: minutes, defaults: defaults))
+            trace("control center: quiet window on for %{public}@ minutes", log: log, category: ConstantsLog.categoryAlertManager, type: .info, minutes.description)
+        case .end:
+            ExperimentalQuietWindow.end(defaults: defaults)
+            QuietWindowNotice.ended()
+            trace("control center: quiet window off", log: log, category: ConstantsLog.categoryAlertManager, type: .info)
+        case .nothing:
+            break
+        }
+        publishState()
+    }
+
+    func setSpeakReadings(_ isOn: Bool) {
+        defaults.speakReadings = isOn
+        publishState()
+    }
+
+    func openCarbsEntry() {
+        rootTabStateModel?.requestCarbsEntry()
     }
 }

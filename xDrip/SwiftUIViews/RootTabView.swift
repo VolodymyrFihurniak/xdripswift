@@ -124,6 +124,8 @@ struct RootTabDependencies {
     @Published var textInputRequest: RootTextInputRequest?
     @Published var textInput = ""
     @Published var pickerData: SnoozePickerData?
+    /// A treatment entry asked for from outside the app (the Control Center's "Log carbs").
+    @Published var quickTreatmentEntry: TreatmentEditorState?
     weak var sensorProvider: ActiveSensorProviding?
     private var pendingAlertRequests: [RootAlertRequest] = []
     private var isAdvancingAlertQueue = false
@@ -137,6 +139,11 @@ struct RootTabDependencies {
 
     func dismissSnooze() {
         snoozeDismissalRequest += 1
+    }
+
+    func requestCarbsEntry() {
+        dependencies?.cancelScreenLock()
+        quickTreatmentEntry = .new(.Carbs)
     }
 
     func presentAlert(
@@ -491,6 +498,24 @@ struct RootTabView: View {
             } else {
                 StandardAlertSnoozePickerView(pickerData: pickerData)
                     .colorScheme(.dark)
+            }
+        }
+        .sheet(item: Binding(
+            // Presented once the services exist, so a tap that launched the app is not lost.
+            get: { stateModel.dependencies == nil ? nil : stateModel.quickTreatmentEntry },
+            set: { stateModel.quickTreatmentEntry = $0 }
+        )) { entry in
+            if let dependencies = stateModel.dependencies {
+                TreatmentEditorContainerView(
+                    coreDataManager: dependencies.coreDataManager,
+                    editorState: entry,
+                    onSave: {
+                        // The chart and the Treatments tab reload when this counter changes.
+                        UserDefaults.standard.nightscoutTreatmentsUpdateCounter += 1
+                        stateModel.quickTreatmentEntry = nil
+                    },
+                    onCancel: { stateModel.quickTreatmentEntry = nil }
+                )
             }
         }
     }

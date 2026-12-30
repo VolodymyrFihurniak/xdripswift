@@ -319,12 +319,16 @@ import OSLog
 
 enum TreatmentEditorState: Identifiable {
     case add
+    /// A new entry of a given type, without the type list (the Control Center's "Log carbs").
+    case new(TreatmentType)
     case edit(TreatmentSnapshot)
 
     var id: String {
         switch self {
         case .add:
             return "add"
+        case .new(let type):
+            return "new-\(type.rawValue)"
         case .edit(let treatment):
             return treatment.objectID.uriRepresentation().absoluteString
         }

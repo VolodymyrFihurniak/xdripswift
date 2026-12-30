@@ -764,6 +764,20 @@ Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncomp
 week at a time, treatments, two files in `tmp/csv-export`), the date screen at the end of `GenerateReportView.swift`, strings `common_csv_*`, tests
 `GlucoseCSVExportTests` at the end of `GMIStatisticsTests.swift`.
 
+## Control Center buttons (iOS 18)
+
+`docs/control-center.md`; Glucy's only quick settings tile is the quiet window (`QuietTileService`); **uncompiled, never tried on a phone**.
+Four controls in `xDrip Widget/XDripWidgetBundle.swift` (Log carbs, Snooze all, Quiet window, Speak readings), listed behind
+`if #available(iOS 18.0, *)`. `ControlCenterState` (app group, what the controls show), `ControlCenterChange` and the intents are in
+`Managers/Widgets/WidgetSharedUserDefaultsModel.swift` (compiled into app and widget). The toggles are `LiveActivityIntent`s and
+Log carbs an `OpenIntent`, so they run in the app process; `ControlCenterBridge.handler` is `ControlCenterController` (end of
+`AppShortcuts.swift`), registered in `XdripApp.init()`. The controller publishes the state on KVO of the settings, on app active and
+from `updateLiveActivityAndWidgets`, and calls `ControlCenter.shared.reloadAllControls()` only when it changed. Silencing toggles need
+an unlocked phone; restricted mode can end a quiet window, not start one. Log carbs opens `TreatmentEditorState.new(.Carbs)` as a
+root sheet (`RootTabStateModel.quickTreatmentEntry`). Strings: `controlCenter.*` in `Common.strings` (the widget bundles only Common
+and HomeView). Tests: `ControlCenterStateTests` (pure) and `ControlCenterControllerTests` (app), both at the end of
+`LiveActivityWarmupTests.swift`.
+
 ## Localisation
 
 Ukrainian and English are complete; other languages are left as upstream has them. Every new

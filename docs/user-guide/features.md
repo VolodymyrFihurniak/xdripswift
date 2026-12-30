@@ -86,4 +86,5 @@ that only show or check more, without touching alarms or uploads.
 | Sensor accuracy against fingersticks | **Statistics → Summary** | [Sensor accuracy](../sensor-accuracy.md) |
 | GRI, MAGE, MODD and other metrics, comparison with the period before | **Statistics → Summary** | [Advanced metrics](../advanced-glucose-metrics.md) |
 | A widget that changes with the glucose status | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |
+| Control Center, Lock Screen and Action button controls (iOS 18 or later): log carbs, snooze all, quiet window, speak readings | **Control Center → Add a Control** | [Control Center](../control-center.md) |
 | Export readings and treatments as CSV files | **Statistics → Generate Report → Export to CSV** | [Export to CSV](../csv-export.md) |

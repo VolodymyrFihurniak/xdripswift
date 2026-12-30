@@ -303,3 +303,157 @@ final class LiveActivityWarmupTests: XCTestCase {
         )
     }
 }
+
+/// The state behind the Control Center controls (docs/control-center.md).
+final class ControlCenterStateTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let bundleIdentifier = "com.example.xdrip"
+    private var suiteName = ""
+    private var defaults = UserDefaults.standard
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        suiteName = "ControlCenterStateTests." + UUID().uuidString
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        super.tearDown()
+    }
+
+    func testStateSurvivesTheAppGroup() {
+        let state = ControlCenterState(snoozeAllUntil: now.addingTimeInterval(3600), speakReadings: true, quietWindowLocked: true)
+        XCTAssertTrue(state.save(to: defaults, bundleIdentifier: bundleIdentifier))
+        XCTAssertNotNil(defaults.data(forKey: "controlCenterState.com.example.xdrip"))
+        XCTAssertEqual(ControlCenterState.load(from: defaults, bundleIdentifier: bundleIdentifier), state)
+    }
+
+    func testSaveReportsOnlyARealChange() {
+        var state = ControlCenterState()
+        XCTAssertFalse(state.save(to: defaults, bundleIdentifier: bundleIdentifier), "Nothing stored already reads as all off")
+        state.speakReadings = true
+        XCTAssertTrue(state.save(to: defaults, bundleIdentifier: bundleIdentifier))
+        XCTAssertFalse(state.save(to: defaults, bundleIdentifier: bundleIdentifier))
+    }
+
+    func testUnreadableStateShowsEverythingOff() {
+        XCTAssertEqual(ControlCenterState.load(from: nil, bundleIdentifier: bundleIdentifier), ControlCenterState())
+        defaults.set(Data("not json".utf8), forKey: ControlCenterState.key(for: bundleIdentifier))
+        XCTAssertEqual(ControlCenterState.load(from: defaults, bundleIdentifier: bundleIdentifier), ControlCenterState())
+    }
+
+    func testRunningWindowsShowOn() {
+        let snoozeEnd = now.addingTimeInterval(3600)
+        let quietEnd = now.addingTimeInterval(1800)
+        let state = ControlCenterState(snoozeAllUntil: snoozeEnd, quietWindowUntil: quietEnd)
+        XCTAssertEqual(state.snoozeAllSwitch(at: now, duration: .thirtyMinutes),
+                       ControlCenterSwitch(isOn: true, until: snoozeEnd, duration: .thirtyMinutes))
+        XCTAssertEqual(state.quietWindowSwitch(at: now, duration: .twoHours),
+                       ControlCenterSwitch(isOn: true, until: quietEnd, duration: .twoHours))
+    }
+
+    func testEndedWindowsShowOffAndAreDropped() {
+        let state = ControlCenterState(snoozeAllUntil: now, quietWindowUntil: now.addingTimeInterval(-60), speakReadings: true)
+        XCTAssertEqual(state.snoozeAllSwitch(at: now, duration: .oneHour), ControlCenterSwitch(duration: .oneHour))
+        XCTAssertEqual(state.quietWindowSwitch(at: now, duration: .oneHour), ControlCenterSwitch(duration: .oneHour))
+        XCTAssertEqual(state.normalized(at: now), ControlCenterState(speakReadings: true))
+    }
+
+    func testRestrictedModeLocksOnlyAQuietWindowThatIsOff() {
+        var state = ControlCenterState(quietWindowLocked: true)
+        XCTAssertTrue(state.quietWindowSwitch(at: now, duration: .oneHour).isLocked)
+        state.quietWindowUntil = now.addingTimeInterval(60)
+        XCTAssertFalse(state.quietWindowSwitch(at: now, duration: .oneHour).isLocked, "A running window can be ended")
+    }
+
+    func testAToggleChangesOnlyWhatItMay() {
+        XCTAssertEqual(ControlCenterChange(turnOn: true, isRunning: false), .start)
+        XCTAssertEqual(ControlCenterChange(turnOn: true, isRunning: true), .start, "Turning on again restarts it")
+        XCTAssertEqual(ControlCenterChange(turnOn: false, isRunning: true), .end)
+        XCTAssertEqual(ControlCenterChange(turnOn: false, isRunning: false), .nothing)
+        XCTAssertEqual(ControlCenterChange(turnOn: true, isRunning: false, isLocked: true), .nothing)
+        XCTAssertEqual(ControlCenterChange(turnOn: false, isRunning: true, isLocked: true), .end, "A window can still be ended")
+    }
+
+    func testDurationsMatchTheQuietWindowScreen() {
+        XCTAssertEqual(ControlCenterDuration.allCases.map(\.rawValue), ExperimentalQuietWindow.presetMinutes)
+    }
+}
+
+/// The controller behind the Control Center controls, on settings of its own.
+@MainActor final class ControlCenterControllerTests: XCTestCase {
+    private func withController(_ body: (ControlCenterController, UserDefaults, UserDefaults) throws -> Void) throws {
+        let name = "ControlCenterControllerTests.\(UUID().uuidString)"
+        let sharedName = name + ".shared"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let shared = try XCTUnwrap(UserDefaults(suiteName: sharedName))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            shared.removePersistentDomain(forName: sharedName)
+        }
+        try body(ControlCenterController(defaults: defaults, sharedDefaults: shared, bundleIdentifier: "test"), defaults, shared)
+    }
+
+    private func published(_ shared: UserDefaults) -> ControlCenterState {
+        ControlCenterState.load(from: shared, bundleIdentifier: "test")
+    }
+
+    func testSnoozeAllFromAControlIsTheSnoozeScreensSnooze() throws {
+        try withController { controller, defaults, shared in
+            controller.setSnoozeAll(true, minutes: 60)
+            let until = try XCTUnwrap(defaults.snoozeAllAlertsUntilDate)
+            XCTAssertNotNil(defaults.snoozeAllAlertsFromDate)
+            XCTAssertEqual(until.timeIntervalSinceNow, 3600, accuracy: 30)
+            XCTAssertEqual(published(shared).snoozeAllUntil, until)
+
+            controller.setSnoozeAll(false, minutes: 60)
+            XCTAssertNil(defaults.snoozeAllAlertsFromDate)
+            XCTAssertNil(defaults.snoozeAllAlertsUntilDate)
+            XCTAssertNil(published(shared).snoozeAllUntil)
+        }
+    }
+
+    func testRestrictedModeLetsAControlEndTheQuietWindowButNotStartOne() throws {
+        try withController { controller, defaults, shared in
+            XCTAssertTrue(RestrictedMode.setPIN("1234", defaults: defaults))
+            controller.setQuietWindow(true, minutes: 60)
+            XCTAssertNil(ExperimentalQuietWindow.until(defaults: defaults))
+            XCTAssertTrue(published(shared).quietWindowLocked)
+
+            ExperimentalQuietWindow.start(minutes: 60, defaults: defaults)
+            controller.setQuietWindow(false, minutes: 60)
+            XCTAssertNil(ExperimentalQuietWindow.until(defaults: defaults))
+            XCTAssertNil(published(shared).quietWindowUntil)
+        }
+    }
+
+    func testQuietWindowRunsAsLongAsTheControlSays() throws {
+        try withController { controller, defaults, shared in
+            controller.setQuietWindow(true, minutes: 30)
+            let until = try XCTUnwrap(ExperimentalQuietWindow.until(defaults: defaults))
+            XCTAssertEqual(until.timeIntervalSinceNow, 1800, accuracy: 30)
+            XCTAssertEqual(published(shared).quietWindowUntil, until)
+        }
+    }
+
+    func testSpeakReadingsControlSetsTheSetting() throws {
+        try withController { controller, defaults, shared in
+            controller.setSpeakReadings(true)
+            XCTAssertTrue(defaults.speakReadings)
+            XCTAssertTrue(published(shared).speakReadings)
+            controller.setSpeakReadings(false)
+            XCTAssertFalse(defaults.speakReadings)
+            XCTAssertFalse(published(shared).speakReadings)
+        }
+    }
+
+    func testLogCarbsControlAsksForACarbsEntry() throws {
+        try withController { controller, _, _ in
+            let root = RootTabStateModel()
+            controller.rootTabStateModel = root
+            controller.openCarbsEntry()
+            XCTAssertEqual(root.quickTreatmentEntry?.id, TreatmentEditorState.new(.Carbs).id)
+        }
+    }
+}

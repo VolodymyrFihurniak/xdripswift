@@ -52,6 +52,14 @@ struct TreatmentEditorContainerView: View {
                             .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
                     }
                 }
+            case .new(let type):
+                TreatmentEditorScreen(
+                    coreDataManager: coreDataManager,
+                    treatmentToEdit: nil,
+                    initialType: type,
+                    onSave: onSave,
+                    onCancel: onCancel
+                )
             case .edit(let treatment):
                 // A stale or deleted row must not open an empty editor in add mode.
                 if let entry = TreatmentEntryAccessor(coreDataManager: coreDataManager)
