@@ -383,6 +383,8 @@ struct WatchAlarmsView: View {
 struct WatchReadingsView: View {
     @EnvironmentObject var watchState: WatchStateModel
     @State private var showsCalibration = false
+    /// Sent once the entry sheet is gone, so that the answer's alert can be shown.
+    @State private var confirmedCalibration: Double?
 
     var body: some View {
         List {
@@ -436,15 +438,23 @@ struct WatchReadingsView: View {
                 }
             }
         }
-        .sheet(isPresented: $showsCalibration) {
-            WatchCalibrationView(latestMgDl: watchState.bgReadingValues.first, isMgDl: watchState.isMgDl)
-                .environmentObject(watchState)
+        .sheet(isPresented: $showsCalibration, onDismiss: sendConfirmedCalibration) {
+            WatchCalibrationView(latestMgDl: watchState.bgReadingValues.first, isMgDl: watchState.isMgDl) {
+                confirmedCalibration = $0
+            }
+            .environmentObject(watchState)
         }
         .alert(watchState.calibrationResult ?? "",
                isPresented: Binding(get: { watchState.calibrationResult != nil },
                                     set: { if !$0 { watchState.calibrationResult = nil } })) {
             Button("OK", role: .cancel) {}
         }
+    }
+
+    private func sendConfirmedCalibration() {
+        guard let value = confirmedCalibration else { return }
+        confirmedCalibration = nil
+        watchState.calibrate(value: value)
     }
 
     private func duration(_ minutes: Double) -> String {
@@ -468,47 +478,47 @@ struct WatchReadingsView: View {
 
 struct WatchCalibrationView: View {
     let isMgDl: Bool
+    let onConfirm: (Double) -> Void
     @EnvironmentObject var watchState: WatchStateModel
     @Environment(\.dismiss) private var dismiss
     @State private var value: Double
     @State private var confirming = false
 
-    init(latestMgDl: Double?, isMgDl: Bool) {
+    init(latestMgDl: Double?, isMgDl: Bool, onConfirm: @escaping (Double) -> Void) {
         self.isMgDl = isMgDl
+        self.onConfirm = onConfirm
         let latest = latestMgDl.map { $0.mgDlToMmol(mgDl: isMgDl) } ?? .nan
         _value = State(initialValue: WatchCalibrationInput.rounded(latest, isMgDl: isMgDl))
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                Text(Texts_WatchApp.watchCalibrate)
-                    .font(.headline)
-                HStack {
-                    Button { step(by: -1) } label: { Image(systemName: "minus") }
-                    Text(valueText)
-                        .font(.title3.monospacedDigit())
-                        .frame(maxWidth: .infinity)
-                        .focusable()
-                        .digitalCrownRotation($value, from: WatchCalibrationInput.range(isMgDl: isMgDl).lowerBound,
-                                              through: WatchCalibrationInput.range(isMgDl: isMgDl).upperBound,
-                                              by: WatchCalibrationInput.step(isMgDl: isMgDl), sensitivity: .medium,
-                                              isContinuous: false, isHapticFeedbackEnabled: true)
-                    Button { step(by: 1) } label: { Image(systemName: "plus") }
-                }
-                Button(Texts_WatchApp.watchCalibrate) { confirming = true }
-                    .buttonStyle(.borderedProminent)
-                if let warning = watchState.calibrationOffer?.warning {
-                    Text(warning)
-                        .font(.caption2)
-                        .foregroundStyle(.yellow)
-                }
+        VStack(spacing: 8) {
+            Text(Texts_WatchApp.watchCalibrate)
+                .font(.headline)
+            HStack {
+                Button { step(by: -1) } label: { Image(systemName: "minus") }
+                Text(valueText)
+                    .font(.title3.monospacedDigit())
+                    .frame(maxWidth: .infinity)
+                    .focusable()
+                    .digitalCrownRotation($value, from: WatchCalibrationInput.range(isMgDl: isMgDl).lowerBound,
+                                          through: WatchCalibrationInput.range(isMgDl: isMgDl).upperBound,
+                                          by: WatchCalibrationInput.step(isMgDl: isMgDl), sensitivity: .medium,
+                                          isContinuous: false, isHapticFeedbackEnabled: true)
+                Button { step(by: 1) } label: { Image(systemName: "plus") }
             }
+            Button(Texts_WatchApp.watchCalibrate) { confirming = true }
+                .buttonStyle(.borderedProminent)
         }
         .confirmationDialog("\(Texts_WatchApp.watchCalibrate) \(valueText)?", isPresented: $confirming, titleVisibility: .visible) {
             Button(Texts_WatchApp.watchCalibrate) {
-                watchState.calibrate(value: WatchCalibrationInput.rounded(value, isMgDl: isMgDl))
+                onConfirm(WatchCalibrationInput.rounded(value, isMgDl: isMgDl))
                 dismiss()
+            }
+        } message: {
+            // The iPhone's readiness checks: what makes this moment a poor one to calibrate.
+            if let warning = watchState.calibrationOffer?.warning {
+                Text(warning)
             }
         }
     }
