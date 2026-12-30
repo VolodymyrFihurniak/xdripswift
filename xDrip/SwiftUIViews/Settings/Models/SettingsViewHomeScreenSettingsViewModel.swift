@@ -134,11 +134,14 @@ class SettingsViewHomeScreenSettingsViewModel: NSObject, SettingsViewModelProtoc
             ))
         ]
 
+        var sensorNoiseRow = nativeSettingsRow(id: "homeScreen.showSensorNoise", index: Setting.showSensorNoise.rawValue, sectionID: sectionID)
+        sensorNoiseRow.isVisible = UserDefaults.standard.settingsRelevance.showsOwnSensorSettings
+
         let mainChartRows = [
             mainChartHoursRow,
             nativeSettingsRow(id: "homeScreen.allowScreenRotation", index: Setting.allowScreenRotation.rawValue, sectionID: sectionID),
             nativeSettingsRow(id: "homeScreen.showOriginalBGReadings", index: Setting.showOriginalBGReadings.rawValue, sectionID: sectionID),
-            nativeSettingsRow(id: "homeScreen.showSensorNoise", index: Setting.showSensorNoise.rawValue, sectionID: sectionID)
+            sensorNoiseRow
         ]
 
         // Treatments gates basal and curves without changing their saved preferences.

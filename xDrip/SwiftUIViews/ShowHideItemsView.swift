@@ -45,10 +45,13 @@ struct ShowHideItemsView: View {
                         get: { !hidesTherapy },
                         set: { hidesTherapy = !$0 }
                     ))
-                    Toggle(Texts_SettingsView.showSensorNoise, isOn: Binding(
-                        get: { !hidesSensorNoise },
-                        set: { hidesSensorNoise = !$0 }
-                    ))
+                    // noise is measured only on the readings of this phone's own sensor
+                    if !isFollower {
+                        Toggle(Texts_SettingsView.showSensorNoise, isOn: Binding(
+                            get: { !hidesSensorNoise },
+                            set: { hidesSensorNoise = !$0 }
+                        ))
+                    }
                 }
 
                 // reuse the existing General localization for these quick controls

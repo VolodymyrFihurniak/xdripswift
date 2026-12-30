@@ -86,7 +86,7 @@ class SettingsViewNightscoutSettingsViewModel {
         guard UserDefaults.standard.nightscoutEnabled else { return nil }
         switch rowGroup {
         case .uploadSchedule:
-            return Texts_SettingsView.nightscoutUploadEveryReadingFooter
+            return UserDefaults.standard.settingsRelevance.showsNightscoutGlucoseUpload ? Texts_SettingsView.nightscoutUploadEveryReadingFooter : nil
         case .connectionSettings:
             return followerReadsNightscout ? Texts_SettingsView.nightscoutFollowerApiV3Footer : nil
         default:
@@ -213,7 +213,7 @@ class SettingsViewNightscoutSettingsViewModel {
                         isOn: { UserDefaults.standard.storeFrequentReadingsInNightscout },
                         setIsOn: { UserDefaults.standard.storeFrequentReadingsInNightscout = $0 }
                     ),
-                    isVisible: nightscoutEnabled
+                    isVisible: nightscoutEnabled && UserDefaults.standard.settingsRelevance.showsNightscoutGlucoseUpload
                 ),
                 // xDrip+ "Nightscout Backfill": send the stored history again from a chosen date
                 SettingsRow(

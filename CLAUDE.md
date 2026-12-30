@@ -521,6 +521,11 @@ root list; the index walks rows that open a child `SettingsScreen` (depth 4) whe
 result pushes the screen chain (`SettingsActionPresenter.show(settingsScreens:)`). Rows inside custom
 SwiftUI screens (e.g. `.custom` NavigationLinks) are found only as far as their parent screen.
 
+Settings shown for the sensor (`SettingsRelevance`, end of `DataFlowPolicy.swift`; idea from Glucy's settings screen; **uncompiled, never tried on a phone**):
+a new sensor- or source-specific setting goes through it. A setting shows while it applies or once it is set up (so it can be turned off), and Show Advanced
+shows everything. `cgmTransmitterType` is stale in follower mode: use `sensor`. Hidden rows stay in the model with `isVisible = false` (tests list row ids);
+grouped parent rows use `isRelevant`, evaluated at every reload. Alarms that cannot fire are left out of the alarm list and Snooze (`AlertKind.settingsAlertKinds`).
+
 Quick treatment logging (`AppShortcuts.swift`): `LogCarbsIntent` / `LogInsulinIntent` (Siri, Shortcuts,
 Action button; unlocked phone only) save a `TreatmentEntry` like the editor (`QuickTreatmentLog`, app's store
 when running, else `CoreDataManager.create`) and request a Nightscout sync. Strings in `Localizable.strings`.

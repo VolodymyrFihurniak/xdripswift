@@ -765,9 +765,10 @@ public class AlertManager: NSObject {
     public func enabledAlertKinds() -> [AlertKind] {
         let alertEntriesPerAlertKind: [[AlertEntry]] = alertEntriesAccessor.getAllEntriesPerAlertKind(alertTypesAccessor: alertTypesAccessor)
         var orderedEnabledKinds: [AlertKind] = []
-        // Use the same active-family presentation order as Alarm Settings. Hidden battery family
-        // configurations must not reappear as duplicate rows in the Snooze screen.
-        for alertKind in AlertKind.visibleAlertKinds(for: UserDefaults.standard.cgmTransmitterType) {
+        // Use the same list as Alarm Settings. Alarms that cannot fire for this source and hidden
+        // battery family configurations must not reappear as rows in the Snooze screen.
+        let hasActiveSensor = sensorsAccessor.fetchActiveSensor() != nil
+        for alertKind in AlertKind.settingsAlertKinds(hasActiveSensor: hasActiveSensor) {
             if alertKind.supportsSnooze(),
                alertKind.rawValue < alertEntriesPerAlertKind.count,
                let firstEntry = alertEntriesPerAlertKind[alertKind.rawValue].first,

@@ -30,21 +30,24 @@ final class AlertsSettingsViewModel: ObservableObject {
     private let coreDataManager: CoreDataManager
     private let alertEntriesAccessor: AlertEntriesAccessor
     private let alertTypesAccessor: AlertTypesAccessor
+    private let sensorsAccessor: SensorsAccessor
 
     /// Keeps the Core Data accessors inside the list model so it can rebuild alarm groups.
     init(coreDataManager: CoreDataManager) {
         self.coreDataManager = coreDataManager
         self.alertEntriesAccessor = AlertEntriesAccessor(coreDataManager: coreDataManager)
         self.alertTypesAccessor = AlertTypesAccessor(coreDataManager: coreDataManager)
+        self.sensorsAccessor = SensorsAccessor(coreDataManager: coreDataManager)
     }
 
-    /// Reads every persisted configuration, then exposes only the battery family applicable to the
-    /// configured CGM. Inactive family configurations remain stored so their settings survive a
-    /// later transmitter change without cluttering this screen.
+    /// Reads every persisted configuration, then exposes only the alarms that can fire for the current
+    /// source and the battery family of the configured CGM. Hidden configurations remain stored so
+    /// their settings survive a later change of sensor or mode.
     var sections: [AlertsSettingsSection] {
         let entriesPerAlertKind = alertEntriesAccessor.getAllEntriesPerAlertKind(alertTypesAccessor: alertTypesAccessor)
+        let hasActiveSensor = sensorsAccessor.fetchActiveSensor() != nil
 
-        return AlertKind.visibleAlertKinds(for: UserDefaults.standard.cgmTransmitterType).compactMap { alertKind in
+        return AlertKind.settingsAlertKinds(hasActiveSensor: hasActiveSensor).compactMap { alertKind in
             guard alertKind.rawValue < entriesPerAlertKind.count else { return nil }
             return AlertsSettingsSection(alertKind: alertKind, entries: entriesPerAlertKind[alertKind.rawValue])
         }
