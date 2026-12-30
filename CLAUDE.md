@@ -805,7 +805,8 @@ Glucy `StatsReportExporter` / `StatsReportCharts` (section choice, a chart per d
 
 Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncompiled, never tried on a phone**): `GlucoseCSVBuilder` / `GlucoseCSVFormat` at the end of
 `ReportModels.swift` (pure rows; `;` and decimal comma follow the region), `StatisticsManager.exportCSV` at the end of `StatisticsManager.swift` (dictionary fetch of readings a
-week at a time, treatments, two files in `tmp/csv-export`), the date screen at the end of `GenerateReportView.swift`, strings `common_csv_*`, tests
+week at a time, then calibrations and treatments, up to three files in `tmp/csv-export`; `NoCalibrator` rows have no sensor value or curve, `raw` is
+`BgReading.rawData`, `calibrated` is `calculatedValue`), the date screen at the end of `GenerateReportView.swift`, strings `common_csv_*`, tests
 `GlucoseCSVExportTests` at the end of `GMIStatisticsTests.swift`.
 
 ## Localisation

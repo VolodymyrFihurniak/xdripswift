@@ -3324,6 +3324,20 @@ struct GlucoseCSVFormat: Equatable {
 struct GlucoseCSVReading {
     let date: Date
     let mgDl: Double
+    /// The sensor value before calibration, adjustment and smoothing; nil when none was stored.
+    var rawMgDl: Double? = nil
+    /// The value after calibration, before adjustment and smoothing.
+    var calibratedMgDl: Double? = nil
+}
+
+struct GlucoseCSVCalibration {
+    let date: Date
+    /// The entered fingerstick value.
+    let meterMgDl: Double
+    /// The sensor value it was compared with and the curve fitted with it; nil when no curve was fitted.
+    let sensorMgDl: Double?
+    let slope: Double?
+    let interceptMgDl: Double?
 }
 
 struct GlucoseCSVTreatment {
@@ -3377,6 +3391,21 @@ struct GlucoseCSVBuilder {
             Texts_Common.csvDate,
             Texts_Common.csvTime,
             String(format: Texts_Common.csvGlucoseColumnFormat, unit),
+            Texts_Common.csvUTCOffset,
+            String(format: Texts_Common.csvRawColumnFormat, unit),
+            String(format: Texts_Common.csvCalibratedColumnFormat, unit)
+        ].map(textField))
+    }
+
+    var calibrationHeader: String {
+        let unit = usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol
+        return row([
+            Texts_Common.csvDate,
+            Texts_Common.csvTime,
+            String(format: Texts_Common.csvMeterColumnFormat, unit),
+            String(format: Texts_Common.csvSensorColumnFormat, unit),
+            Texts_Common.csvSlope,
+            String(format: Texts_Common.csvInterceptColumnFormat, unit),
             Texts_Common.csvUTCOffset
         ].map(textField))
     }
@@ -3400,7 +3429,22 @@ struct GlucoseCSVBuilder {
             day(reading.date),
             timeFormatter.string(from: reading.date),
             glucose(reading.mgDl),
-            offsetFormatter.string(from: reading.date)
+            offsetFormatter.string(from: reading.date),
+            reading.rawMgDl.map(glucose) ?? "",
+            reading.calibratedMgDl.map(glucose) ?? ""
+        ])
+    }
+
+    func line(_ calibration: GlucoseCSVCalibration) -> String {
+        row([
+            day(calibration.date),
+            timeFormatter.string(from: calibration.date),
+            glucose(calibration.meterMgDl),
+            calibration.sensorMgDl.map(glucose) ?? "",
+            calibration.slope.map(amount) ?? "",
+            // In the file's unit too, so that glucose = slope x sensor value + intercept holds.
+            calibration.interceptMgDl.map { amount($0.mgDlToMmol(mgDl: usesMgDl)) } ?? "",
+            offsetFormatter.string(from: calibration.date)
         ])
     }
 

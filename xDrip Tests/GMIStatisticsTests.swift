@@ -1145,9 +1145,26 @@ final class GlucoseCSVExportTests: XCTestCase {
 
     func testAReadingIsWrittenInTheChosenUnitWithLocalTime() {
         let reading = GlucoseCSVReading(date: date, mgDl: 180)
-        XCTAssertEqual(builder(usesMgDl: false, format: .decimalComma).line(reading), "2027-01-15;10:00:00;10,0;+02:00\r\n")
-        XCTAssertEqual(builder(usesMgDl: false, format: .decimalPoint).line(reading), "2027-01-15,10:00:00,10.0,+02:00\r\n")
-        XCTAssertEqual(builder(usesMgDl: true, format: .decimalComma).line(reading), "2027-01-15;10:00:00;180;+02:00\r\n")
+        XCTAssertEqual(builder(usesMgDl: false, format: .decimalComma).line(reading), "2027-01-15;10:00:00;10,0;+02:00;;\r\n")
+        XCTAssertEqual(builder(usesMgDl: false, format: .decimalPoint).line(reading), "2027-01-15,10:00:00,10.0,+02:00,,\r\n")
+        XCTAssertEqual(builder(usesMgDl: true, format: .decimalComma).line(reading), "2027-01-15;10:00:00;180;+02:00;;\r\n")
+    }
+
+    func testRawAndCalibratedValuesFollowTheOffsetColumn() {
+        let reading = GlucoseCSVReading(date: date, mgDl: 108, rawMgDl: 99.1, calibratedMgDl: 103)
+        XCTAssertEqual(builder(usesMgDl: true, format: .decimalPoint).line(reading), "2027-01-15,10:00:00,108,+02:00,99,103\r\n")
+        XCTAssertEqual(builder(usesMgDl: false, format: .decimalComma).line(reading), "2027-01-15;10:00:00;6,0;+02:00;5,5;5,7\r\n")
+    }
+
+    func testACalibrationKeepsItsCurveInTheFilesUnit() {
+        let calibration = GlucoseCSVCalibration(date: date, meterMgDl: 126, sensorMgDl: 115, slope: 0.987654, interceptMgDl: -10)
+        XCTAssertEqual(builder(usesMgDl: true, format: .decimalPoint).line(calibration),
+                       "2027-01-15,10:00:00,126,115,0.988,-10,+02:00\r\n")
+        XCTAssertEqual(builder(usesMgDl: false, format: .decimalComma).line(calibration),
+                       "2027-01-15;10:00:00;7,0;6,4;0,988;-0,555;+02:00\r\n")
+        // A value the sensor took itself has no curve.
+        let entered = GlucoseCSVCalibration(date: date, meterMgDl: 126, sensorMgDl: nil, slope: nil, interceptMgDl: nil)
+        XCTAssertEqual(builder(usesMgDl: true, format: .decimalPoint).line(entered), "2027-01-15,10:00:00,126,,,,+02:00\r\n")
     }
 
     func testTreatmentValuesFollowTheirType() {
@@ -1190,7 +1207,7 @@ final class GlucoseCSVExportTests: XCTestCase {
     }
 
     @MainActor
-    func testExportWritesBothFilesAndLeavesOutWhatTheAppHides() async throws {
+    func testExportWritesTheFilesAndLeavesOutWhatTheAppHides() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let core = try CoreDataManager(testModelName: ConstantsCoreData.modelName,
@@ -1221,6 +1238,22 @@ final class GlucoseCSVExportTests: XCTestCase {
         reading(-60, 72)
         reading(15 * day, 72)
 
+        let sensor = Sensor(startDate: from.addingTimeInterval(-day), nsManagedObjectContext: context)
+        func calibration(_ offset: TimeInterval, bg: Double, sensorValue: Double, slope: Double, intercept: Double,
+                         confidence: Double) {
+            let at = from.addingTimeInterval(offset)
+            _ = Calibration(timeStamp: at, sensor: sensor, bg: bg, rawValue: sensorValue, adjustedRawValue: sensorValue,
+                sensorConfidence: confidence, rawTimeStamp: at, slope: slope, intercept: intercept,
+                distanceFromEstimate: 0, estimateRawAtTimeOfCalibration: sensorValue, slopeConfidence: confidence,
+                deviceName: "CSV", nsManagedObjectContext: context)
+        }
+
+        calibration(day, bg: 126, sensorValue: 135, slope: 1, intercept: -9, confidence: 1)
+        // A row of NoCalibrator keeps only the entered value.
+        calibration(2 * day, bg: 130, sensorValue: 130, slope: 0, intercept: 0, confidence: 0)
+        // Outside the chosen days.
+        calibration(15 * day, bg: 99, sensorValue: 99, slope: 1, intercept: 0, confidence: 1)
+
         _ = TreatmentEntry(date: from.addingTimeInterval(day), value: 4, treatmentType: .Insulin,
             nightscoutEventType: nil, enteredBy: nil, nsManagedObjectContext: context)
         let deleted = TreatmentEntry(date: from.addingTimeInterval(day), value: 30, treatmentType: .Carbs,
@@ -1234,16 +1267,24 @@ final class GlucoseCSVExportTests: XCTestCase {
         let files = try await manager.exportCSV(from: from, to: to, builder: csv, directory: output)
 
         XCTAssertEqual(files.map(\.lastPathComponent),
-            ["xDrip_glucose_2027-01-15_2027-01-30.csv", "xDrip_treatments_2027-01-15_2027-01-30.csv"])
-        guard files.count == 2 else { return }
+            ["xDrip_glucose_2027-01-15_2027-01-30.csv", "xDrip_calibrations_2027-01-15_2027-01-30.csv",
+             "xDrip_treatments_2027-01-15_2027-01-30.csv"])
+        guard files.count == 3 else { return }
 
         let glucose = try String(decoding: Data(contentsOf: files[0]), as: UTF8.self)
         XCTAssertTrue(glucose.hasPrefix(GlucoseCSVBuilder.byteOrderMark))
-        let glucoseValues = glucose.components(separatedBy: "\r\n").dropFirst().filter { !$0.isEmpty }
-            .map { $0.components(separatedBy: ",")[2] }
-        XCTAssertEqual(glucoseValues, ["90", "126", "180"])
+        let glucoseRows = glucose.components(separatedBy: "\r\n").dropFirst().filter { !$0.isEmpty }
+            .map { $0.components(separatedBy: ",") }
+        XCTAssertEqual(glucoseRows.map { $0[2] }, ["90", "126", "180"])
+        // The raw and the calibrated value keep what the smoothing replaced.
+        XCTAssertEqual(glucoseRows.map { $0[4] }, ["90", "126", "100"])
+        XCTAssertEqual(glucoseRows.map { $0[5] }, ["90", "126", "100"])
 
-        let treatments = try String(decoding: Data(contentsOf: files[1]), as: UTF8.self)
+        let calibrationFile = try String(decoding: Data(contentsOf: files[1]), as: UTF8.self)
+        XCTAssertEqual(calibrationFile.components(separatedBy: "\r\n").dropFirst().filter { !$0.isEmpty },
+            ["2027-01-16,10:00:00,126,135,1,-9,+02:00", "2027-01-17,10:00:00,130,,,,+02:00"])
+
+        let treatments = try String(decoding: Data(contentsOf: files[2]), as: UTF8.self)
         let treatmentRows = treatments.components(separatedBy: "\r\n").dropFirst().filter { !$0.isEmpty }
         XCTAssertEqual(treatmentRows.count, 1)
 

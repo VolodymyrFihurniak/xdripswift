@@ -1954,6 +1954,15 @@ extension StatisticsManager {
             try? fileManager.removeItem(at: glucoseURL)
         }
 
+        let calibrations = try csvCalibrations(from: from, to: to)
+        if !calibrations.isEmpty {
+            let calibrationsURL = directory.appendingPathComponent("xDrip_calibrations_\(days).csv")
+            let rows: String = calibrations.map { builder.line($0) }.joined()
+            let text = GlucoseCSVBuilder.byteOrderMark + builder.calibrationHeader + rows
+            try Data(text.utf8).write(to: calibrationsURL, options: .atomic)
+            files.append(calibrationsURL)
+        }
+
         let treatments = try csvTreatments(from: from, to: to)
         if !treatments.isEmpty {
             let treatmentsURL = directory.appendingPathComponent("xDrip_treatments_\(days).csv")
@@ -1970,7 +1979,7 @@ extension StatisticsManager {
         let context = coreDataManager.privateManagedObjectContext
         let request = NSFetchRequest<NSDictionary>(entityName: "BgReading")
         request.resultType = .dictionaryResultType
-        request.propertiesToFetch = ["timeStamp", "calculatedValue", "adjustedValue", "smoothedValue"]
+        request.propertiesToFetch = ["timeStamp", "calculatedValue", "adjustedValue", "smoothedValue", "rawData"]
         request.predicate = NSPredicate(
             format: "timeStamp >= %@ AND timeStamp < %@ AND isSuppressedByFiveMinuteCadence == NO",
             from as NSDate, to as NSDate
@@ -1992,7 +2001,36 @@ extension StatisticsManager {
                         ?? calculated
                     guard Self.isValidGlucoseMgDl(value) else { return nil }
 
-                    return GlucoseCSVReading(date: date, mgDl: value)
+                    let raw = (row["rawData"] as? NSNumber)?.doubleValue ?? 0
+                    return GlucoseCSVReading(date: date, mgDl: value, rawMgDl: raw > 0 ? raw : nil, calibratedMgDl: calculated)
+                }
+            }
+        }
+
+        return try result.get()
+    }
+
+    /// Fingerstick calibrations of the chosen days. A row that carries no curve (the sensor took the value
+    /// itself) has only the entered value.
+    private func csvCalibrations(from: Date, to: Date) throws -> [GlucoseCSVCalibration] {
+        let context = coreDataManager.privateManagedObjectContext
+        let request: NSFetchRequest<Calibration> = Calibration.fetchRequest()
+        request.predicate = NSPredicate(format: "timeStamp >= %@ AND timeStamp < %@", from as NSDate, to as NSDate)
+        request.sortDescriptors = [NSSortDescriptor(key: #keyPath(Calibration.timeStamp), ascending: true)]
+
+        var result: Result<[GlucoseCSVCalibration], Error> = .success([])
+        context.performAndWait {
+            result = Result {
+                try context.fetch(request).map { (calibration: Calibration) -> GlucoseCSVCalibration in
+                    let hasCurve = !calibration.isNoCalibratorPlaceholder
+                    let estimate = calibration.estimateRawAtTimeOfCalibration
+                    return GlucoseCSVCalibration(
+                        date: calibration.timeStamp,
+                        meterMgDl: calibration.bg,
+                        sensorMgDl: hasCurve ? (estimate > 0 ? estimate : calibration.rawValue) : nil,
+                        slope: hasCurve ? calibration.slope : nil,
+                        interceptMgDl: hasCurve ? calibration.intercept : nil
+                    )
                 }
             }
         }

@@ -990,7 +990,7 @@ class Texts_Common {
     }()
 
     static let csvFooter = {
-        return NSLocalizedString("common_csv_footer", tableName: filename, bundle: Bundle.main, value: "Glucose readings and treatments as spreadsheet files.", comment: "CSV export footer")
+        return NSLocalizedString("common_csv_footer", tableName: filename, bundle: Bundle.main, value: "Glucose readings, treatments and calibrations as spreadsheet files.", comment: "CSV export footer")
     }()
 
     static let csvNoData = {
@@ -1035,6 +1035,30 @@ class Texts_Common {
 
     static let csvUTCOffset = {
         return NSLocalizedString("common_csv_utcOffset", tableName: filename, bundle: Bundle.main, value: "UTC offset", comment: "CSV column")
+    }()
+
+    static let csvRawColumnFormat = {
+        return NSLocalizedString("common_csv_rawColumnFormat", tableName: filename, bundle: Bundle.main, value: "Raw value (%@)", comment: "CSV export: column of the sensor value before calibration, with the unit")
+    }()
+
+    static let csvCalibratedColumnFormat = {
+        return NSLocalizedString("common_csv_calibratedColumnFormat", tableName: filename, bundle: Bundle.main, value: "Calibrated (%@)", comment: "CSV export: column of the value after calibration, with the unit")
+    }()
+
+    static let csvMeterColumnFormat = {
+        return NSLocalizedString("common_csv_meterColumnFormat", tableName: filename, bundle: Bundle.main, value: "Fingerstick (%@)", comment: "CSV export: column of the entered fingerstick value, with the unit")
+    }()
+
+    static let csvSensorColumnFormat = {
+        return NSLocalizedString("common_csv_sensorColumnFormat", tableName: filename, bundle: Bundle.main, value: "Sensor value (%@)", comment: "CSV export: column of the sensor value at a calibration, with the unit")
+    }()
+
+    static let csvSlope = {
+        return NSLocalizedString("common_csv_slope", tableName: filename, bundle: Bundle.main, value: "Slope", comment: "CSV export: column of the calibration slope")
+    }()
+
+    static let csvInterceptColumnFormat = {
+        return NSLocalizedString("common_csv_interceptColumnFormat", tableName: filename, bundle: Bundle.main, value: "Intercept (%@)", comment: "CSV export: column of the calibration intercept, with the unit")
     }()
 
     static let reportPeriodTitleFormat = {
