@@ -274,6 +274,14 @@ struct GlucoseReportAnalytics {
     var advancedMetrics: GlucoseAdvancedMetrics?
     /// The window is the running day alone (`GlucoseReportWindow.isRunningDay`).
     var isRunningDay = false
+    /// Lows and highs as events, oldest first, and their figures.
+    var episodes: [GlucoseReportEpisode] = []
+    var lowEpisodes = GlucoseReportEpisodeSummary()
+    var highEpisodes = GlucoseReportEpisodeSummary()
+    /// Seven entries from the calendar's first weekday, or none.
+    var weekdays: [GlucoseReportWeekday] = []
+    /// Textual conclusions of the period, at most `GlucoseReportFinding.maximum`.
+    var findings: [GlucoseReportFinding] = []
 
     var hasData: Bool {
         sampleCount > 0
@@ -473,6 +481,303 @@ struct GlucoseReportInsights: Equatable {
             guard let values = rises[meal], values.count >= minimumMeals else { return nil }
             return MealRise(meal: meal, averageRiseMgDl: values.reduce(0, +) / Double(values.count), meals: values.count)
         }
+    }
+}
+
+/// A low or high excursion as one event (Glucy `StatsAnalytics.detectEpisodes`): readings past the consensus limit form a
+/// run, runs at most 15 minutes apart are one, more than 30 minutes without readings ends one, and a run shorter than
+/// 15 minutes is noise. Four percent below range is a different problem as one long night than as a dozen short dips.
+struct GlucoseReportEpisode: Equatable, Identifiable {
+    enum Kind: Equatable {
+        case low, high
+    }
+
+    let kind: Kind
+    /// First reading past the limit.
+    let start: Date
+    /// One reading interval after the last reading past the limit.
+    let end: Date
+    /// Lowest reading of a low, highest of a high, mg/dL.
+    let extremeMgDl: Double
+    /// Past the very low (54) or very high (250) limit.
+    let isSevere: Bool
+
+    var id: String { "\(kind)\(start.timeIntervalSince1970)" }
+
+    var durationMinutes: Int { Int(end.timeIntervalSince(start) / 60) }
+}
+
+/// The episodes of one kind in numbers (Glucy `summarizeEpisodes`).
+struct GlucoseReportEpisodeSummary: Equatable {
+    var count = 0
+    var severeCount = 0
+    var medianDurationMinutes = 0
+    var longestDurationMinutes = 0
+    var totalMinutes = 0
+    var perDay = 0.0
+    /// First hour of the four-hour block in which most of them start.
+    var busiestBlockStartHour = 0
+    var busiestBlockCount = 0
+}
+
+enum GlucoseReportEpisodes {
+    static let minimumDuration: TimeInterval = 15 * 60
+    static let mergeWindow: TimeInterval = 15 * 60
+    static let maximumGap: TimeInterval = 30 * 60
+    static let defaultCadence: TimeInterval = 5 * 60
+    static let blockHours = 4
+
+    /// Median interval between readings (ascending), of those from 1 to 15 minutes apart, so a one-minute
+    /// sensor is not counted as five times a five-minute one; 5 minutes when there are too few.
+    static func cadence(_ dates: [Date]) -> TimeInterval {
+        guard dates.count >= 3 else { return defaultCadence }
+        var intervals: [TimeInterval] = []
+        for index in 1..<dates.count {
+            let interval = dates[index].timeIntervalSince(dates[index - 1])
+            if interval >= 60, interval <= 15 * 60 { intervals.append(interval) }
+        }
+        guard !intervals.isEmpty else { return defaultCadence }
+        intervals.sort()
+        return intervals[intervals.count / 2]
+    }
+
+    /// Lows and highs of the readings (ascending), oldest first.
+    static func detect(samples: [(date: Date, mgDl: Double)]) -> [GlucoseReportEpisode] {
+        guard samples.count >= 2 else { return [] }
+        let interval = cadence(samples.map(\.date))
+        return (scan(samples, kind: .low, cadence: interval) + scan(samples, kind: .high, cadence: interval))
+            .sorted { $0.start < $1.start }
+    }
+
+    private static func scan(_ samples: [(date: Date, mgDl: Double)], kind: GlucoseReportEpisode.Kind,
+                             cadence: TimeInterval) -> [GlucoseReportEpisode] {
+        let isLow = kind == .low
+        let limit = isLow ? GlucoseReportClinicalConstants.timeInRangeLowMgDl : GlucoseReportClinicalConstants.timeInRangeHighMgDl
+        let severeLimit = isLow ? GlucoseReportClinicalConstants.veryLowMgDl : GlucoseReportClinicalConstants.veryHighMgDl
+        func isPast(_ value: Double, _ limit: Double) -> Bool { isLow ? value < limit : value > limit }
+        func worse(_ a: Double, _ b: Double) -> Double { isLow ? min(a, b) : max(a, b) }
+
+        struct Run {
+            let start: Date
+            var end: Date
+            var extreme: Double
+        }
+
+        var runs: [Run] = []
+        var isOpen = false
+        var previous: Date?
+        for sample in samples {
+            if let previous, sample.date.timeIntervalSince(previous) > maximumGap { isOpen = false }
+            previous = sample.date
+            guard isPast(sample.mgDl, limit) else {
+                isOpen = false
+                continue
+            }
+            if isOpen {
+                runs[runs.count - 1].end = sample.date
+                runs[runs.count - 1].extreme = worse(runs[runs.count - 1].extreme, sample.mgDl)
+            } else {
+                runs.append(Run(start: sample.date, end: sample.date, extreme: sample.mgDl))
+                isOpen = true
+            }
+        }
+
+        // A brief return inside the limits does not end an excursion.
+        var merged: [Run] = []
+        for run in runs {
+            if let last = merged.last, run.start.timeIntervalSince(last.end) <= mergeWindow {
+                merged[merged.count - 1].end = run.end
+                merged[merged.count - 1].extreme = worse(last.extreme, run.extreme)
+            } else {
+                merged.append(run)
+            }
+        }
+
+        return merged.compactMap { run in
+            // The last reading still stands for one interval.
+            let end = run.end.addingTimeInterval(cadence)
+            guard end.timeIntervalSince(run.start) >= minimumDuration else { return nil }
+            return GlucoseReportEpisode(kind: kind, start: run.start, end: end, extremeMgDl: run.extreme,
+                                        isSevere: isPast(run.extreme, severeLimit))
+        }
+    }
+
+    static func summary(_ episodes: [GlucoseReportEpisode], kind: GlucoseReportEpisode.Kind, days: Double,
+                        calendar: Calendar = .current) -> GlucoseReportEpisodeSummary {
+        let matching = episodes.filter { $0.kind == kind }
+        guard !matching.isEmpty else { return GlucoseReportEpisodeSummary() }
+        let durations = matching.map(\.durationMinutes).sorted()
+        var blocks = [Int](repeating: 0, count: 24 / blockHours)
+        for episode in matching {
+            blocks[calendar.component(.hour, from: episode.start) / blockHours] += 1
+        }
+        let busiest = blocks.indices.max { blocks[$0] < blocks[$1] } ?? 0
+        return GlucoseReportEpisodeSummary(
+            count: matching.count,
+            severeCount: matching.filter(\.isSevere).count,
+            medianDurationMinutes: durations[durations.count / 2],
+            longestDurationMinutes: durations[durations.count - 1],
+            totalMinutes: durations.reduce(0, +),
+            perDay: days > 0 ? Double(matching.count) / days : 0,
+            busiestBlockStartHour: busiest * blockHours,
+            busiestBlockCount: blocks[busiest])
+    }
+}
+
+/// One day of the week over the period (Glucy `weekdayStats`): Mondays against Mondays.
+struct GlucoseReportWeekday: Equatable, Identifiable {
+    /// `Calendar` weekday, 1 = Sunday.
+    let weekday: Int
+    /// Its readings in the five bands.
+    var ranges = GlucoseReportHourRanges()
+    var averageMgDl = 0.0
+    var dayCount = 0
+
+    var id: Int { weekday }
+    var readingCount: Int { ranges.total }
+
+    /// Seven entries from the calendar's first weekday, with or without readings.
+    static func make(samples: [(date: Date, mgDl: Double)], calendar: Calendar = .current) -> [GlucoseReportWeekday] {
+        var sums: [Int: Double] = [:]
+        var ranges: [Int: GlucoseReportHourRanges] = [:]
+        var days: [Int: Set<Date>] = [:]
+        for sample in samples {
+            let weekday = calendar.component(.weekday, from: sample.date)
+            sums[weekday, default: 0] += sample.mgDl
+            ranges[weekday, default: GlucoseReportHourRanges()].add(mgDl: sample.mgDl)
+            days[weekday, default: []].insert(calendar.startOfDay(for: sample.date))
+        }
+        return (0..<7).map { offset in
+            let weekday = (calendar.firstWeekday - 1 + offset) % 7 + 1
+            let bands = ranges[weekday] ?? GlucoseReportHourRanges()
+            return GlucoseReportWeekday(weekday: weekday, ranges: bands,
+                                        averageMgDl: bands.total > 0 ? (sums[weekday] ?? 0) / Double(bands.total) : 0,
+                                        dayCount: days[weekday]?.count ?? 0)
+        }
+    }
+}
+
+/// Textual conclusions of the period (Glucy `StatsAnalytics.findings`, plus the night drift of its earlier screen),
+/// most actionable first. Lows that cluster at one time of day are left to the recurring lows of `GlucoseReportInsights`.
+enum GlucoseReportFinding: Equatable {
+    case sensorGaps(coveragePercent: Int)
+    case severeLows(count: Int, lowMinutes: Int)
+    case longHighs(longestMinutes: Int, count: Int)
+    case dayPartHigh(part: GlucoseReportDayPart, averageMgDl: Double, differenceMgDl: Double)
+    case dayPartLow(part: GlucoseReportDayPart, averageMgDl: Double, differenceMgDl: Double)
+    case nightDrift(nightMgDl: Double, dayMgDl: Double)
+    case trendUp(points: Int, previousPercent: Int)
+    case trendDown(points: Int, previousPercent: Int)
+    case steadyDays(days: Int)
+    case unevenDays(count: Int, days: Int)
+    case variability(cvPercent: Int)
+    case onTarget(inRangePercent: Int, cvPercent: Int)
+
+    static let maximum = 5
+    static let minimumCoveragePercent = 70.0
+    static let longHighMinutes = 180
+    static let dayPartDifferenceMgDl = 15.0
+    static let nightDriftMgDl = 20.0
+    static let trendPoints = 3.0
+    static let variabilityCVPercent = 36.0
+    static let goodDayPercent = 70.0
+    static let roughDayPercent = 50.0
+
+    /// - Parameters:
+    ///   - samples: readings of the window, ascending.
+    ///   - inRangePercent: share of them from 70 to 180 mg/dL.
+    ///   - dayInRangePercents: that share for every day with readings.
+    ///   - hasPatterns: recurring lows or highs or meal rises are shown, so "on target" would be wrong.
+    static func make(samples: [(date: Date, mgDl: Double)], start: Date, end: Date,
+                     averageMgDl: Double, cvPercent: Double, inRangePercent: Double,
+                     lows: GlucoseReportEpisodeSummary, highs: GlucoseReportEpisodeSummary,
+                     dayInRangePercents: [Double], comparison: GlucosePeriodComparison?,
+                     hasPatterns: Bool, calendar: Calendar = .current) -> [GlucoseReportFinding] {
+        guard !samples.isEmpty else { return [] }
+        var findings: [GlucoseReportFinding] = []
+
+        // Coverage against the sensor's own reading interval.
+        let interval = GlucoseReportEpisodes.cadence(samples.map(\.date))
+        let expected = max(1, max(end.timeIntervalSince(start), interval) / interval)
+        let coverage = min(100, Double(samples.count) / expected * 100)
+        if coverage < minimumCoveragePercent {
+            findings.append(.sensorGaps(coveragePercent: Int(coverage.rounded())))
+        }
+        if lows.severeCount > 0 {
+            findings.append(.severeLows(count: lows.severeCount, lowMinutes: lows.totalMinutes))
+        }
+        if highs.longestDurationMinutes >= longHighMinutes {
+            findings.append(.longHighs(longestMinutes: highs.longestDurationMinutes, count: highs.count))
+        }
+
+        var hourly = [[Double]](repeating: [], count: 24)
+        for sample in samples {
+            let hour = calendar.component(.hour, from: sample.date)
+            if hourly.indices.contains(hour) { hourly[hour].append(sample.mgDl) }
+        }
+        let night = averageOfMedians(hourly[0...5])
+        let day = averageOfMedians(hourly[10...18])
+        var drift: GlucoseReportFinding?
+        if let night, let day, night - day > nightDriftMgDl {
+            drift = .nightDrift(nightMgDl: night, dayMgDl: day)
+        }
+
+        // The day part furthest from the whole period's average, either way.
+        let parts: [(part: GlucoseReportDayPart, average: Double)] = GlucoseReportDayPart.allCases.compactMap { part in
+            let values = hourly[part.rawValue..<(part.rawValue + 6)].flatMap { $0 }
+            return values.isEmpty ? nil : (part, values.reduce(0, +) / Double(values.count))
+        }
+        if parts.count >= 3,
+           let outlier = parts.max(by: { abs($0.average - averageMgDl) < abs($1.average - averageMgDl) }),
+           abs(outlier.average - averageMgDl) >= dayPartDifferenceMgDl {
+            if outlier.average > averageMgDl {
+                // A high night is told by the drift when that shows.
+                if !(outlier.part == .night && drift != nil) {
+                    findings.append(.dayPartHigh(part: outlier.part, averageMgDl: outlier.average, differenceMgDl: outlier.average - averageMgDl))
+                }
+            } else {
+                findings.append(.dayPartLow(part: outlier.part, averageMgDl: outlier.average, differenceMgDl: averageMgDl - outlier.average))
+            }
+        }
+        if let drift {
+            findings.append(drift)
+        }
+
+        if let comparison, abs(comparison.inRangeDelta) >= trendPoints {
+            let points = Int(abs(comparison.inRangeDelta).rounded())
+            let previous = Int(comparison.previous.inRangePercent.rounded())
+            findings.append(comparison.inRangeDelta > 0 ? .trendUp(points: points, previousPercent: previous)
+                                                        : .trendDown(points: points, previousPercent: previous))
+        }
+
+        if dayInRangePercents.count >= 5, dayInRangePercents.allSatisfy({ $0 >= goodDayPercent }) {
+            findings.append(.steadyDays(days: dayInRangePercents.count))
+        } else if dayInRangePercents.count >= 7 {
+            let rough = dayInRangePercents.filter { $0 < roughDayPercent }.count
+            if rough >= 2 {
+                findings.append(.unevenDays(count: rough, days: dayInRangePercents.count))
+            }
+        }
+
+        if cvPercent > variabilityCVPercent {
+            findings.append(.variability(cvPercent: Int(cvPercent.rounded())))
+        }
+
+        if findings.isEmpty, !hasPatterns, inRangePercent >= goodDayPercent, cvPercent <= variabilityCVPercent {
+            findings.append(.onTarget(inRangePercent: Int(inRangePercent.rounded()), cvPercent: Int(cvPercent.rounded())))
+        }
+        return Array(findings.prefix(maximum))
+    }
+
+    /// The mean of the hourly medians of the hours with readings, as the AGP's median line.
+    private static func averageOfMedians(_ hours: ArraySlice<[Double]>) -> Double? {
+        let medians: [Double] = hours.compactMap { values in
+            guard !values.isEmpty else { return nil }
+            let sorted = values.sorted()
+            let middle = sorted.count / 2
+            return sorted.count % 2 == 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+        }
+        return medians.isEmpty ? nil : medians.reduce(0, +) / Double(medians.count)
     }
 }
 

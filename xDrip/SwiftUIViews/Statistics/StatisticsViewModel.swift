@@ -28,6 +28,82 @@ enum StatisticsRange: Hashable {
     }
 }
 
+/// A card of the Statistics screen that can be moved or hidden (Glucy `StatsLayout`).
+enum StatisticsCardKind: String, CaseIterable, Identifiable {
+    case timeInRange, tightRange, dayParts, weekdays, episodes, insights, skinTemperature, sensorAccuracy, summary, advanced
+    case agp, calendar, trend, dailyPattern
+
+    var id: Self { self }
+
+    static let summaryPage: [StatisticsCardKind] = [.timeInRange, .tightRange, .dayParts, .weekdays, .episodes, .insights,
+                                                    .skinTemperature, .sensorAccuracy, .summary, .advanced]
+    static let trendsPage: [StatisticsCardKind] = [.agp, .calendar, .trend, .dailyPattern]
+
+    /// Cards in the rows of a wide screen: these pairs stand side by side when they are next to each other.
+    static func rows(_ cards: [StatisticsCardKind]) -> [[StatisticsCardKind]] {
+        let pairs: [Set<StatisticsCardKind>] = [[.timeInRange, .tightRange], [.trend, .dailyPattern]]
+        var rows: [[StatisticsCardKind]] = []
+        for card in cards {
+            if let row = rows.last, row.count == 1, pairs.contains([row[0], card]) {
+                rows[rows.count - 1].append(card)
+            } else {
+                rows.append([card])
+            }
+        }
+        return rows
+    }
+}
+
+/// The person's order of the cards and the ones they hid. A card the stored order does not know, such
+/// as one added by an update, follows the known ones in its default place among them.
+struct StatisticsCardLayout: Equatable {
+    var order: [String] = []
+    var hidden: Set<String> = []
+
+    static let orderKey = "statisticsCardOrder"
+    static let hiddenKey = "statisticsHiddenCards"
+
+    init(order: [String] = [], hidden: Set<String> = []) {
+        self.order = order
+        self.hidden = hidden
+    }
+
+    init(defaults: UserDefaults) {
+        self.init(order: defaults.stringArray(forKey: Self.orderKey) ?? [],
+                  hidden: Set(defaults.stringArray(forKey: Self.hiddenKey) ?? []))
+    }
+
+    func save(to defaults: UserDefaults) {
+        defaults.set(order, forKey: Self.orderKey)
+        defaults.set(hidden.sorted(), forKey: Self.hiddenKey)
+    }
+
+    /// Every card of a page in the person's order.
+    func arranged(_ page: [StatisticsCardKind]) -> [StatisticsCardKind] {
+        var seen = Set<StatisticsCardKind>()
+        let known = order.compactMap(StatisticsCardKind.init(rawValue:)).filter { page.contains($0) && seen.insert($0).inserted }
+        return known + page.filter { !seen.contains($0) }
+    }
+
+    func shown(_ page: [StatisticsCardKind]) -> [StatisticsCardKind] {
+        arranged(page).filter { !hidden.contains($0.rawValue) }
+    }
+
+    /// Keeps a new order of one page's cards; the other page's order stays.
+    mutating func setOrder(_ cards: [StatisticsCardKind]) {
+        let moved = Set(cards.map(\.rawValue))
+        order = order.filter { !moved.contains($0) } + cards.map(\.rawValue)
+    }
+
+    mutating func setShown(_ isShown: Bool, _ card: StatisticsCardKind) {
+        if isShown {
+            hidden.remove(card.rawValue)
+        } else {
+            hidden.insert(card.rawValue)
+        }
+    }
+}
+
 /// Loads report analytics and period availability for the Statistics screen.
 @MainActor
 final class StatisticsViewModel: ObservableObject {
@@ -36,6 +112,9 @@ final class StatisticsViewModel: ObservableObject {
             guard oldValue != range else { return }
             loadAnalytics()
         }
+    }
+    @Published var cardLayout = StatisticsCardLayout(defaults: .standard) {
+        didSet { cardLayout.save(to: .standard) }
     }
     @Published private(set) var analytics: GlucoseReportAnalytics?
     @Published private(set) var availablePeriods: [GlucoseReportPeriod: Bool] = [:]

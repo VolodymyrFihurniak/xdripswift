@@ -15,6 +15,7 @@ struct StatisticsView: View {
     @StateObject private var viewModel: StatisticsViewModel
     @State private var isShowingReportGenerator = false
     @State private var isShowingDatePicker = false
+    @State private var isArrangingCards = false
     @State private var selectedPage: StatisticsPage = .cgmData
     /// The day of the calendar that was tapped.
     @State private var openedDay: GlucoseReportDailySummary?
@@ -63,6 +64,9 @@ struct StatisticsView: View {
             StatisticsDateRangeSheet(range: viewModel.range, earliest: viewModel.earliestReading) { first, last in
                 viewModel.range = .custom(first: first, last: last)
             }
+        }
+        .sheet(isPresented: $isArrangingCards) {
+            StatisticsCardsSheet(layout: $viewModel.cardLayout)
         }
         .sheet(item: $openedDay) { day in
             StatisticsDaySheet(day: day, usesMgDl: viewModel.analytics?.usesMgDl ?? UserDefaults.standard.bloodGlucoseUnitIsMgDl, source: chartSource)
@@ -130,48 +134,13 @@ struct StatisticsView: View {
                     .frame(maxWidth: 520)
 
                 if selectedPage == .cgmData {
-                    HStack(alignment: .top, spacing: 14) {
-                        StatisticsSection(title: Texts_Common.statisticsTimeInRange, detail: "TIR") {
-                            StatisticsRangeCard(
-                                buckets: analytics.rangeDistribution.timeInRangeBuckets(usesMgDl: analytics.usesMgDl, totalMinutes: analytics.measuredMinutesSoFar ?? 24 * 60),
-                                timeNote: StatisticsDuration.note(for: analytics)
-                            )
-                        }
-                        .frame(maxWidth: .infinity)
-
-                        StatisticsSection(title: Texts_Common.statisticsTimeInTightRange, detail: "TITR") {
-                            StatisticsRangeCard(
-                                buckets: analytics.tightRangeDistribution.tightRangeBuckets(usesMgDl: analytics.usesMgDl, totalMinutes: analytics.measuredMinutesSoFar ?? 24 * 60),
-                                timeNote: StatisticsDuration.note(for: analytics)
-                            )
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-
-                    StatisticsSummaryView(analytics: analytics, columnCount: width >= 980 ? 4 : 2)
-
-                    if !analytics.sensorAccuracy.isEmpty {
-                        StatisticsSection(title: Texts_Common.statisticsSensorAccuracy) {
-                            StatisticsSensorAccuracyCard(report: analytics.sensorAccuracy, usesMgDl: analytics.usesMgDl)
-                        }
-                    }
-
-                    if let metrics = analytics.advancedMetrics, metrics.readingCount > 0 {
-                        StatisticsAdvancedMetricsView(analytics: analytics, metrics: metrics, columnCount: width >= 980 ? 4 : 2)
-                    }
+                    cardRows(viewModel.cardLayout.shown(StatisticsCardKind.summaryPage), analytics: analytics, columnCount: width >= 980 ? 4 : 2)
+                    StatisticsArrangeButton { isArrangingCards = true }
                 } else if let day = analytics.singleDay {
                     StatisticsDayChartSection(day: day.date, source: chartSource)
                 } else {
-                    StatisticsAGPCard(analytics: analytics)
-
-                    StatisticsCalendarSection(analytics: analytics, open: { openedDay = $0 })
-
-                    HStack(alignment: .top, spacing: 14) {
-                        StatisticsTrendCard(trendPoints: analytics.trendPoints)
-                            .frame(maxWidth: .infinity)
-                        StatisticsDailyPatternCard(analytics: analytics)
-                            .frame(maxWidth: .infinity)
-                    }
+                    cardRows(viewModel.cardLayout.shown(StatisticsCardKind.trendsPage), analytics: analytics, columnCount: width >= 980 ? 4 : 2)
+                    StatisticsArrangeButton { isArrangingCards = true }
                 }
             }
             .frame(maxWidth: 1240)
@@ -182,12 +151,30 @@ struct StatisticsView: View {
         }
     }
 
+    private func cardRows(_ cards: [StatisticsCardKind], analytics: GlucoseReportAnalytics, columnCount: Int) -> some View {
+        ForEach(StatisticsCardKind.rows(cards), id: \.self) { row in
+            if row.count == 1 {
+                StatisticsCardView(card: row[0], analytics: analytics, columnCount: columnCount, open: { openedDay = $0 })
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(row) { card in
+                        StatisticsCardView(card: card, analytics: analytics, columnCount: columnCount, open: { openedDay = $0 })
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder private func pageContent(_ page: StatisticsPage, analytics: GlucoseReportAnalytics) -> some View {
         switch page {
         case .cgmData:
-            StatisticsCGMDataPage(analytics: analytics)
+            StatisticsCGMDataPage(analytics: analytics, cards: viewModel.cardLayout.shown(StatisticsCardKind.summaryPage),
+                                  arrange: { isArrangingCards = true })
         case .cgmStatistics:
-            StatisticsCGMStatisticsPage(analytics: analytics, chartSource: chartSource, open: { openedDay = $0 })
+            StatisticsCGMStatisticsPage(analytics: analytics, chartSource: chartSource,
+                                        cards: viewModel.cardLayout.shown(StatisticsCardKind.trendsPage),
+                                        open: { openedDay = $0 }, arrange: { isArrangingCards = true })
         }
     }
 
@@ -364,45 +351,168 @@ private struct StatisticsPageScrollView<Content: View>: View {
 
 private struct StatisticsCGMDataPage: View {
     let analytics: GlucoseReportAnalytics
+    let cards: [StatisticsCardKind]
+    let arrange: () -> Void
 
     var body: some View {
-        StatisticsSection(title: Texts_Common.statisticsTimeInRange, detail: "TIR") {
-            StatisticsRangeCard(
-                buckets: analytics.rangeDistribution.timeInRangeBuckets(usesMgDl: analytics.usesMgDl, totalMinutes: analytics.measuredMinutesSoFar ?? 24 * 60),
-                timeNote: StatisticsDuration.note(for: analytics)
-            )
+        ForEach(cards) { card in
+            StatisticsCardView(card: card, analytics: analytics)
         }
-        StatisticsSection(title: Texts_Common.statisticsTimeInTightRange, detail: "TITR") {
-            StatisticsRangeCard(
-                buckets: analytics.tightRangeDistribution.tightRangeBuckets(usesMgDl: analytics.usesMgDl, totalMinutes: analytics.measuredMinutesSoFar ?? 24 * 60),
-                timeNote: StatisticsDuration.note(for: analytics)
-            )
+        StatisticsArrangeButton(action: arrange)
+    }
+}
+
+/// One card of the Statistics screen; a card without data draws nothing.
+private struct StatisticsCardView: View {
+    let card: StatisticsCardKind
+    let analytics: GlucoseReportAnalytics
+    var columnCount = 2
+    var open: (GlucoseReportDailySummary) -> Void = { _ in }
+
+    @ViewBuilder var body: some View {
+        switch card {
+        case .timeInRange:
+            StatisticsSection(title: card.title, detail: "TIR") {
+                StatisticsRangeCard(
+                    buckets: analytics.rangeDistribution.timeInRangeBuckets(usesMgDl: analytics.usesMgDl, totalMinutes: analytics.measuredMinutesSoFar ?? 24 * 60),
+                    timeNote: StatisticsDuration.note(for: analytics)
+                )
+            }
+        case .tightRange:
+            StatisticsSection(title: card.title, detail: "TITR") {
+                StatisticsRangeCard(
+                    buckets: analytics.tightRangeDistribution.tightRangeBuckets(usesMgDl: analytics.usesMgDl, totalMinutes: analytics.measuredMinutesSoFar ?? 24 * 60),
+                    timeNote: StatisticsDuration.note(for: analytics)
+                )
+            }
+        case .dayParts:
+            if analytics.hourlyRanges.count == 24, analytics.hourlyRanges.contains(where: { $0.total > 0 }) {
+                StatisticsSection(title: card.title) {
+                    StatisticsDayPartsCard(hourlyRanges: analytics.hourlyRanges, usesMgDl: analytics.usesMgDl, measuredMinutes: analytics.measuredMinutesSoFar, timeNote: StatisticsDuration.note(for: analytics))
+                }
+            }
+        case .weekdays:
+            // Three days of the week at least, or there is nothing to compare.
+            if analytics.weekdays.filter({ $0.readingCount > 0 }).count >= 3 {
+                StatisticsSection(title: card.title) {
+                    StatisticsWeekdaysCard(weekdays: analytics.weekdays, usesMgDl: analytics.usesMgDl)
+                }
+            }
+        case .episodes:
+            StatisticsSection(title: card.title) {
+                StatisticsEpisodesCard(analytics: analytics)
+            }
+        case .insights:
+            if !analytics.findings.isEmpty || !analytics.insights.isEmpty {
+                StatisticsSection(title: card.title) {
+                    StatisticsInsightsCard(findings: analytics.findings, insights: analytics.insights, usesMgDl: analytics.usesMgDl)
+                }
+            }
+        case .skinTemperature:
+            // The Sibionics sensor's own thermometer, when one has reported in the last 48 hours.
+            let skinTemperature = SibionicsSkinTemperatureStore.activeSeries()
+            if skinTemperature.count >= 2 {
+                StatisticsSection(title: card.title) {
+                    StatisticsSkinTemperatureCard(samples: skinTemperature)
+                }
+            }
+        case .sensorAccuracy:
+            if !analytics.sensorAccuracy.isEmpty {
+                StatisticsSection(title: card.title) {
+                    StatisticsSensorAccuracyCard(report: analytics.sensorAccuracy, usesMgDl: analytics.usesMgDl)
+                }
+            }
+        case .summary:
+            StatisticsSummaryView(analytics: analytics, columnCount: columnCount)
+        case .advanced:
+            if let metrics = analytics.advancedMetrics, metrics.readingCount > 0 {
+                StatisticsAdvancedMetricsView(analytics: analytics, metrics: metrics, columnCount: columnCount)
+            }
+        case .agp:
+            StatisticsAGPCard(analytics: analytics)
+        case .calendar:
+            StatisticsCalendarSection(analytics: analytics, open: open)
+        case .trend:
+            StatisticsTrendCard(trendPoints: analytics.trendPoints)
+        case .dailyPattern:
+            StatisticsDailyPatternCard(analytics: analytics)
         }
-        if analytics.hourlyRanges.count == 24, analytics.hourlyRanges.contains(where: { $0.total > 0 }) {
-            StatisticsSection(title: Texts_Common.statisticsDayParts) {
-                StatisticsDayPartsCard(hourlyRanges: analytics.hourlyRanges, usesMgDl: analytics.usesMgDl, measuredMinutes: analytics.measuredMinutesSoFar, timeNote: StatisticsDuration.note(for: analytics))
+    }
+}
+
+private extension StatisticsCardKind {
+    var title: String {
+        switch self {
+        case .timeInRange: return Texts_Common.statisticsTimeInRange
+        case .tightRange: return Texts_Common.statisticsTimeInTightRange
+        case .dayParts: return Texts_Common.statisticsDayParts
+        case .weekdays: return Texts_Common.statisticsWeekdays
+        case .episodes: return Texts_Common.statisticsEpisodes
+        case .insights: return Texts_Common.statisticsInsights
+        case .skinTemperature: return Texts_Common.statisticsSkinTemperature
+        case .sensorAccuracy: return Texts_Common.statisticsSensorAccuracy
+        case .summary: return Texts_Common.statisticsSummaryFigures
+        case .advanced: return Texts_Common.statisticsAdvancedMetrics
+        case .agp: return Texts_Common.statisticsAmbulatoryGlucoseProfile
+        case .calendar: return Texts_Common.statisticsCalendar
+        case .trend: return Texts_Common.statisticsTrendCharts
+        case .dailyPattern: return Texts_Common.statisticsDailyPattern
+        }
+    }
+}
+
+private struct StatisticsArrangeButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(Texts_Common.statisticsArrangeCards, systemImage: "slider.horizontal.3")
+                .font(.subheadline)
+        }
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+    }
+}
+
+/// The order of the cards of both pages and which of them show.
+private struct StatisticsCardsSheet: View {
+    @Binding var layout: StatisticsCardLayout
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                pageSection(Texts_Common.statisticsSummary, StatisticsCardKind.summaryPage)
+                pageSection(Texts_Common.statisticsTrends, StatisticsCardKind.trendsPage)
+                Section {
+                    Button(Texts_Common.statisticsCardsReset) { layout = StatisticsCardLayout() }
+                } footer: {
+                    Text(Texts_Common.statisticsCardsFooter)
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle(Texts_Common.statisticsArrangeCards)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Texts_Common.Ok) { dismiss() }
+                }
             }
         }
-        if !analytics.insights.isEmpty {
-            StatisticsSection(title: Texts_Common.statisticsPatterns) {
-                StatisticsInsightsCard(insights: analytics.insights, usesMgDl: analytics.usesMgDl)
+    }
+
+    private func pageSection(_ title: String, _ page: [StatisticsCardKind]) -> some View {
+        Section(title) {
+            ForEach(layout.arranged(page)) { card in
+                Toggle(card.title, isOn: Binding(get: { !layout.hidden.contains(card.rawValue) },
+                                                 set: { layout.setShown($0, card) }))
             }
-        }
-        // The Sibionics sensor's own thermometer, when one has reported in the last 48 hours.
-        let skinTemperature = SibionicsSkinTemperatureStore.activeSeries()
-        if skinTemperature.count >= 2 {
-            StatisticsSection(title: Texts_Common.statisticsSkinTemperature) {
-                StatisticsSkinTemperatureCard(samples: skinTemperature)
+            .onMove { source, destination in
+                var cards = layout.arranged(page)
+                cards.move(fromOffsets: source, toOffset: destination)
+                layout.setOrder(cards)
             }
-        }
-        if !analytics.sensorAccuracy.isEmpty {
-            StatisticsSection(title: Texts_Common.statisticsSensorAccuracy) {
-                StatisticsSensorAccuracyCard(report: analytics.sensorAccuracy, usesMgDl: analytics.usesMgDl)
-            }
-        }
-        StatisticsSummaryView(analytics: analytics)
-        if let metrics = analytics.advancedMetrics, metrics.readingCount > 0 {
-            StatisticsAdvancedMetricsView(analytics: analytics, metrics: metrics)
         }
     }
 }
@@ -599,6 +709,7 @@ private struct StatisticsSensorAccuracyCard: View {
 
 /// Recurring lows and very highs by time of day and the average rise after meals (`GlucoseReportInsights`).
 private struct StatisticsInsightsCard: View {
+    let findings: [GlucoseReportFinding]
     let insights: GlucoseReportInsights
     let usesMgDl: Bool
 
@@ -607,6 +718,63 @@ private struct StatisticsInsightsCard: View {
         let symbol: String
         let color: Color
         let text: String
+    }
+
+    private var findingLines: [Line] {
+        findings.enumerated().map { index, finding in
+            let parts = content(of: finding)
+            return Line(id: "finding\(index)", symbol: parts.symbol, color: parts.color, text: parts.text)
+        }
+    }
+
+    private func content(of finding: GlucoseReportFinding) -> (symbol: String, color: Color, text: String) {
+        switch finding {
+        case .sensorGaps(let coverage):
+            return ("exclamationmark.triangle", Color(.colorSecondary),
+                    String(format: Texts_Common.statisticsFindingGaps, GlucoseReportFormatting.percentage(coverage)))
+        case .severeLows(let count, let lowMinutes):
+            return ("arrow.down.circle.fill", GlucoseReportColors.veryLow,
+                    String(format: Texts_Common.statisticsFindingSevereLows, glucose(GlucoseReportClinicalConstants.veryLowMgDl),
+                           count, StatisticsDuration.text(minutes: lowMinutes)))
+        case .longHighs(let longest, let count):
+            return ("arrow.up.circle.fill", GlucoseReportColors.veryHigh,
+                    String(format: Texts_Common.statisticsFindingLongHighs, StatisticsDuration.text(minutes: longest), count))
+        case .dayPartHigh(let part, let average, let difference):
+            return (part.symbol, GlucoseReportColors.high,
+                    String(format: Texts_Common.statisticsFindingDayPartHigh, part.title, glucose(average), glucose(difference)))
+        case .dayPartLow(let part, let average, let difference):
+            return (part.symbol, GlucoseReportColors.low,
+                    String(format: Texts_Common.statisticsFindingDayPartLow, part.title, glucose(average), glucose(difference)))
+        case .nightDrift(let night, let day):
+            return ("moon.zzz.fill", GlucoseReportColors.high,
+                    String(format: Texts_Common.statisticsFindingNightDrift, glucose(night), glucose(day)))
+        case .trendUp(let points, let previous):
+            return ("arrow.up.right.circle", GlucoseReportColors.target,
+                    String(format: Texts_Common.statisticsFindingTrendUp, points, GlucoseReportFormatting.percentage(previous)))
+        case .trendDown(let points, let previous):
+            return ("arrow.down.right.circle", GlucoseReportColors.high,
+                    String(format: Texts_Common.statisticsFindingTrendDown, points, GlucoseReportFormatting.percentage(previous)))
+        case .steadyDays(let days):
+            return ("checkmark.circle", GlucoseReportColors.target,
+                    String(format: Texts_Common.statisticsFindingSteady, days,
+                           GlucoseReportFormatting.percentage(Int(GlucoseReportFinding.goodDayPercent))))
+        case .unevenDays(let count, let days):
+            return ("calendar.badge.exclamationmark", GlucoseReportColors.high,
+                    String(format: Texts_Common.statisticsFindingUneven,
+                           GlucoseReportFormatting.percentage(Int(GlucoseReportFinding.roughDayPercent)), count, days))
+        case .variability(let cv):
+            return ("waveform.path.ecg", GlucoseReportColors.high,
+                    String(format: Texts_Common.statisticsFindingVariability, GlucoseReportFormatting.percentage(cv),
+                           GlucoseReportFormatting.percentage(Int(GlucoseReportFinding.variabilityCVPercent))))
+        case .onTarget(let inRange, let cv):
+            return ("checkmark.seal", GlucoseReportColors.target,
+                    String(format: Texts_Common.statisticsFindingOnTarget, GlucoseReportFormatting.percentage(inRange),
+                           GlucoseReportFormatting.percentage(cv)))
+        }
+    }
+
+    private func glucose(_ mgDl: Double) -> String {
+        GlucoseReportFormatting.axisGlucose(mgDl, usesMgDl: usesMgDl) + " " + (usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
     }
 
     private var lines: [Line] {
@@ -640,7 +808,7 @@ private struct StatisticsInsightsCard: View {
     var body: some View {
         StatisticsCard {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(lines) { line in
+                ForEach(findingLines + lines) { line in
                     Label {
                         Text(line.text)
                             .font(.subheadline)
@@ -651,11 +819,274 @@ private struct StatisticsInsightsCard: View {
                             .foregroundStyle(line.color)
                     }
                 }
-                Text(Texts_Common.statisticsPatternsFooter)
+                Text(Texts_Common.statisticsInsightsFooter)
                     .font(.footnote)
                     .foregroundStyle(Color(.colorSecondary))
             }
         }
+    }
+}
+
+/// Glucy's days of the week: the five bands, the time in range and the average of all Mondays, Tuesdays
+/// and so on in the period; the day with the most time in range is in bold.
+private struct StatisticsWeekdaysCard: View {
+    let weekdays: [GlucoseReportWeekday]
+    let usesMgDl: Bool
+
+    private struct Segment: Identifiable {
+        let id: Int
+        let percentage: Double
+        let color: Color
+    }
+
+    private var best: Int? {
+        let days = weekdays.filter { $0.readingCount > 0 }
+        let day = days.max { ($0.ranges.distribution?.target ?? 0) < ($1.ranges.distribution?.target ?? 0) }
+        return day?.weekday
+    }
+
+    var body: some View {
+        StatisticsCard {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 9) {
+                GridRow {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    Text("TIR").gridColumnAlignment(.trailing)
+                    Text(Texts_Common.averageStatistics).gridColumnAlignment(.trailing)
+                }
+                .font(.caption2)
+                .foregroundStyle(Color(.colorSecondary))
+                .accessibilityHidden(true)
+
+                ForEach(weekdays) { day in
+                    row(day)
+                }
+            }
+            legend
+            Text(Texts_Common.statisticsWeekdaysFooter)
+                .font(.footnote)
+                .foregroundStyle(Color(.colorSecondary))
+        }
+    }
+
+    private func row(_ day: GlucoseReportWeekday) -> some View {
+        let name = Calendar.current.shortStandaloneWeekdaySymbols[day.weekday - 1]
+        let inRange = day.ranges.distribution.map { GlucoseReportFormatting.percentage($0.target) }
+        let average = day.readingCount > 0 ? GlucoseReportFormatting.axisGlucose(day.averageMgDl, usesMgDl: usesMgDl) : "–"
+        return GridRow {
+            Text(name)
+                .accessibilityLabel(accessibilityText(day, inRange: inRange, average: average))
+            bar(day)
+                .accessibilityHidden(true)
+            Text(inRange ?? "–")
+                .monospacedDigit()
+                .accessibilityHidden(true)
+            Text(average)
+                .monospacedDigit()
+                .accessibilityHidden(true)
+        }
+        .font(day.weekday == best ? .subheadline.weight(.bold) : .subheadline)
+        .foregroundStyle(Color(.colorPrimary))
+    }
+
+    private func accessibilityText(_ day: GlucoseReportWeekday, inRange: String?, average: String) -> String {
+        let name = Calendar.current.standaloneWeekdaySymbols[day.weekday - 1]
+        guard let inRange else { return name }
+        return "\(name), \(Texts_Common.statisticsTimeInRange) \(inRange), \(Texts_Common.averageStatistics) \(average)"
+    }
+
+    /// The five bands of the day side by side, high on the right.
+    private func bar(_ day: GlucoseReportWeekday) -> some View {
+        let distribution = day.ranges.distribution
+        let segments = [
+            Segment(id: 0, percentage: distribution?.veryLow ?? 0, color: GlucoseReportColors.veryLow),
+            Segment(id: 1, percentage: distribution?.low ?? 0, color: GlucoseReportColors.low),
+            Segment(id: 2, percentage: distribution?.target ?? 0, color: GlucoseReportColors.target),
+            Segment(id: 3, percentage: distribution?.high ?? 0, color: GlucoseReportColors.high),
+            Segment(id: 4, percentage: distribution?.veryHigh ?? 0, color: GlucoseReportColors.veryHigh)
+        ].filter { $0.percentage > 0 }
+        return GeometryReader { geometry in
+            let gap: CGFloat = 2
+            let width = max(0, geometry.size.width - gap * CGFloat(max(0, segments.count - 1)))
+            HStack(spacing: gap) {
+                ForEach(segments) { segment in
+                    Rectangle()
+                        .fill(segment.color)
+                        .frame(width: width * CGFloat(segment.percentage / 100))
+                }
+            }
+        }
+        .frame(height: 10)
+        .background(distribution == nil ? Color(.tertiarySystemFill) : Color.clear)
+        .clipShape(Capsule())
+    }
+
+    private var legend: some View {
+        let entries: [(String, Color)] = [
+            (Texts_Common.statisticsVeryLow, GlucoseReportColors.veryLow),
+            (Texts_Common.lowStatistics, GlucoseReportColors.low),
+            (Texts_Common.inRangeStatistics, GlucoseReportColors.target),
+            (Texts_Common.highStatistics, GlucoseReportColors.high),
+            (Texts_Common.statisticsVeryHigh, GlucoseReportColors.veryHigh)
+        ]
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), alignment: .leading)], alignment: .leading, spacing: 4) {
+            ForEach(entries.indices, id: \.self) { index in
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(entries[index].1)
+                        .frame(width: 8, height: 8)
+                    Text(entries[index].0)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(Color(.colorSecondary))
+        .accessibilityHidden(true)
+    }
+}
+
+/// Glucy's low and high episodes: how many, how long and when most of them start, and the list.
+private struct StatisticsEpisodesCard: View {
+    let analytics: GlucoseReportAnalytics
+    @State private var isShowingList = false
+
+    var body: some View {
+        StatisticsCard {
+            HStack(alignment: .top, spacing: 12) {
+                column(Texts_Common.statisticsEpisodesLows, GlucoseReportColors.low, analytics.lowEpisodes,
+                       severe: String(format: Texts_Common.statisticsEpisodesBelow, analytics.lowEpisodes.severeCount,
+                                      glucose(GlucoseReportClinicalConstants.veryLowMgDl)))
+                column(Texts_Common.statisticsEpisodesHighs, GlucoseReportColors.high, analytics.highEpisodes,
+                       severe: String(format: Texts_Common.statisticsEpisodesAbove, analytics.highEpisodes.severeCount,
+                                      glucose(GlucoseReportClinicalConstants.veryHighMgDl)))
+            }
+            if !analytics.episodes.isEmpty {
+                Button(String(format: Texts_Common.statisticsEpisodesShowAll, analytics.episodes.count)) {
+                    isShowingList = true
+                }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity)
+            }
+            Text(String(format: Texts_Common.statisticsEpisodesFooter,
+                        glucose(GlucoseReportClinicalConstants.timeInRangeLowMgDl),
+                        glucose(GlucoseReportClinicalConstants.timeInRangeHighMgDl)))
+                .font(.footnote)
+                .foregroundStyle(Color(.colorSecondary))
+        }
+        .sheet(isPresented: $isShowingList) {
+            StatisticsEpisodesSheet(episodes: analytics.episodes, usesMgDl: analytics.usesMgDl)
+        }
+    }
+
+    private func column(_ title: String, _ color: Color, _ summary: GlucoseReportEpisodeSummary, severe: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 8, height: 8)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color(.colorPrimary))
+            }
+            if summary.count == 0 {
+                Text(Texts_Common.statisticsEpisodesNone)
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(Color(.colorPrimary))
+            } else {
+                Text(String(summary.count))
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(Color(.colorPrimary))
+                    .monospacedDigit()
+                if summary.severeCount > 0 {
+                    Text(severe)
+                        .font(.caption)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
+                figure(Texts_Common.statisticsEpisodesPerDay, GlucoseReportFormatting.number(summary.perDay, decimalPlaces: 1))
+                figure(Texts_Common.statisticsEpisodesTypical, StatisticsDuration.text(minutes: summary.medianDurationMinutes))
+                figure(Texts_Common.statisticsEpisodesLongest, StatisticsDuration.text(minutes: summary.longestDurationMinutes))
+                figure(Texts_Common.statisticsEpisodesTotal, StatisticsDuration.text(minutes: summary.totalMinutes))
+                if summary.busiestBlockCount >= 2 {
+                    Text(String(format: Texts_Common.statisticsEpisodesBusiest, hour(summary.busiestBlockStartHour),
+                                hour((summary.busiestBlockStartHour + GlucoseReportEpisodes.blockHours) % 24)))
+                        .font(.caption)
+                        .foregroundStyle(Color(.colorSecondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func figure(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(Color(.colorSecondary))
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(Color(.colorPrimary))
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func hour(_ value: Int) -> String {
+        String(format: "%02d:00", value)
+    }
+
+    private func glucose(_ mgDl: Double) -> String {
+        GlucoseReportFormatting.axisGlucose(mgDl, usesMgDl: analytics.usesMgDl) + " " + (analytics.usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
+    }
+}
+
+/// Every episode of the period, newest first.
+private struct StatisticsEpisodesSheet: View {
+    let episodes: [GlucoseReportEpisode]
+    let usesMgDl: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(Array(episodes.reversed())) { episode in
+                row(episode)
+            }
+            .navigationTitle(Texts_Common.statisticsEpisodes)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Texts_Common.Ok) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func row(_ episode: GlucoseReportEpisode) -> some View {
+        let isLow = episode.kind == .low
+        return HStack(spacing: 10) {
+            Image(systemName: isLow ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
+                .foregroundStyle(isLow ? GlucoseReportColors.low : GlucoseReportColors.high)
+                .accessibilityLabel(isLow ? Texts_Common.lowStatistics : Texts_Common.highStatistics)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(episode.start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
+                    .font(.subheadline)
+                Text(StatisticsDuration.text(minutes: episode.durationMinutes))
+                    .font(.caption)
+                    .foregroundStyle(Color(.colorSecondary))
+            }
+            Spacer()
+            if episode.isSevere {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(GlucoseReportColors.veryLow)
+                    .accessibilityLabel(isLow ? Texts_Common.statisticsVeryLow : Texts_Common.statisticsVeryHigh)
+            }
+            Text(GlucoseReportFormatting.axisGlucose(episode.extremeMgDl, usesMgDl: usesMgDl) + " " + (usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol))
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -776,9 +1207,9 @@ private struct StatisticsDayPartsCard: View {
                         hourMask = GlucoseReportDayPart.toggled(part, in: hourMask)
                     } label: {
                         VStack(spacing: 2) {
-                            Image(systemName: symbol(for: part))
+                            Image(systemName: part.symbol)
                                 .font(.caption)
-                            Text(title(for: part))
+                            Text(part.title)
                                 .font(.caption2)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
@@ -804,9 +1235,11 @@ private struct StatisticsDayPartsCard: View {
     private func format(_ mgDl: Double) -> String {
         usesMgDl ? String(Int(mgDl)) : String(format: "%.1f", mgDl / 18.0182)
     }
+}
 
-    private func symbol(for part: GlucoseReportDayPart) -> String {
-        switch part {
+private extension GlucoseReportDayPart {
+    var symbol: String {
+        switch self {
         case .night: return "moon.zzz.fill"
         case .morning: return "sunrise.fill"
         case .afternoon: return "sun.max.fill"
@@ -814,8 +1247,8 @@ private struct StatisticsDayPartsCard: View {
         }
     }
 
-    private func title(for part: GlucoseReportDayPart) -> String {
-        switch part {
+    var title: String {
+        switch self {
         case .night: return Texts_Common.statisticsNight
         case .morning: return Texts_Common.statisticsMorning
         case .afternoon: return Texts_Common.statisticsAfternoon
@@ -827,16 +1260,18 @@ private struct StatisticsDayPartsCard: View {
 private struct StatisticsCGMStatisticsPage: View {
     let analytics: GlucoseReportAnalytics
     let chartSource: StatisticsChartSource
+    let cards: [StatisticsCardKind]
     let open: (GlucoseReportDailySummary) -> Void
+    let arrange: () -> Void
 
     var body: some View {
         if let day = analytics.singleDay {
             StatisticsDayChartSection(day: day.date, source: chartSource)
         } else {
-            StatisticsAGPCard(analytics: analytics)
-            StatisticsCalendarSection(analytics: analytics, open: open)
-            StatisticsTrendCard(trendPoints: analytics.trendPoints)
-            StatisticsDailyPatternCard(analytics: analytics)
+            ForEach(cards) { card in
+                StatisticsCardView(card: card, analytics: analytics, open: open)
+            }
+            StatisticsArrangeButton(action: arrange)
         }
     }
 }

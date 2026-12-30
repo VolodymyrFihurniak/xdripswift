@@ -771,6 +771,21 @@ Glucy `ui/stats` (`StatsScreen.kt`, `CalendarHeatGrid` / `tirHeatColor` in `Stat
   Differentiate Without Color; a tap opens the day (TIR, average, min, max, chart with treatments).
 - Test numbers: `tools/statistics_calendar_reference.py` (Europe/Kyiv); tests `StatisticsDateRangeAndCalendarTests` at the end of `GMIStatisticsTests.swift`.
 
+## Statistics episodes, days of the week, insights and card order
+
+Glucy `ui/stats` (`StatsAnalytics.kt` `detectEpisodes` / `summarizeEpisodes` / `weekdayStats` / `findings`, `StatsLayout.kt`;
+the night drift rule is from Glucy's screen before efa1d32e8); **uncompiled, never tried on a phone**.
+- Pure parts in `ReportModels.swift`, after `GlucoseReportInsights`: `GlucoseReportEpisodes` (below 70 / above 180 for 15 min or
+  more, runs at most 15 min apart are one, more than 30 min without readings ends one, severe past 54 / 250, one median reading
+  interval after the last reading), `GlucoseReportWeekday` (shown from three weekdays with data), `GlucoseReportFinding.make`
+  (at most 5, in the order of the enum; the recurring lows of `GlucoseReportInsights` replace Glucy's low cluster). Cards and the
+  episode list in `StatisticsView.swift`.
+- Card order and visibility: `StatisticsCardKind` / `StatisticsCardLayout` in `StatisticsViewModel.swift` (UserDefaults
+  `statisticsCardOrder` / `statisticsHiddenCards`, in settings backups), **Arrange cards** under the last card of each page.
+  Every card draws itself in `StatisticsCardView`; a new card needs a case there, a title and a place in `summaryPage` or
+  `trendsPage`. The iPad layout draws the same cards, pairing TIR with TITR and trend with daily pattern.
+- Test numbers: `tools/statistics_insights_reference.py`; tests `StatisticsEpisodeAndInsightTests` and `StatisticsCardLayoutTests`.
+
 ## CSV export
 
 Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncompiled, never tried on a phone**): `GlucoseCSVBuilder` / `GlucoseCSVFormat` at the end of

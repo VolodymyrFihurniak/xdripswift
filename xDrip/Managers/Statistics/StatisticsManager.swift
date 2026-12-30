@@ -630,6 +630,23 @@ public final class StatisticsManager: @unchecked Sendable {
         let sensorAccuracy = makeSensorAccuracy(samples: samples, fromDate: periodStart, toDate: periodEnd)
         let advancedMetrics = makeAdvancedMetrics(samples: samples, window: window)
 
+        let dated = samples.map { (date: $0.date, mgDl: $0.valueMgDl) }
+        let rangeDistribution = makeRangeDistribution(samples: samples)
+        let coefficientOfVariation = average > 0 ? standardDeviation / average * 100 : 0
+        let dailySummaries = makeDailySummaries(samples: samples, window: window)
+        let insights = GlucoseReportInsights.make(
+            samples: dated,
+            carbs: treatmentSamples(fromDate: periodStart, toDate: periodEnd).filter { $0.type == .Carbs }.map { (date: $0.date, grams: $0.value) })
+        let episodes = GlucoseReportEpisodes.detect(samples: dated)
+        let lowEpisodes = GlucoseReportEpisodes.summary(episodes, kind: .low, days: window.averagingDays, calendar: calendar)
+        let highEpisodes = GlucoseReportEpisodes.summary(episodes, kind: .high, days: window.averagingDays, calendar: calendar)
+        let findings = GlucoseReportFinding.make(
+            samples: dated, start: periodStart, end: periodEnd,
+            averageMgDl: average, cvPercent: coefficientOfVariation, inRangePercent: rangeDistribution.target,
+            lows: lowEpisodes, highs: highEpisodes,
+            dayInRangePercents: dailySummaries.filter { $0.sampleCount > 0 }.map(\.targetPercentage),
+            comparison: advancedMetrics.comparison, hasPatterns: !insights.isEmpty, calendar: calendar)
+
         return GlucoseReportAnalytics(
             periodStart: periodStart,
             periodEnd: periodEnd,
@@ -641,13 +658,13 @@ public final class StatisticsManager: @unchecked Sendable {
             usesMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl,
             averageMgDl: average,
             standardDeviationMgDl: standardDeviation,
-            coefficientOfVariation: average > 0 ? standardDeviation / average * 100 : 0,
+            coefficientOfVariation: coefficientOfVariation,
             gmiPercentage: GlucoseReportClinicalMath.gmiPercentage(forAverageMgDl: average),
-            rangeDistribution: makeRangeDistribution(samples: samples),
+            rangeDistribution: rangeDistribution,
             tightRangeDistribution: makeTightRangeDistribution(samples: samples),
             agpPoints: makeAGPPoints(samples: samples),
             dailyGlucoseProfiles: makeDailyGlucoseProfiles(samples: samples, periodEnd: window.lastDay, dayCount: 7),
-            dailySummaries: makeDailySummaries(samples: samples, window: window),
+            dailySummaries: dailySummaries,
             trendPoints: makeTrendPoints(
                 samples: samples,
                 fromDate: periodStart,
@@ -663,13 +680,16 @@ public final class StatisticsManager: @unchecked Sendable {
             veryLowEventCount: countEvents(samples: samples, threshold: GlucoseReportClinicalConstants.veryLowMgDl, isBelow: true),
             highEventCount: countEvents(samples: samples, threshold: GlucoseReportClinicalConstants.timeInRangeHighMgDl, isBelow: false),
             veryHighEventCount: countEvents(samples: samples, threshold: GlucoseReportClinicalConstants.veryHighMgDl, isBelow: false),
-            hourlyRanges: GlucoseReportHourRanges.make(samples: samples.map { (date: $0.date, mgDl: $0.valueMgDl) }),
-            insights: GlucoseReportInsights.make(
-                samples: samples.map { (date: $0.date, mgDl: $0.valueMgDl) },
-                carbs: treatmentSamples(fromDate: periodStart, toDate: periodEnd).filter { $0.type == .Carbs }.map { (date: $0.date, grams: $0.value) }),
+            hourlyRanges: GlucoseReportHourRanges.make(samples: dated),
+            insights: insights,
             sensorAccuracy: sensorAccuracy,
             advancedMetrics: advancedMetrics,
-            isRunningDay: window.isRunningDay
+            isRunningDay: window.isRunningDay,
+            episodes: episodes,
+            lowEpisodes: lowEpisodes,
+            highEpisodes: highEpisodes,
+            weekdays: GlucoseReportWeekday.make(samples: dated, calendar: calendar),
+            findings: findings
         )
     }
 
