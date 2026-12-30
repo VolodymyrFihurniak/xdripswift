@@ -748,6 +748,33 @@ struct GlucoseChartView: View {
         }
     }
 
+    /// Apple Health blood pressure as Glucy marks it: at one height near the bottom, whatever the glucose,
+    /// with "systolic/diastolic" above the symbol.
+    @ChartContentBuilder
+    private func bloodPressureMarks(points: [GlucoseChartExperimentalPlots.BloodPressurePoint], yValue: Double) -> some ChartContent {
+        ForEach(points) { point in
+            PointMark(x: .value("Time", point.date), y: .value("BG", yValue))
+                .symbol {
+                    ChartTreatmentSymbol(systemImage: "heart.text.square.fill", size: treatmentSymbolSize(),
+                                         color: ConstantsGlucoseChartSwiftUI.experimentalBloodPressureColor)
+                        .overlay(alignment: .top) {
+                            treatmentLabel(point.label)
+                                .fixedSize()
+                                .frame(height: 0, alignment: .bottom)
+                                .offset(y: -4)
+                        }
+                }
+                .accessibilityLabel(GlucoseChartExperimentalPlots.bloodPressureTitle)
+                .accessibilityValue(point.label)
+        }
+    }
+
+    private func groupedBloodPressure(_ points: [GlucoseChartExperimentalPlots.BloodPressurePoint]) -> [GlucoseChartExperimentalPlots.BloodPressurePoint] {
+        let pointsPerSecond = chartWidth / max(visibleEndDate.timeIntervalSince(visibleStartDate), 60)
+        return GlucoseChartExperimentalPlots.groupedBloodPressure(
+            points, minimumSeconds: GlucoseChartExperimentalPlots.bloodPressureGroupingWidth / max(pointsPerSecond, 0.000001))
+    }
+
     @ChartContentBuilder
     private func predictionMarks(endDate: Date, domain: ClosedRange<Double>) -> some ChartContent {
         let points = experimentalPlotData.predictionPoints(until: endDate)
@@ -857,6 +884,8 @@ struct GlucoseChartView: View {
             ? experimentalPlotData.stepBuckets(from: visibleStartDate, to: experimentalXScaleEndDate) : []
         let visibleHeartRate = showsTreatments && usesMainChartYAxisContext
             ? experimentalPlotData.heartRatePoints(from: visibleStartDate, to: experimentalXScaleEndDate) : []
+        let visibleBloodPressure = showsTreatments && usesMainChartYAxisContext
+            ? groupedBloodPressure(experimentalPlotData.bloodPressurePoints(from: visibleStartDate, to: experimentalXScaleEndDate)) : []
         let hasTherapy = !visibleTherapy.iob.isEmpty || !visibleTherapy.cob.isEmpty || !visibleInsulinLayers.isEmpty
             || !visibleSteps.isEmpty || !visibleHeartRate.isEmpty
         let therapyBaseline = ConstantsGlucoseChartSwiftUI.minimumChartValueWithBottomSpace(hours: hoursToShow)
@@ -890,6 +919,8 @@ struct GlucoseChartView: View {
         let yAxisContextValues = yAxisContextMarks.labeledValues + yAxisContextMarks.gridOnlyValues
         let basalLayout = requiredBasalLayout.anchored(to: maximumDomainValue + upperDomainPadding)
         let domain = (minimumDomainValue - lowerDomainPadding) ... (maximumDomainValue + upperDomainPadding)
+        let bloodPressureY = domain.lowerBound
+            + (domain.upperBound - domain.lowerBound) * ConstantsGlucoseChartSwiftUI.experimentalBloodPressureMarkerShare
         let xAxisLabelEveryHours = xAxisLabelEveryHours()
         let xAxisLabelDates = xAxisLabelDates(everyHours: xAxisLabelEveryHours)
         let xAxisMidnightDates = xAxisMidnightDates()
@@ -1026,6 +1057,9 @@ struct GlucoseChartView: View {
                     .lineStyle(StrokeStyle(lineWidth: GlucoseChartTreatmentStyle.scheduledBasalLineWidth, dash: [3, 2]))
                     .foregroundStyle(GlucoseChartTreatmentStyle.scheduledBasalLineColor)
                 }
+
+                // Experimental: Apple Health blood pressure, below the dose markers and the glucose line.
+                bloodPressureMarks(points: visibleBloodPressure, yValue: bloodPressureY)
 
                 // Note labels sit above basal lines and below dose treatments.
                 noteTreatmentMarks(points: visibleTreatmentPoints.notes)
@@ -1818,6 +1852,44 @@ struct GlucoseChartExperimentalPlots {
         let points: [HeartRatePoint]
     }
 
+    /// An Apple Health blood pressure measurement, or several taken too close together to draw apart.
+    struct BloodPressurePoint: Identifiable, Equatable {
+        let id: String
+        let date: Date
+        let systolic: Int
+        let diastolic: Int
+        var pulse: Int?
+        /// Measurements the marker stands for.
+        var count = 1
+        var label: String { count > 1 ? "\(systolic)/\(diastolic) ×\(count)" : "\(systolic)/\(diastolic)" }
+    }
+
+    static var bloodPressureTitle: String {
+        NSLocalizedString("experimental.healthActivity.bloodPressure", tableName: "SettingsViews", bundle: .main,
+                          value: "Blood pressure", comment: "Title of blood pressure measurements")
+    }
+
+    /// Blood pressure markers closer than this many points are drawn as one: room for "124/80".
+    static let bloodPressureGroupingWidth: Double = 44
+
+    /// Merges measurements less than `minimumSeconds` after the first of their group into the newest one.
+    static func groupedBloodPressure(_ points: [BloodPressurePoint], minimumSeconds: TimeInterval) -> [BloodPressurePoint] {
+        var result: [BloodPressurePoint] = []
+        var group: [BloodPressurePoint] = []
+        func close() {
+            guard var newest = group.last else { return }
+            newest.count = group.count
+            result.append(newest)
+            group = []
+        }
+        for point in points.sorted(by: { $0.date < $1.date }) {
+            if let first = group.first, point.date.timeIntervalSince(first.date) >= minimumSeconds { close() }
+            group.append(point)
+        }
+        close()
+        return result
+    }
+
     /// Splits heart-rate points into runs. A gap of more than `gapBuckets` bucket widths breaks the line, so a
     /// stretch with no heart rate (the watch was off) is not drawn as a smooth change.
     static func heartRateRuns(_ points: [HeartRatePoint], gapBuckets: Double) -> [HeartRateRun] {
@@ -1922,6 +1994,8 @@ struct GlucoseChartExperimentalPlots {
     /// Apple Health steps and heart rate (Settings > Experimental > Apple Health activity); main chart only.
     var steps: [StepBucket] = []
     var heartRate: [HeartRatePoint] = []
+    /// Apple Health blood pressure, oldest first (same settings screen); main chart only.
+    var bloodPressure: [BloodPressurePoint] = []
     /// JugglucoNG dose hint for the current state (see `DoseHintCalculator`), when enabled.
     struct DoseHint: Equatable {
         let isCarbs: Bool
@@ -1944,6 +2018,11 @@ struct GlucoseChartExperimentalPlots {
     /// The step buckets that overlap `start...end`.
     func stepBuckets(from start: Date, to end: Date) -> [StepBucket] {
         steps.filter { $0.end > start && $0.start < end }
+    }
+
+    /// The blood pressure measurements taken within `start...end`.
+    func bloodPressurePoints(from start: Date, to end: Date) -> [BloodPressurePoint] {
+        bloodPressure.filter { $0.date >= start && $0.date <= end }
     }
 
     /// The heart-rate points whose bucket overlaps `start...end`.

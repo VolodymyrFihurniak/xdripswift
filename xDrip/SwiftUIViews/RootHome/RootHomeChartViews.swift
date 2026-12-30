@@ -358,6 +358,10 @@ struct RootHomeMainChartView: View {
             details.therapyCOB = Self.nearestAmount(in: hasCOB ? therapySeries.cob : [], to: cursor.date)
         }
         guard showsTreatments, !cursor.isForecast else { return details }
+        let pressureWindow = ConstantsGlucoseChartSwiftUI.experimentalBloodPressureCursorWindow
+        details.bloodPressure = experimentalPlots.bloodPressurePoints(from: cursor.date.addingTimeInterval(-pressureWindow),
+                                                                      to: cursor.date.addingTimeInterval(pressureWindow))
+            .suffix(3).map { ChartCursorCard.bloodPressureText($0) }
         let window = ExperimentalCompanionForecast.stepSeconds / 2
         let points = chartState.treatmentPoints
         var doses: [ChartCursorCard.Dose] = []
@@ -667,6 +671,8 @@ struct ChartCursorCard: View {
         /// Apple Health activity of the bucket under the cursor.
         var heartRate: Double?
         var stepsPerMinute: Double?
+        /// Apple Health blood pressure measured around the cursor's moment, oldest first.
+        var bloodPressure: [String] = []
     }
 
     let cursor: GlucoseChartCursor
@@ -703,6 +709,13 @@ struct ChartCursorCard: View {
 
     static var heartRateFormat: String { ExperimentalTexts.text("healthActivity.heartRateValue", "%@ bpm") }
     static var stepsFormat: String { ExperimentalTexts.text("healthActivity.stepsValue", "%@ steps/min") }
+
+    static func bloodPressureText(_ point: GlucoseChartExperimentalPlots.BloodPressurePoint) -> String {
+        let pressure = String(format: ExperimentalTexts.text("healthActivity.bloodPressureValue", "%@ mmHg"),
+                              "\(point.systolic)/\(point.diastolic)")
+        guard let pulse = point.pulse else { return pressure }
+        return pressure + " · " + String(format: heartRateFormat, String(pulse))
+    }
 
     private var iob: Double { details.onBoard.filter(\.countsTowardIOB).reduce(0) { $0 + $1.units } }
 
@@ -755,6 +768,10 @@ struct ChartCursorCard: View {
             if let activityLine {
                 Text(activityLine)
                     .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+            ForEach(Array(details.bloodPressure.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .foregroundStyle(ConstantsGlucoseChartSwiftUI.experimentalBloodPressureColor)
             }
             ForEach(details.doses) { dose in
                 Text([dose.title, dose.insulin, dose.amount].compactMap { $0 }.joined(separator: " "))

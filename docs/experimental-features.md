@@ -605,10 +605,10 @@ NFC session always starts from a tap), so JugglucoNG's unattended import has no 
 
 ## Apple Health activity
 
-Settings → Experimental features → Treatments and devices → **Apple Health activity** reads your **workouts, steps and heart
-rate** from Apple Health (JugglucoNG's counterpart is the Health Connect journal activity sync). It only reads: nothing is
-written to Apple Health, and the glucose export in Settings → Apple Health is a separate feature. Body weight from Apple
-Health is a separate switch, under Glucose prediction.
+Settings → Experimental features → Treatments and devices → **Apple Health activity** reads your **workouts, steps, heart
+rate, blood pressure and resting heart rate** from Apple Health (JugglucoNG's counterpart is the Health Connect journal activity
+sync; blood pressure follows Glucy). It only reads: nothing is written to Apple Health, and the glucose export in Settings → Apple
+Health is a separate feature. Body weight from Apple Health is a separate switch, under Glucose prediction.
 
 > Written without a compiler and never tried on a phone or with an Apple Watch. The first workout is worth comparing with the
 > Fitness app: start time, length and the intensity written to the notes.
@@ -643,16 +643,36 @@ buckets. A small legend shows which colour is which, and the chart cursor card a
 bucket under your finger. They are shown with the treatments (hiding treatments on the chart hides them too), only on the main chart,
 and are never stored, uploaded or used for the forecast. Apple Health is asked again every two minutes at most.
 
-**Permissions.** Switching any of the three on shows Apple Health's permission sheet once, for workouts, steps and heart rate
-together. iOS never tells an app whether reading was allowed, so a refused read looks like an empty Health: if nothing appears, open
-Settings → Health → Data Access & Devices → xDrip and allow Workouts, Steps and Heart Rate. Apple Health cannot be read while the
-phone is locked, so a pass then does nothing and the next one (unlock, app opens, new reading) catches up. **Read workouts now** on
-the screen forces a pass.
+**Blood pressure in list and chart** (off by default) shows the blood pressure measurements in Apple Health (saved by a cuff's app or
+entered in Health), read only, as Glucy does with Health Connect. In the **Treatments** list they stand between the treatments of the
+day, newest first, with the time, "systolic/diastolic mmHg", the pulse and the app that recorded them; they cannot be edited or swiped
+away (change them in that app or in Health), and the heart chip above the list hides them. On the **Home** chart each one is a teal
+mark at a fixed height above the activity lane, labelled "124/80". Measurements too close to draw apart become one mark with the newest
+value and their number ("124/80 ×3"), and the cursor card lists the ones taken within five minutes of the finger. They are drawn with
+the treatments, only on the main chart. The pulse is the heart rate or resting heart rate that the same app saved within one minute of
+the measurement, and one pulse is never counted for two measurements (Glucy's rule). Values outside 40 to 300 / 20 to 200 mmHg, or a
+diastolic at or above the systolic, are ignored. Nothing is stored in the app, uploaded or used for the forecast.
+
+**Resting heart rate in Statistics** (off by default) adds a card at the end of Statistics → CGM data: the average resting heart rate
+of the period (one value a day; a day with several values counts as their average), the lowest and highest day, the number of days with
+a value, a chart of the days, and the change against the period of the same length before it. The change is shown only when both periods
+have at least three days with a value and the earlier one at least 60 % as many as this one. The period is as many whole days as the
+one selected, ending today. Display only.
+
+**Permissions.** Switching workouts, steps or heart rate on shows Apple Health's permission sheet once, for those three together.
+Blood pressure asks on its own for blood pressure, heart rate and resting heart rate, and the resting heart rate switch for resting
+heart rate alone. iOS never tells an app whether reading was allowed, so a refused read looks like an empty Health: if nothing
+appears, open Settings → Health → Data Access & Devices → xDrip and allow Workouts, Steps, Heart Rate, Blood Pressure and Resting
+Heart Rate. iOS 26.5 can leave Blood Pressure out of the permission sheet; turn it on there. Apple Health cannot be read while the
+phone is locked, so a pass then does nothing and the next one (unlock, app opens, new reading) catches up. **Read workouts now** on the
+screen forces a pass.
 
 **What it cannot do.** A workout reaches the forecast only when it has finished (Health saves it then), so there is no effect while it
 is still running. iOS does not wake an app for new Health data without the background-delivery entitlement, which this app does not
 have; workouts arrive the next time the app opens or a reading comes in.
 
 Code: `xDrip/Managers/HealthKit/HealthKitActivity.swift` (rules and planner, ledger, Core Data write, HealthKit access, importer,
-chart series), `GlucoseChartExperimentalPlots` (`steps`, `heartRate`) and `GlucoseChartView.activityMarks` for the drawing, and the
-screen in `ExperimentalSettingsView.swift`. Test numbers: `tools/health_activity_reference.py`.
+chart series, blood pressure and resting heart rate), `GlucoseChartExperimentalPlots` (`steps`, `heartRate`, `bloodPressure`) and
+`GlucoseChartView.activityMarks` / `bloodPressureMarks` for the drawing, `TreatmentListItem` and `BloodPressureRowView` in the
+Treatments screens, `StatisticsRestingHeartRateCard` in `StatisticsView.swift`, and the screen in `ExperimentalSettingsView.swift`.
+Test numbers: `tools/health_activity_reference.py`.

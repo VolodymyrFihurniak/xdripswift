@@ -66,6 +66,13 @@ enum ConstantsGlucoseChartSwiftUI {
     static let experimentalActivityStepsFillOpacity: Double = 0.35
     static let experimentalActivityHeartRateColor = Color(red: 0.92, green: 0.30, blue: 0.35)
     static let experimentalActivityHeartRateOpacity: Double = 0.85
+    /// Apple Health blood pressure: Glucy's teal, lightened for the dark chart.
+    static let experimentalBloodPressureColor = Color(red: 0.36, green: 0.70, blue: 0.72)
+    /// Height of its markers, as a share of the chart's range from the bottom: above the activity lane
+    /// and normally below the glucose line.
+    static let experimentalBloodPressureMarkerShare: Double = 0.14
+    /// The cursor card names the measurements taken this close to the cursor.
+    static let experimentalBloodPressureCursorWindow: TimeInterval = 5 * 60
     /// JugglucoNG's chart cursor: a thin vertical line and a ring on the reading it points at.
     static let cursorLineColor = Color.white.opacity(0.55)
     static let cursorLineWidth: CGFloat = 1.5

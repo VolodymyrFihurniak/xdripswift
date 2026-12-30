@@ -103,7 +103,7 @@
 	<key>NSContactsUsageDescription</key>
 	<string>To update the contact photo with an image showing the current BG values</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Read your workouts, steps, heart rate and body weight to log exercise, show activity next to glucose and choose insulin curves</string>
+	<string>Read your workouts, steps, heart rate, resting heart rate, blood pressure and body weight to log exercise, show activity and blood pressure next to glucose and choose insulin curves</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Store bloodglucose readings</string>
 	<key>NSMotionUsageDescription</key>

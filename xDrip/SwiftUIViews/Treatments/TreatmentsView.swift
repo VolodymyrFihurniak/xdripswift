@@ -120,8 +120,8 @@ struct TreatmentsListView: View {
                 if showScrollToTopButton {
                     Button {
                         withAnimation {
-                            if let firstTreatment = viewModel.filteredTreatments.first {
-                                scrollProxy.scrollTo(firstTreatment.objectID, anchor: .top)
+                            if let firstItem = viewModel.listItems.first {
+                                scrollProxy.scrollTo(firstItem.id, anchor: .top)
                             } else {
                                 scrollProxy.scrollTo(topScrollAnchorID, anchor: .top)
                             }
@@ -245,25 +245,18 @@ struct TreatmentsListView: View {
     }
 
     private func treatmentList(horizontalPadding: CGFloat) -> some View {
-        List {
-            if !viewModel.filteredTreatments.isEmpty {
-                ForEach(Array(viewModel.filteredTreatments.enumerated()), id: \.element.objectID) { index, treatment in
-                    treatmentRow(for: treatment)
-                        .id(treatment.objectID)
+        let items = viewModel.listItems
+        return List {
+            if !items.isEmpty {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    listRow(for: item)
+                        .id(item.id)
                         .onAppear {
                             if index == 0 {
                                 showScrollToTopButton = false
                             } else if index >= scrollToTopButtonThresholdIndex {
                                 showScrollToTopButton = true
                             }
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                viewModel.deleteTreatment(treatment)
-                            } label: {
-                                Label(Texts_Common.delete, systemImage: "trash")
-                            }
-                            .tint(.red)
                         }
                 }
                 .listRowBackground(Color(.secondarySystemGroupedBackground))
@@ -279,6 +272,24 @@ struct TreatmentsListView: View {
         .background(Color(.systemGroupedBackground))
         .padding(.horizontal, horizontalPadding)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    /// A treatment swipes to delete; a blood pressure measurement belongs to Apple Health and only shows.
+    @ViewBuilder private func listRow(for item: TreatmentListItem) -> some View {
+        switch item {
+        case .treatment(let treatment):
+            treatmentRow(for: treatment)
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        viewModel.deleteTreatment(treatment)
+                    } label: {
+                        Label(Texts_Common.delete, systemImage: "trash")
+                    }
+                    .tint(.red)
+                }
+        case .bloodPressure(let reading):
+            BloodPressureRowView(reading: reading)
+        }
     }
 
     @ViewBuilder private func treatmentRow(for treatment: TreatmentSnapshot) -> some View {
@@ -392,6 +403,17 @@ private struct TreatmentsControlsCard: View {
                         viewModel.toggleNoteFilter()
                     }
 
+                    if viewModel.showBloodPressureFilter {
+                        TreatmentFilterChip(
+                            systemImage: "heart.text.square.fill",
+                            tintColor: ConstantsGlucoseChartSwiftUI.experimentalBloodPressureColor,
+                            isSelected: viewModel.showBloodPressure
+                        ) {
+                            viewModel.toggleBloodPressureFilter()
+                        }
+                        .accessibilityLabel(GlucoseChartExperimentalPlots.bloodPressureTitle)
+                    }
+
                     if viewModel.showBasalFilter {
                         TreatmentFilterChip(
                             systemImage: "chart.bar.fill",
@@ -488,6 +510,56 @@ private struct TreatmentRowView: View {
         }
 
         return title
+    }
+}
+
+/// A blood pressure measurement from Apple Health: read only, so nothing to open or swipe away.
+private struct BloodPressureRowView: View {
+    let reading: HealthBloodPressureReading
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Text(reading.date.toStringInUserLocale(timeStyle: .short, dateStyle: .none))
+                    .font(.body)
+                    .foregroundStyle(Color(.colorPrimary))
+                    .fixedSize(horizontal: true, vertical: false)
+
+                Image(systemName: "heart.text.square.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(ConstantsGlucoseChartSwiftUI.experimentalBloodPressureColor)
+                    .frame(width: 16)
+
+                title
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .layoutPriority(1)
+
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(reading.valueText)
+                    .foregroundStyle(Color(.colorSecondary))
+
+                Text(ExperimentalTexts.text("healthActivity.mmHg", "mmHg"))
+                    .foregroundStyle(Color(.colorTertiary))
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    /// "Blood pressure", then the pulse and the app that recorded the measurement.
+    private var title: Text {
+        let name = Text(GlucoseChartExperimentalPlots.bloodPressureTitle)
+            .foregroundColor(Color(.colorPrimary))
+        var details = [reading.sourceName]
+        if let pulse = reading.pulse {
+            details.insert(String(format: ChartCursorCard.heartRateFormat, String(pulse)), at: 0)
+        }
+        let secondary = Text(details.joined(separator: " · "))
+            .font(.subheadline)
+            .foregroundColor(Color(.colorTertiary))
+        return Text("\(name) \(secondary)")
     }
 }
 
