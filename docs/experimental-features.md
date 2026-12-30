@@ -14,7 +14,7 @@ section and a footer that explains it in full:
 - **Trend (Sibionics)**: Trend engine and its causal filter;
 - **Glucose prediction** (with Dose hints);
 - **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
-  through Nightscout, Food photo, Apple Health activity;
+  through Nightscout, Food photo, Dose calculator, Apple Health activity;
 - **Alarms** (with Quiet window and Smart alarms), **Restricted mode**, **Power saving**.
 
 The Settings search finds every one of these rows and opens the screen that holds it.
@@ -421,6 +421,46 @@ JugglucoNG's `StateDoseHintCalculator`: one line above the Home chart, read off 
   25 mg/dL above the target) and has not been coming down for 20 minutes. Amount = (current −
   target) ÷ sensitivity − all IOB, rounded **down** to 0.5 U.
 - Nothing within 20 mg/dL of the target. Dose target 70–180 mg/dL, default 90.
+
+## Dose calculator
+
+Settings → Experimental features → Treatments and devices → Meals → **Dose calculator** (off by
+default). A port of Glucy's (formerly JugglucoNG) `JournalDoseCalculator` and `IobCobRisk`, with
+stricter rules. **It is arithmetic on your own numbers, not medical advice.**
+
+Turn on *Calculator under carb entries* and set **your own** carb ratio and insulin sensitivity under
+*Your numbers* on the same screen. The forecast and the dose hints use the same numbers, and
+time-of-day periods apply. The preset values are never used: until both are set, no dose is
+suggested.
+
+A new carb entry then has a **Dose calculator** section:
+
+- *Food* = the carbs (plus the protein and fat share when *Protein and fat* is on) ÷ carb ratio.
+- *Correction* = (glucose − dose target) ÷ sensitivity, never below zero, and only with a reading from
+  the last 15 minutes. Without one, only the food is counted.
+- *Insulin on board* (still to act, long-acting basal not counted) is subtracted from the
+  correction, never from the food.
+- The total is rounded **down** to your pen step (the step your own insulin entries use, 0.5 U until
+  the app has learned it). Glucy rounds to the nearest half unit and suggests at least 0.5 U.
+
+Nothing is suggested below the low value (treat the low first), for a meal more than 15 minutes from
+now, while a pump or loop system owns insulin on board, or when the treatments cannot be read. A
+result over 50 U is refused.
+
+*Also log this insulin* saves the amount, which you can change, as an insulin entry with the carbs
+when you tap Save. It is off each time, records what you say you took and sends nothing to a pen or a
+pump. If the suggestion is withdrawn before you typed an amount of your own, the amount is cleared.
+
+**Uncovered insulin warning** (its own switch, off): when the insulin acting in the next 30 minutes is
+more than the carbs absorbing then cover, and the rest times your sensitivity would take glucose below
+your low value, a line appears above the Home chart and in the carbs entry (orange, red below the
+urgent low value). It looks only while carbs are on board, unless *Also without logged carbs* is on:
+use that only if you log all your food. It is not shown while a pump or loop system owns insulin on
+board. Glucy tints the IOB text of its ongoing notification; here nothing notifies or sounds.
+
+Both see only the treatments xDrip has (logged here, or downloaded where your setup does that);
+unlogged food or insulin, exercise and illness are invisible to them. Neither has been tried on a
+phone yet.
 
 ## Restricted mode
 

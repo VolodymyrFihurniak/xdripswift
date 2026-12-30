@@ -41,6 +41,7 @@ Under **Settings → Sharing and Services**.
 | Look up food and add up carbs | carbs entry, **Food library** | [Food library](../experimental-features.md#food-library) |
 | Estimate carbs from a photo | **Settings → Experimental features → Treatments and devices → Food photo** | [Food photo](../food-photo.md) |
 | Usual amounts and step buttons | the treatment editor, no setting | [Amount assist](../experimental-features.md#amount-assist) |
+| A dose under a new carb entry, and a warning about insulin food does not cover (arithmetic, not medical advice) | **Settings → Experimental features → Treatments and devices → Dose calculator** | [Dose calculator](../experimental-features.md#dose-calculator) |
 
 ## Meters, pens and Apple Health
 

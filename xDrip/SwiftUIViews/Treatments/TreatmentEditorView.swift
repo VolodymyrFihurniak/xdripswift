@@ -142,6 +142,7 @@ struct TreatmentEditorView: View {
 
     @State private var showsFoodLibrary = false
     @State private var showsFoodPhoto = false
+    @Environment(\.scenePhase) private var scenePhase
 
     // MARK: - SwiftUI views
 
@@ -344,6 +345,10 @@ struct TreatmentEditorView: View {
                 }
             }
 
+            if viewModel.showsDoseCalculator {
+                DoseCalculatorSection(viewModel: viewModel)
+            }
+
             Section {
                 LabeledContent(Texts_TreatmentsView.enteredBy) {
                     TextField(Texts_Common.unknown, text: $viewModel.enteredByValue)
@@ -375,6 +380,11 @@ struct TreatmentEditorView: View {
         }
         .onAppear {
             viewModel.validateSelectedDateIfNeeded()
+            viewModel.refreshDoseInputs()
+        }
+        .onChange(of: scenePhase) { phase in
+            // Glucose and insulin on board age while the app is in the background.
+            if phase == .active { viewModel.refreshDoseInputs() }
         }
         .onChange(of: viewModel.selectedType) { _ in
             viewModel.validateSelectedDateIfNeeded()
@@ -393,5 +403,107 @@ struct TreatmentEditorView: View {
             Text(helperText)
                 .foregroundStyle(Color(.systemRed))
         }
+    }
+}
+
+/// The dose calculator under a new carb entry (Experimental, off by default): arithmetic on the logged
+/// treatments and the model's numbers, never medical advice.
+private struct DoseCalculatorSection: View {
+    @ObservedObject var viewModel: TreatmentEditorViewModel
+
+    var body: some View {
+        Section(header: Text(ExperimentalTexts.text("doseCalculator", "Dose calculator")),
+                footer: Text(ExperimentalTexts.text("doseCalculatorFooter", "Not medical advice. Check it against your own rules."))) {
+            if let warning = viewModel.doseWarning {
+                Label(UncoveredInsulinChip.text(units: warning.uncoveredUnits, isVeryLow: warning.level == .veryLow),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(warning.level == .veryLow ? Color(.systemRed) : Color(.systemOrange))
+            }
+            if let advice = viewModel.doseAdvice {
+                content(advice)
+            }
+            if viewModel.logsSuggestedInsulin || offersInsulin {
+                Toggle(ExperimentalTexts.text("doseAlsoLog", "Also log this insulin"), isOn: $viewModel.logsSuggestedInsulin)
+                if viewModel.logsSuggestedInsulin {
+                    LabeledContent(ExperimentalTexts.text("insulin", "Insulin")) {
+                        HStack(spacing: 6) {
+                            TextField("0", text: Binding(get: { viewModel.suggestedInsulinAmount },
+                                                         set: { viewModel.editSuggestedInsulinAmount($0) }))
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .textFieldStyle(.plain)
+                                .foregroundStyle(Color(.colorSecondary))
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                            Text(TreatmentType.Insulin.unit()).foregroundStyle(Color(.colorTertiary))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var offersInsulin: Bool {
+        if case .suggestion(let suggestion)? = viewModel.doseAdvice { return suggestion.totalUnits > 0 }
+        return false
+    }
+
+    private func units(_ value: Double) -> String {
+        String(format: ExperimentalTexts.text("unitsValue", "%@ U"), value.formatted(.number.precision(.fractionLength(0...2))))
+    }
+
+    private func glucose(_ mgDl: Double) -> String {
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+        return "\(mgDl.mgDlToMmolAndToString(mgDl: isMgDl)) \(isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)"
+    }
+
+    @ViewBuilder private func content(_ advice: ExperimentalDoseCalculator.Advice) -> some View {
+        switch advice {
+        case .suggestion(let suggestion):
+            LabeledContent(ExperimentalTexts.text("doseSuggested", "Suggested dose")) {
+                Text(units(suggestion.totalUnits)).font(.title3.weight(.semibold)).monospacedDigit()
+            }
+            note(breakdown(suggestion))
+            note(context(suggestion))
+        case .low(let mgDl):
+            note(String(format: ExperimentalTexts.text("doseLow", "Glucose is %@: treat the low first. No dose is suggested."), glucose(mgDl)),
+                 color: Color(.systemRed))
+        case .needsOwnValues:
+            note(ExperimentalTexts.text("doseNeedsValues", "Set your carb ratio and insulin sensitivity first: Settings > Experimental features > Treatments and devices > Dose calculator."))
+        case .externalInsulin:
+            note(ExperimentalTexts.text("doseExternalInsulin", "Your pump or loop system owns insulin on board, so no dose is worked out here."))
+        case .notNow:
+            note(ExperimentalTexts.text("doseNotNow", "A dose is suggested only for a meal within 15 minutes of now."))
+        case .noTreatments:
+            note(ExperimentalTexts.text("doseNoTreatments", "The treatments could not be read."))
+        case .noCarbs:
+            note(ExperimentalTexts.text("doseNoCarbs", "Enter the carbs for a suggestion."))
+        case .tooMuch:
+            note(ExperimentalTexts.text("doseTooMuch", "The result is over 50 U: check the carbs and your numbers."), color: Color(.systemRed))
+        }
+    }
+
+    private func note(_ text: String, color: Color = Color(.colorSecondary)) -> some View {
+        Text(text).font(.footnote).foregroundStyle(color)
+    }
+
+    /// "Food 4 U + correction 0.75 U (insulin on board -1.25 U)".
+    private func breakdown(_ suggestion: ExperimentalDoseCalculator.Suggestion) -> String {
+        var parts = [String(format: ExperimentalTexts.text("doseFood", "Food %@"), units(suggestion.foodUnits))]
+        if suggestion.correctionUnits > 0 {
+            parts.append(String(format: ExperimentalTexts.text("doseCorrection", "correction %@"), units(suggestion.correctionUnits)))
+        }
+        if suggestion.creditUnits > 0 {
+            parts.append(String(format: ExperimentalTexts.text("doseCredit", "insulin on board -%@"), units(suggestion.creditUnits)))
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private func context(_ suggestion: ExperimentalDoseCalculator.Suggestion) -> String {
+        guard let mgDl = suggestion.glucoseMgDl else {
+            return ExperimentalTexts.text("doseNoReading", "No reading in the last 15 minutes: food only, no correction.")
+        }
+        return String(format: ExperimentalTexts.text("doseContext", "Glucose %@, %@ on board."), glucose(mgDl),
+                      units(suggestion.insulinOnBoard))
     }
 }

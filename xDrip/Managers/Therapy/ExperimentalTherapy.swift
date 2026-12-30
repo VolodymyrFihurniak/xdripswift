@@ -170,6 +170,9 @@ extension UserDefaults {
         static let doseHintsEnabled = "experimentalDoseHintsEnabled"
         static let doseTarget = "experimentalDoseTargetMgDl"
         static let doseHintInRange = "experimentalDoseHintCorrectInRange"
+        static let doseCalculator = "experimentalDoseCalculatorEnabled"
+        static let uncoveredInsulinWarning = "experimentalUncoveredInsulinWarningEnabled"
+        static let uncoveredInsulinNoCarbs = "experimentalUncoveredInsulinWarningWithoutCarbs"
         static let muteHighWhileFalling = "experimentalMuteHighWhileFalling"
         static let smartAlerting = "experimentalSmartAlerting"
         static let signalRestored = "experimentalSignalRestoredNotification"
@@ -248,6 +251,37 @@ extension UserDefaults {
     var experimentalDoseHintCorrectInRange: Bool {
         get { bool(forKey: ExperimentalKey.doseHintInRange) }
         set { set(newValue, forKey: ExperimentalKey.doseHintInRange) }
+    }
+
+    /// Glucy's dose calculator under a new carb entry. Off by default.
+    var experimentalDoseCalculatorEnabled: Bool {
+        get { bool(forKey: ExperimentalKey.doseCalculator) }
+        set { set(newValue, forKey: ExperimentalKey.doseCalculator) }
+    }
+
+    /// Warns when the insulin acting soon is not covered by the carbs absorbing soon. Off by default.
+    var experimentalUncoveredInsulinWarning: Bool {
+        get { bool(forKey: ExperimentalKey.uncoveredInsulinWarning) }
+        set { set(newValue, forKey: ExperimentalKey.uncoveredInsulinWarning) }
+    }
+
+    /// Glucy "warn without carbs on board": only for someone who logs all their food. Off by default.
+    var experimentalUncoveredInsulinWithoutCarbs: Bool {
+        get { bool(forKey: ExperimentalKey.uncoveredInsulinNoCarbs) }
+        set { set(newValue, forKey: ExperimentalKey.uncoveredInsulinNoCarbs) }
+    }
+
+    /// The low and urgent low marks behind the dose calculator and the uncovered insulin warning, with
+    /// xDrip's defaults while unset.
+    var experimentalDoseMarksMgDl: (low: Double, urgentLow: Double) {
+        (low: lowMarkValue > 0 ? lowMarkValue : ConstantsBGGraphBuilder.defaultLowMarkInMgdl,
+         urgentLow: urgentLowMarkValue > 0 ? urgentLowMarkValue : ConstantsBGGraphBuilder.defaultUrgentLowMarkInMgdl)
+    }
+
+    /// The person has set the carb ratio and the sensitivity (typed or applied from a suggestion). The
+    /// dose calculator suggests nothing from the preset values.
+    var experimentalHasOwnDoseValues: Bool {
+        object(forKey: ExperimentalKey.predictionCarbRatio) != nil && object(forKey: ExperimentalKey.predictionSensitivity) != nil
     }
 
     /// JugglucoNG: the high alarm stays quiet while glucose is already falling. Off by default.
@@ -1489,6 +1523,167 @@ enum DoseHintCalculator {
         let units = (needed / penStepUnits + 1e-4).rounded(.down) * penStepUnits
         guard units >= penStepUnits else { return nil }
         return Hint(isCarbs: false, amount: units, targetMgDl: targetMgDl, minutesAhead: nil)
+    }
+}
+
+// MARK: - Dose calculator (Glucy data/journal/JournalDoseCalculator.kt)
+
+/// The dose suggested under a new carb entry: Glucy's arithmetic (food by the carb ratio, a correction
+/// down to the dose target, the insulin on board counted against the correction only) with stricter
+/// rules here. It never uses the preset carb ratio or sensitivity, suggests nothing below the low value,
+/// and rounds down to the pen step (Glucy rounds to the nearest half unit and gives at least half a
+/// unit). Arithmetic on the logged treatments, never medical advice.
+enum ExperimentalDoseCalculator {
+    struct Reading: Equatable, Sendable {
+        let date: Date
+        let mgDl: Double
+    }
+
+    struct Request: Sendable {
+        var carbs: Double?
+        var protein: Double?
+        var fat: Double?
+        var macrosEnabled = false
+        var mealDate: Date
+        /// The newest glucose reading; ignored when older than `DoseHintCalculator.maximumReadingAge`.
+        var reading: Reading?
+        /// Units of the forecast's insulins still to act; nil when the treatments could not be read.
+        var insulinOnBoard: Double?
+        var carbRatio: Double
+        var sensitivityMgDl: Double
+        var targetMgDl: Double
+        var lowMgDl: Double
+        var stepUnits: Double
+        /// The person set the carb ratio and the sensitivity; the presets are never used for a dose.
+        var hasOwnValues: Bool
+        /// A pump or an AID system owns insulin on board.
+        var externalInsulin: Bool
+    }
+
+    struct Suggestion: Equatable, Sendable {
+        let foodUnits: Double
+        let correctionUnits: Double
+        /// Insulin on board counted against the correction, never against the food.
+        let creditUnits: Double
+        /// Food plus correction, rounded down to the pen step.
+        let totalUnits: Double
+        /// The reading the correction used; nil without one from the last 15 minutes (food only).
+        let glucoseMgDl: Double?
+        let insulinOnBoard: Double
+    }
+
+    enum Advice: Equatable, Sendable {
+        case externalInsulin, needsOwnValues, notNow, noTreatments, noCarbs, tooMuch
+        case low(mgDl: Double)
+        case suggestion(Suggestion)
+    }
+
+    static let maximumUnits = 50.0
+    /// A meal logged further from now than this gets no suggestion: the glucose and insulin on board of
+    /// now say nothing about it.
+    static let mealTimeTolerance: TimeInterval = 15 * 60
+
+    /// Glucy `insulinForCarbs` before rounding. A nil glucose adds no correction.
+    static func units(doseCarbs: Double, glucoseMgDl: Double?, carbRatio: Double, sensitivityMgDl: Double,
+                      targetMgDl: Double, insulinOnBoard: Double) -> (food: Double, correction: Double, credit: Double)? {
+        guard doseCarbs.isFinite, doseCarbs > 0, carbRatio.isFinite, carbRatio > 0 else { return nil }
+        var needed = 0.0
+        if let glucose = glucoseMgDl {
+            guard glucose.isFinite, glucose > 0, sensitivityMgDl.isFinite, sensitivityMgDl > 0,
+                  targetMgDl.isFinite, targetMgDl > 0 else { return nil }
+            needed = max((glucose - targetMgDl) / sensitivityMgDl, 0)
+        }
+        let onBoard = insulinOnBoard.isFinite && insulinOnBoard > 0 ? insulinOnBoard : 0
+        let credit = min(needed, onBoard)
+        return (food: doseCarbs / carbRatio, correction: max(needed - credit, 0), credit: credit)
+    }
+
+    /// Down to the step, never up.
+    static func roundedDown(_ units: Double, step: Double) -> Double {
+        let step = step.isFinite && step > 0 ? step : DoseHintCalculator.penStepUnits
+        return (units / step + 1e-4).rounded(.down) * step
+    }
+
+    /// Insulin of the forecast's insulins still to act at `date`, as the dose hints count it.
+    static func insulinOnBoard(treatments: [ExperimentalTreatment], model: ExperimentalPredictionModel, at date: Date) -> Double {
+        InsulinActivityStack.onBoard(treatments: treatments, at: date, bolusDefault: model.bolusInsulin,
+                                     basalDefault: model.basalInsulin, bodyWeightKg: model.bodyWeightKg)
+            .filter { $0.insulin.countsTowardPrediction }.reduce(0) { $0 + $1.units }
+    }
+
+    static func advice(_ request: Request, now: Date) -> Advice {
+        if request.externalInsulin { return .externalInsulin }
+        guard request.hasOwnValues else { return .needsOwnValues }
+        guard abs(now.timeIntervalSince(request.mealDate)) <= mealTimeTolerance else { return .notNow }
+        guard let onBoard = request.insulinOnBoard else { return .noTreatments }
+        let reading = request.reading.flatMap { reading -> Reading? in
+            let age = now.timeIntervalSince(reading.date)
+            let fresh = age >= 0 && age <= DoseHintCalculator.maximumReadingAge
+            return fresh && reading.mgDl.isFinite && reading.mgDl > 0 ? reading : nil
+        }
+        if let reading, reading.mgDl < request.lowMgDl { return .low(mgDl: reading.mgDl) }
+        guard let carbs = request.carbs, carbs.isFinite, carbs > 0 else { return .noCarbs }
+        let tail = request.macrosEnabled
+            ? ExperimentalFoodMath.tailEquivalentCarbs(protein: request.protein ?? 0, fat: request.fat ?? 0) : 0
+        guard let units = units(doseCarbs: carbs + tail, glucoseMgDl: reading?.mgDl, carbRatio: request.carbRatio,
+                                sensitivityMgDl: request.sensitivityMgDl, targetMgDl: request.targetMgDl,
+                                insulinOnBoard: onBoard) else { return .needsOwnValues }
+        let total = roundedDown(units.food + units.correction, step: request.stepUnits)
+        guard total.isFinite, total <= maximumUnits else { return .tooMuch }
+        return .suggestion(Suggestion(foodUnits: units.food, correctionUnits: units.correction, creditUnits: units.credit,
+                                      totalUnits: total, glucoseMgDl: reading?.mgDl, insulinOnBoard: onBoard))
+    }
+}
+
+// MARK: - Uncovered insulin (Glucy IobCobRisk.java)
+
+/// Insulin acting soon that the carbs absorbing soon do not cover, projected with the sensitivity onto
+/// the current glucose. A correction while high lands in range and warns about nothing.
+enum ExperimentalIobCobRisk {
+    enum Level: Equatable, Sendable { case none, borderline, veryLow }
+
+    struct Warning: Equatable, Sendable {
+        let level: Level
+        /// Units acting in the next 30 minutes that no carbs absorbing then cover.
+        let uncoveredUnits: Double
+    }
+
+    static let windowMinutes = 30.0
+
+    /// Glucy `IobCobRisk.classify`; invalid settings fall back to its defaults.
+    static func classify(iobUnits: Double, cobGrams: Double, carbRatio: Double, sensitivityMgDl: Double,
+                         glucoseMgDl: Double, lowMgDl: Double, veryLowMgDl: Double) -> Level {
+        guard iobUnits.isFinite, iobUnits > 0, glucoseMgDl.isFinite, glucoseMgDl > 0 else { return .none }
+        let carbs = cobGrams.isFinite && cobGrams > 0 ? cobGrams : 0
+        let ratio = carbRatio.isFinite && carbRatio > 0 ? carbRatio : ExperimentalPredictionModel.defaultCarbRatio
+        let sensitivity = sensitivityMgDl.isFinite && sensitivityMgDl > 0 ? sensitivityMgDl
+            : ExperimentalPredictionModel.defaultInsulinSensitivityMgDl
+        let low = lowMgDl.isFinite && lowMgDl > 0 ? lowMgDl : 70
+        let veryLow = min(veryLowMgDl.isFinite && veryLowMgDl > 0 ? veryLowMgDl : 54, low)
+        let uncovered = max(0, iobUnits - carbs / ratio)
+        guard uncovered > 0 else { return .none }
+        let projected = glucoseMgDl - uncovered * sensitivity
+        if projected < veryLow { return .veryLow }
+        return projected < low ? .borderline : .none
+    }
+
+    /// Glucy's notification check (`JournalIobAccess`): the next 30 minutes of insulin against the next
+    /// 30 minutes of carbs. Without carbs on board it warns only when asked to, because it cannot tell
+    /// unlogged food from none.
+    static func warning(treatments: [ExperimentalTreatment], model: ExperimentalPredictionModel, glucoseMgDl: Double,
+                        lowMgDl: Double, veryLowMgDl: Double, includesNoCarbs: Bool, at now: Date) -> Warning? {
+        let logged = treatments.filter { $0.date <= now }
+        let onBoard = PredictedLowEvidence.carbsOnBoard(treatments: logged, model: model, at: now)
+        guard onBoard > 0 || includesNoCarbs else { return nil }
+        let later = now.addingTimeInterval(windowMinutes * 60)
+        let carbs = max(onBoard - PredictedLowEvidence.carbsOnBoard(treatments: logged, model: model, at: later), 0)
+        let insulin = PredictedLowEvidence.insulin(treatments: logged, model: model, at: now).next30
+        let parameters = model.parameters(at: now)
+        let level = classify(iobUnits: insulin, cobGrams: carbs, carbRatio: parameters.carbRatio,
+                             sensitivityMgDl: parameters.insulinSensitivityMgDl, glucoseMgDl: glucoseMgDl,
+                             lowMgDl: lowMgDl, veryLowMgDl: veryLowMgDl)
+        guard level != .none else { return nil }
+        return Warning(level: level, uncoveredUnits: insulin - carbs / max(parameters.carbRatio, 1))
     }
 }
 
@@ -2872,6 +3067,8 @@ enum ExperimentalChartInputs {
                 defaults.experimentalPredictionAdaptive.description, defaults.experimentalDoseHintsEnabled.description,
                 defaults.experimentalDoseTargetMgDl.description, defaults.experimentalDoseHintCorrectInRange.description,
                 defaults.experimentalPredictionBlend.description, defaults.experimentalPredictionRange.description,
+                defaults.experimentalUncoveredInsulinWarning.description, defaults.experimentalUncoveredInsulinWithoutCarbs.description,
+                defaults.urgentLowMarkValue.description,
                 defaults.healthActivityShowsSteps.description, defaults.healthActivityShowsHeartRate.description].joined(separator: "|")
     }
 
@@ -2946,7 +3143,10 @@ enum ExperimentalChartInputs {
         let wantsPrediction = defaults.experimentalPredictionEnabled && atPresent
         let wantsInsulin = defaults.experimentalInsulinsEnabled && showsInsulin
         let wantsHint = defaults.experimentalDoseHintsEnabled && showsInsulin && atPresent
-        guard wantsPrediction || wantsInsulin || wantsHint else { return plots }
+        // A pump or AID system owns insulin on board: the logged treatments would not be the whole story.
+        let wantsUncovered = defaults.experimentalUncoveredInsulinWarning && showsInsulin && atPresent
+            && defaults.dataFlowPolicy.externalIOBSource == nil
+        guard wantsPrediction || wantsInsulin || wantsHint || wantsUncovered else { return plots }
 
         let futureEnd = now.addingTimeInterval(TimeInterval(model.horizonMinutes * 60))
         let lookBack = max(ExperimentalPredictionModel.lookBack, wantsInsulin ? insulinLookBack(basal: model.basalInsulin) : 0)
@@ -2988,15 +3188,25 @@ enum ExperimentalChartInputs {
             let recent = zip(chartState.bgReadingDates, chartState.bgReadingValues)
                 .filter { $0.0 >= now.addingTimeInterval(-40 * 60) && $0.0 <= now }.map { (date: $0.0, mgDl: $0.1) }
             // All insulin of the forecast's insulins still to act, doses before onset included (IOB, not eIOB).
-            let onBoard = InsulinActivityStack.onBoard(treatments: treatments, at: now, bolusDefault: model.bolusInsulin,
-                                                       basalDefault: model.basalInsulin, bodyWeightKg: model.bodyWeightKg)
-                .filter { $0.insulin.countsTowardPrediction }.reduce(0) { $0 + $1.units }
+            let onBoard = ExperimentalDoseCalculator.insulinOnBoard(treatments: treatments, model: model, at: now)
             if let hint = DoseHintCalculator.hint(readings: recent, highMgDl: defaults.highMarkValue, targetMgDl: defaults.experimentalDoseTargetMgDl,
                                                   iobUnits: onBoard, insulinSensitivityMgDl: parameters.insulinSensitivityMgDl,
                                                   carbRatio: parameters.carbRatio, correctInRange: defaults.experimentalDoseHintCorrectInRange, now: now) {
                 plots.doseHint = GlucoseChartExperimentalPlots.DoseHint(isCarbs: hint.isCarbs, amount: hint.amount, targetMgDl: hint.targetMgDl,
                                                                         minutesAhead: hint.minutesAhead)
             }
+        }
+
+        if wantsUncovered,
+           let latest = zip(chartState.bgReadingDates, chartState.bgReadingValues)
+               .filter({ $0.0 <= now && now.timeIntervalSince($0.0) <= DoseHintCalculator.maximumReadingAge })
+               .max(by: { $0.0 < $1.0 }),
+           let warning = ExperimentalIobCobRisk.warning(treatments: treatments, model: model, glucoseMgDl: latest.1,
+                                                        lowMgDl: defaults.experimentalDoseMarksMgDl.low,
+                                                        veryLowMgDl: defaults.experimentalDoseMarksMgDl.urgentLow,
+                                                        includesNoCarbs: defaults.experimentalUncoveredInsulinWithoutCarbs, at: now) {
+            plots.uncoveredInsulin = GlucoseChartExperimentalPlots.UncoveredInsulin(units: warning.uncoveredUnits,
+                                                                                    isVeryLow: warning.level == .veryLow)
         }
 
         if wantsInsulin {

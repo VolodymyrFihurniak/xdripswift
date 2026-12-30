@@ -350,6 +350,16 @@ distance-coloured **outline** of the objects (`edges`: the nearer of two neighbo
 and advice (good 30 to 55 cm turns the ring green); while analysing, the photo with the overlay and a sweeping light (still with Reduce Motion). Frames come from `AVCaptureDepthDataOutput` at
 about 8 fps. Settings buttons use `FoodPhotoButtonStyle` (primary/secondary/destructive) and model cards instead of blue text links. Form layout rule: rows with a clear `listRowBackground` live only in sections of such rows (`foodPhotoPlainRow`); buttons and notes inside an ordinary card use `foodPhotoInnerRow`, otherwise the grouped card is cut in pieces. Python reference for the new tests: `tools/food_photo_models_reference.py`.
 
+Dose calculator and uncovered insulin warning (`docs/experimental-features.md` "Dose calculator", Settings → Experimental features → Treatments and devices → Meals; keys
+`experimentalDoseCalculatorEnabled` / `experimentalUncoveredInsulinWarningEnabled` / `experimentalUncoveredInsulinWarningWithoutCarbs`, all off; Glucy
+`JournalDoseCalculator.insulinForCarbs` + `IobCobRisk.classify`; **uncompiled, never tried on a phone**): pure `ExperimentalDoseCalculator` / `ExperimentalIobCobRisk`
+in ExperimentalTherapy.swift; editor section `DoseCalculatorSection` + `updateDoseAdvice` (view model, new carb entries only), Home chip `UncoveredInsulinChip`
+(`GlucoseChartExperimentalPlots.uncoveredInsulin`). Deliberate deviations from Glucy: never the preset ratio or sensitivity (both keys must exist), rounded down to
+the pen step (Glucy: nearest 0.5 U, at least 0.5), nothing below the low mark or for a meal over 15 min from now, nothing while a pump or AID owns IOB, the risk is a
+line on screen, not a notification. The paired insulin entry is written only with its toggle on, and an unedited amount is cleared when the suggestion goes away.
+Vectors: `tools/dose_calculator_reference/run.py <Glucy clone>` (Glucy's code and tests unchanged on the JVM against the Python port `port.py`); tests
+`ExperimentalDoseCalculatorTests` at the end of `ExperimentalFeaturesTests.swift`.
+
 Amount assist (`TreatmentAmountAssist`, JugglucoNG `JournalAmountAssist`, no setting): stepper step and
 usual amount in `TreatmentEditorViewModel` from xDrip-typed entries (`enteredBy` nil or the app name).
 
