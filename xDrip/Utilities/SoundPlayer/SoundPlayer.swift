@@ -16,6 +16,9 @@ extension AVAudioPlayer: AlarmAudioPlaying {}
 
 /// Where an alarm sound file is: the bundled sounds first, then the ones the person imported.
 enum AlarmSoundFiles {
+    /// Plays nothing: for a notification that should only vibrate, and to keep the app running while a sound waits.
+    static let silence = "20ms-of-silence.caf"
+
     /// iOS looks here, besides the app bundle, for the sound of a notification.
     static var importedDirectory: URL {
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
@@ -135,9 +138,6 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     // Audio route negotiation must not block the main thread.
     private static let activationQueue = DispatchQueue(label: "SoundPlayer.audioSessionActivation")
 
-    /// Silence that keeps the app running while a delayed sound waits for its time.
-    private static let silenceFileName = "20ms-of-silence.caf"
-
     private var audioPlayer: AlarmAudioPlaying?
     /// The sound that waits while the phone only vibrates.
     private var delayedPlayer: AlarmAudioPlaying?
@@ -230,7 +230,7 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             let sound = try preparedPlayer(for: soundFileName, loops: repeatSound)
             if startDelay > 0 {
                 delayedPlayer = sound
-                audioPlayer = try preparedPlayer(for: Self.silenceFileName, loops: true)
+                audioPlayer = try preparedPlayer(for: AlarmSoundFiles.silence, loops: true)
                 let waitingID = playbackID
                 cancelDelayedStart = scheduleStart(startDelay) { [weak self] in self?.startDelayedSound(waitingID) }
             } else {

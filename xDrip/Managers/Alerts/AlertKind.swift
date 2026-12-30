@@ -1652,6 +1652,30 @@ extension UNNotificationSetting {
     }
 }
 
+// MARK: - Vibrate first
+
+/// Vibrate first (Settings > Alerts and notifications > Alerting): an immediate alarm only vibrates for a few seconds
+/// before its sound, so that it can be answered without waking anyone. Urgent Low always sounds at once.
+enum AlarmVibrateFirstPolicy {
+    static let choices = [0, 5, 10, 20]
+
+    /// Seconds the sound waits, 0 for none. `soundFileName` is nil for the default iOS sound and "" for no sound.
+    static func soundDelay(configured: Int, kind: AlertKind, vibrates: Bool, soundFileName: String?,
+                           allowsVibration: Bool, ringsSystemAlarm: Bool) -> TimeInterval {
+        guard configured > 0, kind != .verylow, vibrates, soundFileName != "", allowsVibration, !ringsSystemAlarm else { return 0 }
+        return TimeInterval(configured)
+    }
+
+    /// The second notification of an alarm that is not played by the app: it brings the sound.
+    static func delayedSoundIdentifier(for kind: AlertKind) -> String {
+        kind.notificationIdentifier() + ".delayedSound"
+    }
+
+    static func isNotification(_ identifier: String, of kind: AlertKind) -> Bool {
+        identifier == kind.notificationIdentifier() || identifier == delayedSoundIdentifier(for: kind)
+    }
+}
+
 // MARK: - Alarms that ring through Silent mode
 
 /// Which alarms may also ring as an iOS system alarm (AlarmKit, iOS 26 and later), which the silent switch and a Focus

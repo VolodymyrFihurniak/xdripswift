@@ -193,7 +193,8 @@ public class AlertManager: NSObject {
         applySystemAlarmStops()
         // Keep the repeating alarm available for snoozing from its notification.
         validateRepeatingAlarm()
-        uNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers: alertNotificationIdentifers.filter { $0 != protectedAlarmNotificationIdentifier })
+        let delayedSoundIdentifiers = AlertKind.allCases.map { AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: $0) }
+        uNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers: alertNotificationIdentifers.filter { $0 != protectedAlarmNotificationIdentifier } + delayedSoundIdentifiers)
         
         // Do not return early for Snooze All. Each enabled alert must still evaluate its condition so
         // the consumer log can explain that a real alarm condition was suppressed by the snooze.
@@ -490,7 +491,7 @@ public class AlertManager: NSObject {
         
         // loop through alertKinds to find matching notificationIdentifier
         loop: for alertKind in AlertKind.allCases {
-            if response.notification.request.identifier == alertKind.notificationIdentifier() {
+            if AlarmVibrateFirstPolicy.isNotification(response.notification.request.identifier, of: alertKind) {
                 // user clicked an alert notification, time to stop playing if play
                 stopAlarmSound(alertKind: alertKind, content: response.notification.request.content)
                 answerRingingSystemAlarm(alertKind)
@@ -594,6 +595,11 @@ public class AlertManager: NSObject {
         
         /// check if it's for one of the alert notification
         loop: for alertKind in AlertKind.allCases {
+            if notification.request.identifier == AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: alertKind) {
+                // The alarm is already shown, and in the foreground notifications are silent.
+                completionHandler([])
+                break loop
+            }
             if alertKind.notificationIdentifier() == notification.request.identifier {
                 // it is possible to play the sound, show the content and/or set the badge counter as explained here https://developer.apple.com/documentation/usernotifications/unnotificationpresentationoptions
                 // none of them seems useful here
@@ -835,7 +841,8 @@ public class AlertManager: NSObject {
     }
 
     /// Keep a repeating alarm audible unless an equally urgent or more urgent sound replaces it.
-    func presentImmediateSound(alertKind: AlertKind, alertType: AlertType, entry: AlertEntry?, soundFileName: String?, content: UNMutableNotificationContent) {
+    func presentImmediateSound(alertKind: AlertKind, alertType: AlertType, entry: AlertEntry?, soundFileName: String?, content: UNMutableNotificationContent,
+                               soundDelay: TimeInterval = 0) {
         guard soundFileName != "" else { return }
         if let active = activeAlarm, active.repeats {
             if active.kind == alertKind {
@@ -847,7 +854,14 @@ public class AlertManager: NSObject {
 
         stopAlarmSound()
         guard alertType.overridemute else {
-            content.sound = soundFileName.map { UNNotificationSound(named: UNNotificationSoundName($0)) } ?? .default
+            let sound = soundFileName.map { UNNotificationSound(named: UNNotificationSoundName($0)) } ?? .default
+            guard soundDelay > 0 else {
+                content.sound = sound
+                return
+            }
+            // Vibrate first: this notification only vibrates, a second one brings the sound.
+            scheduleDelayedSound(alertKind, sound: sound, content: content, after: soundDelay)
+            content.sound = UNNotificationSound(named: UNNotificationSoundName(AlarmSoundFiles.silence))
             return
         }
         guard let soundPlayer else { return }
@@ -859,16 +873,39 @@ public class AlertManager: NSObject {
         let repeatVibration: (() -> Void)? = alertType.vibrate ? { [weak alertType] in
             if alertType?.vibrate == true { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
         } : nil
-        soundPlayer.playSound(soundFileName: soundFileName ?? "xdripalert.aif", repeatSound: repeats, repeatVibration: repeatVibration) { [weak self] in
+        soundPlayer.playSound(soundFileName: soundFileName ?? "xdripalert.aif", repeatSound: repeats, repeatVibration: repeatVibration,
+                              startDelay: soundDelay) { [weak self] in
             guard let self, self.activeAlarm?.cycleID == cycleID else { return }
             self.activeAlarm = nil
         }
     }
 
+    /// The second notification of an alarm that vibrates first. It is not removed when pending alarms are rebuilt,
+    /// only when the alarm is answered or another sound takes its place.
+    private func scheduleDelayedSound(_ kind: AlertKind, sound: UNNotificationSound, content: UNMutableNotificationContent, after delay: TimeInterval) {
+        guard let delayed = content.mutableCopy() as? UNMutableNotificationContent else { return }
+        delayed.sound = sound
+        delayed.attachments = []
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
+        let request = UNNotificationRequest(identifier: AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: kind), content: delayed, trigger: trigger)
+        uNUserNotificationCenter.add(request) { error in
+            if let error {
+                trace("in scheduleDelayedSound, could not add the notification: %{public}@", log: self.log,
+                      category: ConstantsLog.categoryAlertManager, type: .error, error.localizedDescription)
+            }
+        }
+    }
+
+    private func cancelDelayedSounds(_ alertKind: AlertKind?) {
+        let kinds = alertKind.map { [$0] } ?? Array(AlertKind.allCases)
+        uNUserNotificationCenter.removePendingNotificationRequests(withIdentifiers: kinds.map { AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: $0) })
+    }
+
     /// Ignore actions from notifications or pickers created for an older alarm.
     func stopAlarmSound(alertKind: AlertKind? = nil, cycleID: String? = nil, content: UNNotificationContent? = nil) {
-        // An answered or replaced alarm is no longer read aloud.
+        // An answered or replaced alarm is no longer read aloud, and its sound no longer waits.
         alarmSpeaker.cancel(kind: alertKind)
+        cancelDelayedSounds(alertKind)
         if let alertKind {
             guard let active = activeAlarm, active.kind == alertKind else { return }
             let expectedCycleID = cycleID ?? (content?.userInfo[Self.playbackCycleKey] as? String)
@@ -1457,6 +1494,10 @@ public class AlertManager: NSObject {
             // type without sound and the quiet window silence it like any other sound.
             let ringsSystemAlarm = SystemAlarmPolicy.kinds.contains(alertKind) && quietDelivery.allowsSound && soundToSet != ""
                 && systemAlarms.canRing(alertKind)
+            // Vibrate first: the sound of an immediate alarm waits, so does what is said about it.
+            let soundDelay = delayInSecondsToUse > 0 ? 0 : AlarmVibrateFirstPolicy.soundDelay(
+                configured: UserDefaults.standard.alarmSoundDelaySeconds, kind: alertKind, vibrates: currentAlertEntry.alertType.vibrate,
+                soundFileName: soundToSet, allowsVibration: quietDelivery.allowsVibration, ringsSystemAlarm: ringsSystemAlarm)
             if !quietDelivery.allowsSound {
                 content.sound = nil
                 trace("alert '%{public}@' raised without sound: quiet window", log: log, category: ConstantsLog.categoryAlertManager,
@@ -1466,7 +1507,8 @@ public class AlertManager: NSObject {
                 stopAlarmSound()
                 content.sound = nil
             } else if delayInSecondsToUse == 0 {
-                presentImmediateSound(alertKind: alertKind, alertType: applicableAlertType, entry: currentAlertEntry, soundFileName: soundToSet, content: content)
+                presentImmediateSound(alertKind: alertKind, alertType: applicableAlertType, entry: currentAlertEntry, soundFileName: soundToSet, content: content,
+                                      soundDelay: soundDelay)
             } else if let soundToSet {
                 if !soundToSet.isEmpty {
                     content.sound = UNNotificationSound(named: UNNotificationSoundName(soundToSet))
@@ -1479,7 +1521,7 @@ public class AlertManager: NSObject {
             // the sound began. A system alarm rings over the app's voice, so nothing is said then.
             let spokenGlucose = includesGlucose ? lastBgReading?.unitizedString(unitIsMgDl: isMgDl) : nil
             if delayInSecondsToUse == 0, quietDelivery.allowsSound, soundToSet != "", !ringsSystemAlarm {
-                speakAlarm(alertKind, glucose: spokenGlucose, after: ConstantsAlerts.spokenAlarmDelayInSeconds)
+                speakAlarm(alertKind, glucose: spokenGlucose, after: soundDelay + ConstantsAlerts.spokenAlarmDelayInSeconds)
             }
 
             // create the trigger, only for notifications with delay

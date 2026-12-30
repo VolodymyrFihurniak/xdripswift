@@ -24,6 +24,9 @@ fileprivate enum Setting:Int, CaseIterable {
 
     /// Reads fired alarms aloud.
     case speakAlarms = 6
+
+    /// How long a fired alarm only vibrates before its sound.
+    case vibrateFirst = 7
     
 }
 
@@ -92,7 +95,8 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
             ]
         case .behaviour:
             return [
-                nativeSettingsRow(id: "alerts.speakAlarms", index: Setting.speakAlarms.rawValue, sectionID: sectionID)
+                nativeSettingsRow(id: "alerts.speakAlarms", index: Setting.speakAlarms.rawValue, sectionID: sectionID),
+                nativeSettingsRow(id: "alerts.vibrateFirst", index: Setting.vibrateFirst.rawValue, sectionID: sectionID)
             ]
         case .sensorHealth:
             return [
@@ -169,6 +173,14 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
             return .nothing
         case .speakAlarms:
             return .nothing
+        case .vibrateFirst:
+            let choices = AlarmVibrateFirstPolicy.choices
+            return .selectFromList(title: Texts_SettingsView.vibrateFirst, data: choices.map(vibrateFirstLabel),
+                                   selectedRow: choices.firstIndex(of: UserDefaults.standard.alarmSoundDelaySeconds) ?? 0,
+                                   actionTitle: nil, cancelTitle: nil, actionHandler: { index in
+                guard choices.indices.contains(index) else { return }
+                UserDefaults.standard.alarmSoundDelaySeconds = choices[index]
+            }, cancelHandler: nil, didSelectRowHandler: nil)
             
         case .volumeTestSoundPlayer:
             
@@ -239,6 +251,8 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
             return Texts_SettingsView.preferLargeSnoozeScreen
         case .speakAlarms:
             return Texts_SettingsView.speakAlarms
+        case .vibrateFirst:
+            return Texts_SettingsView.vibrateFirst
             
         case .volumeTestSoundPlayer:
             return Texts_SettingsView.volumeTestSoundPlayer
@@ -255,7 +269,7 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
         
         switch setting {
 
-        case .alertTypes, .alerts:
+        case .alertTypes, .alerts, .vibrateFirst:
             
             return .disclosure
 
@@ -271,7 +285,12 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
     }
     
     func detailedText(index: Int) -> String? {
-        return nil
+        guard Setting(rawValue: index) == .vibrateFirst else { return nil }
+        return vibrateFirstLabel(UserDefaults.standard.alarmSoundDelaySeconds)
+    }
+
+    private func vibrateFirstLabel(_ seconds: Int) -> String {
+        seconds > 0 ? String(format: Texts_SettingsView.vibrateFirstSeconds, seconds) : Texts_SettingsView.vibrateFirstOff
     }
     
 }

@@ -2107,4 +2107,7 @@
 
 "alarms.behaviour.section" = "Поведінка та озвучення";
 "alarms.speak" = "Озвучувати тривоги";
-"alarms.behaviour.footer" = "Голос чути навіть у беззвучному режимі.";
+"alarms.behaviour.footer" = "Голос чути навіть у беззвучному режимі. Дуже низька глюкоза звучить одразу.";
+"alarms.vibrateFirst" = "Спочатку вібрація";
+"alarms.vibrateFirst.off" = "Вимкнено";
+"alarms.vibrateFirst.seconds" = "%d секунд";

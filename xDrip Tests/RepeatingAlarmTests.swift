@@ -302,6 +302,53 @@ final class RepeatingAlarmTests: XCTestCase {
         XCTAssertTrue(h.sound.isPlaying())
     }
 
+    func testVibrateFirstNeverDelaysUrgentLowOrAlarmsWithoutSoundOrVibration() {
+        func delay(_ kind: AlertKind, configured: Int = 10, vibrates: Bool = true, sound: String? = "a.caf",
+                   allows: Bool = true, system: Bool = false) -> TimeInterval {
+            AlarmVibrateFirstPolicy.soundDelay(configured: configured, kind: kind, vibrates: vibrates, soundFileName: sound,
+                                               allowsVibration: allows, ringsSystemAlarm: system)
+        }
+        XCTAssertEqual(delay(.low), 10)
+        XCTAssertEqual(delay(.high, sound: nil), 10)
+        XCTAssertEqual(delay(.verylow), 0)
+        XCTAssertEqual(delay(.low, configured: 0), 0)
+        XCTAssertEqual(delay(.low, vibrates: false), 0)
+        XCTAssertEqual(delay(.low, sound: ""), 0)
+        XCTAssertEqual(delay(.low, allows: false), 0)
+        XCTAssertEqual(delay(.low, system: true), 0)
+    }
+
+    func testVibrateFirstDelaysTheAppSoundOrSendsASecondNotification() async {
+        let center = TestAlertNotificationCenter()
+        let (core, manager, type, h) = setupAlarm(notificationCenter: center)
+        defer {
+            manager.stopAlarmSound()
+            withExtendedLifetime(core) {}
+        }
+        // Played by the app: the silence first, then the sound.
+        manager.presentImmediateSound(alertKind: .low, alertType: type, entry: nil, soundFileName: "xdripalert.aif",
+                                      content: UNMutableNotificationContent(), soundDelay: 10)
+        XCTAssertEqual(h.players.count, 2)
+        XCTAssertEqual(h.delayedStarts.count, 1)
+        manager.stopAlarmSound()
+
+        // Not overriding mute: the notification only vibrates and a second one brings the sound.
+        type.overridemute = false
+        let content = UNMutableNotificationContent()
+        content.title = "Low"
+        manager.presentImmediateSound(alertKind: .low, alertType: type, entry: nil, soundFileName: "xdripalert.aif",
+                                      content: content, soundDelay: 10)
+        XCTAssertNotNil(content.sound)
+        let identifier = AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: .low)
+        var delayed = await center.pendingNotificationRequests().first { $0.identifier == identifier }
+        XCTAssertEqual(delayed?.content.title, "Low")
+        XCTAssertNotNil(delayed?.content.sound)
+        XCTAssertEqual((delayed?.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval, 10)
+        manager.stopAlarmSound(alertKind: .low)
+        delayed = await center.pendingNotificationRequests().first { $0.identifier == identifier }
+        XCTAssertNil(delayed)
+    }
+
     func testSameRepeatingAlarmRecoversWithoutInterruptionEnd() {
         let (core, manager, type, h) = setupAlarm()
         defer {

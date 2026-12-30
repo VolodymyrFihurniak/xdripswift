@@ -832,7 +832,10 @@ class Texts_SettingsView {
 
     static let alarmBehaviourSectionTitle = NSLocalizedString("alarms.behaviour.section", tableName: filename, bundle: .main, value: "Behaviour and voice", comment: "Section of the alarm settings: how fired alarms behave and sound.")
     static let speakAlarms = NSLocalizedString("alarms.speak", tableName: filename, bundle: .main, value: "Speak alarms", comment: "Switch: fired alarms are read aloud with their name and value.")
-    static let alarmBehaviourFooter = NSLocalizedString("alarms.behaviour.footer", tableName: filename, bundle: .main, value: "Speech is heard even in Silent mode.", comment: "Footer of the alarm behaviour section.")
+    static let vibrateFirst = NSLocalizedString("alarms.vibrateFirst", tableName: filename, bundle: .main, value: "Vibrate first", comment: "Row: how long a fired alarm only vibrates before it sounds.")
+    static let vibrateFirstOff = NSLocalizedString("alarms.vibrateFirst.off", tableName: filename, bundle: .main, value: "Off", comment: "Vibrate first is off.")
+    static let vibrateFirstSeconds = NSLocalizedString("alarms.vibrateFirst.seconds", tableName: filename, bundle: .main, value: "%d seconds", comment: "Vibrate first for this many seconds.")
+    static let alarmBehaviourFooter = NSLocalizedString("alarms.behaviour.footer", tableName: filename, bundle: .main, value: "Speech is heard even in Silent mode. Urgent Low is never delayed.", comment: "Footer of the alarm behaviour section.")
 
     // MARK: - Section Speak
 
