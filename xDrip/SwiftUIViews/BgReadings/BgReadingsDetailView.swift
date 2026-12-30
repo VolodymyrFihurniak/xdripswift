@@ -30,7 +30,7 @@ struct BgReadingsDetailView: View {
                     showsWatchIcon: bgReading.valueIsFromWatch || bgReading.wasAlsoCollectedByWatch,
                     secondaryWatchIcon: bgReading.wasAlsoCollectedByWatch)
                 row(title: Texts_BgReadings.finalGlucose, data: displayBgValue(bgReading.finalValue))
-                row(title: Texts_BgReadings.glucoseRange, data: bgRangeDescriptionText(bgRangeDescription), indicatorColor: bgRangeIndicatorColor(bgRangeDescription: bgRangeDescription))
+                row(title: Texts_BgReadings.glucoseRange, data: bgRangeDescriptionText(bgRangeDescription), indicatorColor: GlucoseRangePalette.current().color(mgDl: bgReading.finalValue, standard: bgRangeIndicatorColor(bgRangeDescription: bgRangeDescription)))
                 row(title: Texts_BgReadings.timestamp, data: bgReading.timeStamp.formatted(date: .abbreviated, time: .shortened))
             } header: {
                 Text(Texts_BgReadings.generalSectionHeader)

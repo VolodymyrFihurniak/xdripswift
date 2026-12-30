@@ -95,16 +95,10 @@ struct NotificationView: View {
     /// - Returns: a Color either red, yellow or green
     func bgTextColor() -> Color {
         if let bgValueInMgDl = bgValueInMgDl, let urgentLowLimitInMgDl = urgentLowLimitInMgDl, let lowLimitInMgDl = lowLimitInMgDl, let highLimitInMgDl = highLimitInMgDl, let urgentHighLimitInMgDl = urgentHighLimitInMgDl {
-            
-            if bgValueInMgDl >= urgentHighLimitInMgDl || bgValueInMgDl <= urgentLowLimitInMgDl {
-                return .red
-            } else if bgValueInMgDl >= highLimitInMgDl || bgValueInMgDl <= lowLimitInMgDl {
-                return .yellow
-            } else {
-                return .green
-            }
+            return GlucoseRangePalette.current().color(value: bgValueInMgDl, urgentLow: urgentLowLimitInMgDl, low: lowLimitInMgDl,
+                                                       high: highLimitInMgDl, urgentHigh: urgentHighLimitInMgDl)
         }
-        return .green
+        return GlucoseRangePalette.current().color(.inRange)
     }
     
     /// convert the optional delta change int (in mg/dL) to a formatted change value in the user chosen unit making sure all zero values are shown as a positive change to follow Nightscout convention

@@ -586,14 +586,16 @@ final class RootHomeStateModel: ObservableObject {
         } else {
             // Keep range classification in one place so the reading and thresholds are always
             // compared in the same unit before the Home view maps the result to presentation colors.
+            let standardColor: Color
             switch latestReading.bgRangeDescription() {
             case .urgent:
-                valueColor = ConstantsAppColors.urgent
+                standardColor = ConstantsAppColors.urgent
             case .notUrgent:
-                valueColor = ConstantsAppColors.warning
+                standardColor = ConstantsAppColors.warning
             case .inRange:
-                valueColor = ConstantsAppColors.normal
+                standardColor = ConstantsAppColors.normal
             }
+            valueColor = GlucoseRangePalette.current().color(mgDl: latestReading.finalValue, standard: standardColor)
         }
 
         let minutesAgo = max(0, -Int(latestReading.timeStamp.timeIntervalSinceNow) / 60)

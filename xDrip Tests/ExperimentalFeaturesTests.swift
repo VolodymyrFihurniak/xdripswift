@@ -1081,6 +1081,7 @@ final class ExperimentalFeaturesTests: XCTestCase {
         }
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.chartAndHomeScreen),
                        ["experimental.chartStyle", "experimental.chartCursor", "experimental.chartExtremes", "experimental.chartEvents",
+                        "experimental.colours",
                         "experimental.uncertaintyRibbon",
                         "experimental.sensorDayCounter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.trendScreen),
@@ -4690,5 +4691,84 @@ final class GlucoseChartEventMarksStateTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(state.treatmentPoints.events.first).date.timeIntervalSince(sensorStart), 0, accuracy: 0.001)
         XCTAssertEqual(state.treatmentPoints.workouts.map(\.minutes), [30])
         XCTAssertEqual(state.treatmentPoints.workouts.first?.intensity, 3)
+    }
+}
+
+/// The glucose band colours and the dot size (`GlucoseRangePalette`, `GlucoseDotScale`). Preset values are Glucy's
+/// `GlucoseRangeColors` (dark variants).
+final class GlucoseRangePaletteTests: XCTestCase {
+
+    func testAPickedColourIsClampedAndRounded() {
+        XCTAssertEqual(GlucoseRangePalette.packed(red: 1.2, green: -0.1, blue: 0.5), 0xFF0080)
+        XCTAssertEqual(GlucoseRangePalette.packed(red: 0, green: 1, blue: 0), 0x00FF00)
+    }
+
+    func testAGaugeStepOnAHighLimitStillCountsBelowIt() {
+        func band(_ value: Double) -> GlucoseRangeBand {
+            GlucoseRangeBand.gaugeStep(value: value, urgentLow: 54, low: 70, high: 180, urgentHigh: 250)
+        }
+        XCTAssertEqual(band(50), .urgentLow)
+        XCTAssertEqual(band(54), .urgentLow)
+        XCTAssertEqual(band(60), .low)
+        XCTAssertEqual(band(70), .low)
+        XCTAssertEqual(band(80), .inRange)
+        XCTAssertEqual(band(180), .inRange)
+        XCTAssertEqual(band(190), .high)
+        XCTAssertEqual(band(250), .high)
+        XCTAssertEqual(band(260), .urgentHigh)
+    }
+
+    private func band(_ value: Double) -> GlucoseRangeBand {
+        GlucoseRangeBand.of(value: value, urgentLow: 55, low: 70, high: 180, urgentHigh: 250)
+    }
+
+    func testAValueOnALimitBelongsToTheBandBeyondIt() {
+        XCTAssertEqual([54, 55, 56, 70, 71].map { band($0) }, [.urgentLow, .urgentLow, .low, .low, .inRange])
+        XCTAssertEqual([179, 180, 249, 250].map { band($0) }, [.inRange, .high, .high, .urgentHigh])
+    }
+
+    func testTheStandardPaletteKeepsTheAppColours() {
+        let palette = GlucoseRangePalette()
+        XCTAssertTrue(palette.isStandard)
+        XCTAssertEqual(GlucoseRangeBand.allCases.map { palette.rgb($0) }, [nil, nil, nil, nil, nil])
+        XCTAssertEqual(palette.storageString, "standard")
+        XCTAssertEqual(GlucoseRangePalette(storageString: nil), palette)
+        XCTAssertEqual(GlucoseRangePalette(storageString: "nonsense"), palette)
+    }
+
+    func testThePresetsCarryGlucysColours() {
+        XCTAssertEqual(GlucoseRangePalette.Preset.muted.colors, [0xC7655C, 0xC97970, 0x4E8A55, 0xD0A23A, 0xC56F33])
+        XCTAssertEqual(GlucoseRangePalette.Preset.vibrant.colors, [0xEF5350, 0xE57373, 0x81C784, 0xFFCA28, 0xFFA726])
+        XCTAssertEqual(GlucoseRangePalette.Preset.aurora.colors, [0xF06292, 0xFF8A80, 0x4DB6AC, 0xFFD54F, 0xFF8A65])
+        XCTAssertEqual(GlucoseRangePalette.Preset.gdh.colors, [0xFF0000, 0xFFDC00, 0x00FF00, 0xFFDC00, 0xFF0000])
+        XCTAssertEqual(GlucoseRangePalette.Preset.colorBlind.colors?.count, 5)
+        XCTAssertNil(GlucoseRangePalette.Preset.standard.colors)
+    }
+
+    func testOwnColoursReplaceTheirBandsOnlyAndRoundTrip() {
+        let palette = GlucoseRangePalette(preset: .vibrant, custom: [.urgentLow: 0xD55E00, .inRange: 0x0056B4])
+        XCTAssertEqual(palette.storageString, "vibrant;urgentLow=D55E00;inRange=0056B4")
+        XCTAssertEqual(GlucoseRangePalette(storageString: palette.storageString), palette)
+        XCTAssertEqual(GlucoseRangeBand.allCases.map { palette.rgb($0) }, [0xD55E00, 0xE57373, 0x0056B4, 0xFFCA28, 0xFFA726])
+        XCTAssertFalse(palette.isStandard)
+    }
+
+    func testBrokenPartsOfAStoredStringAreIgnored() {
+        let palette = GlucoseRangePalette(storageString: "gdh;high=zzz;low=12;medium=112233;inRange=00ff7f;=")
+        XCTAssertEqual(palette, GlucoseRangePalette(preset: .gdh, custom: [.inRange: 0x00FF7F]))
+    }
+
+    func testChoosingAPresetDropsTheOwnColours() {
+        var palette = GlucoseRangePalette(preset: .muted, custom: [.high: 0x123456])
+        palette.choose(.aurora)
+        XCTAssertEqual(palette, GlucoseRangePalette(preset: .aurora))
+    }
+
+    func testTheDotSizeStaysWithinGlucysLimits() {
+        XCTAssertEqual(GlucoseDotScale.clamped(nil), 1)
+        XCTAssertEqual(GlucoseDotScale.clamped(.nan), 1)
+        XCTAssertEqual(GlucoseDotScale.clamped(0.1), 0.5)
+        XCTAssertEqual(GlucoseDotScale.clamped(1.3), 1.3)
+        XCTAssertEqual(GlucoseDotScale.clamped(9), 2)
     }
 }

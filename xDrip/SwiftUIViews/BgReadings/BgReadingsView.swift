@@ -99,7 +99,7 @@ struct BgReadingsView: View {
                                 HStack {
                                     Image(systemName: "circle.fill")
                                         .font(.caption2)
-                                        .foregroundStyle(bgRangeIndicatorColor(bgRangeDescription: bgReading.bgRangeDescription()))
+                                        .foregroundStyle(GlucoseRangePalette.current().color(mgDl: bgReading.finalValue, standard: bgRangeIndicatorColor(bgRangeDescription: bgReading.bgRangeDescription())))
 
                                     Text(bgReading.finalValue.mgDlToMmol(mgDl: isMgDl).bgValueRounded(mgDl: isMgDl).bgValueToString(mgDl: isMgDl))
                                         .foregroundColor(.primary)

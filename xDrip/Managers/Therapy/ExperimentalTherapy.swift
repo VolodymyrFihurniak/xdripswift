@@ -162,6 +162,7 @@ extension UserDefaults {
         static let chartCursor = "experimentalChartCursorEnabled"
         static let chartExtremes = "experimentalChartExtremesEnabled"
         static let chartEventMarks = "experimentalChartEventMarksEnabled"
+        static let glucoseDotScale = "experimentalGlucoseDotScale"
         static let uncertaintyRibbon = "experimentalUncertaintyRibbonEnabled"
         static let predictionEnabled = "experimentalPredictionEnabled"
         static let predictionHorizon = "experimentalPredictionHorizonMinutes"
@@ -212,6 +213,13 @@ extension UserDefaults {
     var experimentalChartEventMarksEnabled: Bool {
         get { object(forKey: ExperimentalKey.chartEventMarks) as? Bool ?? true }
         set { set(newValue, forKey: ExperimentalKey.chartEventMarks) }
+    }
+
+    /// Glucy's size of the glucose dots on the main chart, a factor of their diameter. `GlucoseChartView` reads the
+    /// same key.
+    var experimentalGlucoseDotScale: Double {
+        get { GlucoseDotScale.clamped(object(forKey: ExperimentalKey.glucoseDotScale) as? Double) }
+        set { set(GlucoseDotScale.clamped(newValue), forKey: ExperimentalKey.glucoseDotScale) }
     }
 
     /// JugglucoNG's uncertainty ribbon (`glucose_uncertainty_ribbon`, on by default there too): only
@@ -2887,7 +2895,8 @@ enum ExperimentalChartInputs {
                 defaults.experimentalPredictionAdaptive.description, defaults.experimentalDoseHintsEnabled.description,
                 defaults.experimentalDoseTargetMgDl.description, defaults.experimentalDoseHintCorrectInRange.description,
                 defaults.experimentalPredictionBlend.description, defaults.experimentalPredictionRange.description,
-                defaults.healthActivityShowsSteps.description, defaults.healthActivityShowsHeartRate.description].joined(separator: "|")
+                defaults.healthActivityShowsSteps.description, defaults.healthActivityShowsHeartRate.description,
+                defaults.string(forKey: GlucoseRangePalette.storageKey) ?? "", defaults.experimentalGlucoseDotScale.description].joined(separator: "|")
     }
 
     /// How far back insulin can still be acting: two days, or eight for a once-weekly basal.
@@ -4740,3 +4749,23 @@ enum ExperimentalTrendEngine {
         }
     }
 }
+
+// MARK: - Glucose colours in the app
+
+extension Notification.Name {
+    /// The glucose colours changed in Settings.
+    static let glucoseColoursDidChange = Notification.Name("experimentalGlucoseColoursDidChange")
+}
+
+extension GlucoseRangePalette {
+    /// The colour of a reading in mg/dL against the app's limits, compared in the user's unit as
+    /// `bgRangeDescription` does, or the given one where the palette leaves the band alone.
+    func color(mgDl: Double, standard: Color, defaults: UserDefaults = .standard) -> Color {
+        guard !isStandard else { return standard }
+        let band = GlucoseRangeBand.of(value: mgDl.mgDlToMmol(mgDl: defaults.bloodGlucoseUnitIsMgDl),
+                                       urgentLow: defaults.urgentLowMarkValueInUserChosenUnit, low: defaults.lowMarkValueInUserChosenUnit,
+                                       high: defaults.highMarkValueInUserChosenUnit, urgentHigh: defaults.urgentHighMarkValueInUserChosenUnit)
+        return color(band, standard: standard)
+    }
+}
+

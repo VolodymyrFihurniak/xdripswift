@@ -132,6 +132,9 @@ struct GlucoseChartView: View {
     var chartState: GlucoseChartState?
     /// Sensor start, site change and workout marks (Experimental > Chart and Home), on by default.
     @AppStorage("experimentalChartEventMarksEnabled") private var showsEventMarks = true
+    /// The band colours and the dot size (Experimental > Chart and Home). The dot size applies to the main chart only.
+    private let rangePalette = GlucoseRangePalette.current()
+    private let glucoseDotScale = GlucoseDotScale.clamped(UserDefaults.standard.object(forKey: "experimentalGlucoseDotScale") as? Double)
 
     // MARK: - Configuration
 
@@ -362,13 +365,9 @@ struct GlucoseChartView: View {
             let highLimitInUserUnit = highLimitInMgDl.mgDlToMmol(mgDl: isMgDl).bgValueRounded(mgDl: isMgDl)
             let lowLimitInUserUnit = lowLimitInMgDl.mgDlToMmol(mgDl: isMgDl).bgValueRounded(mgDl: isMgDl)
 
-            if bgValueInUserUnit >= urgentHighLimitInUserUnit || bgValueInUserUnit <= urgentLowLimitInUserUnit {
-                return .red
-            } else if bgValueInUserUnit >= highLimitInUserUnit || bgValueInUserUnit <= lowLimitInUserUnit {
-                return .yellow
-            } else {
-                return .green
-            }
+            return rangePalette.color(GlucoseRangeBand.of(value: bgValueInUserUnit, urgentLow: urgentLowLimitInUserUnit,
+                                                          low: lowLimitInUserUnit, high: highLimitInUserUnit,
+                                                          urgentHigh: urgentHighLimitInUserUnit))
         } else {
             return .white
         }
@@ -967,7 +966,7 @@ struct GlucoseChartView: View {
             if targetValueInMgDl > 0, domain.contains(targetValueInMgDl) {
                 RuleMark(y: .value("", targetValueInMgDl))
                     .lineStyle(StrokeStyle(lineWidth: 6))
-                    .foregroundStyle(Color.green.opacity(0.25))
+                    .foregroundStyle(rangePalette.color(.inRange).opacity(0.25))
             }
 
             ForEach(backgroundBands) { backgroundBand in
@@ -1496,7 +1495,9 @@ struct GlucoseChartView: View {
     // MARK: - Chart Mark Helpers
 
     private func glucosePointSymbolSize(scale: Double = 1.0) -> Double {
-        glucoseCircleDiameter * scale * ConstantsGlucoseChartSwiftUI.glucosePointSymbolSizeMultiplier
+        // Glucy scales the diameter, and the symbol size is an area.
+        let dotScale = usesMainChartYAxisContext ? glucoseDotScale : 1
+        return glucoseCircleDiameter * scale * ConstantsGlucoseChartSwiftUI.glucosePointSymbolSizeMultiplier * dotScale * dotScale
     }
 
     @ChartContentBuilder

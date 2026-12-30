@@ -376,3 +376,175 @@ enum ConstantsGlucoseChartSwiftUI {
     static let glucoseCircleDiameterNotificationWatch: Double = 20
     static let backgroundColorNotificationWatch: Color = Color(red: 0.1, green: 0.1, blue: 0.1, opacity: 1)
 }
+
+// MARK: - Glucose range colours
+
+/// The five glucose bands, each with its own colour.
+enum GlucoseRangeBand: String, CaseIterable, Identifiable {
+    case urgentLow, low, inRange, high, urgentHigh
+
+    var id: String { rawValue }
+
+    /// The band of a value, with the limits in the same unit. A value on a limit belongs to the band beyond it, as in
+    /// the app's colouring, and the urgent limits are checked first.
+    static func of(value: Double, urgentLow: Double, low: Double, high: Double, urgentHigh: Double) -> GlucoseRangeBand {
+        if value >= urgentHigh { return .urgentHigh }
+        if value <= urgentLow { return .urgentLow }
+        if value >= high { return .high }
+        if value <= low { return .low }
+        return .inRange
+    }
+
+    /// The band of one step of a gauge's gradient. Unlike a reading, a step on a high limit still counts below it, as
+    /// the gauges have always drawn it.
+    static func gaugeStep(value: Double, urgentLow: Double, low: Double, high: Double, urgentHigh: Double) -> GlucoseRangeBand {
+        if value > urgentHigh { return .urgentHigh }
+        if value <= urgentLow { return .urgentLow }
+        if value > high { return .high }
+        if value <= low { return .low }
+        return .inRange
+    }
+}
+
+/// The colours of the glucose bands: one of the ready-made palettes, with any band replaced by an own colour. Glucy's
+/// `GlucoseRangeColors` (its dark variants, as this app is dark) plus a palette for colour-blind eyes.
+struct GlucoseRangePalette: Equatable {
+
+    enum Preset: String, CaseIterable, Identifiable {
+        case standard, muted, vibrant, aurora, gdh, colorBlind
+
+        var id: String { rawValue }
+
+        /// RGB of the bands in order. Nil keeps the app's own red, yellow and green.
+        var colors: [UInt32]? {
+            switch self {
+            case .standard: return nil
+            case .muted: return [0xC7655C, 0xC97970, 0x4E8A55, 0xD0A23A, 0xC56F33]
+            case .vibrant: return [0xEF5350, 0xE57373, 0x81C784, 0xFFCA28, 0xFFA726]
+            case .aurora: return [0xF06292, 0xFF8A80, 0x4DB6AC, 0xFFD54F, 0xFF8A65]
+            case .gdh: return [0xFF0000, 0xFFDC00, 0x00FF00, 0xFFDC00, 0xFF0000]
+            // Okabe and Ito's colours, which stay apart without red-green vision.
+            case .colorBlind: return [0xD55E00, 0xF0E442, 0x56B4E9, 0xF0E442, 0xD55E00]
+            }
+        }
+    }
+
+    var preset: Preset
+    var custom: [GlucoseRangeBand: UInt32]
+
+    init(preset: Preset = .standard, custom: [GlucoseRangeBand: UInt32] = [:]) {
+        self.preset = preset
+        self.custom = custom
+    }
+
+    /// Reads "vibrant;urgentLow=D55E00". Anything unknown is ignored.
+    init(storageString: String?) {
+        let parts = (storageString ?? "").split(separator: ";")
+        self.init(preset: parts.first.flatMap { Preset(rawValue: String($0)) } ?? .standard)
+        for part in parts.dropFirst() {
+            let pair = part.split(separator: "=")
+            guard pair.count == 2, let band = GlucoseRangeBand(rawValue: String(pair[0])),
+                  pair[1].count == 6, let rgb = UInt32(pair[1], radix: 16) else { continue }
+            custom[band] = rgb
+        }
+    }
+
+    var storageString: String {
+        let own = GlucoseRangeBand.allCases.compactMap { band in
+            custom[band].map { "\(band.rawValue)=" + String(format: "%06X", $0) }
+        }
+        return ([preset.rawValue] + own).joined(separator: ";")
+    }
+
+    var isStandard: Bool { preset == .standard && custom.isEmpty }
+
+    /// The RGB of a band, nil where the app's standard colour stays.
+    func rgb(_ band: GlucoseRangeBand) -> UInt32? {
+        if let own = custom[band] { return own }
+        guard let colors = preset.colors, let index = GlucoseRangeBand.allCases.firstIndex(of: band) else { return nil }
+        return colors[index]
+    }
+
+    /// The RGB of a picked colour. Components outside 0...1, which wide-gamut colours have, are clamped.
+    static func packed(red: Double, green: Double, blue: Double) -> UInt32 {
+        [red, green, blue].reduce(0) { $0 << 8 | UInt32((min(max($1, 0), 1) * 255).rounded()) }
+    }
+
+    /// Choosing a preset also drops the own colours.
+    mutating func choose(_ preset: Preset) {
+        self = GlucoseRangePalette(preset: preset)
+    }
+
+}
+
+extension GlucoseRangePalette {
+    static let storageKey = "experimentalGlucosePalette"
+
+    /// The app group, where the widgets, Live Activity, notification and complication read the choice.
+    static var appGroupDefaults: UserDefaults? {
+        (Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String).flatMap { UserDefaults(suiteName: $0) }
+    }
+
+    /// The choice as this process sees it: the app and the watch app keep their own copy, the extensions read the
+    /// app group.
+    static func current() -> GlucoseRangePalette {
+        let defaults = Bundle.main.bundlePath.hasSuffix(".appex") ? appGroupDefaults : .standard
+        return GlucoseRangePalette(storageString: defaults?.string(forKey: storageKey))
+    }
+
+    /// Keeps the choice in the app's own defaults and in the app group. Returns whether anything changed.
+    @discardableResult
+    func save() -> Bool {
+        var changed = false
+        for defaults in [UserDefaults.standard, Self.appGroupDefaults].compactMap({ $0 })
+        where defaults.string(forKey: Self.storageKey) != storageString {
+            defaults.set(storageString, forKey: Self.storageKey)
+            changed = true
+        }
+        return changed
+    }
+}
+
+#if canImport(SwiftUI)
+extension GlucoseRangePalette {
+    /// The app's colour of a band: red for urgent, yellow for low and high, green in range.
+    static func standardColor(_ band: GlucoseRangeBand) -> Color {
+        switch band {
+        case .urgentLow, .urgentHigh: return .red
+        case .low, .high: return .yellow
+        case .inRange: return .green
+        }
+    }
+
+    /// The band's colour, or the given one where the palette leaves the band alone.
+    func color(_ band: GlucoseRangeBand, standard: Color) -> Color {
+        guard let rgb = rgb(band) else { return standard }
+        return Color(red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255)
+    }
+
+    func color(_ band: GlucoseRangeBand) -> Color {
+        color(band, standard: Self.standardColor(band))
+    }
+
+    /// The colour of a reading against the limits, all in the same unit.
+    func color(value: Double, urgentLow: Double, low: Double, high: Double, urgentHigh: Double) -> Color {
+        color(GlucoseRangeBand.of(value: value, urgentLow: urgentLow, low: low, high: high, urgentHigh: urgentHigh))
+    }
+
+    /// The colour of one step of a gauge's gradient, see `GlucoseRangeBand.gaugeStep`.
+    func gaugeColor(step: Double, urgentLow: Double, low: Double, high: Double, urgentHigh: Double) -> Color {
+        color(GlucoseRangeBand.gaugeStep(value: step, urgentLow: urgentLow, low: low, high: high, urgentHigh: urgentHigh))
+    }
+}
+#endif
+
+/// Glucy's size of the glucose dots: a factor of the diameter from half to double.
+enum GlucoseDotScale {
+    static let range: ClosedRange<Double> = 0.5...2
+    static let step = 0.1
+
+    static func clamped(_ value: Double?) -> Double {
+        guard let value, value.isFinite else { return 1 }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+}

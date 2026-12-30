@@ -130,13 +130,8 @@ extension XDripWidget.Entry {
         /// - Returns: a Color either red, yellow or green
         func bgTextColor() -> Color {
             if let bgReadingDate = bgReadingDate, bgReadingDate > Date().addingTimeInterval(-ConstantsWidgetExtension.bgReadingDateStaleInMinutes), let bgValueInMgDl = bgValueInMgDl {
-                if bgValueInMgDl >= urgentHighLimitInMgDl || bgValueInMgDl <= urgentLowLimitInMgDl {
-                    return .red
-                } else if bgValueInMgDl >= highLimitInMgDl || bgValueInMgDl <= lowLimitInMgDl {
-                    return .yellow
-                } else {
-                    return .green
-                }
+                return GlucoseRangePalette.current().color(value: bgValueInMgDl, urgentLow: urgentLowLimitInMgDl, low: lowLimitInMgDl,
+                                                           high: highLimitInMgDl, urgentHigh: urgentHighLimitInMgDl)
             } else {
                 return .colorTertiary
             }
@@ -186,14 +181,10 @@ extension XDripWidget.Entry {
             
             // the prevent the gradient changes from being too sharp, we'll reduce the granularity if trying to show a big range
             // step through the range and append the colors as necessary
+            let palette = GlucoseRangePalette.current()
             for currentValue in stride(from: minValueRoundedDown, through: maxValueRoundedUp, by: (maxValueRoundedUp - minValueRoundedDown) > 200 ? 20 : 10) {
-                if currentValue > urgentHighLimitInMgDl || currentValue <= urgentLowLimitInMgDl {
-                    colorArray.append(Color.red)
-                } else if currentValue > highLimitInMgDl || currentValue <= lowLimitInMgDl {
-                    colorArray.append(Color.yellow)
-                } else {
-                    colorArray.append(Color.green)
-                }
+                colorArray.append(palette.gaugeColor(step: currentValue, urgentLow: urgentLowLimitInMgDl, low: lowLimitInMgDl,
+                                                     high: highLimitInMgDl, urgentHigh: urgentHighLimitInMgDl))
             }
             
             // calculate a nil value to show on the gauge (as it can't display nil). This should basically just peg the gauge indicator in the middle of the current range

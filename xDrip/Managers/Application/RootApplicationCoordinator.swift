@@ -846,6 +846,7 @@ import AppIntents
         // vehicle mode: watches motion and the audio route, does nothing unless the user switched it on in Settings
         VehicleModeManager.shared.start()
         NotificationCenter.default.addObserver(self, selector: #selector(vehicleModeDidChange), name: .vehicleModeDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(glucoseColoursDidChange), name: .glucoseColoursDidChange, object: nil)
         
         // setup bgPostProcessingManager
         bgPostProcessingManager = BgPostProcessingManager(coreDataManager: coreDataManager, nightscoutSyncManager: nightscoutSyncManager, healthKitManager: healthKitManager)
@@ -3301,6 +3302,13 @@ import AppIntents
         publishRootHomeState()
     }
 
+    /// The glucose colours changed in Settings: Home, widgets and watch take them over at once.
+    @objc private func glucoseColoursDidChange() {
+        publishRootHomeState()
+        WidgetCenter.shared.reloadAllTimelines()
+        watchManager?.updateWatchApp(forceComplicationUpdate: false)
+    }
+
     @objc private func restartLiveActivityWhenActive() {
         // only renew once per foreground visit, even if the app becomes active again
         guard shouldRenewLiveActivityOnActivation else { return }
@@ -3320,6 +3328,8 @@ import AppIntents
         // Publish this independently from glucose so a Settings change can add or remove the
         // warning even when there is no fresh reading payload to rebuild.
         var shouldReloadWidgets = forceRestart || publishedWidgetKeepAliveMessage != keepAliveDisabledMessage
+        // The widgets read the colours from the app group; a restored backup only brings the app's own copy.
+        if GlucoseRangePalette.current().save() { shouldReloadWidgets = true }
         if publishedWidgetKeepAliveMessage != keepAliveDisabledMessage {
             UserDefaults.storeInSharedUserDefaults(
                 value: keepAliveDisabledMessage,
