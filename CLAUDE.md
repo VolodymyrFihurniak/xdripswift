@@ -556,7 +556,8 @@ firmware < 1.8.3, `AiDexResetPolicy`: 12 s quiet, reconnect after 5 s, forced ac
 fresh PAIR key with the saved one as fallback). Skipped on purpose: `AiDexCnCloudClient` (China cloud key endpoint, spoofed `X-Forwarded-For`; never port it), default-parameter provisioning,
 the wear-profile catalogue beyond each model's rated days, broadcast scan / `0x11` parser and BLE continuity sync, reading the calibration records back / BloodControl, Adaptive V2,
 unpair (`DELETE_BOND`), PAIR key backup. History covers the whole session (rows reach xDrip a day at a time; the stored
-0x24 cursor waits for them).
+0x24 cursor waits for them). A re-added sensor sends it all again, so `RootApplicationCoordinator` drops AiDex history rows that another `Sensor`
+entry stored (`GlucoseData.repeatsStoredHistory`).
 
 Anytime / Yuwell CGM (`docs/anytime.md`, JugglucoNG `drivers/anytime`; **uncompiled, never tried on a real sensor**):
 `xDrip/BluetoothTransmitter/CGM/Anytime/AnytimeProtocol.swift` (pure: frame builders/parsers, CT5 cipher, sensor code `AnytimeQr`, family table and

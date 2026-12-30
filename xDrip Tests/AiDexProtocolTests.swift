@@ -1354,3 +1354,18 @@ final class AiDexResetAndCalibrationTests: XCTestCase {
         XCTAssertEqual(resolved(.refused, after: 100_000), .refused)
     }
 }
+
+/// A sensor added again sends its whole session again: the minutes already stored are left alone.
+final class AiDexHistoryRepeatTests: XCTestCase {
+
+    func testAHistoryRowAnEarlierSensorEntryStoredIsARepeat() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let stored = [at.addingTimeInterval(-150), at.addingTimeInterval(600)]
+        let row = GlucoseData(timeStamp: at, glucoseLevelRaw: 100, backfilledAt: at.addingTimeInterval(3600))
+        XCTAssertTrue(row.repeatsStoredHistory(stored, within: 150))
+        XCTAssertFalse(row.repeatsStoredHistory([at.addingTimeInterval(-151)], within: 150))
+        XCTAssertFalse(row.repeatsStoredHistory([], within: 150))
+        // a live value is never dropped for this
+        XCTAssertFalse(GlucoseData(timeStamp: at, glucoseLevelRaw: 100).repeatsStoredHistory(stored, within: 150))
+    }
+}

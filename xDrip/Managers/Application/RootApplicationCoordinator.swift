@@ -1432,8 +1432,14 @@ import AppIntents
                     limit: 3, howOld: nil, forSensor: activeSensor, ignoreRawData: false, ignoreCalculatedValue: false, includingSuppressed: true
                 )
 
+                // an AiDex sensor sends its whole session again when it is added again
+                let otherSensorTimeStamps = transmitterType == .aiDex
+                    ? existingBgReadingsInIncomingRange.filter { $0.sensor != activeSensor }.map(\.timeStamp) : []
+
                 // iterate through array, elements are ordered by timestamp, first is the youngest, we need to start with the oldest
                 for (index, glucose) in glucoseData.enumerated().reversed() {
+                    if glucose.repeatsStoredHistory(otherSensorTimeStamps, within: duplicateReadingWindow) { continue }
+
                     // we only add new glucose values if 5 minutes - 10 seconds younger than latest already existing reading, or, if it's the latest, it needs to be just younger
                     let checktimestamp = Date(timeInterval: 5.0 * 60.0 - 10.0, since: timeStampLastBgReading)
                     let matchingReading = existingBgReadingsInIncomingRange.filter {

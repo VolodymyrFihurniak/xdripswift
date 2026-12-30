@@ -50,7 +50,9 @@ skin temperature (the sensor's `i2` channel, live and from history) also shows a
 - Downloads missed minutes with `0x22` (range), `0x23` (raw ADC pages, cached) and `0x24`
   (calibrated pages, merged with the cache), page by page with a 25 s timeout and a persisted cursor.
   As in JugglucoNG, everything the sensor holds that was not downloaded yet is asked for, so a sensor
-  added in the middle of its session brings its whole history. The rows go to xDrip a day at a time.
+  added in the middle of its session brings its whole history. The rows go to xDrip a day at a time. A
+  sensor that is removed and added again sends it all once more; minutes an earlier entry already stored
+  are not stored a second time.
   The first download starts when the live stream has delivered a frame, or after 65 s without one.
 - Takes the sensor start from `2AAA` and the run time, corrected from the minute offsets; xDrip
   starts a sensor automatically from that date. A sensor that shows no session is activated once
