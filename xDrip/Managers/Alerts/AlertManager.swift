@@ -741,6 +741,7 @@ public class AlertManager: NSObject {
             
                                   // Alarm escalation: the person answered the alarm
                                   AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
+                                  if content != nil { self.noteAnswered(alertKind) }
             
                                   // save changes in coredata
                                   self.coreDataManager.saveChanges()
@@ -778,6 +779,7 @@ public class AlertManager: NSObject {
             
                                   // Alarm escalation: the person saw the alarm and closed the picker
                                   AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
+                                  if content != nil { self.noteAnswered(alertKind) }
             
                                   // if cancelHandler supplied by caller not nil, then execute it
                                   cancelHandler?()
@@ -825,6 +827,7 @@ public class AlertManager: NSObject {
         // Alarm escalation: only a snooze the person chose answers an alarm, not an automatic pre-snooze
         if response != nil {
             AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
+            noteAnswered(alertKind)
         }
 
         // if it's a missedreading alert, then reschedule the alert with a delay of snoozePeriodInMinutes, repeating, with same content
@@ -1065,6 +1068,33 @@ public class AlertManager: NSObject {
         presentImmediateSound(alertKind: alertKind, alertType: alertType, entry: entry, soundFileName: soundFileName, content: content)
         if soundFileName != "" { speakAlarm(alertKind, glucose: spokenGlucose, after: ConstantsAlerts.spokenAlarmDelayInSeconds) }
         uNUserNotificationCenter.add(UNNotificationRequest(identifier: alertKind.notificationIdentifier(), content: content, trigger: nil), withCompletionHandler: nil)
+    }
+
+    // MARK: - repeat only after recovery
+
+    /// Whether an answered alarm still waits for glucose to recover. Its episode ends here when it has.
+    private func isWaitingForRecovery(_ kind: AlertKind, reading: BgReading?, entryValue: Double) -> Bool {
+        let episodes = UserDefaults.standard.alarmAnsweredEpisodes
+        guard UserDefaults.standard.alarmRearmAfterRecovery, episodes[String(kind.rawValue)] != nil, let reading else { return false }
+        let result = AlarmRearmPolicy.evaluate(kind, valueMgDl: reading.finalValue,
+                                               thresholdMgDl: VehicleMode.lowAlarmValueMgDl(for: kind, entryValue: entryValue),
+                                               date: reading.timeStamp, in: episodes)
+        UserDefaults.standard.alarmAnsweredEpisodes = result.episodes
+        return result.quiet
+    }
+
+    /// A fired Low or High alarm was answered (snoozed or closed): with "Repeat only after recovery" it stays quiet
+    /// from now on.
+    private func noteAnswered(_ kind: AlertKind) {
+        guard UserDefaults.standard.alarmRearmAfterRecovery, !AlarmRearmPolicy.quietedKinds(answering: kind).isEmpty,
+              let reading = bgReadingsAccessor.getLatestBgReadings(limit: 1, howOld: nil, forSensor: nil, ignoreRawData: true, ignoreCalculatedValue: false).first
+        else { return }
+        UserDefaults.standard.alarmAnsweredEpisodes = AlarmRearmPolicy.answering(
+            kind, valueMgDl: reading.finalValue, date: reading.timeStamp,
+            thresholdMgDl: { quieted in
+                let (entry, _) = self.alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: quieted, forWhen: Date(), alertTypesAccessor: self.alertTypesAccessor)
+                return VehicleMode.lowAlarmValueMgDl(for: quieted, entryValue: Double(entry.value))
+            }, in: UserDefaults.standard.alarmAnsweredEpisodes)
     }
 
     // MARK: - test alarm
@@ -1377,6 +1407,9 @@ public class AlertManager: NSObject {
         if currentAlertEntry.isDisabled {
             trace("in checkAlertAndFire, alert '%{public}@' is disabled", log: log, category: ConstantsLog.categoryAlertManager, type: .info, alertKind.descriptionForLogging())
             AlarmEscalationStore.shared.noteConditionEnded(kind: alertKind)
+            if UserDefaults.standard.alarmAnsweredEpisodes[String(alertKind.rawValue)] != nil {
+                UserDefaults.standard.alarmAnsweredEpisodes[String(alertKind.rawValue)] = nil
+            }
             if SystemAlarmPolicy.kinds.contains(alertKind) { systemAlarms.cancel(alertKind) }
             return false
         }
@@ -1416,6 +1449,14 @@ public class AlertManager: NSObject {
             trace("alert '%{public}@' episode is over, ending its snooze", log: log, category: ConstantsLog.categoryAlertManager,
                   type: .info, alertKind.descriptionForLogging())
             unSnooze(alertKind: alertKind)
+        }
+
+        // "Repeat only after recovery": an answered alarm stays quiet until glucose is back past its value.
+        let waitsForRecovery = isWaitingForRecovery(alertKind, reading: lastBgReading, entryValue: Double(currentAlertEntry.value))
+        if waitsForRecovery, alertNeeded {
+            trace("in checkAlertAndFire, alert '%{public}@' was answered and waits for glucose to recover", log: log,
+                  category: ConstantsLog.categoryAlertManager, type: .info, alertKind.descriptionForLogging())
+            return false
         }
 
         // Experimental: a Fast Drop / Fast Rise alarm fires once per episode and then stays quiet

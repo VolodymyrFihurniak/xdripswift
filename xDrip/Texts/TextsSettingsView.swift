@@ -835,7 +835,8 @@ class Texts_SettingsView {
     static let vibrateFirst = NSLocalizedString("alarms.vibrateFirst", tableName: filename, bundle: .main, value: "Vibrate first", comment: "Row: how long a fired alarm only vibrates before it sounds.")
     static let vibrateFirstOff = NSLocalizedString("alarms.vibrateFirst.off", tableName: filename, bundle: .main, value: "Off", comment: "Vibrate first is off.")
     static let vibrateFirstSeconds = NSLocalizedString("alarms.vibrateFirst.seconds", tableName: filename, bundle: .main, value: "%d seconds", comment: "Vibrate first for this many seconds.")
-    static let alarmBehaviourFooter = NSLocalizedString("alarms.behaviour.footer", tableName: filename, bundle: .main, value: "Speech is heard even in Silent mode. Urgent Low is never delayed.", comment: "Footer of the alarm behaviour section.")
+    static let alarmRearmAfterRecovery = NSLocalizedString("alarms.rearmAfterRecovery", tableName: filename, bundle: .main, value: "Repeat only after recovery", comment: "Switch: an answered Low or High alarm waits until glucose is back before it alarms again.")
+    static let alarmBehaviourFooter = NSLocalizedString("alarms.behaviour.footer", tableName: filename, bundle: .main, value: "Speech is heard even in Silent mode. Urgent Low is never delayed and always repeats.", comment: "Footer of the alarm behaviour section.")
 
     // MARK: - Section Speak
 

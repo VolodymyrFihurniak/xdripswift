@@ -1697,6 +1697,59 @@ enum AlarmVibrateFirstPolicy {
     }
 }
 
+// MARK: - Alarm again only after recovery
+
+/// Once a Low or High alarm is answered, it stays quiet until glucose is back past its value by the margin of
+/// `AlertKind.episodeIsResolved`. Urgent Low always repeats after its snooze.
+///
+/// `episodes` holds, per answered alarm (raw value), the time of the last reading of its episode.
+enum AlarmRearmPolicy {
+    /// Readings further apart than this end an episode: nobody knows what happened in between.
+    static let maximumGap: TimeInterval = 30 * 60
+
+    /// The alarms an answer to `kind` quietens: itself and the weaker alarm of the same direction.
+    static func quietedKinds(answering kind: AlertKind) -> [AlertKind] {
+        switch kind {
+        case .low, .verylow: return [.low]
+        case .high: return [.high]
+        case .veryhigh: return [.veryhigh, .high]
+        case .persistentHigh: return [.persistentHigh]
+        default: return []
+        }
+    }
+
+    /// Whether glucose has left the zone of `kind` far enough to end its episode.
+    static func isOver(kind: AlertKind, valueMgDl: Double, thresholdMgDl: Double) -> Bool {
+        let level: AlertKind = kind == .persistentHigh ? .high : kind
+        return AlertKind.episodeIsResolved(kind: level, valueMgDl: valueMgDl, thresholdMgDl: thresholdMgDl) ?? true
+    }
+
+    /// The answered episodes after `kind` was answered, with `valueMgDl` at `date` the latest reading. An alarm whose
+    /// zone glucose has already left gets no episode.
+    static func answering(_ kind: AlertKind, valueMgDl: Double, date: Date, thresholdMgDl: (AlertKind) -> Double,
+                          in episodes: [String: Double]) -> [String: Double] {
+        var episodes = episodes
+        for quieted in quietedKinds(answering: kind) where !isOver(kind: quieted, valueMgDl: valueMgDl, thresholdMgDl: thresholdMgDl(quieted)) {
+            episodes[String(quieted.rawValue)] = date.timeIntervalSince1970
+        }
+        return episodes
+    }
+
+    /// Whether the alarm of `kind` stays quiet for this reading, and the episodes after it.
+    static func evaluate(_ kind: AlertKind, valueMgDl: Double, thresholdMgDl: Double, date: Date,
+                         in episodes: [String: Double]) -> (quiet: Bool, episodes: [String: Double]) {
+        var episodes = episodes
+        let key = String(kind.rawValue)
+        guard let last = episodes[key] else { return (false, episodes) }
+        if date.timeIntervalSince1970 - last > maximumGap || isOver(kind: kind, valueMgDl: valueMgDl, thresholdMgDl: thresholdMgDl) {
+            episodes[key] = nil
+            return (false, episodes)
+        }
+        episodes[key] = max(last, date.timeIntervalSince1970)
+        return (true, episodes)
+    }
+}
+
 // MARK: - Test alarm
 
 /// "Test alarm" in an alarm's schedule: the alarm arrives as a real one does, and nothing is snoozed or recorded.

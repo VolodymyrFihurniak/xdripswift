@@ -1635,7 +1635,8 @@
 
 "alarms.behaviour.section" = "Behaviour and voice";
 "alarms.speak" = "Speak alarms";
-"alarms.behaviour.footer" = "Speech is heard even in Silent mode. Urgent Low is never delayed.";
+"alarms.behaviour.footer" = "Speech is heard even in Silent mode. Urgent Low is never delayed and always repeats.";
+"alarms.rearmAfterRecovery" = "Repeat only after recovery";
 "alarms.vibrateFirst" = "Vibrate first";
 "alarms.vibrateFirst.off" = "Off";
 "alarms.vibrateFirst.seconds" = "%d seconds";

@@ -413,6 +413,53 @@ final class RepeatingAlarmTests: XCTestCase {
         XCTAssertFalse(h.sound.isPlaying())
     }
 
+    func testAnAnsweredLowRepeatsOnlyAfterGlucoseRecovered() async {
+        let defaults = UserDefaults.standard
+        let saved = (defaults.alarmRearmAfterRecovery, defaults.alarmAnsweredEpisodes, defaults.snoozeAllAlertsUntilDate, defaults.isMaster)
+        defer {
+            defaults.alarmRearmAfterRecovery = saved.0
+            defaults.alarmAnsweredEpisodes = saved.1
+            defaults.snoozeAllAlertsUntilDate = saved.2
+            defaults.isMaster = saved.3
+        }
+        defaults.alarmRearmAfterRecovery = true
+        defaults.alarmAnsweredEpisodes = [:]
+        defaults.snoozeAllAlertsUntilDate = nil
+        defaults.isMaster = true
+        let core = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        defer { withExtendedLifetime(core) {} }
+        let types = AlertTypesAccessor(coreDataManager: core)
+        let entries = AlertEntriesAccessor(coreDataManager: core).getAllEntries(forAlertKind: nil, alertTypesAccessor: types)
+        for entry in entries { entry.isDisabled = entry.alertkind != AlertKind.low.rawValue }
+        let low = entries.first { $0.alertkind == AlertKind.low.rawValue }!
+        low.value = 70
+        low.alertType.enabled = true
+        low.alertType.soundname = ""
+        let center = TestAlertNotificationCenter()
+        let manager = AlertManager(coreDataManager: core, soundPlayer: nil, notificationCenter: center, systemAlarms: TestSystemAlarms(allowed: []))
+
+        func lowIsRaised(by value: Double, minutesAgo: Double) async -> Bool {
+            let reading = BgReading(timeStamp: Date().addingTimeInterval(-minutesAgo * 60), sensor: nil, calibration: nil,
+                                    rawData: value, deviceName: nil, nsManagedObjectContext: core.mainManagedObjectContext)
+            reading.calculatedValue = value
+            manager.unSnooze(alertKind: .low)
+            _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 3600)
+            let requests = await center.pendingNotificationRequests()
+            return requests.contains { $0.identifier == AlertKind.low.notificationIdentifier() }
+        }
+
+        let first = await lowIsRaised(by: 65, minutesAgo: 15)
+        XCTAssertTrue(first)
+        // Snoozed on the alarm screen.
+        manager.createPickerViewData(forAlertKind: .low, content: UNMutableNotificationContent(), actionHandler: nil, cancelHandler: nil).actionHandler(0)
+        let stillLow = await lowIsRaised(by: 62, minutesAgo: 10)
+        XCTAssertFalse(stillLow)
+        let recovered = await lowIsRaised(by: 90, minutesAgo: 5)
+        XCTAssertFalse(recovered)
+        let again = await lowIsRaised(by: 60, minutesAgo: 0)
+        XCTAssertTrue(again)
+    }
+
     func testSameRepeatingAlarmRecoversWithoutInterruptionEnd() {
         let (core, manager, type, h) = setupAlarm()
         defer {
@@ -1138,5 +1185,69 @@ final class AlarmTestPolicyTests: XCTestCase {
 
     func testTheTitleIsMarkedAsATest() {
         XCTAssertEqual(AlarmTestPolicy.title("LOW 3.6 ↘ ", marker: "TEST"), "TEST: LOW 3.6 ↘")
+    }
+}
+
+final class AlarmRearmPolicyTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func threshold(_ kind: AlertKind) -> Double {
+        switch kind {
+        case .verylow: return 55
+        case .low: return 70
+        case .high, .persistentHigh: return 180
+        case .veryhigh: return 250
+        default: return 0
+        }
+    }
+
+    private func answered(_ kind: AlertKind, value: Double) -> [String: Double] {
+        AlarmRearmPolicy.answering(kind, valueMgDl: value, date: start, thresholdMgDl: threshold, in: [:])
+    }
+
+    private func isQuiet(_ kind: AlertKind, _ episodes: inout [String: Double], value: Double, minutes: Double) -> Bool {
+        let result = AlarmRearmPolicy.evaluate(kind, valueMgDl: value, thresholdMgDl: threshold(kind),
+                                               date: start.addingTimeInterval(minutes * 60), in: episodes)
+        episodes = result.episodes
+        return result.quiet
+    }
+
+    func testAnAnsweredLowStaysQuietUntilGlucoseIsBackPastItsValueByTheMargin() {
+        var episodes = answered(.low, value: 65)
+        XCTAssertTrue(isQuiet(.low, &episodes, value: 62, minutes: 5))
+        XCTAssertTrue(isQuiet(.low, &episodes, value: 78, minutes: 10))
+        XCTAssertTrue(isQuiet(.low, &episodes, value: 68, minutes: 15))
+        XCTAssertFalse(isQuiet(.low, &episodes, value: 79, minutes: 20))
+        XCTAssertFalse(isQuiet(.low, &episodes, value: 65, minutes: 25))
+    }
+
+    func testAnAnsweredHighStaysQuietUntilGlucoseIsBackDown() {
+        var episodes = answered(.high, value: 200)
+        XCTAssertTrue(isQuiet(.high, &episodes, value: 172, minutes: 5))
+        XCTAssertFalse(isQuiet(.high, &episodes, value: 171, minutes: 10))
+        var persistent = answered(.persistentHigh, value: 200)
+        XCTAssertTrue(isQuiet(.persistentHigh, &persistent, value: 190, minutes: 5))
+        XCTAssertFalse(isQuiet(.persistentHigh, &persistent, value: 171, minutes: 10))
+    }
+
+    func testAnsweringAnUrgentAlarmQuietsTheWeakerOneAndUrgentLowAlwaysRepeats() {
+        var high = answered(.veryhigh, value: 260)
+        XCTAssertTrue(isQuiet(.veryhigh, &high, value: 255, minutes: 5))
+        XCTAssertTrue(isQuiet(.high, &high, value: 230, minutes: 10))
+        var low = answered(.verylow, value: 50)
+        XCTAssertTrue(isQuiet(.low, &low, value: 60, minutes: 5))
+        XCTAssertFalse(isQuiet(.verylow, &low, value: 50, minutes: 10))
+    }
+
+    func testAGapInTheReadingsEndsTheEpisode() {
+        var episodes = answered(.low, value: 65)
+        XCTAssertTrue(isQuiet(.low, &episodes, value: 60, minutes: 30))
+        XCTAssertFalse(isQuiet(.low, &episodes, value: 60, minutes: 61))
+    }
+
+    func testAnAnswerAfterRecoveryOrToAnotherAlarmQuietsNothing() {
+        XCTAssertEqual(answered(.low, value: 90), [:])
+        XCTAssertEqual(answered(.missedreading, value: 65), [:])
+        XCTAssertEqual(Array(answered(.veryhigh, value: 230).keys), [String(AlertKind.high.rawValue)])
     }
 }
