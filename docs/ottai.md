@@ -122,6 +122,16 @@ Deleting the peripheral deletes the item.
   record, or a lone record continuing such a frame). Otherwise it is neither stored nor settled, a later
   history or polled read decides, and a cold notification is followed by a poll 5 s later. The record
   width is learned from content; the version string only seeds it while nothing is known.
+- **Phone clock changes** (Glucy `b37198219` and follow-ups): a record is dated from its counter
+  against the stream clock, so setting the phone clock used to date every live value too old (forward)
+  or leave the reading marks in the future (backward). Two live records that agree on a new start,
+  together with a change between the wall clock and a clock that is never set, move the stream clock by
+  exactly that change. History then waits until two notifications (or ten live frames) show that the
+  moved clock is not late, and is asked for again. The stream clock kept across app restarts is checked
+  against the first live records and dropped when two of them agree that it is wrong. Only a live record
+  near its arrival is stored as current; a later one comes back from history. Readings stored before the
+  change keep their old times, and after the clock was set back the app treats them as the latest until
+  the clock passes them.
 - **History gap fill**: one request after the first connection (the last day at most when nothing is
   stored, otherwise everything after the last stored counter), then a request when a live record shows
   that counters were skipped. Chunks of 270 records, 0.75 s apart, a 12 s page timeout, three retries;

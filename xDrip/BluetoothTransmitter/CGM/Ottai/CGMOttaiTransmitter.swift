@@ -401,6 +401,7 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var decryptFailuresInRow = 0
     private var decryptedAnyFrameOnThisLink = false
     private var streamingStartedAtMs: Int64 = 0
+    private var readingOnThisLink = false
 
     // history
     private var historyChain = OttaiHistoryChain()
@@ -433,6 +434,12 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     // MARK: - persisted state helpers
+
+    /// The wall clock minus a clock that runs while the phone sleeps and is never set (JugglucoNG uses
+    /// `elapsedRealtime`): it changes only when the phone clock is set.
+    private func clockOffsetMs(at wallMs: Int64) -> Int64 {
+        return wallMs - Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000)
+    }
 
     private func nowMs() -> Int64 {
         return Int64(Date().timeIntervalSince1970 * 1000)
@@ -502,7 +509,7 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     private func pendingMaterialAvailable() -> Bool {
         let now = Date()
-        if let cache = pendingMaterialCache, now.timeIntervalSince(cache.checkedAt) < 5 {
+        if let cache = pendingMaterialCache, abs(now.timeIntervalSince(cache.checkedAt)) < 5 {
             return cache.available
         }
         let available = OttaiMaterialsStore.loadPending() != nil
@@ -705,6 +712,7 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         decryptFailuresInRow = 0
         decryptedAnyFrameOnThisLink = false
         streamingStartedAtMs = 0
+        readingOnThisLink = false
         historyChain = OttaiHistoryChain()
         lastHistoryRequestAtMs = 0
         historyChecked = false
@@ -1189,11 +1197,9 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         noReadingsToken += 1
         let token = noReadingsToken
         let generation = connectionGeneration
-        let startedAtMs = streamingStartedAtMs
         runOnCentralQueue(after: Self.noReadingsTimeout) { [weak self] in
             guard let self = self, !self.released, self.connectionGeneration == generation, self.noReadingsToken == token else { return }
-            let last = self.state.lastReadingDate.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0
-            if last < startedAtMs {
+            if !self.readingOnThisLink {
                 self.logLine("in noReadingsWatchdog, no reading \(Int(Self.noReadingsTimeout)) s after streaming started", type: .error)
                 self.noteProblem(self.pipelineHasMethod() ? .noReadings : .noExpression)
             }
@@ -1261,7 +1267,8 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     private func livePollFired() {
         guard phase == .streaming, !sessionKeyHex.isEmpty, state.commandStatus == 3 else { return }
         let sinceNotify = nowMs() - lastLiveNotifyAtMs
-        if lastLiveNotifyAtMs > 0, sinceNotify < state.livePollIntervalMs {
+        // negative after the phone clock was set back: the poll must not stand down until it catches up
+        if lastLiveNotifyAtMs > 0, sinceNotify >= 0, sinceNotify < state.livePollIntervalMs {
             scheduleLivePoll()
             return
         }
@@ -1341,7 +1348,8 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         let previousDataNo = pipeline.lastDataNo
         let result = pipeline.processFrame(
             readings, live: live, notify: notify, receivedAtMs: receivedAtMs, nowMs: receivedAtMs,
-            methodBlank: OttaiFormula.isBlank(method), cut: OttaiFrameCut(payloadLength: payload.count, records: records)
+            methodBlank: OttaiFormula.isBlank(method), cut: OttaiFrameCut(payloadLength: payload.count, records: records),
+            clockOffsetMs: clockOffsetMs(at: receivedAtMs)
         )
         if result.misframed {
             // a frame cut at the wrong width is judged whole and never trains the next one
@@ -1368,6 +1376,13 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         if live && OttaiFormula.isBlank(method) && !problemNotedOnThisLink {
             noteProblem(.noExpression)
         }
+        if result.anchorMoved {
+            logLine("in handleGlucosePayload, the phone clock was set, the stream start moved to \(pipeline.streamStartMs)")
+            // the same sensor on a corrected clock is not a new one
+            if pipeline.activeTimeMs <= 0 && state.announcedStartAtMs > 0 && pipeline.streamStartMs > 0 {
+                state.announcedStartAtMs = pipeline.streamStartMs
+            }
+        }
         state.pipeline = pipeline.persisted
         persistState()
 
@@ -1392,6 +1407,10 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
                 cancelHistoryWatchdog()
                 historyChainFinished(receivedAtMs: receivedAtMs)
             }
+        }
+        if let range = result.refetch {
+            noteGap(start: range.lowerBound, endExclusive: range.upperBound)
+            startNextGapIfIdle()
         }
     }
 
@@ -1499,7 +1518,7 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         guard phase == .streaming, !sessionKeyHex.isEmpty, start >= 0, count > 0, count <= OttaiHistoryChain.maxRequestRecords else { return false }
         let bypassCooldown = reason == "initial-backfill" || reason == "gap-backfill" || reason == "manual"
         let now = nowMs()
-        if !bypassCooldown && Double(now - lastHistoryRequestAtMs) < OttaiHistoryChain.requestCooldownSeconds * 1000 {
+        if !bypassCooldown && Double(abs(now - lastHistoryRequestAtMs)) < OttaiHistoryChain.requestCooldownSeconds * 1000 {
             return false
         }
         cancelHistoryWatchdog()
@@ -1613,11 +1632,21 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         }
     }
 
+    /// A gap that overlaps or touches a waiting one joins it: late live records arrive one at a time.
     private func noteGap(start: Int, endExclusive: Int) {
-        guard endExclusive > start, pendingGaps.count < Self.maxPendingGaps else { return }
-        if pendingGaps.contains(where: { $0.start <= start && $0.endExclusive >= endExclusive }) { return }
-        pendingGaps.append((start: start, endExclusive: endExclusive))
-        logLine("in noteGap, gap \(start)..<\(endExclusive) noted, \(pendingGaps.count) waiting")
+        guard endExclusive > start else { return }
+        var gap = (start: start, endExclusive: endExclusive)
+        var others = [(start: Int, endExclusive: Int)]()
+        for other in pendingGaps {
+            if other.start <= gap.endExclusive && other.endExclusive >= gap.start {
+                gap = (start: min(gap.start, other.start), endExclusive: max(gap.endExclusive, other.endExclusive))
+            } else {
+                others.append(other)
+            }
+        }
+        guard others.count < Self.maxPendingGaps else { return }
+        pendingGaps = others + [gap]
+        logLine("in noteGap, gap \(gap.start)..<\(gap.endExclusive) noted, \(pendingGaps.count) waiting")
     }
 
     private func startNextGapIfIdle() {
@@ -1633,16 +1662,19 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     /// Tells xDrip about the session (once per new session) and hands over the readings. Runs on the
     /// central queue; xDrip is called on main.
     private func deliver(_ emitted: [OttaiEmitted], live: Bool) {
-        var fresh = [OttaiEmitted]()
+        var deliverable = [OttaiEmitted]()
         for sample in emitted {
             if live {
+                // too late to be dated from its arrival: history brings it at its anchored time
+                if !sample.fresh { continue }
                 // a read and its notification carry the same sample
                 if liveDelivered.get(sample.dataNo) == sample.sampleMs { continue }
                 liveDelivered.put(sample.dataNo, sample.sampleMs)
             }
-            fresh.append(sample)
+            deliverable.append(sample)
         }
-        guard !fresh.isEmpty, let newest = fresh.max(by: { $0.sampleMs < $1.sampleMs }) else { return }
+        guard !deliverable.isEmpty, let newest = deliverable.max(by: { $0.sampleMs < $1.sampleMs }) else { return }
+        if live || newest.sampleMs >= streamingStartedAtMs { readingOnThisLink = true }
 
         let startMs = effectiveStartMs()
         var newSensorStart: Date?
@@ -1660,7 +1692,9 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
             sensorAge = max(0, Double(newest.sampleMs - startMs) / 1000)
         }
         let newestDate = Date(timeIntervalSince1970: Double(newest.sampleMs) / 1000)
-        if state.lastReadingDate.map({ newestDate >= $0 }) ?? true {
+        // a reading time a clock step back left in the future is no mark to compare with
+        let previousMs = state.lastReadingDate.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0
+        if newest.sampleMs >= OttaiClockStep.markBaseline(receivedAtMs: nowMs(), markMs: previousMs) {
             state.lastReadingDate = newestDate
             state.lastReadingMgdl = Double(newest.mgdl)
             state.lastRawCurrent = newest.rawCurrent
@@ -1671,11 +1705,11 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         persistState()
 
         var glucoseData = [GlucoseData]()
-        for sample in fresh.sorted(by: { $0.sampleMs > $1.sampleMs }) {
+        for sample in deliverable.sorted(by: { $0.sampleMs > $1.sampleMs }) {
             glucoseData.append(GlucoseData(
                 timeStamp: Date(timeIntervalSince1970: Double(sample.sampleMs) / 1000),
                 glucoseLevelRaw: Double(sample.mgdl),
-                backfilledAt: (live && sample.fresh) ? nil : now
+                backfilledAt: live ? nil : now
             ))
         }
 

@@ -849,3 +849,686 @@ enum OttaiSessionVectors {
         "warmup|1|1|1|1759999700000|1759999700000|0|25:4014000000000000:10020:4040000000000000:1500:0:1|1759999700000:42b40000:25:10020:1|0|0|25|25|25,1759998200000,1,1759998200000,25,1759999700000,40a00000,10020,0,25,1759999700000,0,0,1,1759999700000|A:25:1759999700000"
     ]
 }
+
+// MARK: - phone clock steps
+
+private extension OttaiClockStepReanchor {
+    /// The step the anchor moves by, or nil while it stays.
+    mutating func moves(_ dataNo: Int, _ lastDataNo: Int, _ receivedAtMs: Int64, _ startMs: Int64, _ offsetMs: Int64) -> Int64? {
+        guard let step = offer(
+            dataNo: dataNo, lastDataNo: lastDataNo, receivedAtMs: receivedAtMs, anchorStartMs: startMs, clockOffsetMs: offsetMs
+        ), step.confirmed else { return nil }
+        return step.stepMs
+    }
+}
+
+/// JugglucoNG `OttaiClockStepTests`: when the stream anchor moves after a phone clock step.
+final class OttaiClockStepTests: XCTestCase {
+
+    private let minute: Int64 = 60_000
+    private let start: Int64 = 1_793_227_980_000
+    /// Wall clock minus the monotonic clock while the anchor is on the wall clock.
+    private let offset: Int64 = 1_793_000_000_000
+
+    private func arrival(_ dataNo: Int, step: Int64 = 0) -> Int64 {
+        return start + Int64(dataNo) * minute + 5_000 + step
+    }
+
+    private func anchored() -> OttaiClockStepReanchor {
+        var reanchor = OttaiClockStepReanchor()
+        reanchor.noteAnchorClock(offset)
+        return reanchor
+    }
+
+    func testAMarkInsideTheFreshWindowIsKept() {
+        let now = arrival(30)
+        XCTAssertEqual(OttaiClockStep.markBaseline(receivedAtMs: now, markMs: now + 60_000), now + 60_000)
+        XCTAssertEqual(OttaiClockStep.markBaseline(receivedAtMs: now, markMs: now - 600_000), now - 600_000)
+    }
+
+    func testAMarkAStepBackLeftInTheFutureCountsAsNone() {
+        let now = arrival(30)
+        XCTAssertEqual(OttaiClockStep.markBaseline(receivedAtMs: now, markMs: now + 3_600_000), 0)
+        XCTAssertEqual(OttaiClockStep.markBaseline(receivedAtMs: now, markMs: now + 181_000), 0)
+    }
+
+    func testTwoAdvancingCountersAfterAStepMoveTheAnchor() {
+        for step: Int64 in [3_600_000, -3_600_000] {
+            var reanchor = anchored()
+            XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+            XCTAssertEqual(reanchor.moves(32, 31, arrival(32, step: step), start, offset + step), step)
+        }
+    }
+
+    func testRecordsOnTheAnchorNeverMoveIt() {
+        var reanchor = anchored()
+        for n in 31...40 { XCTAssertNil(reanchor.moves(n, n - 1, arrival(n), start, offset)) }
+    }
+
+    func testASingleCorruptCounterCannotMoveTheAnchor() {
+        var reanchor = anchored()
+        XCTAssertNil(reanchor.moves(90, 30, arrival(31), start, offset))
+        XCTAssertNil(reanchor.moves(32, 31, arrival(32), start, offset))
+        XCTAssertNil(reanchor.moves(33, 32, arrival(33), start, offset))
+    }
+
+    func testACorruptCounterAfterAStepDoesNotAgreeWithAGenuineOne() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(34, 31, arrival(32, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(33, 32, arrival(33, step: step), start, offset + step))
+        XCTAssertEqual(reanchor.moves(34, 33, arrival(34, step: step), start, offset + step), step)
+    }
+
+    func testAReReadCounterDoesNotCorroborate() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(31, 31, arrival(31, step: step) + 8_000, start, offset + step))
+        XCTAssertEqual(reanchor.moves(32, 31, arrival(32, step: step), start, offset + step), step)
+    }
+
+    func testRecordsDeliveredLateInOneBurstDoNotMoveTheAnchor() {
+        var reanchor = anchored()
+        let late = arrival(31) + 5 * minute
+        XCTAssertNil(reanchor.moves(31, 30, late, start, offset))
+        XCTAssertNil(reanchor.moves(32, 31, late + 5, start, offset))
+        var stepped = anchored()
+        XCTAssertNil(stepped.moves(31, 30, late, start, offset + 5 * minute))
+        XCTAssertEqual(stepped.moves(32, 31, late + 5, start, offset + 5 * minute), 5 * minute)
+    }
+
+    func testWithoutTheClockTheAnchorWasSetOnAStepIsNotTaken() {
+        let step: Int64 = 3_600_000
+        var reanchor = OttaiClockStepReanchor()
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31), start, offset))
+        XCTAssertNil(reanchor.moves(32, 31, arrival(32, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(33, 32, arrival(33, step: step), start, offset + step))
+    }
+
+    func testAStepInsideTheFreshWindowIsStillMeasuredLater() {
+        var reanchor = anchored()
+        let step: Int64 = 150_000
+        XCTAssertNil(reanchor.moves(31, 30, start + 31 * minute + 4_000 + step, start, offset + step))
+        XCTAssertNil(reanchor.moves(32, 31, start + 32 * minute + 40_000 + step, start, offset + step))
+        XCTAssertEqual(reanchor.moves(33, 32, start + 33 * minute + 40_000 + step, start, offset + step), step)
+    }
+
+    func testACorruptCounterOnTheOldAnchorDoesNotHideAStep() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(92, 31, arrival(32, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(33, 32, arrival(33, step: step), start, offset + step))
+        XCTAssertEqual(reanchor.moves(34, 33, arrival(34, step: step), start, offset + step), step)
+    }
+
+    func testNetworkTimeNudgesAreFollowedSoALateBurstStaysLate() {
+        var reanchor = anchored()
+        for k in 1...5 {
+            XCTAssertNil(reanchor.moves(30 + k, 29 + k, arrival(30 + k), start, offset + Int64(k) * 10_000))
+        }
+        let late = arrival(36) + 260_000
+        XCTAssertNil(reanchor.moves(36, 35, late, start, offset + 50_000))
+        XCTAssertNil(reanchor.moves(37, 36, late + 5, start, offset + 50_000))
+    }
+
+    func testAStalledBurstAfterAStepInsideTheWindowGivesTheStepAlone() {
+        var reanchor = anchored()
+        let step: Int64 = 40_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        let stalled = start + 32 * minute + 250_000
+        XCTAssertNil(reanchor.moves(32, 31, stalled, start, offset + step))
+        XCTAssertEqual(reanchor.moves(33, 32, stalled + 5, start, offset + step), step)
+    }
+
+    func testNudgesAreStillFollowedAfterAChangeThatStayedOnTheAnchor() {
+        var reanchor = anchored()
+        let change: Int64 = 40_000
+        for k in 0...40 {
+            XCTAssertNil(reanchor.moves(31 + k, 30 + k, arrival(31 + k, step: change), start, offset + change + Int64(k) * 5_000))
+        }
+        let step: Int64 = 3_600_000
+        let now = offset + change + 200_000 + step
+        XCTAssertNil(reanchor.moves(72, 71, arrival(72, step: change + step), start, now))
+        XCTAssertEqual(reanchor.moves(73, 72, arrival(73, step: change + step), start, now), change + step)
+    }
+
+    func testTheFirstRecordOffByAStepIsReportedButOnlyTheSecondMovesTheAnchor() {
+        var reanchor = anchored()
+        let step: Int64 = -3_600_000
+        let first = reanchor.offer(dataNo: 31, lastDataNo: 30, receivedAtMs: arrival(31, step: step), anchorStartMs: start, clockOffsetMs: offset + step)
+        XCTAssertEqual(first?.stepMs, step)
+        XCTAssertEqual(first?.confirmed, false)
+        let second = reanchor.offer(dataNo: 32, lastDataNo: 31, receivedAtMs: arrival(32, step: step), anchorStartMs: start, clockOffsetMs: offset + step)
+        XCTAssertEqual(second?.confirmed, true)
+        var other = anchored()
+        XCTAssertNil(other.offer(dataNo: 31, lastDataNo: 30, receivedAtMs: arrival(31) + 5 * minute, anchorStartMs: start, clockOffsetMs: offset))
+    }
+
+    func testASlowSensorClockDoesNotHideALaterStep() {
+        var reanchor = anchored()
+        for k in 0...40 {
+            XCTAssertNil(reanchor.moves(31 + k, 30 + k, arrival(31 + k) + Int64(k) * 2_000, start, offset))
+        }
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(72, 71, arrival(72, step: step) + 82_000, start, offset + step))
+        XCTAssertEqual(reanchor.moves(73, 72, arrival(73, step: step) + 84_000, start, offset + step), step)
+    }
+
+    func testACounterOneAheadOnTheSecondRecordStillMovesTheAnchorByTheStep() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertEqual(reanchor.moves(33, 31, arrival(32, step: step), start, offset + step), step)
+    }
+
+    func testCountersThatJumpAheadTogetherWithoutAClockStepDoNotMoveTheAnchor() {
+        var reanchor = anchored()
+        XCTAssertNil(reanchor.moves(91, 30, arrival(31), start, offset))
+        XCTAssertNil(reanchor.moves(92, 91, arrival(32), start, offset))
+    }
+
+    func testACandidateExpiresAcrossAGapAndAnOnTimeRecordDropsIt() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(35, 31, arrival(35, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(36, 35, arrival(36), start, offset))
+        XCTAssertNil(reanchor.moves(37, 36, arrival(37, step: step), start, offset + step))
+        XCTAssertEqual(reanchor.moves(38, 37, arrival(38, step: step), start, offset + step), step)
+    }
+}
+
+/// JugglucoNG `OttaiClockStepManagerTests` run against the pipeline, then the anchor this fork keeps across
+/// restarts. A reading the Kotlin original publishes or stores live is a fresh one here; a record it reads back
+/// from history is asked for again (`refetch`).
+final class OttaiClockStepPipelineTests: XCTestCase {
+
+    private let start: Int64 = 1_793_223_480_000
+    private let minute: Int64 = 60_000
+    private var pipeline = OttaiPipeline()
+
+    override func setUp() {
+        super.setUp()
+        pipeline = OttaiPipeline(activeTimeMs: start)
+    }
+
+    /// Wall clock minus the monotonic clock before any step.
+    private var clock: Int64 { return start - minute }
+
+    private func reading(_ dataNo: Int) -> OttaiReading {
+        let record = OttaiRecord(
+            dataNo: dataNo, voltage: 0, runtimeSec: dataNo * 60, rawCurrent: 13_411, temperatureC: 33.8,
+            recordBytes: [UInt8](repeating: 0, count: 12)
+        )
+        return OttaiReading(
+            record: record, adjustGlucose: 7.2, monitorTimeMs: start + Int64(dataNo) * minute, valid: true, formulaFailed: false
+        )
+    }
+
+    /// When record `dataNo` arrives `lag` after its time on a clock stepped by `step`.
+    private func at(_ dataNo: Int, step: Int64 = 0, lag: Int64 = 4_000) -> Int64 {
+        return start + Int64(dataNo) * minute + lag + step
+    }
+
+    /// `step`: how far the wall clock was stepped; the monotonic clock keeps pace with it otherwise.
+    @discardableResult
+    private func emit(_ dataNo: Int, _ arrival: Int64, step: Int64 = 0, notify: Bool = false) -> OttaiFrameResult {
+        return pipeline.processFrame(
+            [reading(dataNo)], live: true, notify: notify, receivedAtMs: arrival, nowMs: arrival, clockOffsetMs: clock + step
+        )
+    }
+
+    /// A history frame of one record.
+    @discardableResult
+    private func history(_ dataNo: Int) -> OttaiFrameResult {
+        let now = start + Int64(dataNo + 1) * minute
+        return pipeline.processFrame([reading(dataNo)], live: false, notify: false, receivedAtMs: now, nowMs: now)
+    }
+
+    /// A reliable anchor at `startMs`, confirmed by the on-time record `lastDataNo` on the clock stepped by `step`.
+    private func anchor(lastDataNo: Int, startMs: Int64? = nil, step: Int64 = 0, activeTimeMs: Int64? = nil) {
+        let anchorStart = startMs ?? start
+        restore(lastDataNo: lastDataNo - 1, startMs: anchorStart, activeTimeMs: activeTimeMs)
+        emit(lastDataNo, anchorStart + Int64(lastDataNo) * minute + 4_000, step: step)
+    }
+
+    /// The pipeline as a restart finds it: a persisted anchor nobody has checked against the clock.
+    private func restore(lastDataNo: Int, startMs: Int64, activeTimeMs: Int64? = nil) {
+        pipeline = OttaiPipeline(
+            persisted: OttaiPersistedPipeline(lastDataNo: lastDataNo, streamStartMs: startMs, streamStartReliable: true),
+            activeTimeMs: activeTimeMs ?? start
+        )
+    }
+
+    private func isFresh(_ result: OttaiFrameResult) -> Bool { return result.emitted.first?.fresh ?? false }
+
+    func testLiveResumesAfterAForwardStepOnceTwoCountersAgree() {
+        anchor(lastDataNo: 100)
+        let step: Int64 = 3_600_000
+        XCTAssertFalse(isFresh(emit(101, at(101, step: step), step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        let second = emit(102, at(102, step: step), step: step)
+        XCTAssertEqual(second.emitted.first?.sampleMs, start + 102 * minute + step)
+        XCTAssertTrue(isFresh(second))
+        XCTAssertTrue(second.anchorMoved)
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+        // history waits until two notifications show the moved anchor carries no lag
+        XCTAssertEqual(history(100).emitted, [])
+        XCTAssertNil(emit(103, at(103, step: step), step: step, notify: true).refetch)
+        XCTAssertEqual(emit(104, at(104, step: step), step: step, notify: true).refetch, 100..<102)
+        XCTAssertEqual(history(100).emitted.first?.sampleMs, start + step + 100 * minute)
+        // the probation over, the next notification sets the anchor's phase at its arrival
+        emit(105, at(105, step: step), step: step, notify: true)
+        XCTAssertEqual(history(100).emitted.first?.sampleMs, start + step + 4_000 + 100 * minute)
+    }
+
+    func testHistoryAfterAStepFromALateLiveSeedWaitsForTheArrivalCorrection() {
+        let trueStart = start - 2_880 * minute + 30_000
+        anchor(lastDataNo: 2_800, startMs: trueStart + 45_000, activeTimeMs: 0)
+        let step: Int64 = 3_600_000
+        emit(2_801, trueStart + 2_801 * minute + 4_000 + step, step: step, notify: true)
+        emit(2_803, trueStart + 2_803 * minute + 4_000 + step, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, trueStart + step + 45_000)
+        XCTAssertEqual(history(2_802).emitted, [])
+        XCTAssertEqual(pipeline.activeTimeMs, 0)
+        emit(2_804, trueStart + 2_804 * minute + 4_000 + step, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, trueStart + step + 4_000)
+        XCTAssertEqual(pipeline.activeTimeMs, trueStart + step + 4_000)
+        XCTAssertEqual(emit(2_805, trueStart + 2_805 * minute + 4_000 + step, step: step, notify: true).refetch, 2_801..<2_803)
+        XCTAssertEqual(history(2_802).emitted.first?.sampleMs, trueStart + step + 4_000 + 2_802 * minute)
+    }
+
+    func testAForwardStepInsideWarmupPublishesTheFirstRecordPastIt() {
+        anchor(lastDataNo: 3)
+        let step: Int64 = 3_600_000
+        for n in 4...9 { XCTAssertEqual(emit(n, at(n, step: step), step: step).emitted, []) }
+        XCTAssertTrue(isFresh(emit(10, at(10, step: step), step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+    }
+
+    func testLiveIsPublishedAgainRightAfterABackwardStep() {
+        anchor(lastDataNo: 100)
+        XCTAssertTrue(isFresh(emit(101, at(101))))
+        let step: Int64 = -3_600_000
+        let first = emit(102, at(102, step: step), step: step)
+        XCTAssertEqual(first.emitted.first?.sampleMs, start + 102 * minute + step)
+        XCTAssertTrue(isFresh(first))
+        emit(103, at(103, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+    }
+
+    func testAForwardStepInsideWarmupDoesNotSkipIt() {
+        anchor(lastDataNo: 3)
+        let step: Int64 = 3_600_000
+        XCTAssertEqual(emit(4, at(4, step: step), step: step).emitted, [])
+        XCTAssertEqual(emit(5, at(5, step: step), step: step).emitted, [])
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        XCTAssertEqual(history(6).emitted, [])
+        XCTAssertEqual(emit(9, at(9, step: step), step: step).emitted, [])
+        XCTAssertTrue(isFresh(emit(10, at(10, step: step), step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+    }
+
+    func testWarmupHoldsThroughARestartAfterAStep() {
+        for step: Int64 in [3_600_000, -3_600_000] {
+            anchor(lastDataNo: 3)
+            emit(4, at(4, step: step), step: step)
+            emit(5, at(5, step: step), step: step)
+            pipeline = OttaiPipeline(persisted: pipeline.persisted, activeTimeMs: start)
+            XCTAssertEqual(emit(6, at(6, step: step), step: step).emitted, [])
+            for n in 0...9 { XCTAssertEqual(history(n).emitted, [], "replayed \(n)") }
+            XCTAssertEqual(emit(7, at(7, step: step), step: step).emitted, [])
+            XCTAssertTrue(isFresh(emit(10, at(10, step: step), step: step)), "step \(step)")
+        }
+    }
+
+    func testAStartFromTheCloudIsNotMovedByTheCorrectionOfAWrongClock() {
+        let behind: Int64 = 30 * 24 * 60 * minute
+        anchor(lastDataNo: 2_880, startMs: start - behind, step: -behind)
+        XCTAssertFalse(isFresh(emit(2_881, at(2_881))))
+        let resumed = emit(2_882, at(2_882))
+        XCTAssertEqual(resumed.emitted.first?.sampleMs, start + 2_882 * minute)
+        XCTAssertTrue(isFresh(resumed))
+    }
+
+    func testAStepRightAfterTheAnchorIsSeededIsStillMeasured() {
+        emit(100, at(100))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        let step: Int64 = 3_600_000
+        emit(101, at(101, step: step), step: step)
+        let arrival = at(102, step: step)
+        XCTAssertTrue(isFresh(emit(102, arrival, step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 102 * minute)
+    }
+
+    func testAStalledBurstAfterASmallStepMovesTheAnchorByTheStepAlone() {
+        anchor(lastDataNo: 100)
+        let step: Int64 = 40_000
+        emit(101, at(101, step: step), step: step)
+        let stalled = start + 102 * minute + 250_000
+        emit(102, stalled, step: step)
+        let late = emit(103, stalled + 5, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+        XCTAssertEqual(late.emitted.first?.sampleMs, start + 103 * minute + step)
+        emit(107, at(107, step: step), step: step)
+        let again = start + 108 * minute + 245_000 + step
+        emit(108, again, step: step)
+        emit(109, again + 5, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+        let second = step + 3_600_000
+        emit(113, at(113, step: second), step: second)
+        emit(114, at(114, step: second), step: second)
+        XCTAssertEqual(pipeline.streamStartMs, start + second)
+    }
+
+    func testRecordsDeliveredLateInOneBurstKeepTheirAnchorDates() {
+        anchor(lastDataNo: 100)
+        let late = start + 106 * minute + 4_000
+        XCTAssertEqual(emit(101, late).refetch, 101..<102)
+        let second = emit(102, late + 5)
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        XCTAssertEqual(second.emitted.first?.sampleMs, start + 102 * minute)
+        XCTAssertFalse(isFresh(second))
+        XCTAssertEqual(second.refetch, 102..<103)
+    }
+
+    func testTheNewestFrameOfABurstAfterAStepBackIsPublished() {
+        anchor(lastDataNo: 100)
+        emit(101, at(101))
+        let step: Int64 = -3_600_000
+        let burst = start + 102 * minute + 70_000 + step
+        XCTAssertEqual(emit(102, burst, step: step).emitted.first?.sampleMs, start + 102 * minute + step)
+        let newest = emit(103, burst + 5, step: step)
+        XCTAssertEqual(newest.emitted.first?.sampleMs, start + 103 * minute + step)
+        XCTAssertTrue(isFresh(newest))
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+    }
+
+    func testAStepAfterTheArrivalCorrectionIsMeasuredFromTheCorrectedAnchor() {
+        emit(100, at(100))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        let back: Int64 = -62_000
+        emit(101, at(101, step: back), step: back)
+        emit(102, at(102, step: back), step: back)
+        XCTAssertEqual(pipeline.streamStartMs, start - 58_000)
+        let step = back + 3_600_000
+        emit(103, at(103, step: step, lag: 9_000), step: step)
+        XCTAssertTrue(isFresh(emit(104, at(104, step: step, lag: 9_000), step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start - 58_000 + 3_600_000)
+    }
+
+    func testAStepAfterAnAnchorFromTheSensorClockIsMeasuredFromWhereTheAnchorDatedIt() {
+        emit(100, at(100, lag: 100_000))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        let fixed: Int64 = -96_000
+        emit(101, at(101), step: fixed)
+        let step = fixed + 3_600_000
+        emit(102, at(102, step: 3_600_000), step: step)
+        let arrival = at(103, step: 3_600_000)
+        XCTAssertTrue(isFresh(emit(103, arrival, step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 103 * minute)
+    }
+
+    func testHistoryAfterAStepFromALateSeedWaitsForTheArrivalCorrection() {
+        emit(100, at(100, lag: 64_000))
+        emit(101, at(101))
+        let step: Int64 = 3_600_000
+        emit(102, at(102, step: step), step: step)
+        emit(103, at(103, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 64_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(104, at(104, step: step), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 4_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(105, at(105, step: step), step: step, notify: true)
+        XCTAssertEqual(history(90).emitted.first?.sampleMs, start + step + 4_000 + 90 * minute)
+    }
+
+    func testHistoryAfterAStepFromASeedOnAWrongClockWaitsOnlyForTwoNotifications() {
+        emit(100, at(100, lag: 100_000))
+        emit(101, at(101), step: -96_000)
+        let step: Int64 = 3_504_000
+        emit(102, at(102, step: 3_600_000), step: step)
+        let arrival = at(103, step: 3_600_000)
+        emit(103, arrival, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 103 * minute)
+        emit(103, arrival + 30, step: step, notify: true)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(104, at(104, step: 3_600_000), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 103 * minute)
+        XCTAssertNotEqual(history(90).emitted, [])
+    }
+
+    func testAReReadALatePollOrANotificationAfterAGapDoNotEndTheProbation() {
+        emit(100, at(100, lag: 64_000))
+        emit(101, at(101))
+        let step: Int64 = 3_600_000
+        emit(102, at(102, step: step), step: step)
+        let confirming = at(103, step: step)
+        emit(103, confirming, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 64_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(103, confirming + 30, step: step, notify: true)
+        emit(104, at(104, step: step, lag: 70_000), step: step)
+        emit(108, at(108, step: step), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 64_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(109, at(109, step: step), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 4_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(110, at(110, step: step), step: step, notify: true)
+        XCTAssertNotEqual(history(90).emitted, [])
+    }
+
+    func testAProbationWithoutNotificationsLapsesAfterTenFrames() {
+        emit(100, at(100, lag: 64_000))
+        emit(101, at(101))
+        let step: Int64 = 3_600_000
+        emit(102, at(102, step: step), step: step)
+        emit(103, at(103, step: step), step: step)
+        for n in 104...111 { emit(n, at(n, step: step, lag: 70_000), step: step) }
+        XCTAssertEqual(history(90).emitted, [])
+        emit(112, at(112, step: step, lag: 70_000), step: step)
+        XCTAssertNotEqual(history(90).emitted, [])
+    }
+
+    func testAStalledBurstAfterALateSeedAndAStepEndsOnTheOnTimeRecords() {
+        emit(100, at(100, lag: 55_000))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        emit(101, at(101))
+        let step: Int64 = 3_600_000
+        let burst = start + 102 * minute + 160_000 + step
+        emit(102, burst, step: step)
+        emit(103, burst + 5, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 55_000)
+        emit(105, at(105, step: step), step: step)
+        let arrival = at(106, step: step)
+        XCTAssertTrue(isFresh(emit(106, arrival, step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 106 * minute)
+    }
+
+    func testAConfirmingFrameStalledPastTheWindowDoesNotKeepTheSeedLag() {
+        emit(100, at(100, lag: 110_000))
+        let step: Int64 = 3_600_000
+        let burst = start + 101 * minute + 300_000 + step
+        emit(101, burst, step: step)
+        XCTAssertFalse(isFresh(emit(102, burst + 5, step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 110_000)
+        emit(107, at(107, step: step), step: step)
+        let arrival = at(108, step: step)
+        emit(108, arrival, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 108 * minute)
+    }
+
+    func testFinishingTheHistoryWaitCannotMakeStaleLiveDataCurrent() {
+        emit(100, at(100, lag: 110_000))
+        let step: Int64 = 3_600_000
+        for n in 101...103 { emit(n, at(n, step: step, lag: 120_000), step: step, notify: true) }
+        XCTAssertNotEqual(history(90).emitted, [])
+        XCTAssertFalse(isFresh(emit(104, at(104, step: step, lag: 240_000), step: step)))
+    }
+
+    func testAConfirmingFrameStalledLessThanTheSeedLagDoesNotKeepIt() {
+        emit(100, at(100, lag: 110_000))
+        let step: Int64 = 3_600_000
+        let burst = start + 101 * minute + 190_000 + step
+        emit(101, burst, step: step)
+        emit(102, burst + 5, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 110_000)
+        emit(105, at(105, step: step), step: step)
+        let arrival = at(106, step: step)
+        emit(106, arrival, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 106 * minute)
+    }
+
+    func testAFrameStalledOnTheProbationDoesNotNarrowTheCorrection() {
+        emit(100, at(100, lag: 110_000))
+        let nudge: Int64 = -30_000
+        emit(102, at(102, step: nudge), step: nudge)
+        let step = nudge + 3_600_000
+        emit(103, at(103, step: step), step: step)
+        emit(104, at(104, step: step), step: step)
+        emit(105, at(105, step: step, lag: 210_000), step: step)
+        emit(109, at(109, step: step), step: step)
+        let arrival = at(110, step: step)
+        emit(110, arrival, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 110 * minute)
+    }
+
+    func testANotificationStalledOnTheProbationSetsNoPhase() {
+        emit(100, at(100, lag: 80_000))
+        let step: Int64 = 3_600_000
+        emit(102, at(102, step: step), step: step)
+        emit(103, at(103, step: step), step: step)
+        emit(104, at(104, step: step, lag: 75_000), step: step, notify: true)
+        emit(106, at(106, step: step), step: step, notify: true)
+        let arrival = at(107, step: step)
+        emit(107, arrival, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 107 * minute)
+    }
+
+    func testTwoNotificationsOfOneStalledBurstDoNotEndTheProbation() {
+        // an anchor 45 s late whose phase a notification has already set
+        restore(lastDataNo: 99, startMs: start + 45_000)
+        emit(100, start + 45_000 + 100 * minute, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + 45_000)
+        let step: Int64 = 3_600_000
+        emit(101, at(101, step: step), step: step, notify: true)
+        emit(102, at(102, step: step), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 45_000)
+        let burst = start + 103 * minute + 110_000 + step
+        emit(103, burst, step: step, notify: true)
+        emit(104, burst + 5, step: step, notify: true)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(106, at(106, step: step), step: step, notify: true)
+        let arrival = at(107, step: step)
+        emit(107, arrival, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 107 * minute)
+        XCTAssertNotEqual(history(90).emitted, [])
+    }
+
+    func testALateNotificationThatConfirmsAStepDoesNotSetTheMovedAnchorsPhase() {
+        emit(100, at(100, lag: 110_000))
+        let step: Int64 = 3_600_000
+        let burst = start + 101 * minute + 175_000 + step
+        emit(101, burst, step: step, notify: true)
+        emit(102, burst + 5, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 110_000)
+        emit(105, at(105, step: step), step: step, notify: true)
+        let arrival = at(106, step: step)
+        emit(106, arrival, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 106 * minute)
+    }
+
+    func testAFirstFrameStalledPastTheWindowAfterAStepBackIsNotPublishedAsCurrent() {
+        anchor(lastDataNo: 100)
+        emit(101, at(101))
+        let step: Int64 = -3_600_000
+        let burst = start + 102 * minute + 200_000 + step
+        let stale = emit(102, burst, step: step)
+        XCTAssertEqual(stale.emitted.first?.sampleMs, start + 102 * minute + step)
+        XCTAssertFalse(isFresh(stale))
+        let newest = emit(103, burst + 5, step: step)
+        XCTAssertEqual(newest.emitted.first?.sampleMs, start + 103 * minute + step)
+        XCTAssertTrue(isFresh(newest))
+    }
+
+    func testACounterOneAheadThatEndsTheArrivalCorrectionDoesNotDateALaterStepEarly() {
+        emit(100, at(100))
+        let back: Int64 = -62_000
+        emit(101, at(101, step: back), step: back)
+        emit(103, at(102, step: back), step: back)
+        XCTAssertEqual(pipeline.streamStartMs, start - 58_000)
+        let step = back + 3_600_000
+        emit(104, at(104, step: step), step: step)
+        emit(105, at(105, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start - 58_000 + 3_600_000)
+    }
+
+    func testAStalledBurstAfterALatePollSeedWithNoStepDoesNotMoveTheAnchor() {
+        emit(100, at(100, lag: 100_000))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        emit(102, at(102))
+        let stalled = start + 103 * minute + 250_000
+        emit(103, stalled)
+        emit(104, stalled + 5)
+        XCTAssertEqual(pipeline.streamStartMs, start)
+    }
+
+    func testASeedPolledLateIsTakenBackAfterAStepOnceRecordsComeOnTime() {
+        emit(100, at(100, lag: 110_000))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        emit(102, at(102))
+        let step: Int64 = 3_600_000
+        emit(103, at(103, step: step), step: step)
+        emit(104, at(104, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 110_000)
+        emit(105, at(105, step: step), step: step)
+        emit(106, at(106, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 4_000)
+        XCTAssertFalse(isFresh(emit(107, at(107, step: step, lag: 200_000), step: step)))
+    }
+
+    // MARK: the anchor kept across restarts
+
+    func testARestoredAnchorIsConfirmedByAnOnTimeRecordAndHistoryWaitsForIt() {
+        restore(lastDataNo: 100, startMs: start)
+        XCTAssertEqual(history(90).emitted, [])
+        let live = emit(101, at(101))
+        XCTAssertEqual(live.emitted.first?.sampleMs, start + 101 * minute)
+        XCTAssertFalse(live.anchorMoved)
+        XCTAssertEqual(live.refetch, 90..<91)
+        XCTAssertEqual(history(90).emitted.first?.sampleMs, start + 90 * minute)
+    }
+
+    func testARestoredAnchorTheClockHasLeftIsDroppedOnceTwoRecordsAgree() {
+        restore(lastDataNo: 100, startMs: start)
+        let step: Int64 = 3_600_000
+        XCTAssertEqual(history(90).emitted, [])
+        XCTAssertEqual(emit(101, at(101, step: step), step: step).emitted, [])
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        XCTAssertEqual(pipeline.lastDataNo, 100)
+        let second = emit(102, at(102, step: step), step: step)
+        XCTAssertTrue(second.anchorMoved)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 4_000)
+        XCTAssertTrue(isFresh(second))
+        XCTAssertEqual(second.refetch, 90..<91)
+    }
+
+    func testACorruptCounterOrABurstDoesNotDropARestoredAnchor() {
+        restore(lastDataNo: 100, startMs: start)
+        XCTAssertEqual(emit(190, at(101)).emitted, [])
+        XCTAssertTrue(isFresh(emit(102, at(102))))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+
+        restore(lastDataNo: 100, startMs: start)
+        let late = start + 106 * minute + 4_000
+        XCTAssertEqual(emit(101, late).emitted, [])
+        XCTAssertEqual(emit(102, late + 5).emitted, [])
+        XCTAssertTrue(isFresh(emit(107, at(107))))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+    }
+}
