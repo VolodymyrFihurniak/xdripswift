@@ -332,6 +332,14 @@
 "common_report_passwordToOpen" = "Пароль для відкриття";
 "common_report_none" = "Немає";
 "common_report_options" = "Параметри звіту";
+"common_report_sections" = "Розділи";
+"common_report_sectionsFooter" = "Зведення з графіком AGP є завжди.";
+"common_report_sectionLastSevenDays" = "Останні 7 днів";
+"common_report_sectionDailySummary" = "Підсумки днів і тенденції";
+"common_report_sectionPatterns" = "Закономірності та епізоди";
+"common_report_sectionEveryDay" = "Графік кожного дня (до 90)";
+"common_report_sectionDataTables" = "Таблиці даних";
+"common_report_sectionInsulinDelivery" = "Дані замкнутої петлі";
 "common_report_willBePasswordProtected" = "Звіт буде захищено паролем";
 "common_report_willNotBePasswordProtected" = "Звіт не буде захищено паролем";
 "common_report_passwordFieldPlaceholder" = "Пароль для відкриття PDF";

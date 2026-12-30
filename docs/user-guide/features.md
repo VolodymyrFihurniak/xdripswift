@@ -91,4 +91,5 @@ that only show or check more, without touching alarms or uploads.
 | Sensor accuracy against fingersticks | **Statistics → Summary** | [Sensor accuracy](../sensor-accuracy.md) |
 | GRI, MAGE, MODD and other metrics, comparison with the period before | **Statistics → Summary** | [Advanced metrics](../advanced-glucose-metrics.md) |
 | A widget that changes with the glucose status | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |
+| A PDF report; choose its pages: the last 7 days, daily summary and trends, patterns and episodes, a chart of every day (the latest 90), data tables (by hour, past each limit, day by day), closed loop data | **Statistics → Generate Report → Sections** | |
 | Export readings and treatments as CSV files | **Statistics → Generate Report → Export to CSV** | [Export to CSV](../csv-export.md) |

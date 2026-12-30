@@ -1664,3 +1664,150 @@ final class StatisticsCardLayoutTests: XCTestCase {
                        [[.timeInRange], [.dayParts], [.tightRange]])
     }
 }
+
+/// The pages of the longer PDF report. Numbers from `tools/report_detail_reference.py`.
+final class GlucoseReportDetailTests: XCTestCase {
+
+    private var calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Kyiv")!
+        return calendar
+    }()
+
+    /// Monday 2026-12-07 00:00 in Kyiv.
+    private let monday = Date(timeIntervalSince1970: 1_796_594_400)
+
+    private func at(_ minutes: Int) -> Date {
+        monday.addingTimeInterval(Double(minutes) * 60)
+    }
+
+    private func series(_ values: [Double], step: Int = 5) -> [(date: Date, mgDl: Double)] {
+        values.enumerated().map { (date: at($0.offset * step), mgDl: $0.element) }
+    }
+
+    private let every: GlucoseReportSections = [.lastSevenDays, .dailySummary, .patterns, .everyDay, .dataTables, .insulinDelivery]
+
+    func testStandardReportLeavesOutTheLongSections() {
+        XCTAssertFalse(GlucoseReportSections.standard.contains(.everyDay))
+        XCTAssertFalse(GlucoseReportSections.standard.contains(.dataTables))
+        XCTAssertEqual(
+            GlucoseReportPage.plan(sections: .standard, paperSize: .a4, hasReadings: true, chartDayCount: 30, logDayCount: 30,
+                                   hasInsulinDelivery: false),
+            [.summary, .lastSevenDays, .dailySummary, .patterns])
+    }
+
+    func testEveryPartOnA4() {
+        XCTAssertEqual(
+            GlucoseReportPage.plan(sections: every, paperSize: .a4, hasReadings: true, chartDayCount: 30, logDayCount: 30,
+                                   hasInsulinDelivery: true),
+            [.summary, .lastSevenDays, .dailySummary, .patterns, .dayCharts(0..<14), .dayCharts(14..<28), .dayCharts(28..<30),
+             .hourlyTables, .dayLog(0..<30), .insulinDelivery])
+    }
+
+    func testLetterHoldsFewerChartsAndRows() {
+        XCTAssertEqual(
+            GlucoseReportPage.plan(sections: [.everyDay, .dataTables], paperSize: .usLetter, hasReadings: true, chartDayCount: 30,
+                                   logDayCount: 90, hasInsulinDelivery: true),
+            [.summary, .dayCharts(0..<12), .dayCharts(12..<24), .dayCharts(24..<30), .hourlyTables, .dayLog(0..<38),
+             .dayLog(38..<76), .dayLog(76..<90)])
+    }
+
+    func testNoReadingsMeansNoPagesAboutThem() {
+        XCTAssertEqual(
+            GlucoseReportPage.plan(sections: every, paperSize: .a4, hasReadings: false, chartDayCount: 0, logDayCount: 0,
+                                   hasInsulinDelivery: false),
+            [.summary, .lastSevenDays, .dailySummary])
+        XCTAssertEqual(
+            GlucoseReportPage.plan(sections: [], paperSize: .a4, hasReadings: true, chartDayCount: 5, logDayCount: 5,
+                                   hasInsulinDelivery: true),
+            [.summary])
+    }
+
+    func testHourStatistics() {
+        let samples = series((0..<576).map { 60 + Double(($0 * 7) % 200) })
+        let hours = GlucoseReportDetail.hourStatistics(samples: samples, calendar: calendar)
+        XCTAssertEqual(hours.count, 24)
+        let expected: [(hour: Int, median: Double, p10: Double, p25: Double, p75: Double, p90: Double, inRange: Double)] = [
+            (0, 106.5, 74.6, 86.75, 126.25, 138.4, 91.66666666666666),
+            (13, 198.5, 166.6, 178.75, 218.25, 230.4, 29.166666666666668),
+            (23, 217.5, 69.6, 165.25, 237.25, 249.4, 12.5)
+        ]
+        for row in expected {
+            let hour = hours[row.hour]
+            XCTAssertEqual(hour.count, 24)
+            XCTAssertEqual(hour.medianMgDl, row.median, accuracy: 0.0001)
+            XCTAssertEqual(hour.p10MgDl, row.p10, accuracy: 0.0001)
+            XCTAssertEqual(hour.p25MgDl, row.p25, accuracy: 0.0001)
+            XCTAssertEqual(hour.p75MgDl, row.p75, accuracy: 0.0001)
+            XCTAssertEqual(hour.p90MgDl, row.p90, accuracy: 0.0001)
+            XCTAssertEqual(hour.inRangePercentage, row.inRange, accuracy: 0.0001)
+        }
+    }
+
+    func testThresholdExposures() {
+        let values: [Double] = [100, 65, 65, 65, 50, 50, 50, 65, 100, 100, 100, 100, 200, 200, 200, 260, 260, 260, 200,
+                                100, 100, 100, 66, 66, 100]
+        let rows = GlucoseReportDetail.thresholdExposures(samples: series(values), days: 2, cadence: 300)
+        XCTAssertEqual(rows.map(\.limitMgDl), [54, 70, 180, 250])
+        XCTAssertEqual(rows.map(\.isLow), [true, true, false, false])
+        XCTAssertEqual(rows.map(\.episodes), [1, 1, 1, 1])
+        XCTAssertEqual(rows.map(\.averageMinutes), [15, 35, 35, 15])
+        XCTAssertEqual(rows.map(\.perDay), [0.5, 0.5, 0.5, 0.5])
+        XCTAssertEqual(rows[0].hoursPerDay, 0.125, accuracy: 0.0001)
+        XCTAssertEqual(rows[1].hoursPerDay, 0.2916666666666667, accuracy: 0.0001)
+    }
+
+    func testAGapBreaksTheTraceOfADay() {
+        let samples = [(date: at(0), mgDl: 100.0), (date: at(5), mgDl: 65.0), (date: at(10), mgDl: 200.0),
+                       (date: at(40), mgDl: 150.0), (date: at(60), mgDl: 150.0)]
+        let detail = GlucoseReportDetail.make(samples: samples, firstDay: monday, lastDay: monday, averagingDays: 1, calendar: calendar)
+        XCTAssertEqual(detail.daysWithReadings, 1)
+        let day = detail.dayCharts.first
+        XCTAssertEqual(day?.segments.map { $0.map(\.minuteOfDay) }, [[0, 5, 10], [40, 60]])
+        XCTAssertEqual(day?.averageMgDl, 133)
+        XCTAssertEqual(day?.lowPercentage, 20)
+        XCTAssertEqual(day?.targetPercentage, 60)
+        XCTAssertEqual(day?.highPercentage, 20)
+    }
+
+    func testDayChartsKeepTheLatestNinetyDaysOfTheReport() {
+        // One reading at noon for 97 days; the first and the last are outside the report's days.
+        let samples = (0..<97).map { (date: at($0 * 1440 + 720), mgDl: 100.0) }
+        let detail = GlucoseReportDetail.make(
+            samples: samples,
+            firstDay: calendar.date(byAdding: .day, value: 1, to: monday)!,
+            lastDay: calendar.date(byAdding: .day, value: 95, to: monday)!,
+            averagingDays: 95, calendar: calendar)
+        XCTAssertEqual(detail.daysWithReadings, 95)
+        XCTAssertEqual(detail.dayCharts.count, GlucoseReportDetail.maximumChartDays)
+        XCTAssertEqual(detail.dayCharts.first?.date, calendar.date(byAdding: .day, value: 6, to: monday))
+        XCTAssertEqual(detail.dayCharts.last?.date, calendar.date(byAdding: .day, value: 95, to: monday))
+        XCTAssertEqual(GlucoseReportDetail.make(samples: [], firstDay: monday, lastDay: monday, averagingDays: 1), GlucoseReportDetail())
+    }
+
+    func testCoverageOfADay() {
+        func summary(minutes: Int) -> GlucoseReportDailySummary {
+            GlucoseReportDailySummary(date: monday, averageMgDl: 100, targetPercentage: 100, lowPercentage: 0, highPercentage: 0,
+                                      sampleCount: 1, measuredMinutes: minutes)
+        }
+        let twoDays = calendar.date(byAdding: .day, value: 2, to: monday)!
+        XCTAssertEqual(GlucoseReportDetail.coveragePercentage(of: summary(minutes: 720), periodEnd: twoDays, calendar: calendar), 50)
+        // The running day counts up to the end of the report.
+        XCTAssertEqual(GlucoseReportDetail.coveragePercentage(of: summary(minutes: 360), periodEnd: at(720), calendar: calendar), 50)
+        XCTAssertEqual(GlucoseReportDetail.coveragePercentage(of: summary(minutes: 800), periodEnd: at(720), calendar: calendar), 100)
+    }
+
+    func testBothWordingsFillTheSameArguments() throws {
+        let specifier = try NSRegularExpression(pattern: "%(\\d+\\$)?(ld|@)")
+        func specifiers(_ text: String) -> [String] {
+            specifier.matches(in: text, range: NSRange(text.startIndex..., in: text))
+                .map { String(text[Range($0.range, in: text)!]) }
+                .sorted()
+        }
+        for key in GlucoseReportDetailText.allCases {
+            XCTAssertFalse(key.wording.english.isEmpty)
+            XCTAssertFalse(key.wording.ukrainian.isEmpty)
+            XCTAssertEqual(specifiers(key.wording.english), specifiers(key.wording.ukrainian), "\(key)")
+        }
+    }
+}

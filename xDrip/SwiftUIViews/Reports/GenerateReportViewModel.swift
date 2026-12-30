@@ -36,6 +36,11 @@ final class GenerateReportViewModel: ObservableObject {
             UserDefaults.standard.reportLanguage = language
         }
     }
+    @Published var sections: GlucoseReportSections {
+        didSet {
+            UserDefaults.standard.reportSections = sections
+        }
+    }
     @Published var passwordToOpen = ""
     @Published private(set) var availablePeriods: [GlucoseReportPeriod: Bool] = [:]
     @Published private(set) var isLoadingAvailability = true
@@ -53,6 +58,7 @@ final class GenerateReportViewModel: ObservableObject {
         selectedPeriod = UserDefaults.standard.reportPeriod
         paperSize = UserDefaults.standard.reportPaperSize
         language = UserDefaults.standard.reportLanguage
+        sections = UserDefaults.standard.reportSections
     }
 
     /// Loads the periods that have enough stored data for a meaningful report.
@@ -80,10 +86,11 @@ final class GenerateReportViewModel: ObservableObject {
                 patientName: patientName.trimmingCharacters(in: .whitespacesAndNewlines),
                 patientID: patientID.trimmingCharacters(in: .whitespacesAndNewlines),
                 period: selectedPeriod,
-                aidPeriod: aidReportIsAvailable ? .three : .notIncluded,
+                aidPeriod: aidReportIsAvailable && sections.contains(.insulinDelivery) ? .three : .notIncluded,
                 paperSize: paperSize,
                 language: language,
-                usesIFCC: UserDefaults.standard.useIFCCA1C
+                usesIFCC: UserDefaults.standard.useIFCCA1C,
+                sections: sections
             )
 
             UserDefaults.standard.reportPatientName = configuration.patientName
@@ -93,10 +100,14 @@ final class GenerateReportViewModel: ObservableObject {
             UserDefaults.standard.reportLanguage = configuration.language
 
             let analytics = await statisticsManager.reportAnalytics(for: configuration)
+            // Only the longer sections need the day charts and the hourly figures.
+            let needsDetail = !configuration.sections.isDisjoint(with: [.everyDay, .dataTables])
+            let detail = needsDetail ? await statisticsManager.reportDetail(for: analytics) : GlucoseReportDetail()
             let generatedAt = Date()
 
             do {
-                let pdfURL = try await pdfGenerator.generatePDF(configuration: configuration, analytics: analytics, generatedAt: generatedAt)
+                let pdfURL = try await pdfGenerator.generatePDF(
+                    configuration: configuration, analytics: analytics, detail: detail, generatedAt: generatedAt)
                 generatedReport = GlucoseReport(
                     configuration: configuration,
                     generatedAt: generatedAt,

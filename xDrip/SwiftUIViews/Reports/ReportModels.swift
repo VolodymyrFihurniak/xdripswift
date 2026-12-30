@@ -210,6 +210,8 @@ struct GlucoseReportConfiguration {
     /// Set for today and for chosen dates (Statistics screen); nil means the `period` days that end
     /// now. `period` is ignored when it is set.
     var window: GlucoseReportWindow? = nil
+    /// The optional pages of the PDF report.
+    var sections: GlucoseReportSections = .standard
 
     func text(_ key: GlucoseReportText) -> String {
         language.text(key)
@@ -285,6 +287,11 @@ struct GlucoseReportAnalytics {
 
     var hasData: Bool {
         sampleCount > 0
+    }
+
+    /// The days of the report that have readings, oldest first (the daily log of the report).
+    var daysWithReadings: [GlucoseReportDailySummary] {
+        dailySummaries.filter { $0.sampleCount > 0 }
     }
 
     /// Minutes with readings so far today, when the window is the running day alone; else nil.
@@ -554,7 +561,18 @@ enum GlucoseReportEpisodes {
         let isLow = kind == .low
         let limit = isLow ? GlucoseReportClinicalConstants.timeInRangeLowMgDl : GlucoseReportClinicalConstants.timeInRangeHighMgDl
         let severeLimit = isLow ? GlucoseReportClinicalConstants.veryLowMgDl : GlucoseReportClinicalConstants.veryHighMgDl
-        func isPast(_ value: Double, _ limit: Double) -> Bool { isLow ? value < limit : value > limit }
+
+        return excursions(samples, isLow: isLow, limit: limit, cadence: cadence).map { run in
+            GlucoseReportEpisode(kind: kind, start: run.start, end: run.end, extremeMgDl: run.extreme,
+                                 isSevere: isLow ? run.extreme < severeLimit : run.extreme > severeLimit)
+        }
+    }
+
+    /// Runs past `limit` (under it for a low), oldest first: merged over short returns, ended by a gap in
+    /// the readings and kept from `minimumDuration` on. `end` is one reading interval after the last reading.
+    static func excursions(_ samples: [(date: Date, mgDl: Double)], isLow: Bool, limit: Double,
+                           cadence: TimeInterval) -> [(start: Date, end: Date, extreme: Double)] {
+        func isPast(_ value: Double) -> Bool { isLow ? value < limit : value > limit }
         func worse(_ a: Double, _ b: Double) -> Double { isLow ? min(a, b) : max(a, b) }
 
         struct Run {
@@ -569,7 +587,7 @@ enum GlucoseReportEpisodes {
         for sample in samples {
             if let previous, sample.date.timeIntervalSince(previous) > maximumGap { isOpen = false }
             previous = sample.date
-            guard isPast(sample.mgDl, limit) else {
+            guard isPast(sample.mgDl) else {
                 isOpen = false
                 continue
             }
@@ -597,8 +615,7 @@ enum GlucoseReportEpisodes {
             // The last reading still stands for one interval.
             let end = run.end.addingTimeInterval(cadence)
             guard end.timeIntervalSince(run.start) >= minimumDuration else { return nil }
-            return GlucoseReportEpisode(kind: kind, start: run.start, end: end, extremeMgDl: run.extreme,
-                                        isSevere: isPast(run.extreme, severeLimit))
+            return (start: run.start, end: end, extreme: run.extreme)
         }
     }
 
@@ -1935,6 +1952,156 @@ enum GlucoseReportText {
     }
 }
 
+/// Wording of the report pages this fork adds. Like the report's other texts of its own it is Ukrainian
+/// or English; every other report language reads the English one.
+enum GlucoseReportDetailText: CaseIterable {
+    case patternsTitle
+    case episodesTitle
+    case episodesLows
+    case episodesHighs
+    case episodesPerDay
+    case episodesTypical
+    case episodesLongest
+    case episodesTotal
+    case episodesBelow
+    case episodesAbove
+    case episodesBusiest
+    case episodesNone
+    case episodesNote
+    case weekdaysTitle
+    case weekdayDay
+    case average
+    case days
+    case insightsTitle
+    case insightsNone
+    case insightsNote
+    case findingGaps
+    case findingSevereLows
+    case findingLongHighs
+    case findingDayPartHigh
+    case findingDayPartLow
+    case findingNightDrift
+    case findingTrendUp
+    case findingTrendDown
+    case findingSteady
+    case findingUneven
+    case findingVariability
+    case findingOnTarget
+    case recurringLows
+    case recurringHighs
+    case riseAfterBreakfast
+    case riseAfterLunch
+    case riseAfterDinner
+    case night
+    case morning
+    case afternoon
+    case evening
+    case dayChartsTitle
+    case dayChartsDays
+    case dayChartsLatest
+    case dayChartsNote
+    case hourlyTitle
+    case hour
+    case readingCount
+    case median
+    case interquartile
+    case outerBand
+    case inRangeShare
+    case thresholdsTitle
+    case limit
+    case episodes
+    case perDay
+    case hoursPerDay
+    case averageLength
+    case thresholdsNote
+    case logTitle
+    case date
+    case minMax
+    case lowShare
+    case highShare
+    case coverage
+
+    var wording: (english: String, ukrainian: String) {
+        switch self {
+        case .patternsTitle: return ("Patterns and Episodes", "Закономірності та епізоди")
+        case .episodesTitle: return ("Low and high episodes", "Епізоди низької та високої")
+        case .episodesLows: return ("Lows", "Низькі")
+        case .episodesHighs: return ("Highs", "Високі")
+        case .episodesPerDay: return ("Per day", "За добу")
+        case .episodesTypical: return ("Typical length", "Типова тривалість")
+        case .episodesLongest: return ("Longest", "Найдовший")
+        case .episodesTotal: return ("In total", "Разом")
+        case .episodesBelow: return ("%ld below %@", "%ld нижче %@")
+        case .episodesAbove: return ("%ld above %@", "%ld вище %@")
+        case .episodesBusiest: return ("Mostly %@–%@", "Переважно %@–%@")
+        case .episodesNone: return ("None", "Не було")
+        case .episodesNote: return ("An episode is glucose below %@ or above %@ for 15 minutes or more.", "Епізод — це глюкоза нижче %@ або вище %@ щонайменше 15 хвилин.")
+        case .weekdaysTitle: return ("Days of the week", "Дні тижня")
+        case .weekdayDay: return ("Day", "День")
+        case .average: return ("Average", "Середня")
+        case .days: return ("Days", "Днів")
+        case .insightsTitle: return ("Insights", "Висновки")
+        case .insightsNone: return ("Nothing stands out in this period.", "За цей період нічого особливого.")
+        case .insightsNote: return ("Counted from stored readings and logged carbs; something to look at, not a diagnosis.", "Пораховано з показників і записаних вуглеводів; це привід придивитися, а не діагноз.")
+        case .findingGaps: return ("The sensor data covers %@ of the period, so the figures may be off.", "Дані сенсора покривають %@ періоду, тож цифри можуть бути неточними.")
+        case .findingSevereLows: return ("Lows below %1$@: %2$ld. All low episodes together took %3$@.", "Низьких із глюкозою нижче %1$@: %2$ld. Усі епізоди низької разом тривали %3$@.")
+        case .findingLongHighs: return ("The longest high lasted %1$@ (high episodes: %2$ld).", "Найдовша висока тривала %1$@ (усього епізодів високої: %2$ld).")
+        case .findingDayPartHigh: return ("%1$@: %2$@ on average, %3$@ above the period's average.", "%1$@: у середньому %2$@, це на %3$@ вище за середнє за період.")
+        case .findingDayPartLow: return ("%1$@: %2$@ on average, %3$@ below the period's average.", "%1$@: у середньому %2$@, це на %3$@ нижче за середнє за період.")
+        case .findingNightDrift: return ("Nights run higher than days: %1$@ from 00:00 to 06:00, %2$@ from 10:00 to 19:00.", "Уночі глюкоза вища, ніж удень: %1$@ з 00:00 до 06:00 проти %2$@ з 10:00 до 19:00.")
+        case .findingTrendUp: return ("Time in range is %1$ld points up on the period before, which had %2$@.", "Час у діапазоні на %1$ld в. п. більший, ніж за попередній період (тоді %2$@).")
+        case .findingTrendDown: return ("Time in range is %1$ld points down on the period before, which had %2$@.", "Час у діапазоні на %1$ld в. п. менший, ніж за попередній період (тоді %2$@).")
+        case .findingSteady: return ("All %1$ld days had at least %2$@ time in range.", "Усі дні з даними (%1$ld) мали щонайменше %2$@ часу в діапазоні.")
+        case .findingUneven: return ("Days with less than %1$@ in range: %2$ld of %3$ld.", "Днів із менш ніж %1$@ часу в діапазоні: %2$ld з %3$ld.")
+        case .findingVariability: return ("Glucose swings a lot: variability (CV) %1$@, above the %2$@ target.", "Глюкоза сильно коливається: коефіцієнт варіації (КВ) %1$@ за цілі не більше %2$@.")
+        case .findingOnTarget: return ("On target: %1$@ in range with variability (CV) of %2$@.", "У межах цілі: %1$@ часу в діапазоні, КВ %2$@.")
+        case .recurringLows: return ("Lows starting between %@ and %@ on %ld days", "Низька глюкоза, що починалася між %@ і %@, у %ld дн.")
+        case .recurringHighs: return ("Very highs starting between %@ and %@ on %ld days", "Дуже висока глюкоза, що починалася між %@ і %@, у %ld дн.")
+        case .riseAfterBreakfast: return ("After breakfast glucose rose by %@ on average (%ld meals)", "Після сніданку глюкоза підіймалася в середньому на %@ (прийомів їжі: %ld)")
+        case .riseAfterLunch: return ("After lunch glucose rose by %@ on average (%ld meals)", "Після обіду глюкоза підіймалася в середньому на %@ (прийомів їжі: %ld)")
+        case .riseAfterDinner: return ("After dinner glucose rose by %@ on average (%ld meals)", "Після вечері глюкоза підіймалася в середньому на %@ (прийомів їжі: %ld)")
+        case .night: return ("Night", "Ніч")
+        case .morning: return ("Morning", "Ранок")
+        case .afternoon: return ("Afternoon", "День")
+        case .evening: return ("Evening", "Вечір")
+        case .dayChartsTitle: return ("Every day", "Кожен день")
+        case .dayChartsDays: return ("%ld days with readings", "Днів із показниками: %ld")
+        case .dayChartsLatest: return ("Latest %ld of %ld days with readings", "Останні %ld із %ld днів із показниками")
+        case .dayChartsNote: return ("Shaded: %@–%@. A break in the line is a gap in the readings.", "Заштриховано %@–%@. Розрив лінії — перерва в показниках.")
+        case .hourlyTitle: return ("Glucose by hour of day", "Глюкоза за годинами доби")
+        case .hour: return ("Hour", "Година")
+        case .readingCount: return ("Readings", "Показники")
+        case .median: return ("Median", "Медіана")
+        case .interquartile: return ("25–75%", "25–75%")
+        case .outerBand: return ("10–90%", "10–90%")
+        case .inRangeShare: return ("TIR", "TIR")
+        case .thresholdsTitle: return ("Time beyond the limits", "Виходи за межі")
+        case .limit: return ("Limit", "Межа")
+        case .episodes: return ("Episodes", "Епізоди")
+        case .perDay: return ("Per day", "За добу")
+        case .hoursPerDay: return ("Hours per day", "Годин на добу")
+        case .averageLength: return ("Average length", "Середня тривалість")
+        case .thresholdsNote: return ("Episodes of 15 minutes or more. A return inside the limit of 15 minutes or less does not end one.", "Епізоди від 15 хвилин. Повернення в межу на 15 хвилин чи менше епізод не перериває.")
+        case .logTitle: return ("Daily log", "Журнал за днями")
+        case .date: return ("Date", "Дата")
+        case .minMax: return ("Min–max", "Мін–макс")
+        case .lowShare: return ("Low", "Низько")
+        case .highShare: return ("High", "Високо")
+        case .coverage: return ("Coverage", "Повнота")
+        }
+    }
+}
+
+extension GlucoseReportLanguage {
+    func detailText(_ key: GlucoseReportDetailText) -> String {
+        self == .ukrainian ? key.wording.ukrainian : key.wording.english
+    }
+
+    func detailText(_ key: GlucoseReportDetailText, _ arguments: CVarArg...) -> String {
+        String(format: detailText(key), locale: locale, arguments: arguments)
+    }
+}
+
 enum GlucoseReportColors {
     static let pageBackground = Color.white
     static let primaryText = Color(red: 0.09, green: 0.12, blue: 0.16)
@@ -2916,6 +3083,225 @@ enum GlucoseAdvancedAnalytics {
 
     private static func mean(_ values: [Double]) -> Double {
         values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
+    }
+}
+
+// MARK: - Detailed report
+
+/// The optional parts of the PDF report; the summary page with the AGP is always included.
+struct GlucoseReportSections: OptionSet, Hashable {
+    let rawValue: Int
+
+    static let lastSevenDays = GlucoseReportSections(rawValue: 1 << 0)
+    static let dailySummary = GlucoseReportSections(rawValue: 1 << 1)
+    static let patterns = GlucoseReportSections(rawValue: 1 << 2)
+    static let everyDay = GlucoseReportSections(rawValue: 1 << 3)
+    static let dataTables = GlucoseReportSections(rawValue: 1 << 4)
+    static let insulinDelivery = GlucoseReportSections(rawValue: 1 << 5)
+
+    /// The long sections (every day, data tables) are off until asked for.
+    static let standard: GlucoseReportSections = [.lastSevenDays, .dailySummary, .patterns, .insulinDelivery]
+}
+
+/// One page of the PDF report.
+enum GlucoseReportPage: Equatable {
+    case summary
+    case lastSevenDays
+    case dailySummary
+    case patterns
+    /// Indices into `GlucoseReportDetail.dayCharts`.
+    case dayCharts(Range<Int>)
+    case hourlyTables
+    /// Indices into the days of the daily log.
+    case dayLog(Range<Int>)
+    case insulinDelivery
+
+    static func chartsPerPage(_ paperSize: GlucoseReportPaperSize) -> Int {
+        paperSize == .a4 ? 14 : 12
+    }
+
+    static func logRowsPerPage(_ paperSize: GlucoseReportPaperSize) -> Int {
+        paperSize == .a4 ? 42 : 38
+    }
+
+    /// The pages in printing order. Without readings only the summary and the pages of the standard report remain.
+    static func plan(sections: GlucoseReportSections, paperSize: GlucoseReportPaperSize, hasReadings: Bool,
+                     chartDayCount: Int, logDayCount: Int, hasInsulinDelivery: Bool) -> [GlucoseReportPage] {
+        var pages: [GlucoseReportPage] = [.summary]
+        if sections.contains(.lastSevenDays) { pages.append(.lastSevenDays) }
+        if sections.contains(.dailySummary) { pages.append(.dailySummary) }
+        if sections.contains(.patterns), hasReadings { pages.append(.patterns) }
+        if sections.contains(.everyDay) {
+            pages += chunks(chartDayCount, size: chartsPerPage(paperSize)).map { .dayCharts($0) }
+        }
+        if sections.contains(.dataTables), hasReadings {
+            pages.append(.hourlyTables)
+            pages += chunks(logDayCount, size: logRowsPerPage(paperSize)).map { .dayLog($0) }
+        }
+        if sections.contains(.insulinDelivery), hasInsulinDelivery { pages.append(.insulinDelivery) }
+        return pages
+    }
+
+    private static func chunks(_ count: Int, size: Int) -> [Range<Int>] {
+        stride(from: 0, to: count, by: size).map { $0 ..< min($0 + size, count) }
+    }
+}
+
+/// One day of the "every day" pages.
+struct GlucoseReportDayChart: Identifiable, Equatable {
+    struct Point: Equatable {
+        let minuteOfDay: Int
+        let mgDl: Double
+    }
+
+    /// Midnight of the day.
+    let date: Date
+    /// The trace; a gap in the readings starts a new run.
+    let segments: [[Point]]
+    let averageMgDl: Double
+    let lowPercentage: Double
+    let targetPercentage: Double
+    let highPercentage: Double
+
+    var id: Date { date }
+}
+
+/// Readings of one hour of the day over the period.
+struct GlucoseReportHourStatistics: Equatable, Identifiable {
+    let hour: Int
+    let count: Int
+    let medianMgDl: Double
+    let p10MgDl: Double
+    let p25MgDl: Double
+    let p75MgDl: Double
+    let p90MgDl: Double
+    let inRangePercentage: Double
+
+    var id: Int { hour }
+}
+
+/// Time beyond one consensus limit, counted as episodes (Glucy `computeThresholdExposures`).
+struct GlucoseReportThresholdExposure: Equatable, Identifiable {
+    let limitMgDl: Double
+    let isLow: Bool
+    let episodes: Int
+    let perDay: Double
+    let hoursPerDay: Double
+    let averageMinutes: Int
+
+    var id: Double { limitMgDl }
+}
+
+/// Figures only the longer report sections need, so they are not computed for the Statistics screen.
+struct GlucoseReportDetail: Equatable {
+    static let maximumChartDays = 90
+    /// A trace breaks after this long without readings, or after three reading intervals when longer.
+    static let minimumTraceGap: TimeInterval = 25 * 60
+
+    /// The latest `maximumChartDays` days that have readings, oldest first.
+    var dayCharts: [GlucoseReportDayChart] = []
+    var daysWithReadings = 0
+    var hours: [GlucoseReportHourStatistics] = []
+    var thresholds: [GlucoseReportThresholdExposure] = []
+
+    /// - Parameters:
+    ///   - samples: readings of the window, ascending.
+    ///   - firstDay: midnight of the first day of the report's daily figures, `lastDay` of the last.
+    static func make(samples: [(date: Date, mgDl: Double)], firstDay: Date, lastDay: Date, averagingDays: Double,
+                     calendar: Calendar = .current) -> GlucoseReportDetail {
+        guard !samples.isEmpty else { return GlucoseReportDetail() }
+        let cadence = GlucoseReportEpisodes.cadence(samples.map(\.date))
+        let days = Dictionary(grouping: samples) { calendar.startOfDay(for: $0.date) }
+        let dayStarts = days.keys.filter { $0 >= firstDay && $0 <= lastDay }.sorted()
+        return GlucoseReportDetail(
+            dayCharts: dayStarts.suffix(maximumChartDays).map { day in
+                dayChart(date: day, samples: days[day] ?? [], cadence: cadence, calendar: calendar)
+            },
+            daysWithReadings: dayStarts.count,
+            hours: hourStatistics(samples: samples, calendar: calendar),
+            thresholds: thresholdExposures(samples: samples, days: averagingDays, cadence: cadence))
+    }
+
+    static func dayChart(date: Date, samples: [(date: Date, mgDl: Double)], cadence: TimeInterval,
+                         calendar: Calendar) -> GlucoseReportDayChart {
+        let gap = max(minimumTraceGap, 3 * cadence)
+        var segments: [[GlucoseReportDayChart.Point]] = []
+        var previous: Date?
+        for sample in samples {
+            let time = calendar.dateComponents([.hour, .minute], from: sample.date)
+            let point = GlucoseReportDayChart.Point(minuteOfDay: (time.hour ?? 0) * 60 + (time.minute ?? 0), mgDl: sample.mgDl)
+            if let previous, sample.date.timeIntervalSince(previous) <= gap {
+                segments[segments.count - 1].append(point)
+            } else {
+                segments.append([point])
+            }
+            previous = sample.date
+        }
+
+        let count = Double(max(samples.count, 1))
+        let low = samples.filter { $0.mgDl < GlucoseReportClinicalConstants.timeInRangeLowMgDl }.count
+        let high = samples.filter { $0.mgDl > GlucoseReportClinicalConstants.timeInRangeHighMgDl }.count
+        return GlucoseReportDayChart(
+            date: date,
+            segments: segments,
+            averageMgDl: samples.reduce(0) { $0 + $1.mgDl } / count,
+            lowPercentage: Double(low) / count * 100,
+            targetPercentage: Double(samples.count - low - high) / count * 100,
+            highPercentage: Double(high) / count * 100)
+    }
+
+    /// 24 entries, one for each hour of the day in local time.
+    static func hourStatistics(samples: [(date: Date, mgDl: Double)], calendar: Calendar = .current) -> [GlucoseReportHourStatistics] {
+        var values = [[Double]](repeating: [], count: 24)
+        for sample in samples {
+            values[calendar.component(.hour, from: sample.date)].append(sample.mgDl)
+        }
+        return values.indices.map { hour in
+            let sorted = values[hour].sorted()
+            let inRange = sorted.filter {
+                $0 >= GlucoseReportClinicalConstants.timeInRangeLowMgDl && $0 <= GlucoseReportClinicalConstants.timeInRangeHighMgDl
+            }.count
+            return GlucoseReportHourStatistics(
+                hour: hour,
+                count: sorted.count,
+                medianMgDl: GlucoseAdvancedAnalytics.percentile(sorted, 0.5),
+                p10MgDl: GlucoseAdvancedAnalytics.percentile(sorted, 0.1),
+                p25MgDl: GlucoseAdvancedAnalytics.percentile(sorted, 0.25),
+                p75MgDl: GlucoseAdvancedAnalytics.percentile(sorted, 0.75),
+                p90MgDl: GlucoseAdvancedAnalytics.percentile(sorted, 0.9),
+                inRangePercentage: sorted.isEmpty ? 0 : Double(inRange) / Double(sorted.count) * 100)
+        }
+    }
+
+    /// Episodes past 54, 70, 180 and 250 mg/dL; the hours per day are those of the episodes.
+    static func thresholdExposures(samples: [(date: Date, mgDl: Double)], days: Double,
+                                   cadence: TimeInterval) -> [GlucoseReportThresholdExposure] {
+        let limits: [(mgDl: Double, isLow: Bool)] = [
+            (GlucoseReportClinicalConstants.veryLowMgDl, true),
+            (GlucoseReportClinicalConstants.timeInRangeLowMgDl, true),
+            (GlucoseReportClinicalConstants.timeInRangeHighMgDl, false),
+            (GlucoseReportClinicalConstants.veryHighMgDl, false)
+        ]
+        return limits.map { limit in
+            let runs = GlucoseReportEpisodes.excursions(samples, isLow: limit.isLow, limit: limit.mgDl, cadence: cadence)
+            let minutes = runs.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) / 60 }
+            return GlucoseReportThresholdExposure(
+                limitMgDl: limit.mgDl,
+                isLow: limit.isLow,
+                episodes: runs.count,
+                perDay: days > 0 ? Double(runs.count) / days : 0,
+                hoursPerDay: days > 0 ? minutes / 60 / days : 0,
+                averageMinutes: runs.isEmpty ? 0 : Int((minutes / Double(runs.count)).rounded()))
+        }
+    }
+
+    /// Share of a day (of its part up to the end of the report, so of the running day so far) covered by readings.
+    static func coveragePercentage(of summary: GlucoseReportDailySummary, periodEnd: Date,
+                                   calendar: Calendar = .current) -> Double {
+        let nextDay = calendar.date(byAdding: .day, value: 1, to: summary.date) ?? summary.date.addingTimeInterval(86_400)
+        let minutes = min(nextDay, periodEnd).timeIntervalSince(summary.date) / 60
+        guard minutes > 0 else { return 0 }
+        return min(100, Double(summary.measuredMinutes) / minutes * 100)
     }
 }
 

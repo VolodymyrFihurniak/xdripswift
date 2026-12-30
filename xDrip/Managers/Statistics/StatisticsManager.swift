@@ -279,6 +279,32 @@ public final class StatisticsManager: @unchecked Sendable {
         }
     }
 
+    /// Day charts, hourly figures and threshold exposures for the longer report sections, from the same
+    /// readings as `analytics`.
+    func reportDetail(for analytics: GlucoseReportAnalytics) async -> GlucoseReportDetail {
+        await withCheckedContinuation { continuation in
+            operationQueue.addOperation { [weak self] in
+                guard let self,
+                      let firstDay = analytics.dailySummaries.first?.date,
+                      let lastDay = analytics.dailySummaries.last?.date else {
+                    continuation.resume(returning: GlucoseReportDetail())
+                    return
+                }
+
+                let samples = self.cachedSamples(fromDate: analytics.periodStart, toDate: analytics.periodEnd)
+                    .filter { Self.isValidGlucoseMgDl($0.valueMgDl) }
+                    .sorted { $0.date < $1.date }
+                    .map { (date: $0.date, mgDl: $0.valueMgDl) }
+                continuation.resume(returning: GlucoseReportDetail.make(
+                    samples: samples,
+                    firstDay: firstDay,
+                    lastDay: lastDay,
+                    averagingDays: max(1, analytics.periodEnd.timeIntervalSince(analytics.periodStart) / 86_400),
+                    calendar: self.calendar))
+            }
+        }
+    }
+
     /// Returns a compact recent AGP baseline for the landscape comparison view.
     func landscapeBaseline(referenceDate: Date = Date(), daysBack: Int) async -> LandscapeBaseline {
         await withCheckedContinuation { continuation in

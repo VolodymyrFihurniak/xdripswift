@@ -184,6 +184,14 @@
 "common_report_passwordToOpen" = "Password to Open";
 "common_report_none" = "None";
 "common_report_options" = "Report Options";
+"common_report_sections" = "Sections";
+"common_report_sectionsFooter" = "The summary with the AGP chart is always included.";
+"common_report_sectionLastSevenDays" = "Last 7 days";
+"common_report_sectionDailySummary" = "Daily summary and trends";
+"common_report_sectionPatterns" = "Patterns and episodes";
+"common_report_sectionEveryDay" = "Chart of every day (up to 90)";
+"common_report_sectionDataTables" = "Data tables";
+"common_report_sectionInsulinDelivery" = "Looping data";
 "common_report_willBePasswordProtected" = "Report will be password protected";
 "common_report_willNotBePasswordProtected" = "Report will not be password protected";
 "common_report_passwordFieldPlaceholder" = "Password to open PDF";

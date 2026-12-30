@@ -913,6 +913,38 @@ class Texts_Common {
         return NSLocalizedString("common_report_options", tableName: filename, bundle: Bundle.main, value: "Report Options", comment: "generate report options section title")
     }()
 
+    static let reportSections = {
+        return NSLocalizedString("common_report_sections", tableName: filename, bundle: Bundle.main, value: "Sections", comment: "generate report: optional pages section title")
+    }()
+
+    static let reportSectionsFooter = {
+        return NSLocalizedString("common_report_sectionsFooter", tableName: filename, bundle: Bundle.main, value: "The summary with the AGP chart is always included.", comment: "generate report: optional pages footer")
+    }()
+
+    static let reportSectionLastSevenDays = {
+        return NSLocalizedString("common_report_sectionLastSevenDays", tableName: filename, bundle: Bundle.main, value: "Last 7 days", comment: "generate report page toggle: day-by-day glucose of the last week")
+    }()
+
+    static let reportSectionDailySummary = {
+        return NSLocalizedString("common_report_sectionDailySummary", tableName: filename, bundle: Bundle.main, value: "Daily summary and trends", comment: "generate report page toggle: daily summary and trends")
+    }()
+
+    static let reportSectionPatterns = {
+        return NSLocalizedString("common_report_sectionPatterns", tableName: filename, bundle: Bundle.main, value: "Patterns and episodes", comment: "generate report page toggle: episodes, days of the week and insights")
+    }()
+
+    static let reportSectionEveryDay = {
+        return NSLocalizedString("common_report_sectionEveryDay", tableName: filename, bundle: Bundle.main, value: "Chart of every day (up to 90)", comment: "generate report page toggle: one small chart per day")
+    }()
+
+    static let reportSectionDataTables = {
+        return NSLocalizedString("common_report_sectionDataTables", tableName: filename, bundle: Bundle.main, value: "Data tables", comment: "generate report page toggle: hourly table, limits and daily log")
+    }()
+
+    static let reportSectionInsulinDelivery = {
+        return NSLocalizedString("common_report_sectionInsulinDelivery", tableName: filename, bundle: Bundle.main, value: "Looping data", comment: "generate report page toggle: automated insulin delivery page")
+    }()
+
     static let reportWillBePasswordProtected = {
         return NSLocalizedString("common_report_willBePasswordProtected", tableName: filename, bundle: Bundle.main, value: "Report will be password protected", comment: "generate report password enabled status")
     }()

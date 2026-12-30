@@ -786,6 +786,21 @@ the night drift rule is from Glucy's screen before efa1d32e8); **uncompiled, nev
   `trendsPage`. The iPad layout draws the same cards, pairing TIR with TITR and trend with daily pattern.
 - Test numbers: `tools/statistics_insights_reference.py`; tests `StatisticsEpisodeAndInsightTests` and `StatisticsCardLayoutTests`.
 
+## Detailed PDF report
+
+Glucy `StatsReportExporter` / `StatsReportCharts` (section choice, a chart per day, hourly and threshold tables, daily log);
+**uncompiled, never tried on a phone**.
+- Sections (`GlucoseReportSections`, UserDefaults `reportSections`, in backups): the summary page with the AGP is always there;
+  last 7 days, daily summary and trends, patterns and episodes, closed loop data are on, every day and data tables off.
+- `GlucoseReportPage.plan` gives the pages (14 day charts or 42 log rows on A4, 12 and 38 on US Letter); the view switches on
+  the page, so a new one needs a case there and in the plan.
+- The figures only the longer sections need (`GlucoseReportDetail`: latest 90 days with readings, hour statistics, episodes past
+  54 / 70 / 180 / 250) come from `StatisticsManager.reportDetail(for:)` over the analytics' window, not from the cached
+  analytics. Day traces are drawn with `Canvas` (14 Swift Charts a page would be slow).
+- Text of the new pages is `GlucoseReportDetailText` (Ukrainian or English, other report languages get English); upstream's
+  `GlucoseReportText` stays as it is.
+- Test numbers: `tools/report_detail_reference.py`; tests `GlucoseReportDetailTests`.
+
 ## CSV export
 
 Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncompiled, never tried on a phone**): `GlucoseCSVBuilder` / `GlucoseCSVFormat` at the end of

@@ -279,6 +279,8 @@ extension UserDefaults {
         case reportPeriod = "reportPeriod"
         /// preferred language for generated CGM reports
         case reportLanguage = "reportLanguage"
+        /// optional pages of the PDF report (GlucoseReportSections raw value)
+        case reportSections = "reportSections"
 
         // Alert settings
 
