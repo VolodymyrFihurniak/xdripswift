@@ -2445,3 +2445,39 @@ final class WatchTreatmentTests: XCTestCase {
         XCTAssertFalse(WatchSnoozeCommand(kind: 1, minutes: 10081, sentAt: t0).isCurrent(now: now()))
     }
 }
+
+// MARK: - Watch treatment recorder
+
+/// The iPhone side of the watch log against a real in-memory store: what it saves, lists and deletes.
+final class WatchTreatmentRecorderTests: XCTestCase {
+    private let suite = "WatchTreatmentRecorderTests"
+
+    override func tearDown() {
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        super.tearDown()
+    }
+
+    func testAWatchEntryIsSavedOnceListedWithItsCommandAndDeleted() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let recorder = WatchTreatmentRecorder(coreDataManager: CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName),
+                                              defaults: defaults)
+        let now = Date()
+        let add = WatchTreatmentCommand(id: "a", action: .add, kind: .carbs, date: now.timeIntervalSince1970 - 600, value: 30,
+                                        queuedAt: now.timeIntervalSince1970)
+
+        XCTAssertTrue(recorder.apply([add], now: now))
+        XCTAssertFalse(recorder.apply([add], now: now), "a resent command must not add a second treatment")
+        let listed = recorder.treatments(now: now)
+        XCTAssertEqual(listed.map(\.kind), [.carbs])
+        XCTAssertEqual(listed.map(\.value), [30])
+        XCTAssertEqual(listed.map(\.commandID), ["a"])
+        XCTAssertEqual(recorder.ledger.saved(now: now), ["a"])
+
+        var delete = add
+        delete.action = .delete
+        XCTAssertTrue(recorder.apply([delete], now: now))
+        XCTAssertEqual(recorder.treatments(now: now), [])
+        XCTAssertEqual(recorder.ledger.deleted(now: now), ["a"])
+    }
+}
