@@ -632,16 +632,29 @@ final class ICanHistoryLedgerTests: XCTestCase {
     /// Everything from the first reading up to `newest` has been answered by the sensor.
     private func answeredUpTo(_ newest: Int) -> ICanHistoryLedger {
         var ledger = filled(newest)
-        ledger.answered(from: 3, through: newest, floor: 3, interval: 3, counter: newest, now: t0)
+        answer(&ledger, from: 3, through: newest)
         return ledger
+    }
+
+    /// The sensor answered the request from `start` with `through` as its newest reading.
+    private func answer(_ ledger: inout ICanHistoryLedger, from start: Int, through: Int, floor: Int = 3, received: Bool = true, after seconds: TimeInterval = 0) {
+        ledger.answered(from: start, through: through, floor: floor, interval: 3, counter: through, received: received, now: at(seconds))
+    }
+
+    private func refuse(_ ledger: inout ICanHistoryLedger, from start: Int, through: Int, floor: Int) {
+        ledger.refused(from: start, through: through, floor: floor, interval: 3, counter: through, now: t0)
+    }
+
+    private func cut(_ ledger: inout ICanHistoryLedger, from start: Int, floor: Int, counter: Int, received: Bool) {
+        ledger.interrupted(from: start, floor: floor, interval: 3, counter: counter, received: received, now: t0)
     }
 
     private func holes(_ ledger: ICanHistoryLedger) -> [[Int]] {
         return ledger.holes.map { [$0.first, $0.last] }
     }
 
-    private func next(_ ledger: ICanHistoryLedger, counter: Int, after seconds: TimeInterval = 0, tailAbove: Int = -1) -> Int? {
-        return ledger.nextRequestStart(interval: 3, counter: counter, floor: 3, now: at(seconds), tailAbove: tailAbove)
+    private func next(_ ledger: ICanHistoryLedger, counter: Int, floor: Int = 3, after seconds: TimeInterval = 0, tailAbove: Int = -1) -> Int? {
+        return ledger.nextRequestStart(interval: 3, counter: counter, floor: floor, now: at(seconds), tailAbove: tailAbove)
     }
 
     func testAFirstReadingLeavesEverythingBeforeItToBeAsked() {
@@ -651,6 +664,7 @@ final class ICanHistoryLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.newestDate, at(18000))
         XCTAssertEqual(ledger.holes, [])
         XCTAssertEqual(ledger.earlier, ICanHistoryRetry())
+        XCTAssertEqual(ledger.older, ICanHistoryRetry())
         XCTAssertEqual(next(ledger, counter: 300), 3)
     }
 
@@ -689,24 +703,57 @@ final class ICanHistoryLedgerTests: XCTestCase {
 
     func testACutTransferKeepsTheStartAnsweredOnlyWhenRecordsArrived() {
         var ledger = ICanHistoryLedger()
-        ledger.interrupted(from: 3, floor: 3, received: false)
-        XCTAssertNotNil(ledger.earlier)
-        ledger.interrupted(from: 3, floor: 3, received: true)
+        cut(&ledger, from: 3, floor: 3, counter: 1500, received: false)
+        XCTAssertEqual(ledger.earlier, ICanHistoryRetry())
+        XCTAssertEqual(ledger.older, ICanHistoryRetry())
+        cut(&ledger, from: 3, floor: 3, counter: 1500, received: true)
         XCTAssertNil(ledger.earlier)
+        XCTAssertNil(ledger.older)
+    }
+
+    func testACutTransferThatReachedBackWithNothingWaits() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        cut(&ledger, from: 3, floor: 561, counter: 1500, received: false)
+        XCTAssertEqual(ledger.older, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
+        cut(&ledger, from: 3, floor: 561, counter: 1500, received: true)
+        XCTAssertNil(ledger.older)
     }
 
     func testARefusedRequestWaitsBeforeItIsRepeated() {
         var ledger = filled(600)
         ledger.refused(from: 3, through: 600, floor: 3, interval: 3, counter: 600, now: t0)
         XCTAssertEqual(ledger.earlier, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
+        XCTAssertEqual(ledger.older, ICanHistoryRetry())
         XCTAssertNil(next(ledger, counter: 600, after: 1799))
         XCTAssertEqual(next(ledger, counter: 600, after: 1800), 3)
+    }
+
+    func testARefusedRequestReachingBackLeavesTheWindowAlone() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        record(1800, in: &ledger)
+        refuse(&ledger, from: 3, through: 1800, floor: 561)
+        XCTAssertEqual(ledger.older, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
+        XCTAssertEqual(holes(ledger), [[1501, 1799]])
+        XCTAssertEqual(ledger.holes.map { $0.retry }, [ICanHistoryRetry()])
+        XCTAssertEqual(next(ledger, counter: 1800, floor: 561), 1503)
+    }
+
+    func testARefusalAcrossTheWindowKeepsItsPartInTheWindow() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        record(3000, in: &ledger)
+        refuse(&ledger, from: 1503, through: 3000, floor: 2001)
+        XCTAssertEqual(holes(ledger), [[1501, 1998], [1999, 2999]])
+        XCTAssertEqual(ledger.holes.map { $0.retry }, [ICanHistoryRetry(attempts: 1, notBefore: at(1800)), ICanHistoryRetry()])
+        XCTAssertEqual(next(ledger, counter: 3000, floor: 2001), 2001)
     }
 
     func testAHoleTheSensorDidNotFillWaitsBeforeItIsAskedAgain() {
         var ledger = answeredUpTo(297)
         record(309, in: &ledger)
-        ledger.answered(from: 300, through: 309, floor: 3, interval: 3, counter: 309, now: at(100))
+        answer(&ledger, from: 300, through: 309, after: 100)
         XCTAssertEqual(holes(ledger), [[298, 308]])
         XCTAssertEqual(ledger.holes.first?.retry, ICanHistoryRetry(attempts: 1, notBefore: at(160)))
         XCTAssertNil(next(ledger, counter: 309, after: 159))
@@ -720,7 +767,7 @@ final class ICanHistoryLedgerTests: XCTestCase {
         record(549, in: &ledger)
         XCTAssertEqual(holes(ledger), [[31, 38], [40, 539], [541, 548]])
         XCTAssertEqual(next(ledger, counter: 552), 543)
-        ledger.answered(from: 543, through: 552, floor: 3, interval: 3, counter: 552, now: t0)
+        answer(&ledger, from: 543, through: 552)
         XCTAssertEqual(next(ledger, counter: 552), 552)
         XCTAssertEqual(next(ledger, counter: 552, tailAbove: 552), 33)
     }
@@ -732,30 +779,120 @@ final class ICanHistoryLedgerTests: XCTestCase {
         XCTAssertNil(next(ledger, counter: 303, tailAbove: 303))
     }
 
-    func testHolesOlderThanTheWindowAreForgotten() {
-        var ledger = answeredUpTo(30)
-        record(60, in: &ledger)
-        record(1500, in: &ledger)
-        ledger.trim(before: 1440, interval: 3)
-        XCTAssertEqual(holes(ledger), [[1438, 1499]])
-        ledger.trim(before: 2000, interval: 3)
+    func testTheRestOfTheSessionFollowsTheWindow() {
+        var ledger = filled(2001)
+        XCTAssertEqual(next(ledger, counter: 2001, floor: 561), 561)
+        for sequence in stride(from: 561, to: 2001, by: 3) {
+            record(sequence, in: &ledger)
+        }
+        answer(&ledger, from: 561, through: 2001, floor: 561)
+        XCTAssertNil(ledger.earlier)
         XCTAssertEqual(holes(ledger), [])
+        XCTAssertEqual(next(ledger, counter: 2001, floor: 561), 3)
+        answer(&ledger, from: 3, through: 2001, floor: 561)
+        XCTAssertNil(ledger.older)
+        XCTAssertNil(next(ledger, counter: 2001, floor: 561))
+    }
+
+    func testTheRestOfTheSessionIsAskedAfterTheWindowMovedPastTheFirstReading() {
+        var ledger = filled(600)
+        XCTAssertEqual(next(ledger, counter: 1500, floor: 660), 660)
+        for sequence in stride(from: 603, through: 1500, by: 3) {
+            record(sequence, in: &ledger)
+        }
+        XCTAssertEqual(holes(ledger), [])
+        XCTAssertEqual(next(ledger, counter: 1500, floor: 660), 3)
+    }
+
+    func testNothingIsAskedBeforeTheFirstPossibleReading() {
+        XCTAssertNil(next(filled(3), counter: 3))
+    }
+
+    func testAnEmptyAnswerForTheWholeSessionWaits() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        answer(&ledger, from: 3, through: 1500, floor: 561, received: false)
+        XCTAssertEqual(ledger.older, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
+        XCTAssertNil(next(ledger, counter: 1500, floor: 561, after: 1799))
+        XCTAssertEqual(next(ledger, counter: 1500, floor: 561, after: 1800), 3)
+    }
+
+    func testTheWindowComesBeforeOlderHoles() {
+        var ledger = answeredUpTo(30)
+        for sequence in [600, 900, 1800] {
+            record(sequence, in: &ledger)
+        }
+        XCTAssertEqual(holes(ledger), [[31, 599], [601, 899], [901, 1799]])
+        XCTAssertEqual(next(ledger, counter: 1800, floor: 561), 561)
+    }
+
+    func testAGapAcrossTheWindowIsAskedFromTheWindowFirst() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        record(3000, in: &ledger)
+        XCTAssertEqual(next(ledger, counter: 3000, floor: 2001), 2001)
+        for sequence in stride(from: 2001, to: 3000, by: 3) {
+            record(sequence, in: &ledger)
+        }
+        answer(&ledger, from: 2001, through: 3000, floor: 2001)
+        XCTAssertEqual(holes(ledger), [[1501, 2000]])
+        XCTAssertEqual(next(ledger, counter: 3000, floor: 2001), 1503)
+    }
+
+    func testWhatTheWindowRequestLeftOutWaits() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        record(3000, in: &ledger)
+        answer(&ledger, from: 2001, through: 3000, floor: 2001)
+        XCTAssertEqual(holes(ledger), [[1501, 1998], [1999, 2999]])
+        XCTAssertEqual(ledger.holes.map { $0.retry }, [ICanHistoryRetry(), ICanHistoryRetry(attempts: 1, notBefore: at(1800))])
+        XCTAssertEqual(next(ledger, counter: 3000, floor: 2001), 1503)
+    }
+
+    func testWhatTheSensorDoesNotKeepBeforeTheWindowIsForgotten() {
+        var ledger = answeredUpTo(30)
+        for sequence in stride(from: 600, through: 900, by: 3) {
+            record(sequence, in: &ledger)
+        }
+        XCTAssertEqual(next(ledger, counter: 900, floor: 561), 561)
+        answer(&ledger, from: 561, through: 900, floor: 561)
+        XCTAssertEqual(holes(ledger), [[31, 558], [559, 599]])
+        XCTAssertEqual(next(ledger, counter: 900, floor: 561), 33)
+        answer(&ledger, from: 33, through: 900, floor: 561)
+        XCTAssertEqual(holes(ledger), [[559, 599]])
+        XCTAssertEqual(ledger.holes.first?.retry, ICanHistoryRetry(attempts: 2, notBefore: at(3600)))
+        XCTAssertNil(next(ledger, counter: 900, floor: 561, after: 3599))
+        XCTAssertEqual(next(ledger, counter: 900, floor: 561, after: 3600), 561)
+    }
+
+    func testAnOldHoleStaysWhenTheSensorSentNothing() {
+        var ledger = answeredUpTo(30)
+        record(600, in: &ledger)
+        record(603, in: &ledger)
+        answer(&ledger, from: 33, through: 603, floor: 561, received: false)
+        XCTAssertEqual(holes(ledger), [[31, 599]])
+        XCTAssertEqual(ledger.holes.first?.retry, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
     }
 
     func testTheLedgerSurvivesBeingSaved() throws {
         var ledger = answeredUpTo(297)
         record(309, in: &ledger)
-        ledger.answered(from: 300, through: 309, floor: 3, interval: 3, counter: 309, now: at(100))
+        answer(&ledger, from: 300, through: 309, after: 100)
         let data = try JSONEncoder().encode(ledger)
         let restored = try JSONDecoder().decode(ICanHistoryLedger.self, from: data)
         XCTAssertEqual(restored, ledger)
         XCTAssertNil(restored.earlier)
+        XCTAssertNil(restored.older)
+
+        let pending = try JSONDecoder().decode(ICanHistoryLedger.self, from: JSONEncoder().encode(filled(300)))
+        XCTAssertEqual(pending.older, ICanHistoryRetry())
     }
 
     func testAnOlderStateCountsAsDeliveredUpToItsNewestSequence() {
         let ledger = ICanHistoryLedger(newest: 300, newestDate: t0)
         XCTAssertEqual(ledger.lowest, 0)
         XCTAssertNil(ledger.earlier)
+        XCTAssertNil(ledger.older)
         XCTAssertFalse(ledger.isMissing(150))
         XCTAssertTrue(ledger.isMissing(303))
     }

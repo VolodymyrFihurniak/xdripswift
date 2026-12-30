@@ -40,14 +40,21 @@ session start, rated end (the model's rated life), expected end (start plus the 
   minutes of a session are hidden by a warm-up XOR table which the driver removes.
 - Missed minutes are fetched from the Record Access Control Point (`2A52`). The driver keeps an
   account of what it has delivered (`ICanHistoryLedger`, per sensor, kept across reconnects and app
-  restarts) and asks, at most 24 hours back, for the readings before the first one, every gap
-  between two of them and the readings after the newest, until the sensor answers. A gap the sensor
-  leaves open is asked again after 1, 2 and 4 minutes and then every 5 while it is in the last hour,
-  an older one after 30 minutes doubling up to a day. The modern command prefix is used only with a
-  Bluetooth MTU of 247 or more (as in Glucy): it is tried first and the legacy one after a refusal,
-  then one retry from the live edge, after which nothing is asked for an hour. A transfer that stays
-  quiet for 4 minutes (or runs for 15) is finished with what arrived and nothing new is asked on
-  that connection. Records of a transfer cut by a lost link are kept.
+  restarts). It asks first for the last 24 hours (the readings before the first one, every gap
+  between two of them and the readings after the newest, until the sensor answers), then for the
+  rest of the session from its first reading. A gap that began earlier is asked for the last 24
+  hours first. A gap the sensor leaves open is asked again after 1, 2 and 4 minutes and then every 5
+  while it is in the last hour, an older one after 30 minutes doubling up to a day. When the sensor
+  answers with records but leaves out ones older than 24 hours, the driver takes them to be gone.
+  Older readings reach xDrip in pieces of 240.
+- The modern command prefix is used only with a Bluetooth MTU of 247 or more (as in Glucy): it is
+  tried first and the legacy one after a refusal. A refused request for the last 24 hours gets one
+  retry from the live edge, after which nothing is asked for an hour. A refused request that
+  reaches further back only makes the older readings wait. A transfer that stays quiet for 4 minutes
+  (or runs for 15) is finished with what arrived and nothing new is asked on that connection.
+  Records of a transfer cut by a lost link are kept.
+- A sensor that is added again sends its whole session again. Readings already stored for the
+  earlier entry are not stored twice.
 - History readings are put on the minute grid of the readings already delivered when they are within
   90 s of it, so that xDrip does not take them for duplicates of their neighbours.
 - The sensor's own readings are delivered as they are. A fingerstick entered in xDrip is applied on top of them by xDrip's
@@ -74,7 +81,9 @@ available.
   command and the `F2` / `F7` writes.
 - Glucy compares its history requests with the stored readings; the driver keeps its own account
   instead, so a reading deleted in xDrip is not fetched again.
-- History older than 24 hours. JugglucoNG asks for the whole session.
+- Glucy asks for the whole session in one request. The driver asks for the last 24 hours first and
+  then for the rest, so that recent readings arrive first and a sensor that refuses far requests
+  still gives them.
 - JugglucoNG's
   broad `^[0-9A-Z]{12,32}$` name rule is deliberately not used (it matches too many devices).
   Entering the serial printed on the box is not supported.

@@ -538,11 +538,15 @@ provisioning, native-library rebuild, finger calibration (CE), battery, original
 28-day cap, `0x1A`/`F2`/`F7` writes, history beyond 24 h. JugglucoNG's hyphenated `h6-14/15/7` checks never
 match and are ported as they are.
 iCan history (Glucy `777bbc43a`, 2026-12-30; Linux tests and a simulation only): `ICanHistoryLedger` (in `ICanDeviceState.history`) is the
-account of delivered sequences — readings before `lowest`, holes and the tail after `newest` are asked until the sensor answers (24 h back,
-per-slot backoff `slotRetryDelay`, recent holes first). Never go back to "newest sequence only": that lost history behind live frames, on
-reconnects and on cut transfers. Modern F1 command only at ATT MTU >= 247; refusal -> legacy -> one tail retry -> 60 min pause; 4 min idle /
-15 min max retires history for that link; history times snap to the delivered phase (`onCoveredPhase`, < 90 s), else xDrip drops them as
-duplicates (150 s rule). Kotlin vectors: `tools/ican_history_reference/run.py <Glucy clone> <ref>`, ledger numbers: `ledger.py`.
+account of delivered sequences. The last 24 h come first (readings before `lowest`, holes, the tail after `newest`, `floor`), then the rest of
+the session from its first reading (`older`; Glucy asks all at once). Per-slot backoff `slotRetryDelay`, recent holes first. Never go back to
+"newest sequence only": that lost history behind live frames, on reconnects and on cut transfers. Modern F1 command only at ATT MTU >= 247;
+refusal -> legacy -> one tail retry -> 60 min pause, but a refused request reaching back before the window only makes the older part wait.
+Holes older than the window that an answered request did not bring are forgotten. 4 min idle / 15 min max retires history for that link; a
+reaching-back transfer is delivered in pieces of 240; history times snap to the delivered phase (`onCoveredPhase`, < 90 s), else xDrip drops
+them as duplicates (150 s rule). `RootApplicationCoordinator` skips iCan backfill that repeats an earlier sensor entry's reading (sensor added
+again) and writes the Troubleshooting log only for readings of the last 24 h (every transmitter). Kotlin vectors:
+`tools/ican_history_reference/run.py <Glucy clone> <ref>`, ledger numbers: `ledger.py`.
 
 AiDex X / LinX CGM (`docs/aidex.md`, JugglucoNG `drivers/aidex`; **uncompiled, never tried on a real sensor**):
 `xDrip/BluetoothTransmitter/CGM/AiDex/AiDexProtocol.swift` (pure: serial-derived MD5 secret/IV, AES-128-CFB, CRC-8/MAXIM and CRC-16, F001/F002/F003

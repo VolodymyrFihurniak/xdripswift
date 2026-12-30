@@ -141,9 +141,12 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
     private static let historyMaxDuration: TimeInterval = 15 * 60
     private static let historyRefusedCooldown: TimeInterval = 60 * 60
     private static let liveSequenceLagAllowance = 3
-    /// The first history request reaches back one day; JugglucoNG asks for the whole session, but
-    /// the sensors that refuse far requests are recorded to refuse exactly those.
+    /// The first history request reaches back one day, so recent readings arrive first and a sensor
+    /// that refuses far requests still gives them; the rest of the session is asked for after it
+    /// (Glucy asks for the whole session at once).
     private static let historyWindowMinutes = 24 * 60
+    /// A transfer that reaches back before the window is handed over in pieces of this many records.
+    private static let historyFlushSize = 240
     /// A sequence this far below the highest delivered one means the sensor started a new session.
     private static let sessionRestartSequenceDrop = 30
     /// A derived session start this far from the stored one means another sensor.
@@ -203,8 +206,12 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var historyRequestedThrough = 0
     private var historyFloor = 0
     private var historyStartedAt: Date?
-    /// Records of the running transfer by sequence, dated by the sensor's clock
+    /// Records of the running transfer that are not handed over yet, by sequence, dated by the
+    /// sensor's clock
     private var historyBuffer = [Int: SampleToDeliver]()
+    /// Records the running transfer has brought, and how many of them were new
+    private var historyReceived = 0
+    private var historyNew = 0
     private var historyRefusedUntil: Date?
     /// A transfer went quiet or could not be written: nothing new is asked on this link
     private var historyRetiredOnLink = false
@@ -853,9 +860,8 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         if ledger.newest >= 0, counter + Self.sessionRestartSequenceDrop < ledger.newest { restartLedger() }
 
         let interval = profile.readingIntervalMinutes
-        // never reach back further than the window
+        // the window that is asked for first; the ledger asks for the rest of the session after it
         let floor = max(interval, ((counter - Self.historyWindowMinutes) / interval) * interval)
-        ledger.trim(before: floor, interval: interval)
         guard let start = ledger.nextRequestStart(
             interval: interval,
             counter: counter,
@@ -882,6 +888,8 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         historyActive = true
         historyStartedAt = Date()
         historyBuffer.removeAll()
+        historyReceived = 0
+        historyNew = 0
         trace("in requestHistory, from sequence %{public}d, %{public}@ command", log: log, category: ConstantsLog.categoryCGMICan, type: .info, sequence, historyModernPrefix ? "modern" : "legacy")
         if writeDataToPeripheral(data: Data(command), characteristicToWriteTo: racp, type: .withResponse) {
             historyProgressed()
@@ -918,11 +926,11 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         }
 
         let refusedCommand = code == ICanConstants.racpResultNotSupported || code == ICanConstants.racpResultFailed
-        if refusedCommand, historyModernPrefix, historyBuffer.isEmpty {
+        if refusedCommand, historyModernPrefix, historyReceived == 0 {
             historyModernPrefix = false
             historyFellBack = true
             retryHistory(from: historyRequestedFrom)
-        } else if code == ICanConstants.racpResultFailed, historyBuffer.isEmpty, !historyTailRetried, let counter = clock.counter,
+        } else if code == ICanConstants.racpResultFailed, historyReceived == 0, !requestReachesBack, !historyTailRetried, let counter = clock.counter,
                   let tail = ICanHistoryPolicy.tailRetryStartSequence(
                     readingIntervalMinutes: profile.readingIntervalMinutes,
                     currentSequence: counter,
@@ -934,9 +942,16 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
             historyModernPrefix = startsWithModernCommand
             retryHistory(from: tail)
         } else {
-            noteProblem(.historyRefused)
+            // a refused request for older readings is no problem of the link
+            if !requestReachesBack { noteProblem(.historyRefused) }
             finishHistory(.refused)
         }
+    }
+
+    /// The running request begins before the window: it asks for older holes or for the session
+    /// from its start.
+    private var requestReachesBack: Bool {
+        return historyRequestedFrom < historyFloor
     }
 
     /// What the running request asked for waits before it is asked again.
@@ -995,18 +1010,22 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     private func addHistorySample(sequence: Int, mgdl: Float, now: Date) {
-        guard ICanConstants.isValidMgdl(mgdl) else { return }
+        historyReceived += 1
+        // a record without a valid value (warm-up, a sensor error) is still the sensor's answer for
+        // that minute and is not asked for again; one at the live edge may still get a value
+        let liveEdge = (clock.counter ?? 0) - Self.liveSequenceLagAllowance
+        guard ICanConstants.isValidMgdl(mgdl) || sequence < liveEdge else { return }
         guard let date = ICanTimeline.resolve(sequence: sequence, now: now, clock: clock, requireRecent: false) else { return }
         historyBuffer[sequence] = SampleToDeliver(sequence: sequence, date: date, mgdl: mgdl)
+        // the window arrives as one block; older readings come after it and change nothing on screen
+        if requestReachesBack, historyBuffer.count >= Self.historyFlushSize { deliverBufferedHistory() }
     }
 
-    private func finishHistory(_ outcome: HistoryOutcome) {
-        historyToken += 1
-        let wasActive = historyActive
-        historyActive = false
+    /// Notes in the ledger what the running transfer has brought and hands the new readings to xDrip.
+    private func deliverBufferedHistory() {
+        guard !historyBuffer.isEmpty else { return }
         let samples = historyBuffer.values.sorted { $0.sequence < $1.sequence }
         historyBuffer.removeAll()
-        guard wasActive else { return }
 
         // oldest first, each one on the minute grid of what is already delivered
         let interval = profile.readingIntervalMinutes
@@ -1023,8 +1042,24 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
                 fresh.append(SampleToDeliver(sequence: sample.sequence, date: date, mgdl: sample.mgdl))
             }
         }
-        trace("in finishHistory, %{public}d of %{public}d reading(s) new", log: log, category: ConstantsLog.categoryCGMICan, type: .info, fresh.count, samples.count)
+        historyNew += fresh.count
+        persistLedger()
+        deliver(fresh, live: false)
+    }
 
+    private func finishHistory(_ outcome: HistoryOutcome) {
+        historyToken += 1
+        let wasActive = historyActive
+        historyActive = false
+        guard wasActive else {
+            historyBuffer.removeAll()
+            return
+        }
+
+        deliverBufferedHistory()
+        trace("in finishHistory, %{public}d record(s) received, %{public}d reading(s) new", log: log, category: ConstantsLog.categoryCGMICan, type: .info, historyReceived, historyNew)
+
+        let interval = profile.readingIntervalMinutes
         switch outcome {
         case .completed:
             ledger.answered(
@@ -1033,18 +1068,27 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
                 floor: historyFloor,
                 interval: interval,
                 counter: clock.counter ?? historyRequestedThrough,
+                received: historyReceived > 0,
                 now: Date()
             )
             tailAnsweredThrough = max(tailAnsweredThrough, historyRequestedThrough)
             persistLedger()
         case .refused:
+            // a refused request for older readings does not stop the window being asked
+            let reachesBack = requestReachesBack
             refuseRequestedRange()
-            historyRefusedUntil = Date().addingTimeInterval(Self.historyRefusedCooldown)
+            if !reachesBack { historyRefusedUntil = Date().addingTimeInterval(Self.historyRefusedCooldown) }
         case .interrupted:
-            ledger.interrupted(from: historyRequestedFrom, floor: historyFloor, received: !samples.isEmpty)
+            ledger.interrupted(
+                from: historyRequestedFrom,
+                floor: historyFloor,
+                interval: interval,
+                counter: clock.counter ?? historyRequestedThrough,
+                received: historyReceived > 0,
+                now: Date()
+            )
             persistLedger()
         }
-        deliver(fresh, live: false)
 
         // an older gap, or readings that came in the meantime, are asked next
         if outcome == .completed { startHistoryIfPossible() }

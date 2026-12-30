@@ -83,7 +83,7 @@ Details: [Sibionics GS3 China](../sibionics-gs3-china.md).
 ## iCan
 
 - **Start the sensor with the manufacturer's app first.** This app cannot start one.
-- A missed stretch is fetched afterwards, up to 24 hours back.
+- Missed readings are fetched afterwards: the last 24 hours first, then the rest of the session.
 - The app counts 28 days; the model's rated life is shown separately as **Rated end**.
 
 Details: [iCan](../ican.md).

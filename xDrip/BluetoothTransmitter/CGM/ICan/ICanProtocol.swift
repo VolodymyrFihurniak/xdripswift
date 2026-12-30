@@ -814,15 +814,18 @@ struct ICanSequenceHole: Codable, Equatable {
 /// What has been delivered of one sensor session: the lowest and the newest sequence and the holes
 /// between them. Kept per sensor in `ICanDeviceState`, so a gap survives a reconnect and an app
 /// restart. Glucy finds its gaps against the stored readings; the transmitters here do not read
-/// them, so the driver keeps its own account.
+/// them, so the driver keeps its own account. The window before the newest reading (`floor`) is
+/// asked for first, then the rest of the session, which Glucy asks for in one piece.
 struct ICanHistoryLedger: Codable, Equatable {
     private(set) var lowest = -1
     private(set) var newest = -1
     /// Time of the newest delivered reading, the minute grid later readings are kept on
     private(set) var newestDate: Date?
     private(set) var holes = [ICanSequenceHole]()
-    /// The readings before `lowest`; nil once the sensor has answered for them
+    /// The readings before `lowest` within the window; nil once the sensor has answered for them
     private(set) var earlier: ICanHistoryRetry? = ICanHistoryRetry()
+    /// The session from its first reading on; nil once the sensor has answered for it
+    private(set) var older: ICanHistoryRetry? = ICanHistoryRetry()
 
     init() {}
 
@@ -832,6 +835,7 @@ struct ICanHistoryLedger: Codable, Equatable {
         self.newest = newest
         self.newestDate = newestDate
         earlier = nil
+        older = nil
     }
 
     /// Whether this sequence has not been delivered.
@@ -868,54 +872,108 @@ struct ICanHistoryLedger: Codable, Equatable {
         return true
     }
 
-    /// Forgets holes older than the window a request reaches back. A hole cut at `floor` keeps its
-    /// request start there.
-    mutating func trim(before floor: Int, interval: Int) {
-        holes = holes.compactMap { hole in
-            guard hole.last >= floor else { return nil }
-            var trimmed = hole
-            trimmed.first = max(hole.first, floor - interval + 1)
-            return trimmed
-        }
-    }
-
     /// The first sequence to ask the sensor for next (a request returns everything from it on), or
-    /// nil when nothing is due. The readings before `lowest` come first, then a hole of the last
-    /// hour, then an older one; the readings after the newest only when they are past `tailAbove`.
+    /// nil when nothing is due. The readings before `lowest` within the window come first, then a
+    /// hole of the last hour, one of the window and an older one (the readings after the newest only
+    /// when they are past `tailAbove`), and last the session from its first reading on. A gap that
+    /// reaches back before the window is asked from the window first.
     func nextRequestStart(interval: Int, counter: Int, floor: Int, now: Date, tailAbove: Int = -1) -> Int? {
         if let earlier = earlier, earlier.isDue(at: now), newest < 0 || lowest > floor {
             return floor <= counter ? floor : nil
         }
-        var candidates = holes.filter { $0.retry.isDue(at: now) }.map { $0.requestStart(interval: interval) }
+        var candidates = [Int]()
+        for hole in holes where hole.retry.isDue(at: now) {
+            let start = hole.requestStart(interval: interval)
+            candidates.append(start)
+            if start < floor, hole.last >= floor { candidates.append(floor) }
+        }
         if newest >= 0, counter >= newest + interval, newest + interval > tailAbove {
             candidates.append(newest + interval)
+            if newest + interval < floor { candidates.append(floor) }
         }
-        return ICanHistoryPolicy.dueRecoveryStart(candidates: candidates, interval: interval, currentSequence: counter)
+        if let start = ICanHistoryPolicy.dueRecoveryStart(candidates: candidates.filter { $0 >= floor }, interval: interval, currentSequence: counter)
+            ?? ICanHistoryPolicy.dueRecoveryStart(candidates: candidates, interval: interval, currentSequence: counter) {
+            return start
+        }
+        // the window is delivered, or readings have filled it by themselves
+        let windowCovered = earlier == nil || (newest >= 0 && lowest <= floor)
+        guard windowCovered, let older = older, older.isDue(at: now), newest < 0 || lowest > interval, interval <= counter else { return nil }
+        return interval
     }
 
     /// The sensor answered the request from `start` to `through`: what is still missing there waits
-    /// before it is asked again.
-    mutating func answered(from start: Int, through: Int, floor: Int, interval: Int, counter: Int, now: Date) {
+    /// before it is asked again. A sensor that sent something does not keep what is still missing
+    /// before the window, so that is forgotten.
+    mutating func answered(from start: Int, through: Int, floor: Int, interval: Int, counter: Int, received: Bool, now: Date) {
         if start <= floor { earlier = nil }
+        if start <= interval {
+            if received {
+                older = nil
+            } else {
+                older?.fail(sequence: interval, currentSequence: counter, now: now)
+            }
+        }
+        splitHoles(at: start, interval: interval)
         failHoles(from: start, through: through, interval: interval, counter: counter, now: now)
+        if received { forgetHoles(from: start, through: through, before: floor, interval: interval) }
     }
 
-    /// The sensor refused the request: everything it asked for waits.
+    /// The sensor refused the request: everything it asked for waits. A request reaching back before
+    /// the window only makes what lies before it wait, so a sensor that refuses such requests is
+    /// still asked for the window.
     mutating func refused(from start: Int, through: Int, floor: Int, interval: Int, counter: Int, now: Date) {
-        if start <= floor { earlier?.fail(sequence: floor, currentSequence: counter, now: now) }
-        failHoles(from: start, through: through, interval: interval, counter: counter, now: now)
+        guard start < floor else {
+            if start <= floor { earlier?.fail(sequence: floor, currentSequence: counter, now: now) }
+            splitHoles(at: start, interval: interval)
+            failHoles(from: start, through: through, interval: interval, counter: counter, now: now)
+            return
+        }
+        if start <= interval { older?.fail(sequence: interval, currentSequence: counter, now: now) }
+        splitHoles(at: floor, interval: interval)
+        for index in holes.indices where holes[index].requestStart(interval: interval) >= start && holes[index].requestStart(interval: interval) < floor {
+            holes[index].retry.fail(sequence: holes[index].requestStart(interval: interval), currentSequence: counter, now: now)
+        }
     }
 
     /// The transfer was cut before the sensor said it had sent everything. Records arrive in
-    /// ascending order, so once some arrived the start of the window counts as answered; the rest
-    /// is still missing and asked again.
-    mutating func interrupted(from start: Int, floor: Int, received: Bool) {
-        if start <= floor, received { earlier = nil }
+    /// ascending order, so once some arrived the start of the window (or of the session) counts as
+    /// answered; the rest is still missing and asked again. A request reaching back that brought
+    /// nothing waits like a refused one, so that it cannot take every link.
+    mutating func interrupted(from start: Int, floor: Int, interval: Int, counter: Int, received: Bool, now: Date) {
+        if received {
+            if start <= floor { earlier = nil }
+            if start <= interval { older = nil }
+        } else if start < floor {
+            refused(from: start, through: floor - 1, floor: floor, interval: interval, counter: counter, now: now)
+        }
     }
 
     private mutating func failHoles(from start: Int, through: Int, interval: Int, counter: Int, now: Date) {
         for index in holes.indices where holes[index].requestStart(interval: interval) >= start && holes[index].first <= through {
             holes[index].retry.fail(sequence: holes[index].requestStart(interval: interval), currentSequence: counter, now: now)
+        }
+    }
+
+    /// Cuts the holes a request covered at the window: a cut hole keeps its request start at `floor`.
+    private mutating func forgetHoles(from start: Int, through: Int, before floor: Int, interval: Int) {
+        holes = holes.compactMap { hole in
+            guard hole.requestStart(interval: interval) >= start, hole.first <= through else { return hole }
+            guard hole.last >= floor else { return nil }
+            var cut = hole
+            cut.first = max(hole.first, floor - interval + 1)
+            return cut
+        }
+    }
+
+    /// Splits a hole that begins before `start` and reaches it, so that each side can be asked for
+    /// and can wait on its own.
+    private mutating func splitHoles(at start: Int, interval: Int) {
+        holes = holes.flatMap { hole -> [ICanSequenceHole] in
+            guard hole.requestStart(interval: interval) < start, hole.last >= start else { return [hole] }
+            return [
+                ICanSequenceHole(first: hole.first, last: start - interval, retry: hole.retry),
+                ICanSequenceHole(first: start - interval + 1, last: hole.last, retry: hole.retry)
+            ]
         }
     }
 }

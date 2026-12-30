@@ -1477,11 +1477,17 @@ import AppIntents
                     // Preserve verified Libre Watch minutes even when a newer row arrived first
                     // through application context. Keep the existing cadence for iPhone Libre 2.
                     let retainsNativeMinutes = isLibre3 || (transmitterType == .Libre2 && glucose.valueIsFromWatch)
+                    // An iCan sensor sends its whole session again when it is added again: what an earlier
+                    // sensor entry already stored is not stored a second time.
+                    let repeatsAnotherSensor = transmitterType == .iCan && glucose.backfilledAt != nil
+                        && existingBgReadingsInIncomingRange.contains {
+                            $0.sensor != activeSensor && abs($0.timeStamp.timeIntervalSince(glucose.timeStamp)) <= duplicateReadingWindow
+                        }
                     let shouldInsertReading: Bool
                     if retainsNativeMinutes {
                         shouldInsertReading = !existingReadingInSameSlot
                     } else {
-                        shouldInsertReading = !duplicateReading && (glucose.timeStamp > checktimestamp || ((index == 0) && (glucose.timeStamp > timeStampLastBgReading.addingTimeInterval(10))) || isHistoricalGapFill)
+                        shouldInsertReading = !duplicateReading && !repeatsAnotherSensor && (glucose.timeStamp > checktimestamp || ((index == 0) && (glucose.timeStamp > timeStampLastBgReading.addingTimeInterval(10))) || isHistoricalGapFill)
                     }
                     if shouldInsertReading {
                         // check on glucoseLevelRaw > 0 because I've had a case where a faulty sensor was giving negative values
@@ -1564,7 +1570,10 @@ import AppIntents
                     previousVisibleReadingTimeStamp: previousVisibleReadingTimeStamp,
                     currentVisibleReadingTimeStamp: latestVisibleReadingTimeStamp()
                 )
-                for accepted in acceptedReadings {
+                // the log keeps one day of entries: older readings of a long backfill are no news in it and
+                // would push out everything else
+                let logCutoff = Date().addingTimeInterval(-TroubleshootingLogStore.retentionPeriod)
+                for accepted in acceptedReadings where accepted.reading.timeStamp > logCutoff {
                     TroubleshootingLogStore.shared.record(.standard(.glucoseAccepted(
                         mgDl: accepted.reading.finalValue,
                         source: TroubleshootingLogSource(directTransmitterType: transmitterType),
