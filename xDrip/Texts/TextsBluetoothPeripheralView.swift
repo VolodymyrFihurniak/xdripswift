@@ -686,6 +686,18 @@ extension Texts_BluetoothPeripheralView {
     static let aiDexProblemNotStarted = NSLocalizedString("aidex.problemNotStarted", tableName: filename, bundle: .main, value: "Sensor not started", comment: "AiDex link problem")
     static let aiDexProblemEnded = NSLocalizedString("aidex.problemEnded", tableName: filename, bundle: .main, value: "Sensor session ended", comment: "AiDex link problem")
     static let aiDexProblemNotAnAiDex = NSLocalizedString("aidex.problemNotAnAiDex", tableName: filename, bundle: .main, value: "Device is not an AiDex sensor", comment: "AiDex link problem")
+    static let aiDexProblemPairingRemoved = NSLocalizedString("aidex.problemPairingRemoved", tableName: filename, bundle: .main, value: "Sensor forgot the pairing: forget it in iPhone Settings > Bluetooth", comment: "AiDex link problem: the sensor erased the bond this phone still holds")
+    static let aiDexCalibrationNotSent = NSLocalizedString("aidex.calibrationNotSent", tableName: filename, bundle: .main, value: "Not sent: the sensor was not reachable in time. Enter the value again.", comment: "AiDex calibration written to the sensor: it could not be written in time")
+    static let aiDexCalibrationUnanswered = NSLocalizedString("aidex.calibrationUnanswered", tableName: filename, bundle: .main, value: "The sensor did not answer. It may still have taken the value.", comment: "AiDex calibration written to the sensor: no reply")
+    static let aiDexCalibrateInSensor = NSLocalizedString("aidex.calibrateInSensor", tableName: filename, bundle: .main, value: "Calibrate in the sensor", comment: "AiDex device screen switch: fingersticks are written to the sensor")
+    static let aiDexCalibrateInSensorMessage = NSLocalizedString("aidex.calibrateInSensorMessage", tableName: filename, bundle: .main, value: "Each fingerstick you enter is written into the sensor and cannot be taken back. xDrip's own calibrations stop applying to new readings of this sensor. Once a value is in the sensor, this stays on until a new session.\n\nNot yet tested on a real sensor.", comment: "AiDex alert before turning on calibration in the sensor")
+    static let aiDexCalibrateInSensorTurnOn = NSLocalizedString("aidex.calibrateInSensorTurnOn", tableName: filename, bundle: .main, value: "Turn On", comment: "AiDex alert button turning on calibration in the sensor")
+    static let aiDexReset = NSLocalizedString("aidex.reset", tableName: filename, bundle: .main, value: "Reset sensor", comment: "AiDex device screen button")
+    static let aiDexResetMessage = NSLocalizedString("aidex.resetMessage", tableName: filename, bundle: .main, value: "The sensor erases its readings and calibrations, forgets this phone and starts a new session. Readings after the rated life can be wrong.\n\nNot yet tested on a real sensor.", comment: "AiDex alert before the lifecycle reset")
+    static let aiDexResetAccepted = NSLocalizedString("aidex.resetAccepted", tableName: filename, bundle: .main, value: "The sensor accepted the reset. It reconnects and starts a new session in about a minute. If it does not, forget it in iPhone Settings > Bluetooth.", comment: "AiDex reset result")
+    static let aiDexResetRefused = NSLocalizedString("aidex.resetRefused", tableName: filename, bundle: .main, value: "The sensor refused the reset. Nothing changed.", comment: "AiDex reset result")
+    static let aiDexResetNoAnswer = NSLocalizedString("aidex.resetNoAnswer", tableName: filename, bundle: .main, value: "The sensor did not confirm the reset. Check the session start after it reconnects.", comment: "AiDex reset result")
+    static let aiDexResetNotSent = NSLocalizedString("aidex.resetNotSent", tableName: filename, bundle: .main, value: "Not sent: the sensor is not connected.", comment: "AiDex reset result")
 
     static func aiDexProblem(_ problem: AiDexLinkProblem) -> String {
         switch problem {
@@ -700,6 +712,16 @@ extension Texts_BluetoothPeripheralView {
         case .sensorNotStarted: return aiDexProblemNotStarted
         case .sensorEnded: return aiDexProblemEnded
         case .notAnAiDex: return aiDexProblemNotAnAiDex
+        case .pairingRemoved: return aiDexProblemPairingRemoved
+        }
+    }
+
+    static func aiDexResetResult(_ result: AiDexResetResult) -> String {
+        switch result {
+        case .accepted: return aiDexResetAccepted
+        case .refused: return aiDexResetRefused
+        case .noAnswer: return aiDexResetNoAnswer
+        case .notSent: return aiDexResetNotSent
         }
     }
 }

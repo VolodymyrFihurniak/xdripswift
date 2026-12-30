@@ -36,8 +36,8 @@ before adding another, disconnect or delete the current one.
 Sibionics has its own [calibration methods](../sibionics2-troubleshooting.md#calibration-methods).
 
 For iCan, AiDex, Anytime, Ottai, CareSens Air and Sibionics GS3 China a fingerstick entered with the calibration button
-shifts the sensor's value inside the app; nothing is written to the sensor. MQ and SmartGuide are
-different, see their sections.
+shifts the sensor's value inside the app; nothing is written to the sensor, unless an AiDex sensor is set to
+[calibrate in the sensor](#aidex). MQ and SmartGuide are different, see their sections.
 
 To calibrate, press and hold the sensor button at the top of **Home**. To remove a calibration, tap
 the sensor button, open the entry under **Calibration History** and swipe the calibration away
@@ -94,7 +94,10 @@ Details: [iCan](../ican.md).
 - If iOS asks to pair, accept.
 - Sensors advertised as `AiDEX F-…` cannot be used: they need a key from the manufacturer's online
   service.
-- A missed stretch is fetched afterwards, up to 24 hours back.
+- A missed stretch is fetched afterwards, from anywhere in the sensor's session.
+- **Calibrate in the sensor** (sensor screen under **Devices**, off by default) writes each fingerstick into the sensor
+  instead. It cannot be taken back, and the switch stays on until a new session.
+- **Reset sensor** (same screen, older firmware only) erases the sensor and starts a new session.
 
 Details: [AiDex](../aidex.md).
 

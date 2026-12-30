@@ -6,8 +6,8 @@
 //  (GPL-3.0, see THIRD_PARTY_NOTICES.md). The protocol maths and the decisions that can be tested
 //  without a radio live in `AiDexProtocol.swift`; this file owns the connection: the vendor key
 //  exchange on F001/F002, the encrypted live frames on F003, the encrypted commands on F002 (startup
-//  control, device information, session start and activation, history download) and the delivery of
-//  the readings to xDrip.
+//  control, device information, session start and activation, history download, lifecycle reset and
+//  the fingersticks written to the sensor) and the delivery of the readings to xDrip.
 //
 //  Differences from the Android driver that the platform forces:
 //  - iOS has no bond-state API. Pairing happens when an encrypted characteristic is accessed, so the
@@ -41,6 +41,8 @@ enum AiDexLinkProblem: String, Codable {
     case sensorNotStarted
     case sensorEnded
     case notAnAiDex
+    /// iOS refuses the link because the sensor forgot the pairing this phone still holds.
+    case pairingRemoved
 }
 
 /// Everything the driver learns about one sensor, kept per Bluetooth address in UserDefaults so the
@@ -67,6 +69,28 @@ struct AiDexDeviceState: Codable, Equatable {
     var historyFallbackGlucose: Int = 0
     var problem: AiDexLinkProblem?
     var problemDate: Date?
+    // All optional: states stored by an earlier build have none of them.
+    /// Fingersticks go to the sensor instead of xDrip's own calibration. Off unless the person turned it on.
+    var calibratesInSensor: Bool?
+    /// The sensor may hold a value written from here: switching back would stack xDrip's calibration on top.
+    var sensorCalibrationLocked: Bool?
+    var pendingCalibrationMgDl: Int?
+    var calibrationOutcome: AiDexCalibrationOutcome?
+    var calibrationOutcomeDate: Date?
+    /// Set from a reset request until the history range shows the new session.
+    var resetRequestedAt: Date?
+    /// The sensor confirmed the reset: a session start from before it gets a new session.
+    var activateAfterReset: Bool?
+    /// The reset took the sensor's pairing: the next connection pairs afresh.
+    var pairKeyResetPending: Bool?
+}
+
+/// The answer to "Reset sensor", for the device screen.
+enum AiDexResetResult {
+    case accepted
+    case refused
+    case noAnswer
+    case notSent
 }
 
 enum AiDexDeviceStore {
@@ -95,6 +119,20 @@ enum AiDexDeviceStore {
         lock.lock()
         defer { lock.unlock() }
         UserDefaults.standard.removeObject(forKey: keyPrefix + address)
+    }
+
+    /// The device screen's switch. Turning it off drops a value that still waits, and is ignored once the
+    /// sensor may hold one.
+    static func setCalibratesInSensor(_ enabled: Bool, address: String) {
+        update(address: address) {
+            if !enabled {
+                guard $0.sensorCalibrationLocked != true, $0.calibrationOutcome != .sent else { return }
+                $0.pendingCalibrationMgDl = nil
+                $0.calibrationOutcome = nil
+                $0.calibrationOutcomeDate = nil
+            }
+            $0.calibratesInSensor = enabled
+        }
     }
 
     private static func loadUnlocked(address: String) -> AiDexDeviceState {
@@ -216,6 +254,8 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     private static let commandTimeout: TimeInterval = 8
     private static let commandNoResponseSpacing: TimeInterval = 0.06
     private static let retryDelay: TimeInterval = 3
+    /// iOS refuses the link until the person forgets the sensor, so it is not retried at once.
+    private static let pairingRemovedRetryDelay: TimeInterval = 30
     /// After a saved key used up its retries and the replacement pairing failed too, or the sensor refuses.
     private static let savedKeyCooldown: TimeInterval = 15 * 60
     private static let freshPairCooldown: TimeInterval = 5 * 60
@@ -325,6 +365,13 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var lastCalibratedGlucoseFallback: Int?
     private var historyToken = 0
 
+    // fingersticks written to the sensor, and the lifecycle reset
+    private var lastLiveFrameAt: Date?
+    private var calibrationToken = 0
+    private var resetInProgress = false
+    private var resetToken = 0
+    private var resetCompletion: ((AiDexResetResult) -> Void)?
+
     // MARK: - initialization
 
     init(address: String?, name: String?, bluetoothTransmitterDelegate: BluetoothTransmitterDelegate, cGMTransmitterDelegate: CGMTransmitterDelegate) {
@@ -417,13 +464,27 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     override func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        let pairingRemoved = (error as? CBError)?.code == .peerRemovedPairingInformation
         // a link that drops during the key exchange counts as a failed exchange: a pairing prompt the user
         // declines would otherwise come back on every reconnect
-        if (phase == .settingUp || phase == .keyExchange) && !keyExchangeFailureHandledOnThisLink {
+        if !pairingRemoved && (phase == .settingUp || phase == .keyExchange) && !keyExchangeFailureHandledOnThisLink {
             handleKeyExchangeFailure("link-lost-during-key-exchange", linkAlreadyDown: true)
         }
-        if !problemNotedOnThisLink, phase != .streaming || error != nil {
+        if pairingRemoved {
+            // only "Forget This Device" in the iPhone's Bluetooth settings helps
+            noteProblem(.pairingRemoved)
+            reconnectNotBefore = Date().addingTimeInterval(Self.pairingRemovedRetryDelay)
+        } else if !problemNotedOnThisLink, phase != .streaming || error != nil {
             noteProblem(.linkLost)
+        }
+        if resetInProgress {
+            // the sensor restarts after the reset, or this driver hung up once it had the time for it
+            reconnectNotBefore = Date().addingTimeInterval(AiDexResetPolicy.reconnectDelay)
+            finishReset(.noAnswer)
+        }
+        // a fingerstick that was written and not answered may be in the sensor
+        if loadState()?.calibrationOutcome == .sent {
+            settleCalibration(.unanswered)
         }
         // the 0x23 values were only cached in memory: the next download starts them again
         if !calibratedGlucoseCache.isEmpty {
@@ -432,6 +493,13 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         if !released { flushHistoryDeliveries() }
         invalidateConnection()
         super.centralManager(central, didDisconnectPeripheral: peripheral, error: error)
+    }
+
+    override func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if (error as? CBError)?.code == .peerRemovedPairingInformation {
+            noteProblem(.pairingRemoved)
+        }
+        super.centralManager(central, didFailToConnect: peripheral, error: error)
     }
 
     override func reconnectAfterDisconnect(_ central: CBCentralManager) {
@@ -474,12 +542,15 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         startupControlToken += 1
         initialHistoryToken += 1
         historyToken += 1
+        calibrationToken += 1
+        resetToken += 1
         notifySteps = []
         notifyInFlight = nil
         notifyCompletion = nil
         commandQueue = []
         commandInFlight = false
         historyDownloading = false
+        resetInProgress = false
         phase = .connecting
     }
 
@@ -515,6 +586,12 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         calibratedGlucoseCache.removeAll()
         historyDeliveryBuffer.removeAll()
         lastCalibratedGlucoseFallback = nil
+        lastLiveFrameAt = nil
+
+        // written before the app was stopped and never answered
+        if loadState()?.calibrationOutcome == .sent {
+            settleCalibration(.unanswered)
+        }
 
         let state = loadState()
         advertisedName = state?.advertisedName
@@ -592,7 +669,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             savedKeyExhausted: savedKeyExhausted,
             explicitPairRequested: false,
             pairedHere: hasSavedKey,
-            pairKeyResetPending: false
+            pairKeyResetPending: loadState()?.pairKeyResetPending == true
         )
 
         let exchange = AiDexKeyExchange(serial: sensorSerial)
@@ -836,7 +913,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             maxFailures: Self.keyExchangeMaxFailures,
             usedSavedKey: wasUsingSavedKey,
             pairedHere: hasSavedKey,
-            freshPairAfterReset: false
+            freshPairAfterReset: !wasUsingSavedKey && hasSavedKey && loadState()?.pairKeyResetPending == true
         )
         switch action {
         case .retryCleanLink:
@@ -848,7 +925,14 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             keyExchangeFailures = 0
             noteProblem(.savedKeyRejected)
             reconnectNotBefore = Date().addingTimeInterval(Self.retryDelay)
-        case .restoreSavedKey, .giveUp:
+        case .restoreSavedKey:
+            // no new key after the reset, so it may not have touched the sensor's pairing: the kept key again
+            updateState { $0.pairKeyResetPending = nil }
+            keyExchangeFailures = 0
+            savedKeyExhausted = false
+            noteProblem(.keyExchangeFailed)
+            reconnectNotBefore = Date().addingTimeInterval(Self.retryDelay)
+        case .giveUp:
             noteProblem(hasSavedKey ? .savedKeyRejected : (refused ? .pairingRefused : .keyExchangeFailed))
             keyExchangeFailures = 0
             // after the cooldown the saved key gets its turn again
@@ -1058,6 +1142,8 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     private func handleSessionStartValue(_ bytes: [UInt8]) {
+        // an answer to an earlier read may arrive while the sensor is being reset
+        guard !resetInProgress else { return }
         guard let parsed = AiDexParser.parseLocalStartTimePayload(bytes) else {
             logLine("in handleSessionStartValue, payload of \(bytes.count) bytes is not a session start")
             return
@@ -1087,6 +1173,22 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             logLine("in applySessionStart, \(source) start time is out of range")
             return
         }
+        if let state = loadState(), let requested = state.resetRequestedAt {
+            if AiDexResetPolicy.isStaleSessionStart(start, resetRequestedAt: requested) {
+                if state.activateAfterReset == true && allowActivation && !autoActivationAttempted {
+                    logLine("in applySessionStart, the reset was accepted but the old session is still there, starting a new one")
+                    updateState { $0.activateAfterReset = nil }
+                    startNewSensor()
+                    return
+                }
+                if state.activateAfterReset != true {
+                    logLine("in applySessionStart, the session is older than the reset request: the reset did not happen")
+                    updateState { $0.resetRequestedAt = nil }
+                }
+            } else {
+                updateState { $0.activateAfterReset = nil }
+            }
+        }
         setSensorStart(start, authoritative: true)
         checkSensorEnded()
     }
@@ -1109,6 +1211,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             $0.activationRequestedAt = now
             $0.startIsAuthoritative = false
         }
+        forgetSensorCalibration()
 
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone.current
@@ -1162,6 +1265,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             liveOffsetCutoff = 0
             lastOffsetMinutes = 0
             persistCursors()
+            forgetSensorCalibration()
         }
 
         sensorStart = date
@@ -1264,6 +1368,8 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
     // MARK: - F002 command queue
 
     private func sendCommand(_ command: [UInt8]?) {
+        // nothing else reaches the sensor while it clears its storage
+        guard !resetInProgress else { return }
         guard let command = command else {
             logLine("in sendCommand, no session key yet", type: .error)
             return
@@ -1305,7 +1411,7 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     private func handleF003(_ bytes: [UInt8]) {
         let now = Date()
-        guard let exchange = keyExchange, exchange.isComplete, phase == .streaming else { return }
+        guard let exchange = keyExchange, exchange.isComplete, phase == .streaming, !resetInProgress else { return }
         lastF003At = now
         noStreamToken += 1
         scheduleSilenceWatchdog()
@@ -1347,6 +1453,10 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         keyExchangeFailures = 0
         savedKeyExhausted = false
         pairingRefusedOnThisLink = false
+        // the new key is stored, or the kept one still works: the reset is over for the pairing
+        if !pairKeyAwaitingLiveValidation && loadState()?.pairKeyResetPending == true {
+            updateState { $0.pairKeyResetPending = nil }
+        }
 
         handleLiveFrame(frame, now: now)
     }
@@ -1381,6 +1491,11 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         }
 
         markStartupControlComplete()
+
+        if trustedOffset != nil {
+            lastLiveFrameAt = now
+            sendPendingCalibrationIfPossible()
+        }
 
         // the history follows the first live frame
         if pendingInitialHistoryRequest && !historyDownloading {
@@ -1419,6 +1534,10 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             return
         }
 
+        if resetInProgress && opcode != AiDexOpcodes.clearStorage {
+            return
+        }
+
         switch opcode {
         case AiDexOpcodes.getStartupDeviceInfo:
             handleStartupDeviceInfoResponse(plaintext)
@@ -1436,6 +1555,10 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
             handleDynamicAdvModeAck()
         case AiDexOpcodes.setAutoUpdateStatus:
             handleAutoUpdateStatusAck()
+        case AiDexOpcodes.setCalibration:
+            handleCalibrationAck(plaintext)
+        case AiDexOpcodes.clearStorage:
+            handleClearStorageResponse(plaintext)
         default:
             logLine("in handleF002Response, opcode \(opcode) of \(plaintext.count) bytes not used")
         }
@@ -1628,6 +1751,19 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         logLine("in handleHistoryRangeResponse, brief start \(briefStart), raw start \(rawStart), newest \(newest)")
 
         let now = Date()
+        if let requested = loadState()?.resetRequestedAt {
+            if AiDexHistoryPolicy.shouldQuarantinePostResetHistoryRange(newestOffsetMinutes: newest, resetRequestedAt: requested, now: now) {
+                logLine("in handleHistoryRangeResponse, the range still holds the session from before the reset, skipping it")
+                historyRawNextIndex = newest + 1
+                historyBriefNextIndex = newest + 1
+                // that offset belongs to the erased session and must not date the live frames
+                historyNewestOffset = 0
+                persistCursors()
+                completeHistory()
+                return
+            }
+            updateState { $0.resetRequestedAt = nil }
+        }
         if newest > 0 {
             lastOffsetMinutes = newest
             ensureSensorStartTime(now: now, trustedOffset: nil)
@@ -1817,6 +1953,225 @@ class CGMAiDexTransmitter: BluetoothTransmitter, CGMTransmitter {
         persistCursors()
         noteProblem(.historyFailed)
         logLine("in abortHistoryDownload, \(reason); resuming from raw \(historyRawNextIndex), brief \(historyBriefNextIndex) on the next connection", type: .error)
+    }
+
+    // MARK: - fingersticks written to the sensor
+
+    /// The device screen's "Calibrate in the sensor"; read on the main thread to choose the calibrator.
+    var calibratesInSensor: Bool {
+        return loadState()?.calibratesInSensor == true
+    }
+
+    /// A fingerstick goes to the sensor only while that switch is on; otherwise xDrip applies it itself.
+    func calibrate(calibration: Calibration) {
+        // read here: the object belongs to the caller's context
+        let glucoseMgDl = Int(calibration.bg.rounded())
+        runOnCentralQueue { [weak self] in
+            self?.queueCalibration(glucoseMgDl)
+        }
+    }
+
+    func transmitterCalibrationStatus() -> CGMTransmitterCalibrationStatus? {
+        guard let state = loadState(), state.calibratesInSensor == true,
+              let outcome = state.calibrationOutcome, let since = state.calibrationOutcomeDate else { return nil }
+        switch AiDexCalibrationPolicy.resolved(outcome, since: since, now: Date()) {
+        case .queued: return .queued
+        case .sent: return .sentAwaitingResponse
+        case .accepted: return .completed
+        case .refused: return .rejected(.unspecified)
+        case .outOfRange: return .rejected(.outsideRange)
+        case .notSent: return .failed(Texts_BluetoothPeripheralView.aiDexCalibrationNotSent)
+        case .unanswered: return .failed(Texts_BluetoothPeripheralView.aiDexCalibrationUnanswered)
+        }
+    }
+
+    private func queueCalibration(_ glucoseMgDl: Int) {
+        guard loadState()?.calibratesInSensor == true else { return }
+        let inRange = AiDexCalibrationPolicy.valueRange.contains(glucoseMgDl)
+        calibrationToken += 1
+        updateState {
+            $0.pendingCalibrationMgDl = inRange ? glucoseMgDl : nil
+            $0.calibrationOutcome = inRange ? .queued : .outOfRange
+            $0.calibrationOutcomeDate = Date()
+        }
+        guard inRange else { return }
+        logLine("in queueCalibration, \(glucoseMgDl) mg/dL waits for the sensor")
+        sendPendingCalibrationIfPossible()
+    }
+
+    private func sendPendingCalibrationIfPossible() {
+        guard phase == .streaming, !resetInProgress, let state = loadState(), state.calibratesInSensor == true,
+              state.calibrationOutcome == .queued, let value = state.pendingCalibrationMgDl,
+              let enteredAt = state.calibrationOutcomeDate else { return }
+
+        let decision = AiDexCalibrationPolicy.decide(glucoseMgDl: value, enteredAt: enteredAt, now: Date(), offsetMinutes: lastOffsetMinutes, lastLiveFrameAt: lastLiveFrameAt)
+        switch decision {
+        case .wait:
+            return
+        case .outOfRange:
+            settleCalibration(.outOfRange)
+        case .expired:
+            logLine("in sendPendingCalibration, \(value) mg/dL waited too long, not written", type: .error)
+            settleCalibration(.notSent)
+        case let .send(offsetMinutes, glucoseMgDl):
+            guard let command = commandBuilder?.setCalibration(offsetMinutes: offsetMinutes, glucoseMgDl: glucoseMgDl) else { return }
+            logLine("in sendPendingCalibration, writing \(glucoseMgDl) mg/dL at offset \(offsetMinutes)")
+            settleCalibration(.sent)
+            sendCommand(command)
+
+            calibrationToken += 1
+            let token = calibrationToken
+            runOnCentralQueue(after: AiDexCalibrationPolicy.replyTimeout) { [weak self] in
+                guard let self = self, self.calibrationToken == token, self.loadState()?.calibrationOutcome == .sent else { return }
+                self.logLine("in sendPendingCalibration, no answer", type: .error)
+                self.settleCalibration(.unanswered)
+            }
+        }
+    }
+
+    private func handleCalibrationAck(_ plaintext: [UInt8]) {
+        guard plaintext.count >= 2, let outcome = loadState()?.calibrationOutcome,
+              outcome == .sent || outcome == .unanswered else { return }
+        let accepted = Int(plaintext[1]) == AiDexOpcodes.commandAccepted
+        logLine("in handleCalibrationAck, status \(plaintext[1]): \(accepted ? "accepted" : "refused")")
+        settleCalibration(accepted ? .accepted : .refused)
+    }
+
+    private func settleCalibration(_ outcome: AiDexCalibrationOutcome) {
+        updateState {
+            $0.calibrationOutcome = outcome
+            $0.calibrationOutcomeDate = Date()
+            if outcome != .queued { $0.pendingCalibrationMgDl = nil }
+            if outcome == .accepted || outcome == .unanswered { $0.sensorCalibrationLocked = true }
+        }
+    }
+
+    /// A new session holds none of the values written before it.
+    private func forgetSensorCalibration() {
+        updateState {
+            $0.sensorCalibrationLocked = nil
+            $0.pendingCalibrationMgDl = nil
+            $0.calibrationOutcome = nil
+            $0.calibrationOutcomeDate = nil
+        }
+    }
+
+    // MARK: - lifecycle reset
+
+    /// The device screen's "Reset sensor" (CLEAR_STORAGE). The completion reports on the main thread.
+    func resetSensor(completion: @escaping (AiDexResetResult) -> Void) {
+        runOnCentralQueue { [weak self] in
+            guard let self = self else {
+                DispatchQueue.main.async { completion(.notSent) }
+                return
+            }
+            self.startReset(completion: completion)
+        }
+    }
+
+    private func startReset(completion: @escaping (AiDexResetResult) -> Void) {
+        guard !released, phase == .streaming, !resetInProgress,
+              AiDexResetPolicy.supportsLifecycleReset(firmwareVersion: loadState()?.firmware),
+              let command = commandBuilder?.clearStorage() else {
+            logLine("in startReset, not sent", type: .error)
+            DispatchQueue.main.async { completion(.notSent) }
+            return
+        }
+        logLine("in startReset, sending CLEAR_STORAGE, nothing else goes out until the sensor had time for it")
+
+        // what was downloaded still belongs to the session being erased
+        flushHistoryDeliveries()
+        historyDownloading = false
+        pendingInitialHistoryRequest = false
+        historyToken += 1
+        initialHistoryToken += 1
+        startupControlToken += 1
+        noStreamToken += 1
+        silenceToken += 1
+        calibrationToken += 1
+        commandToken += 1
+        commandInFlight = false
+        resetInProgress = true
+        resetCompletion = completion
+        // a link that drops now is the reset, not a lost link
+        problemNotedOnThisLink = true
+        updateState {
+            $0.resetRequestedAt = Date()
+            $0.activateAfterReset = nil
+            $0.activationRequestedAt = nil
+        }
+        commandQueue = [command]
+        drainCommandQueue()
+        guard commandInFlight else {
+            updateState { $0.resetRequestedAt = nil }
+            finishReset(.notSent)
+            disconnect()
+            return
+        }
+        armResetQuietWindow()
+    }
+
+    private func armResetQuietWindow() {
+        resetToken += 1
+        let token = resetToken
+        let generation = connectionGeneration
+        runOnCentralQueue(after: AiDexResetPolicy.quietWindow) { [weak self] in
+            guard let self = self, self.connectionGeneration == generation, self.resetToken == token, self.resetInProgress else { return }
+            self.logLine("in reset, the sensor had its time, reconnecting")
+            // the disconnect handler reconnects after a pause
+            self.disconnect()
+        }
+    }
+
+    private func handleClearStorageResponse(_ plaintext: [UInt8]) {
+        guard resetInProgress else { return }
+        let status = plaintext.count >= 2 ? Int(plaintext[1]) : -1
+        guard AiDexResetPolicy.isClearStorageConfirmed(responseLength: plaintext.count, responseStatus: status) else {
+            logLine("in handleClearStorageResponse, not confirmed (status \(status), \(plaintext.count) bytes)", type: .error)
+            updateState {
+                $0.resetRequestedAt = nil
+                $0.activateAfterReset = nil
+            }
+            finishReset(.refused)
+            // a clean link restarts what the reset stopped
+            disconnect()
+            return
+        }
+        logLine("in handleClearStorageResponse, the sensor accepted the reset")
+
+        historyRawNextIndex = 0
+        historyBriefNextIndex = 0
+        historyNewestOffset = 0
+        lastHistoryNewestOffset = 0
+        calibratedGlucoseCache.removeAll()
+        clearHistoryFallback()
+        liveOffsetCutoff = 0
+        lastOffsetMinutes = 0
+        persistCursors()
+        forgetSensorCalibration()
+        let hasSavedKey = loadSavedPairKey() != nil
+        updateState {
+            $0.activateAfterReset = true
+            // the stored key stays until a new one is proven by a live frame
+            $0.pairKeyResetPending = hasSavedKey ? true : nil
+        }
+        keyExchangeFailures = 0
+        savedKeyExhausted = false
+        report(.accepted)
+        armResetQuietWindow()
+    }
+
+    /// Ends the reset on this link; a sensor that answered nothing reports `result`.
+    private func finishReset(_ result: AiDexResetResult) {
+        resetInProgress = false
+        resetToken += 1
+        report(result)
+    }
+
+    private func report(_ result: AiDexResetResult) {
+        guard let completion = resetCompletion else { return }
+        resetCompletion = nil
+        DispatchQueue.main.async { completion(result) }
     }
 
     // MARK: - delivery to xDrip

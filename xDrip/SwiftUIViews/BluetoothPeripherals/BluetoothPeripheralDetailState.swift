@@ -4206,14 +4206,99 @@ private extension BluetoothPeripheralDetailState {
             )
         ]
 
+        var actionRows = [
+            toggleRow(
+                id: "aidex-calibrate-in-sensor",
+                title: Texts_BluetoothPeripheralView.aiDexCalibrateInSensor,
+                isOn: state.calibratesInSensor == true,
+                // Once the sensor may hold a value, xDrip's own calibrations must not be applied on top of it.
+                isEnabled: state.sensorCalibrationLocked != true && state.calibrationOutcome != .sent,
+                setValue: { [weak self] isOn in
+                    self?.setAiDexCalibratesInSensor(isOn, for: bluetoothPeripheral)
+                }
+            )
+        ]
+
+        if AiDexResetPolicy.supportsLifecycleReset(firmwareVersion: state.firmware) {
+            actionRows.append(row(
+                id: "aidex-reset",
+                title: Texts_BluetoothPeripheralView.aiDexReset,
+                showsDisclosure: true,
+                action: { [weak self] in
+                    self?.confirmAiDexReset(for: bluetoothPeripheral)
+                }
+            ))
+        }
+
         return [
             BluetoothPeripheralDetailSection(
                 id: "aidex",
                 title: Texts_BluetoothPeripheralView.aiDexSectionTitle,
                 footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
                 rows: rows
-            )
+            ),
+            BluetoothPeripheralDetailSection(id: "aidex-actions", title: nil, rows: actionRows)
         ]
+    }
+
+    /// Switching on asks first: what is written into the sensor cannot be taken back. Switching off is immediate.
+    func setAiDexCalibratesInSensor(_ isOn: Bool, for bluetoothPeripheral: BluetoothPeripheral) {
+        let address = bluetoothPeripheral.blePeripheral.address
+        let apply = { [weak self] in
+            AiDexDeviceStore.setCalibratesInSensor(isOn, address: address)
+            // The calibrator depends on this switch.
+            self?.bluetoothPeripheralManager?.cgmConfigurationDidChange(for: bluetoothPeripheral)
+            self?.refresh()
+        }
+
+        guard isOn else {
+            apply()
+            return
+        }
+
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.aiDexCalibrateInSensor,
+            message: Texts_BluetoothPeripheralView.aiDexCalibrateInSensorMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.aiDexCalibrateInSensorTurnOn,
+            primaryAction: apply,
+            secondaryButtonTitle: Texts_Common.Cancel,
+            secondaryAction: { [weak self] in
+                self?.refresh()
+            }
+        )
+    }
+
+    /// Asks before the sensor is told to erase itself, then says what it answered.
+    func confirmAiDexReset(for bluetoothPeripheral: BluetoothPeripheral) {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.aiDexReset,
+            message: Texts_BluetoothPeripheralView.aiDexResetMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.aiDexReset,
+            primaryAction: { [weak self] in
+                guard let self = self else { return }
+                let show: (AiDexResetResult) -> Void = { [weak self] result in
+                    // The alert view clears `pendingAlert` right after the button action, so the result is
+                    // shown on a later turn of the main queue.
+                    DispatchQueue.main.async { [weak self] in
+                        self?.pendingAlert = BluetoothPeripheralDetailAlert(
+                            title: Texts_BluetoothPeripheralView.aiDexReset,
+                            message: Texts_BluetoothPeripheralView.aiDexResetResult(result)
+                        )
+                        self?.refresh()
+                    }
+                }
+                let transmitter = self.bluetoothPeripheralManager?.getBluetoothTransmitter(
+                    for: bluetoothPeripheral,
+                    createANewOneIfNecesssary: false
+                ) as? CGMAiDexTransmitter
+                guard let aiDexTransmitter = transmitter else {
+                    show(.notSent)
+                    return
+                }
+                aiDexTransmitter.resetSensor(completion: show)
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
     }
 
     /// Identity, battery, electrode currents and link status of an Anytime sensor, read from the per-address

@@ -549,9 +549,13 @@ in UserDefaults, `AiDexPairKeyStore` the PAIR key in the Keychain; both cleared 
 v39 iCan + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.aiDexType`, `CGMTransmitterType.aiDex` (`FactoryValueXDripCalibrator`, see "Calibration of direct sensors", the sensor's own
 factory-calibrated values, 1-minute readings). iOS has no bond-state API: "paired here" = a stored key, pairing happens on the first `F001` access, and the
 `F001` values bypass `super` (the base class traces every received value). F-series sensors (`AiDEX F-…`, cloud-provisioned keys) are refused with a clear
-link problem. Skipped on purpose: `AiDexCnCloudClient` (China cloud key endpoint, spoofed `X-Forwarded-For`; never port it), default-parameter provisioning,
-the wear-profile catalogue beyond each model's rated days, broadcast scan / `0x11` parser and BLE continuity sync, blood-glucose calibration / BloodControl, Adaptive V2,
-reset/unpair actions, PAIR key backup. History covers the whole session (rows reach xDrip a day at a time; the stored
+link problem. **Manufacturer functions** (Glucy 777bbc43a, device screen, uncompiled, never tried): "Calibrate in the sensor" (off by default; then
+`NoCalibrator`, the fingerstick goes to the sensor as `0x25` next to a live frame at most 90 s old, within 5 minutes, locked on once the sensor may hold a value;
+`AiDexCalibrationPolicy`, statuses `.completed` / `.failed` in Sensor management; meter readings are never written) and "Reset sensor" (CLEAR_STORAGE `0xF3`,
+firmware < 1.8.3, `AiDexResetPolicy`: 12 s quiet, reconnect after 5 s, forced activation when the start predates the reset, post-reset history quarantine,
+fresh PAIR key with the saved one as fallback). Skipped on purpose: `AiDexCnCloudClient` (China cloud key endpoint, spoofed `X-Forwarded-For`; never port it), default-parameter provisioning,
+the wear-profile catalogue beyond each model's rated days, broadcast scan / `0x11` parser and BLE continuity sync, reading the calibration records back / BloodControl, Adaptive V2,
+unpair (`DELETE_BOND`), PAIR key backup. History covers the whole session (rows reach xDrip a day at a time; the stored
 0x24 cursor waits for them).
 
 Anytime / Yuwell CGM (`docs/anytime.md`, JugglucoNG `drivers/anytime`; **uncompiled, never tried on a real sensor**):
