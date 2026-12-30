@@ -155,10 +155,13 @@ struct Sibionics2ReadingBatchProcessor {
         readingState = state
         stateStore.save(state, for: deviceIdentifier)
 
-        GlucoseUncertaintyStore.record(processed.compactMap { result in
-            guard let lower = result.lowerMgDl, let upper = result.upperMgDl else { return nil }
-            return GlucoseUncertaintyStore.Entry(date: result.eventTime, mgDl: result.glucoseMgDl, lower: lower, upper: upper)
-        })
+        // the chart's ribbon belongs to the current sensor, a next one waiting beside it (docs/next-sensor.md) is left out
+        if NextSensorStore.shared.state?.address.caseInsensitiveCompare(deviceIdentifier) != .orderedSame {
+            GlucoseUncertaintyStore.record(processed.compactMap { result in
+                guard let lower = result.lowerMgDl, let upper = result.upperMgDl else { return nil }
+                return GlucoseUncertaintyStore.Entry(date: result.eventTime, mgDl: result.glucoseMgDl, lower: lower, upper: upper)
+            })
+        }
 
         guard let newest = processed.max(by: {
             if $0.eventTime == $1.eventTime { return $0.index < $1.index }
@@ -589,8 +592,11 @@ enum SibionicsSkinTemperatureStore {
     static func activeSeries(now: Date = Date()) -> [Sample] {
         guard let directory = directoryURL,
               let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
+        // the next sensor's temperature is its own, not the current sensor's (docs/next-sensor.md)
+        let nextSensorFile = NextSensorStore.shared.state.map { fileKey(for: $0.address) + ".json" }
         return queue.sync {
-            mostRecent(names.filter { $0.hasSuffix(".json") }.map { loadLocked(key: String($0.dropLast(5))) }, now: now)
+            mostRecent(names.filter { $0.hasSuffix(".json") && $0 != nextSensorFile }
+                .map { loadLocked(key: String($0.dropLast(5))) }, now: now)
         }
     }
 

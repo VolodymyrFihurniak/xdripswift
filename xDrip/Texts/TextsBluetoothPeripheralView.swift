@@ -4,6 +4,22 @@ class Texts_BluetoothPeripheralView {
     
     static private let filename = "BluetoothPeripheralView"
 
+    // next sensor (docs/next-sensor.md)
+    static let nextSensorSectionTitle = NSLocalizedString("nextSensor.sectionTitle", tableName: filename, bundle: .main, value: "Next sensor", comment: "Section of the sensor that waits next to the current one")
+    static let nextSensorLatestReading = NSLocalizedString("nextSensor.latestReading", tableName: filename, bundle: .main, value: "Latest reading", comment: "Newest reading of the next sensor")
+    static let nextSensorWaiting = NSLocalizedString("nextSensor.waiting", tableName: filename, bundle: .main, value: "Waiting for readings", comment: "The next sensor has not delivered a reading yet")
+    static let nextSensorDifference = NSLocalizedString("nextSensor.difference", tableName: filename, bundle: .main, value: "Difference from current", comment: "Next sensor's value minus the current sensor's")
+    static let nextSensorSwitchAutomatically = NSLocalizedString("nextSensor.switchAutomatically", tableName: filename, bundle: .main, value: "Switch when the current one ends", comment: "Toggle of the automatic switch to the next sensor")
+    static let nextSensorSwitchNow = NSLocalizedString("nextSensor.switchNow", tableName: filename, bundle: .main, value: "Switch to this sensor now", comment: "Action that makes the next sensor the current one")
+    static let nextSensorSwitchButton = NSLocalizedString("nextSensor.switchButton", tableName: filename, bundle: .main, value: "Switch", comment: "Confirms the switch to the next sensor")
+    static let nextSensorSwitchConfirm = NSLocalizedString("nextSensor.switchConfirm", tableName: filename, bundle: .main, value: "The current sensor's session ends and this sensor takes over, with its readings since the last one.", comment: "Explains the switch before it happens")
+    static let nextSensorFooter = NSLocalizedString("nextSensor.footer", tableName: filename, bundle: .main, value: "Its readings are kept aside until the switch, then fill the gap.", comment: "Footer of the next sensor section")
+    static let nextSensorConnect = NSLocalizedString("nextSensor.connect", tableName: filename, bundle: .main, value: "Connect as next sensor", comment: "Connect button while another CGM is active")
+    static let nextSensorConnectFooter = NSLocalizedString("nextSensor.connectFooter", tableName: filename, bundle: .main, value: "Connects next to your current sensor and takes over later.", comment: "Footer while this sensor can become the next one")
+    static let nextSensorConfirmDisconnect = NSLocalizedString("nextSensor.confirmDisconnect", tableName: filename, bundle: .main, value: "Disconnect the next sensor? The readings kept from it are removed.", comment: "Confirms disconnecting the next sensor")
+    static let nextSensorSwitchedTitle = NSLocalizedString("nextSensor.switchedTitle", tableName: filename, bundle: .main, value: "Switched to the next sensor", comment: "Notification after the automatic switch")
+    static let nextSensorSwitchedMessage = NSLocalizedString("nextSensor.switchedMessage", tableName: filename, bundle: .main, value: "%@ is now your sensor.", comment: "Notification after the automatic switch, the argument is the sensor's name")
+
     static let sibionics1SensitivityTitle = NSLocalizedString("sibionics1.sensitivityTitle", tableName: filename, bundle: .main, value: "Factory sensitivity", comment: "Sibionics 1 factory sensitivity row")
     static let sibionics1LabelScannerTitle = NSLocalizedString("sibionics1.labelScannerTitle", tableName: filename, bundle: .main, value: "Scan sensor label", comment: "Title of the Sibionics 1 label scanner")
     static let sibionics1LabelScannerGuidance = NSLocalizedString("sibionics1.labelScannerGuidance", tableName: filename, bundle: .main, value: "Point the camera at the code on the sensor package", comment: "Guidance shown while scanning a Sibionics 1 label")

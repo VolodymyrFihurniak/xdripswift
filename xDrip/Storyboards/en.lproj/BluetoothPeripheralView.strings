@@ -1,3 +1,18 @@
+"nextSensor.sectionTitle" = "Next sensor";
+"nextSensor.latestReading" = "Latest reading";
+"nextSensor.waiting" = "Waiting for readings";
+"nextSensor.difference" = "Difference from current";
+"nextSensor.switchAutomatically" = "Switch when the current one ends";
+"nextSensor.switchNow" = "Switch to this sensor now";
+"nextSensor.switchButton" = "Switch";
+"nextSensor.switchConfirm" = "The current sensor's session ends and this sensor takes over, with its readings since the last one.";
+"nextSensor.footer" = "Its readings are kept aside until the switch, then fill the gap.";
+"nextSensor.connect" = "Connect as next sensor";
+"nextSensor.connectFooter" = "Connects next to your current sensor and takes over later.";
+"nextSensor.confirmDisconnect" = "Disconnect the next sensor? The readings kept from it are removed.";
+"nextSensor.switchedTitle" = "Switched to the next sensor";
+"nextSensor.switchedMessage" = "%@ is now your sensor.";
+
 "address" = "Address";
 "status" = "Status";
 "connected" = "Connected";

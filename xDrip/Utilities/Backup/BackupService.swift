@@ -38,6 +38,8 @@ final class BackupService: @unchecked Sendable {
         "systemAlarmIds", "systemAlarmStops",
         // Meter readings as calibrations: the waiting reading and what became of the last one belong to this phone's meter.
         MeterCalibrationStore.pendingKey, MeterCalibrationStore.handledKey, MeterCalibrationStore.outcomeKey,
+        // Next sensor: the session a takeover started belongs to the sensor running on this phone.
+        NextSensorStore.takeoverKey,
         UserDefaults.Key.nightscoutFollowerGapFillLastAuditEndDate.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillSite.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillCoverage.rawValue,

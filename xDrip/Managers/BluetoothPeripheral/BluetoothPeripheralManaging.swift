@@ -72,7 +72,28 @@ protocol BluetoothPeripheralManaging: BluetoothTransmitterDelegate {
     
     /// only applicable for Libre transmitters. To request a new reading.
     func requestNewReading()
-    
+
+    // MARK: next sensor (docs/next-sensor.md)
+
+    /// The sensor connected next to the current one, nil when there is none.
+    func getNextSensor() -> BluetoothPeripheral?
+
+    /// Whether a sensor of this type could now be connected next to the current one.
+    func canUseAsNextSensor(_ type: BluetoothPeripheralType) -> Bool
+
+    /// Connects a saved entry next to the current sensor.
+    func useAsNextSensor(_ bluetoothPeripheral: BluetoothPeripheral)
+
+    /// Disconnects the next sensor and drops what it reported.
+    func stopUsingNextSensor()
+
+    /// Switches to the next sensor now.
+    func switchToNextSensorNow()
+
+    /// Whether the switch happens by itself when the current sensor ends.
+    var switchesToNextSensorAutomatically: Bool { get }
+    func setSwitchesToNextSensorAutomatically(_ on: Bool)
+
 }
 
 

@@ -743,6 +743,25 @@ rating (`AiDexWearProfile`: GX-01S 15, GX-02S 10, GX-03S 8, GXXXS 7/14/16), else
 `AnytimeProfile.displayLifetimeDays`), of MQ 16, of CareSens Air 15, of SmartGuide the session run time the sensor reported (hours / 24, default 336 h = 14 d), of Ottai the lifetime the sensor reported, else the material's, else 15, of Sibionics GS3 China 15.5. One number feeds Home,
 Sensor Management, Loop, watch and the two expiry reminders, so the reminders of an iCan sensor now aim at day 28, not at its rated end.
 
+## Next sensor (sensor handover)
+
+`docs/next-sensor.md`; after JugglucoNG / Glucy `SensorHandoverState`; **uncompiled, never tried with two sensors**. One next sensor
+(`BluetoothPeripheralType.canBeNextSensor`: the fork's direct types, not Libre/Dexcom) waits next to the current CGM. Its entry keeps
+`shouldconnect = false`, no Core Data change; `NextSensorStore` (Application Support/`next-sensor.json`, UserDefaults
+`nextSensorAutoSwitch` / `nextSensorTakeover`, the latter excluded from backups) says which entry it is.
+- Pure rules (Foundation only, compiled and tested on Linux): `// MARK: - Next sensor` at the end of `BluetoothPeripheralManaging.swift`
+  (`NextSensorState` 24 h of readings, `NextSensorPolicy` switch + carry-over, `NextSensorTakeover`); tests at the end of
+  `SensorExpiryReminderManagerTests.swift`.
+- Its driver's CGM delegate is `NextSensorRelay` (end of `BluetoothPeripheralManager.swift`): keeps readings and start, drops the rest,
+  forwards after `promote()`. **Any new path that creates a CGM transmitter must take its delegate from
+  `transmitterDelegate(forPeripheralAt:)` / `transmitterDelegateForScan`**, and anything a driver writes to a global store must skip
+  the next sensor (the Sibionics uncertainty ribbon and skin temperature series do).
+- The switch: `promoteNextSensor()` + `switchToNextSensorIfDue` (end of `RootApplicationCoordinator.swift`): stop the old session,
+  start the new one, feed the kept readings through `cgmTransmitterInfoReceived`; `newSensorDetected` recognises the driver's own
+  announcement (`isSessionOfTakeover`). Triggered by the next sensor's readings, the current one's own "stopped", or the button;
+  a stop by the person (`handleSensorStopped`) never triggers it.
+- UI: "Next sensor" section and "Connect as next sensor" on the device screen, filtered CGM types while the slot is free.
+
 ## Vehicle mode
 
 Settings → Alerts and notifications → Vehicle mode (`docs/vehicle-mode.md`, xDrip+ `VehicleMode` / `ActivityRecognizedService`; no JugglucoNG counterpart;
@@ -776,10 +795,8 @@ speech uses `uk.lproj/SpeakReading.strings`; permission prompts `InfoPlist.strin
 
 ## Not ported (yet)
 
-Automatic sensor handover (JugglucoNG `SensorHandoverRuntime`, `ManagedSensorHandoff`, `MultiSensorSelection`): not ported. It
-relies on several sensors running at once and one of them taking over as primary when the other reaches its official end.
-xDrip4iOS keeps exactly one active CGM transmitter and one active `Sensor`, so a switch at expiry would only automate what the
-user does by hand and would not remove the gap the handover exists to close. It needs a multi-sensor architecture first.
+Several sensors as sources at once (JugglucoNG `ManagedSensorHandoff`, `MultiSensorSelection`): not ported. xDrip4iOS keeps
+one active CGM transmitter and one active `Sensor`; only the handover at the end of a sensor is, as "Next sensor" above.
 
 NovoPen unattended background read: iOS opens an NFC session only on the user's tap (no background
 ISO 7816 reading), so a pen is always read from the Insulin pens screen.

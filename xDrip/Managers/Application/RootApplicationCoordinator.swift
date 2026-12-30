@@ -1050,6 +1050,10 @@ import AppIntents
         }, cgmTransmitterInfoChanged: cgmTransmitterInfoChanged, connectionPresentationChanged: { [weak self] in
             self?.publishRootHomeState()
         })
+        // a sensor connected next to the current one takes over from it (docs/next-sensor.md)
+        bluetoothPeripheralManager?.nextSensorDidChange = { [weak self] requestedByUser in
+            self?.switchToNextSensorIfDue(requestedByUser: requestedByUser)
+        }
         
         // to initialize UserDefaults.standard.transmitterTypeAsString
         cgmTransmitterInfoChanged()
@@ -1835,7 +1839,8 @@ import AppIntents
         case UserDefaults.Key.stopActiveSensor:
             // if stopActiveSensor wasn't changed to true then no further processing
             if UserDefaults.standard.stopActiveSensor {
-                sensorStopDetected()
+                // the person's own stop: a next sensor keeps waiting
+                handleSensorStopped()
                 UserDefaults.standard.activeSensorStartDate = nil
                 updateDataSourceInfo()
                 UserDefaults.standard.stopActiveSensor = false
@@ -2987,6 +2992,8 @@ import AppIntents
         
         // assign activeSensor to newSensor
         activeSensor = newSensor
+        // a new current session is not stopped, whatever the one before it reported
+        NextSensorStore.shared.update { $0.currentSensorStopped = false }
         reconcileSensorExpiryReminders()
         sensorNoiseManager?.update(activeSensor: newSensor)
         loopManager?.shareMetadata(clearReadings: true, clearSensorState: true)
@@ -3615,6 +3622,18 @@ extension RootApplicationCoordinator: @preconcurrency CGMTransmitterDelegate {
     }
 
     func sensorStopDetected() {
+        // the sensor itself says it stopped, so a next sensor need not wait for its end date
+        let stoppedASession = activeSensor != nil
+        handleSensorStopped()
+        if stoppedASession {
+            NextSensorStore.shared.update { $0.currentSensorStopped = true }
+            // not while the driver that reported it is still running
+            DispatchQueue.main.async { [weak self] in self?.switchToNextSensorIfDue(requestedByUser: false) }
+        }
+    }
+
+    /// Ends the sensor session after the sensor or the person stopped it.
+    private func handleSensorStopped() {
         trace("sensor stop detected", log: log, category: ConstantsLog.categoryRootView, type: .info, troubleshooting: .standard(.sensor(.stopped)))
         
         bgPostProcessingManager?.handleSourceContextChanged()
@@ -3654,6 +3673,9 @@ extension RootApplicationCoordinator: @preconcurrency CGMTransmitterDelegate {
 
     private func newSensorDetected(sensorStartDate: Date?, detectedSensorSerialNumber: String?) {
         trace("new sensor detected", log: log, category: ConstantsLog.categoryRootView, type: .info, troubleshooting: .standard(.sensor(.detected)))
+
+        // a sensor that took over announces the session the takeover already started
+        if let sensorStartDate, isSessionOfTakeover(sensorStartDate) { return }
 
         let transmitter = bluetoothPeripheralManager?.getCGMTransmitter()
         // Replaying a stock processor snapshot is not a physical sensor change.
@@ -4315,3 +4337,88 @@ extension RootApplicationCoordinator: @preconcurrency FollowerDelegate {
 // MARK: - conform to ActiveSensorProviding protocol
 
 extension RootApplicationCoordinator: @preconcurrency ActiveSensorProviding { }
+
+// MARK: - Next sensor
+
+/// The switch to the sensor that waits next to the current one (docs/next-sensor.md). The manager connects it and
+/// makes it the current one; the sensor sessions and its kept readings are handled here.
+extension RootApplicationCoordinator {
+    /// Switches when the person asks for it, or, with the automatic switch on, once the current sensor has ended and
+    /// the next one gives readings.
+    private func switchToNextSensorIfDue(requestedByUser: Bool) {
+        guard UserDefaults.standard.isMaster, !DirectWatchSettings.requiresLibreReturnBeforePhoneConnection,
+              let manager = bluetoothPeripheralManager, let coreDataManager, let bgReadingsAccessor,
+              let next = manager.getNextSensor(), let state = NextSensorStore.shared.state else { return }
+        let now = Date()
+        if !requestedByUser {
+            let nextTransmitter = manager.getBluetoothTransmitter(for: next, createANewOneIfNecesssary: false) as? CGMTransmitter
+            guard NextSensorStore.shared.switchesAutomatically,
+                  NextSensorPolicy.shouldSwitch(current: currentSensorForNextSensor(), next: state,
+                                                nextLifetimeDays: nextTransmitter?.maxSensorAgeInDays(), now: now) else { return }
+        }
+
+        // what the next sensor read after the last stored reading fills the time until now
+        let lastStored = bgReadingsAccessor.last(forSensor: nil, includingSuppressed: true)?.timeStamp
+        var carried = NextSensorPolicy.readingsToCarryOver(state, after: lastStored)
+            .map { GlucoseData(timeStamp: $0.timeStamp, glucoseLevelRaw: $0.mgDl) }
+        let session = NextSensorPolicy.sessionStart(of: state, now: now)
+
+        guard let transmitter = manager.promoteNextSensor() else { return }
+        trace("switched to the next sensor, carrying %{public}@ readings", log: log, category: ConstantsLog.categoryRootView,
+              type: .info, carried.count.description)
+
+        stopSensor(cGMTransmitter: nil, sendToTransmitter: false)
+        startSensor(cGMTransmitter: transmitter, sensorStarDate: session.date, sensorCode: nil,
+                    coreDataManager: coreDataManager, sendToTransmitter: false)
+        // the driver announces this session again, which must not restart it
+        NextSensorStore.shared.takeover = NextSensorTakeover(startDate: session.date, startWasReported: session.isReported)
+        UserDefaults.standard.activeSensorStartDate = session.date
+        updateDataSourceInfo()
+        cgmTransmitterInfoReceived(glucoseData: &carried, transmitterBatteryInfo: nil, sensorAge: nil)
+
+        if !requestedByUser {
+            createNotification(title: Texts_BluetoothPeripheralView.nextSensorSwitchedTitle,
+                               body: String(format: Texts_BluetoothPeripheralView.nextSensorSwitchedMessage,
+                                            UserDefaults.standard.activeSensorDescription ?? ""),
+                               identifier: ConstantsNotifications.NotificationIdentifierForNextSensor.switched, sound: nil)
+        }
+        updateLabelsAndChart(overrideApplicationState: false)
+    }
+
+    /// The current sensor as the automatic switch sees it.
+    private func currentSensorForNextSensor() -> NextSensorPolicy.CurrentSensor? {
+        guard let activeSensor else { return nil }
+        let transmitter = bluetoothPeripheralManager?.getCGMTransmitter()
+        return NextSensorPolicy.CurrentSensor(
+            startDate: activeSensor.startDate,
+            lifetimeDays: transmitter?.maxSensorAgeInDays() ?? UserDefaults.standard.activeSensorMaxSensorAgeInDays ?? 0,
+            readsPastEnd: transmitter.map { Self.readsPastSensorEnd($0.cgmTransmitterType()) } ?? false,
+            lastReadingDate: bgReadingsAccessor?.last(forSensor: activeSensor, includingSuppressed: true)?.timeStamp)
+    }
+
+    /// Dexcom and Libre keep reading for some hours after their end.
+    private static func readsPastSensorEnd(_ type: CGMTransmitterType) -> Bool {
+        switch type {
+        case .dexcom, .dexcomG7, .miaomiao, .Bubble, .Libre2, .Libre2Gen2, .Libre3: return true
+        default: return false
+        }
+    }
+
+    /// True when `reported` is the session a takeover started. Its start is corrected if the takeover had only guessed it.
+    private func isSessionOfTakeover(_ reported: Date) -> Bool {
+        guard let takeover = NextSensorStore.shared.takeover, let activeSensor else { return false }
+        switch takeover.announcement(of: reported, activeSensorStart: activeSensor.startDate) {
+        case .newSession:
+            return false
+        case .sameSession:
+            return true
+        case .correctStart(let date):
+            guard bgPostProcessingManager?.correctSensorStartDate(activeSensor, to: date) == true else { return true }
+            NextSensorStore.shared.takeover = NextSensorTakeover(startDate: date, startWasReported: true)
+            UserDefaults.standard.activeSensorStartDate = date
+            sensorNoiseManager?.update(activeSensor: activeSensor)
+            updateDataSourceInfo()
+            return true
+        }
+    }
+}

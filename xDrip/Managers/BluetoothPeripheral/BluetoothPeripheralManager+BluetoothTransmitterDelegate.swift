@@ -208,8 +208,9 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
         /// helper function : if bluetoothTransmitter is a CGMTransmitter and if it's a new one (ie address is different than currentCgmTransmitterAddress then call cgmTransmitterChanged
         let checkCurrentCGMTransmitterHelper = {
             
-            // if it's a CGMTransmitter and if it's a new one then call cgmTransmitterChanged,
-            if bluetoothTransmitter is CGMTransmitter, bluetoothTransmitter.deviceAddress != self.currentCgmTransmitterAddress {
+            // if it's a CGMTransmitter and if it's a new one then call cgmTransmitterChanged, but never for the next sensor
+            if bluetoothTransmitter is CGMTransmitter, bluetoothTransmitter.deviceAddress != self.currentCgmTransmitterAddress,
+               NextSensorStore.shared.state.map({ $0.address != bluetoothTransmitter.deviceAddress }) ?? true {
                 
                 trace("    calling cgmTransmitterChanged", log: self.log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .info)
                 
@@ -288,6 +289,25 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
                         .standard(.bluetoothDevice(name: $0, activity: .reconnectedToExisting))
                     }
                 )
+
+                // a scan for the next sensor found an entry the app already has: that entry waits next to the current one
+                if let relay = scanningNextSensorRelay, bluetoothPeripheral.bluetoothPeripheralType().canBeNextSensor,
+                   !bluetoothPeripheral.blePeripheral.shouldconnect, deviceAddressNewTransmitter != currentCgmTransmitterAddress {
+                    bluetoothTransmitter.stopScanning()
+                    bluetoothTransmitter.prepareForRelease()
+                    bluetoothTransmitter.disconnect()
+                    self.tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral = nil
+                    scanningNextSensorRelay = nil
+                    callBackForScanningResult = nil
+                    // a transmitter made from the saved entry, talking to the relay
+                    setBluetoothTransmitterToNil(forBluetoothPeripheral: bluetoothPeripheral)
+                    attachNextSensor(relay, address: deviceAddressNewTransmitter)
+                    getBluetoothTransmitter(for: bluetoothPeripheral, createANewOneIfNecesssary: true)?.connect()
+                    let callback = callBackAfterDiscoveringDevice
+                    callBackAfterDiscoveringDevice = nil
+                    callback?(bluetoothPeripheral)
+                    return
+                }
 
                 if let libre3 = bluetoothTransmitter as? CGMLibre3Transmitter,
                    let index = bluetoothPeripherals.firstIndex(where: { $0.blePeripheral.address == deviceAddressNewTransmitter }) {
@@ -401,8 +421,19 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
             }
         )
         
+        // added while another CGM is active: it waits next to it and does not take the source over
+        let nextSensorRelay = newBluetoothPeripheral.bluetoothPeripheralType().canBeNextSensor ? scanningNextSensorRelay : nil
+        if nextSensorRelay != nil {
+            newBluetoothPeripheral.blePeripheral.shouldconnect = false
+        }
+
         // add new bluetoothPeripheral and bluetoothTransmitter to array of bluetoothPeripherals and bluetoothTransmitters
         bluetoothTransmitters.insert(bluetoothTransmitter, at: insertInBluetoothPeripherals(bluetoothPeripheral: newBluetoothPeripheral))
+
+        if let nextSensorRelay {
+            attachNextSensor(nextSensorRelay, address: deviceAddressNewTransmitter)
+            scanningNextSensorRelay = nil
+        }
         
         if bluetoothTransmitter is CGMLibre3Transmitter || bluetoothTransmitter is CGMLibre2Transmitter {
             // The saved device now owns this transmitter. Detail-screen scan cleanup must not

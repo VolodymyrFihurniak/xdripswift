@@ -20,6 +20,17 @@ class BluetoothPeripheralManager: NSObject {
     /// if scan is called, an instance of M5StackBluetoothTransmitter is created with address and name. The new instance will be assigned to this variable, temporary, until a connection is made
     public var tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral: BluetoothTransmitter?
 
+    // next sensor (docs/next-sensor.md)
+
+    /// Set by the app: the next sensor said something new, or the person asked to switch to it now.
+    var nextSensorDidChange: ((_ requestedSwitch: Bool) -> Void)?
+
+    /// The relays of next sensors by Bluetooth identifier. A sensor that took over still talks through its relay.
+    var nextSensorRelays: [String: NextSensorRelay] = [:]
+
+    /// The relay of a scan for the next sensor, until the scan connects.
+    var scanningNextSensorRelay: NextSensorRelay?
+
     /// while scanning for transmitter, store the type of transmitter being scanned, will be needed in case tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral is being recreated (search for transmitterTypeBeingScannedFor in BluetoothPeripheralManager+BluetoothTransmitterDelegate
     public var transmitterTypeBeingScannedFor: BluetoothPeripheralType?
 
@@ -205,6 +216,10 @@ class BluetoothPeripheralManager: NSObject {
     /// connection before an intermittent Dexcom can be presented as normally waiting.
     func setConnectionEnabled(_ enabled: Bool, for bluetoothPeripheral: BluetoothPeripheral) {
         let blePeripheral = bluetoothPeripheral.blePeripheral
+        if enabled, blePeripheral.address == NextSensorStore.shared.state?.address {
+            NextSensorStore.shared.clear()
+            nextSensorRelays[blePeripheral.address]?.promote()
+        }
         let activationChanged = blePeripheral.shouldconnect != enabled
         let disabledStateNeedsCleanup = !enabled && blePeripheral.hasConnectedSinceActivation
         guard activationChanged || disabledStateNeedsCleanup else { return }
@@ -262,6 +277,9 @@ class BluetoothPeripheralManager: NSObject {
             if createANewOneIfNecesssary {
                 
                 var newTransmitter: BluetoothTransmitter? = nil
+
+                // the next sensor talks to its relay, not to the app
+                let cgmTransmitterDelegate = transmitterDelegate(forPeripheralAt: bluetoothPeripheral.blePeripheral.address)
                 
                 switch bluetoothPeripheral.bluetoothPeripheralType() {
                     
@@ -630,6 +648,9 @@ class BluetoothPeripheralManager: NSObject {
     ///     - dexcomG6BluetoothSlot: the role to use when creating a temporary G6 transmitter
     ///     - bluetoothTransmitterDelegate : if not nil then this bluetoothTransmitterDelegate will be used when creating bluetoothTransmitter, otherwise self is used
     public func createNewTransmitter(type: BluetoothPeripheralType, transmitterId: String?, selectedPeripheralID: UUID?, dexcomG6BluetoothSlot: DexcomG6BluetoothSlot, dexcomConfiguration: DexcomAddConfiguration? = nil, bluetoothTransmitterDelegate: BluetoothTransmitterDelegate?) -> BluetoothTransmitter {
+        
+        // a sensor added while another CGM is active is the next sensor, it talks to a relay from the start
+        let cgmTransmitterDelegate = transmitterDelegateForScan(type)
         
         switch type {
             
@@ -1484,6 +1505,8 @@ class BluetoothPeripheralManager: NSObject {
             
         }
 
+        setUpNextSensor()
+
     }
     
     // MARK:- override observe function
@@ -1513,6 +1536,8 @@ class BluetoothPeripheralManager: NSObject {
         if keyPathEnum == .isMaster {
             
             if !UserDefaults.standard.isMaster {
+            
+                stopUsingNextSensor()
             
                 for bluetoothPeripheral in bluetoothPeripherals {
                     
@@ -1732,6 +1757,7 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
             self.tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral = nil
             
         }
+        scanningNextSensorRelay = nil
     }
     
     func isScanning() -> Bool {
@@ -1846,7 +1872,14 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
             }
         }
         
+        // the next sensor's entry takes what was kept of it with it
+        let address = bluetoothPeripheral.blePeripheral.address
+        if address == NextSensorStore.shared.state?.address {
+            NextSensorStore.shared.clear()
+        }
+
         setTransmitterToNilAndCallcgmTransmitterInfoChangedIfNecessary(indexInBluetoothTransmittersArray: index)
+        nextSensorRelays[address] = nil
         
         // delete in coredataManager
         coreDataManager.mainManagedObjectContext.delete(bluetoothPeripherals[index] as! NSManagedObject)
@@ -1898,6 +1931,151 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
         
     }
     
+}
+
+// MARK: - Next sensor
+
+/// The sensor that waits next to the current one and takes over (docs/next-sensor.md). Its entry keeps
+/// `shouldconnect` false, so everything that asks for the active CGM leaves it out.
+extension BluetoothPeripheralManager {
+
+    func getNextSensor() -> BluetoothPeripheral? {
+        guard let address = NextSensorStore.shared.state?.address else { return nil }
+        return bluetoothPeripherals.first { $0.blePeripheral.address == address }
+    }
+
+    func canUseAsNextSensor(_ type: BluetoothPeripheralType) -> Bool {
+        type.canBeNextSensor && UserDefaults.standard.isMaster && hasActiveCGM && getNextSensor() == nil
+            && !DirectWatchSettings.requiresLibreReturnBeforePhoneConnection
+    }
+
+    func useAsNextSensor(_ bluetoothPeripheral: BluetoothPeripheral) {
+        let address = bluetoothPeripheral.blePeripheral.address
+        guard canUseAsNextSensor(bluetoothPeripheral.bluetoothPeripheralType()),
+              !bluetoothPeripheral.blePeripheral.shouldconnect,
+              address != currentCgmTransmitterAddress else { return }
+
+        setBluetoothTransmitterToNil(forBluetoothPeripheral: bluetoothPeripheral)
+        attachNextSensor(makeNextSensorRelay(), address: address)
+        getBluetoothTransmitter(for: bluetoothPeripheral, createANewOneIfNecesssary: true)?.connect()
+        trace("using a saved entry as the next sensor", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .info)
+        connectionPresentationChanged()
+    }
+
+    func stopUsingNextSensor() {
+        guard NextSensorStore.shared.state != nil else { return }
+        let next = getNextSensor()
+        NextSensorStore.shared.clear()
+        if let next {
+            setBluetoothTransmitterToNil(forBluetoothPeripheral: next)
+            nextSensorRelays[next.blePeripheral.address] = nil
+        }
+        trace("no next sensor any more", log: log, category: ConstantsLog.categoryBluetoothPeripheralManager, type: .info)
+        connectionPresentationChanged()
+    }
+
+    func switchToNextSensorNow() {
+        nextSensorDidChange?(true)
+    }
+
+    var switchesToNextSensorAutomatically: Bool {
+        NextSensorStore.shared.switchesAutomatically
+    }
+
+    func setSwitchesToNextSensorAutomatically(_ on: Bool) {
+        NextSensorStore.shared.switchesAutomatically = on
+        if on { nextSensorDidChange?(false) }
+    }
+
+    /// The next sensor becomes the current one: its transmitter stays connected, the CGM that was active is
+    /// disconnected like after its Disconnect button. Ending and starting the sensor sessions is the caller's job.
+    func promoteNextSensor() -> CGMTransmitter? {
+        guard let next = getNextSensor(),
+              let transmitter = getBluetoothTransmitter(for: next, createANewOneIfNecesssary: true),
+              let cgmTransmitter = transmitter as? CGMTransmitter,
+              let address = transmitter.deviceAddress else { return nil }
+
+        let previous = bluetoothPeripherals.filter {
+            $0.bluetoothPeripheralType().category() == .CGM && $0.blePeripheral.shouldconnect
+        }
+        NextSensorStore.shared.clear()
+        nextSensorRelays[address]?.promote()
+        next.blePeripheral.shouldconnect = true
+        next.blePeripheral.hasConnectedSinceActivation = true
+        next.blePeripheral.lastConnectionStatusChangeTimeStamp = Date()
+
+        // tells the app about the new source (calibrator, source context)
+        currentCgmTransmitterAddress = address
+
+        for peripheral in previous {
+            // a reminder to reset the replaced sensor would be wrong, it is scheduled again if it connects again
+            if peripheral.bluetoothPeripheralType() == .Sibionics2Type {
+                Sibionics2ResetReminder.cancel(for: peripheral.blePeripheral.address)
+            }
+            disconnect(fromBluetoothPeripheral: peripheral)
+            setBluetoothTransmitterToNil(forBluetoothPeripheral: peripheral)
+        }
+        UserDefaults.standard.libre1DerivedAlgorithmParameters = nil
+        coreDataManager.saveChanges()
+        connectionPresentationChanged()
+        return cgmTransmitter
+    }
+
+    // MARK: for the manager's own connection handling
+
+    /// A CGM entry is active, the one a next sensor waits for.
+    private var hasActiveCGM: Bool {
+        bluetoothPeripherals.contains { $0.bluetoothPeripheralType().category() == .CGM && $0.blePeripheral.shouldconnect }
+    }
+
+    private func makeNextSensorRelay() -> NextSensorRelay {
+        let relay = NextSensorRelay(app: cgmTransmitterDelegate)
+        relay.didUpdate = { [weak self] in
+            // not while the driver is still delivering: a switch releases the other transmitter
+            DispatchQueue.main.async { self?.nextSensorDidChange?(false) }
+        }
+        return relay
+    }
+
+    /// The CGM delegate of the transmitter of the entry at `address`: the next sensor's is its relay, every other
+    /// sensor's is the app.
+    func transmitterDelegate(forPeripheralAt address: String) -> CGMTransmitterDelegate? {
+        guard NextSensorStore.shared.state?.address == address else { return cgmTransmitterDelegate }
+        if let relay = nextSensorRelays[address], !relay.isPromoted { return relay }
+        let relay = makeNextSensorRelay()
+        relay.address = address
+        nextSensorRelays[address] = relay
+        return relay
+    }
+
+    /// The CGM delegate of a transmitter that scans for a new sensor. While another CGM is active the new one is the
+    /// next sensor and talks to a relay from the start, so nothing of it reaches the current sensor's data.
+    func transmitterDelegateForScan(_ type: BluetoothPeripheralType) -> CGMTransmitterDelegate? {
+        scanningNextSensorRelay = nil
+        guard type.canBeNextSensor, UserDefaults.standard.isMaster, hasActiveCGM else { return cgmTransmitterDelegate }
+        let relay = makeNextSensorRelay()
+        scanningNextSensorRelay = relay
+        return relay
+    }
+
+    /// Records the sensor at `address` as the next one, fed through `relay`. An earlier next sensor is disconnected.
+    func attachNextSensor(_ relay: NextSensorRelay, address: String) {
+        if let previous = getNextSensor(), previous.blePeripheral.address != address { stopUsingNextSensor() }
+        NextSensorStore.shared.save(NextSensorState(address: address))
+        relay.address = address
+        nextSensorRelays[address] = relay
+    }
+
+    /// Connects the next sensor again after a launch, next to the current one.
+    private func setUpNextSensor() {
+        guard NextSensorStore.shared.state != nil else { return }
+        guard UserDefaults.standard.isMaster, let next = getNextSensor(),
+              next.bluetoothPeripheralType().canBeNextSensor, !next.blePeripheral.shouldconnect else {
+            NextSensorStore.shared.clear()
+            return
+        }
+        _ = getBluetoothTransmitter(for: next, createANewOneIfNecesssary: true)
+    }
 }
 
 // MARK: - Relay of the next sensor
