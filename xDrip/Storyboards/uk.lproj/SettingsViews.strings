@@ -2110,6 +2110,7 @@
 "alarms.speak" = "Озвучувати тривоги";
 "alarms.behaviour.footer" = "Голос чути навіть у беззвучному режимі. Дуже низька глюкоза звучить одразу й повторюється завжди.";
 "alarms.rearmAfterRecovery" = "Повторно лише після норми";
+"notification.showIOBCOB" = "IOB і COB";
 "sensorConnection.sound" = "Звук при підключенні сенсора";
 "sensorConnection.title" = "Сенсор підключено";
 "alarms.vibrateFirst" = "Спочатку вібрація";

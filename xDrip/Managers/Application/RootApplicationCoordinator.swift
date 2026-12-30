@@ -2482,14 +2482,30 @@ import AppIntents
             
             notificationContent.title = calculatedValueAsString
             
-            // Create Notification Request
-            let notificationRequest = UNNotificationRequest(identifier: ConstantsNotifications.NotificationIdentifierForBgReading.bgReadingNotificationRequest, content: notificationContent, trigger: nil)
-            
-            // Add Request to User Notification Center
-            UNUserNotificationCenter.current().add(notificationRequest) { (error) in
-                if let error = error {
-                    trace("Unable to Add bg reading Notification Request %{public}@", log: self.log, category: ConstantsLog.categoryRootView, type: .error, error.localizedDescription)
+            let log = self.log
+            let deliver = {
+                // Create Notification Request
+                let notificationRequest = UNNotificationRequest(identifier: ConstantsNotifications.NotificationIdentifierForBgReading.bgReadingNotificationRequest, content: notificationContent, trigger: nil)
+                
+                // Add Request to User Notification Center
+                UNUserNotificationCenter.current().add(notificationRequest) { (error) in
+                    if let error = error {
+                        trace("Unable to Add bg reading Notification Request %{public}@", log: log, category: ConstantsLog.categoryRootView, type: .error, error.localizedDescription)
+                    }
                 }
+            }
+            
+            if UserDefaults.standard.notificationShowIOBCOB {
+                // the treatments may still have to be read
+                TherapyMetricsManager.shared.loadedSnapshot { metrics in
+                    if let text = metrics.notificationText() {
+                        notificationContent.body = [notificationContent.body.trimmingCharacters(in: .whitespaces), text]
+                            .filter { !$0.isEmpty }.joined(separator: " · ")
+                    }
+                    deliver()
+                }
+            } else {
+                deliver()
             }
             
             // set timeStampLastBGNotification to now

@@ -45,6 +45,16 @@ final class TherapyMetricsTests: XCTestCase {
         XCTAssertNotEqual(pump.cage?.value, "-")
     }
 
+    func testTheNotificationNamesOnlyTheValuesAvailableNow() {
+        func metric(_ amount: Double?, reason: TherapyMetricUnavailableReason? = nil) -> TherapyMetricState {
+            TherapyMetricState(amount: amount, source: .nightscout, referenceDate: now, expiresAt: now.addingTimeInterval(600), reason: reason)
+        }
+        XCTAssertEqual(TherapyMetricsSnapshot(iob: metric(2), cob: metric(15)).notificationText(at: now), "IOB 2 U · COB 15 g")
+        XCTAssertEqual(TherapyMetricsSnapshot(iob: metric(2), cob: metric(nil, reason: .disabled)).notificationText(at: now), "IOB 2 U")
+        XCTAssertEqual(TherapyMetricsSnapshot(iob: metric(nil, reason: .noTreatments), cob: metric(15)).notificationText(at: now), "COB 15 g")
+        XCTAssertNil(TherapyMetricsSnapshot(iob: metric(2, reason: .stale), cob: metric(nil)).notificationText(at: now))
+    }
+
     func testLiveActivityMetricsPreferenceIsIndependentOfChartPreference() {
         let suite = "LiveActivityMetricsTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

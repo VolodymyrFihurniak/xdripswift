@@ -67,13 +67,24 @@ class SettingsViewNotificationsSettingsViewModel: NSObject, SettingsViewModelPro
                             trace("showReadingInNotification changed by user to %{public}@", log: self.log, category: ConstantsLog.categorySettingsViewNotificationsSettingsViewModel, type: .info, isOn.description)
                             UserDefaults.standard.showReadingInNotification = isOn
                         }
-                    )
+                    ),
+                    reloadScope: .all
                 ),
                 SettingsRow(
                     id: "notifications.notificationInterval",
                     title: Texts_SettingsView.settingsviews_IntervalTitle,
                     detail: notificationIntervalDetailText,
                     action: .textEntry(notificationIntervalTextEntry)
+                ),
+                SettingsRow(
+                    id: "notifications.showIOBCOB",
+                    title: Texts_SettingsView.notificationShowIOBCOB,
+                    control: .toggle(
+                        isOn: { UserDefaults.standard.notificationShowIOBCOB },
+                        setIsOn: { UserDefaults.standard.notificationShowIOBCOB = $0 }
+                    ),
+                    isEnabled: therapyTrackingAvailable,
+                    isVisible: UserDefaults.standard.showReadingInNotification
                 ),
                 SettingsRow(
                     id: "notifications.sensorConnectionSound",

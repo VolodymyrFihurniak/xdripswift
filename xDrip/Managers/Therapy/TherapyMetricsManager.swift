@@ -121,6 +121,20 @@ final class TherapyMetricsManager {
             currentDate: currentDate, recentEntries: recentEntries, remoteIob: remoteIob)
     }
 
+    /// `snapshot()` on the main thread once the treatments it needs are read, for a reader that shows the values
+    /// once and cannot wait for `changed`.
+    func loadedSnapshot(_ completion: @escaping (TherapyMetricsSnapshot) -> Void) {
+        let policy = UserDefaults.standard.dataFlowPolicy
+        let settings = TherapyModelSettings(defaults: .standard)
+        let now = Date()
+        inputQueue.async { [weak self] in
+            guard let self else { return }
+            // the worker reads and caches what `snapshot()` then finds
+            _ = self.treatments(from: now.addingTimeInterval(-TherapyModelSettings.visibilityInterval), to: now, policy: policy, settings: settings)
+            DispatchQueue.main.async { completion(self.snapshot()) }
+        }
+    }
+
     static func resolve(at date: Date, external status: AIDStatus?, policy: DataFlowPolicy, settings: TherapyModelSettings, entries: [TherapyTreatment]?, currentDate: Date? = nil, recentEntries: [TherapyTreatment]? = [], remoteIob: ExperimentalRemoteIob? = nil) -> TherapyMetricsSnapshot {
         var result = TherapyMetricsSnapshot.external(status, at: date)
         // Ownership is configured capability, even when a poll has returned no status at all.

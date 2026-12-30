@@ -1638,6 +1638,7 @@
 "alarms.speak" = "Speak alarms";
 "alarms.behaviour.footer" = "Speech is heard even in Silent mode. Urgent Low is never delayed and always repeats.";
 "alarms.rearmAfterRecovery" = "Repeat only after recovery";
+"notification.showIOBCOB" = "IOB and COB";
 "sensorConnection.sound" = "Sound when the sensor connects";
 "sensorConnection.title" = "Sensor connected";
 "alarms.vibrateFirst" = "Vibrate first";

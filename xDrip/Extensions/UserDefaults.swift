@@ -298,6 +298,8 @@ extension UserDefaults {
         case alarmAnsweredEpisodes = "alarmAnsweredEpisodes"
         /// whether a sensor that connects again after a pause is announced with a sound
         case sensorConnectionSound = "sensorConnectionSound"
+        /// whether the reading notification also shows IOB and COB
+        case notificationShowIOBCOB = "notificationShowIOBCOB"
 
         // Housekeeper settings
 
@@ -2024,6 +2026,12 @@ extension UserDefaults {
     var sensorConnectionSound: Bool {
         get { bool(forKey: Key.sensorConnectionSound.rawValue) }
         set { set(newValue, forKey: Key.sensorConnectionSound.rawValue) }
+    }
+
+    /// IOB and COB in the reading notification. Off by default.
+    var notificationShowIOBCOB: Bool {
+        get { bool(forKey: Key.notificationShowIOBCOB.rawValue) }
+        set { set(newValue, forKey: Key.notificationShowIOBCOB.rawValue) }
     }
 
 
