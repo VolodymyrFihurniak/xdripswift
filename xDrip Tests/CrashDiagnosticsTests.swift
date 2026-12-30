@@ -129,3 +129,162 @@ final class CrashDiagnosticsTests: XCTestCase {
         return try CrashDiagnosticReport.Crash(summary: summary, tree: tree, appExecutable: "xdrip")
     }
 }
+
+/// How the previous run ended, and what iOS reports about exits and hangs.
+///
+/// Expected texts come from `tools/app_exit_reference.py`, a port of `TroubleshootingRunText`.
+final class AppExitDiagnosticsTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let boot = Date(timeIntervalSince1970: 1_799_000_000)
+
+    private func record(bootTime: Date?, closedNormally: Bool = false) -> AppRunRecord {
+        AppRunRecord(lastActivity: start, bootTime: bootTime, appVersion: "7.4.0 (45)", closedNormally: closedNormally)
+    }
+
+    private func cause(_ previous: AppRunRecord, bootTime: Date?, appVersion: String = "7.4.0 (45)") -> TroubleshootingRunEndCause? {
+        AppRunEvaluator.endCause(of: previous, bootTime: bootTime, appVersion: appVersion)
+    }
+
+    func testANormalCloseNeedsNoExplanation() {
+        XCTAssertNil(cause(record(bootTime: boot, closedNormally: true), bootTime: start.addingTimeInterval(120), appVersion: "7.4.0 (46)"))
+    }
+
+    func testAPhoneRestartAfterTheLastActivityExplainsTheEnd() {
+        XCTAssertEqual(cause(record(bootTime: boot), bootTime: start.addingTimeInterval(120)), .phoneRestarted)
+        // An update at the same time does not hide the restart.
+        XCTAssertEqual(cause(record(bootTime: boot), bootTime: start.addingTimeInterval(120), appVersion: "7.4.0 (46)"), .phoneRestarted)
+    }
+
+    func testAShiftedClockIsNotTakenForARestart() {
+        // The clock moved forward: the boot time moves with it but stays before the last activity.
+        XCTAssertEqual(cause(record(bootTime: boot), bootTime: boot.addingTimeInterval(3600)), .unexplained)
+        // Small differences are clock corrections.
+        XCTAssertEqual(cause(record(bootTime: start.addingTimeInterval(-10)), bootTime: start.addingTimeInterval(20)), .unexplained)
+    }
+
+    func testAnUpdateExplainsTheEnd() {
+        XCTAssertEqual(cause(record(bootTime: boot), bootTime: boot, appVersion: "7.4.0 (46)"), .appUpdated)
+    }
+
+    func testAnythingElseIsUnexplained() {
+        XCTAssertEqual(cause(record(bootTime: boot), bootTime: boot), .unexplained)
+        XCTAssertEqual(cause(record(bootTime: nil), bootTime: boot), .unexplained)
+        XCTAssertEqual(cause(record(bootTime: boot), bootTime: nil), .unexplained)
+    }
+
+    private func temporaryRecord() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("app-run.json")
+    }
+
+    private func monitor(_ file: URL, at date: Date) -> AppRunMonitor {
+        AppRunMonitor(fileURL: file, now: date, bootTime: boot, appVersion: "7.4.0 (45)")
+    }
+
+    func testTheNextRunReportsHowThisOneEnded() {
+        let file = temporaryRecord()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let first = monitor(file, at: start)
+        XCTAssertNil(first.takePreviousRunEnd())
+        first.noteActivity(at: start.addingTimeInterval(10))
+        first.noteActivity(at: start.addingTimeInterval(45))
+        first.noteActivity(at: start.addingTimeInterval(60))
+
+        let second = monitor(file, at: start.addingTimeInterval(3600))
+        // Activity is saved at most every 30 s, so the last saved one is at +45 s.
+        XCTAssertEqual(second.takePreviousRunEnd(), AppRunEnd(cause: .unexplained, lastActivity: start.addingTimeInterval(45)))
+        XCTAssertNil(second.takePreviousRunEnd())
+    }
+
+    func testActivityIsStillSavedAfterTheClockMovesBack() {
+        let file = temporaryRecord()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let first = monitor(file, at: start)
+        first.noteActivity(at: start.addingTimeInterval(-3_600))
+
+        XCTAssertEqual(monitor(file, at: start.addingTimeInterval(60)).takePreviousRunEnd()?.lastActivity, start.addingTimeInterval(-3_600))
+    }
+
+    func testANormalCloseIsRememberedEvenWhenTheAppStillWritesAfterIt() {
+        let file = temporaryRecord()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let first = monitor(file, at: start)
+        first.noteNormalClose(at: start.addingTimeInterval(100))
+        first.noteActivity(at: start.addingTimeInterval(200))
+
+        XCTAssertNil(monitor(file, at: start.addingTimeInterval(3600)).takePreviousRunEnd())
+    }
+
+    func testADamagedRecordIsReplacedWithoutAReport() throws {
+        let file = temporaryRecord()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not JSON".utf8).write(to: file)
+
+        XCTAssertNil(monitor(file, at: start).takePreviousRunEnd())
+        XCTAssertEqual(monitor(file, at: start.addingTimeInterval(60)).takePreviousRunEnd()?.cause, .unexplained)
+    }
+
+    private func exits(endingAt offset: TimeInterval, memoryPressure: Int = 0, watchdog: Int = 0) -> AppExitReport.ExitPeriod {
+        AppExitReport.ExitPeriod(from: start.addingTimeInterval(offset - 86_400), to: start.addingTimeInterval(offset),
+                                 counts: TroubleshootingExitCounts(memoryPressure: memoryPressure, watchdog: watchdog))
+    }
+
+    func testOnlyNewPeriodsWithAbnormalExitsAreReportedOldestFirst() {
+        let periods = [exits(endingAt: 200_000, memoryPressure: 1), exits(endingAt: 100_000, watchdog: 1), exits(endingAt: 300_000)]
+
+        XCTAssertEqual(AppExitReport.newExitPeriods(periods, after: nil).map(\.to),
+                       [start.addingTimeInterval(100_000), start.addingTimeInterval(200_000)])
+        XCTAssertEqual(AppExitReport.newExitPeriods(periods, after: start.addingTimeInterval(100_000)).map(\.to),
+                       [start.addingTimeInterval(200_000)])
+        XCTAssertTrue(AppExitReport.newExitPeriods(periods, after: start.addingTimeInterval(200_000)).isEmpty)
+    }
+
+    func testHangsOfOnePeriodAreReportedOnce() {
+        let hang = AppExitReport.HangPeriod(from: start.addingTimeInterval(-86_400), to: start, count: 2, longestSeconds: 4.2)
+        let quiet = AppExitReport.HangPeriod(from: start, to: start.addingTimeInterval(86_400), count: 0, longestSeconds: 0)
+
+        XCTAssertEqual(AppExitReport.newHangPeriods([quiet, hang], after: nil), [hang])
+        XCTAssertTrue(AppExitReport.newHangPeriods([quiet, hang], after: start).isEmpty)
+    }
+
+    func testDurationsAreRoundedToMinutes() {
+        XCTAssertEqual(TroubleshootingRunText.duration(59.9), "less than a minute")
+        XCTAssertEqual(TroubleshootingRunText.duration(60), "about 1 min")
+        XCTAssertEqual(TroubleshootingRunText.duration(90), "about 2 min")
+        XCTAssertEqual(TroubleshootingRunText.duration(3_570), "about 1 h")
+        XCTAssertEqual(TroubleshootingRunText.duration(3_630), "about 1 h 1 min")
+        XCTAssertEqual(TroubleshootingRunText.duration(16_020), "about 4 h 27 min")
+    }
+
+    func testExitCountsAreNamedInTheOrderThatExplainsGapsFirst() {
+        let counts = TroubleshootingExitCounts(memoryLimit: 1, memoryPressure: 2, watchdog: 1, crash: 1)
+
+        XCTAssertEqual(counts.total, 5)
+        XCTAssertEqual(counts.summary, "1 × over the app memory limit, 2 × iOS freeing memory, 1 × not responding, 1 × crash")
+        XCTAssertFalse(counts.isEmpty)
+        XCTAssertTrue(TroubleshootingExitCounts().isEmpty)
+    }
+
+    func testTheReportSentences() {
+        XCTAssertEqual(
+            TroubleshootingRunText.previousRun(cause: .unexplained, since: "02:13:05", gap: 16_020),
+            "The app ended without being closed: iOS may have stopped it (for example to free memory), it may have crashed, "
+                + "or it was swiped away. Last activity: 02:13:05, about 4 h 27 min before this start.")
+        XCTAssertEqual(
+            TroubleshootingRunText.previousRun(cause: .phoneRestarted, since: "02:13:05", gap: 90),
+            "The phone restarted. Last activity: 02:13:05, about 2 min before this start.")
+        XCTAssertEqual(
+            TroubleshootingRunText.previousRun(cause: .appUpdated, since: "02:13:05", gap: 30),
+            "The app was updated. Last activity: 02:13:05, less than a minute before this start.")
+        XCTAssertEqual(
+            TroubleshootingRunText.exits(TroubleshootingExitCounts(memoryPressure: 1), from: "A", to: "B"),
+            "iOS report, A to B: the app was ended 1 time: 1 × iOS freeing memory.")
+        XCTAssertEqual(
+            TroubleshootingRunText.exits(TroubleshootingExitCounts(memoryPressure: 2, watchdog: 1), from: "A", to: "B"),
+            "iOS report, A to B: the app was ended 3 times: 2 × iOS freeing memory, 1 × not responding.")
+        XCTAssertEqual(TroubleshootingRunText.hangs(count: 1, longestSeconds: 2.96, from: "A", to: "B"),
+                       "iOS report, A to B: the app froze 1 time, for 3.0 s.")
+        XCTAssertEqual(TroubleshootingRunText.hangs(count: 2, longestSeconds: 4.24, from: "A", to: "B"),
+                       "iOS report, A to B: the app froze 2 times, the longest for 4.2 s.")
+    }
+}

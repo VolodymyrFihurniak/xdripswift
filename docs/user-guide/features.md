@@ -117,6 +117,14 @@ Under **Settings → Data Management → Import Data**.
 | --- | --- | --- |
 | Bring readings and treatments from Glucy, Juggluco or a CSV file | **Glucy, Juggluco or CSV file** | [History import](../history-import.md) |
 
+## When readings are missing
+
+Under **Settings → Troubleshooting**.
+
+| Feature | Where | More |
+| --- | --- | --- |
+| How the app ended when nobody closed it (phone restart, update, stopped by iOS), and iOS's own counts of exits and freezes | **Activity Log** | [Why the app stopped](../app-exit-diagnostics.md) |
+
 ## Statistics and widgets
 
 | Feature | Where | More |

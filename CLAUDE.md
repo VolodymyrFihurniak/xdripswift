@@ -790,6 +790,17 @@ Loop; imported treatments are `uploaded = true` with `EmptyId`. Glucy quirk: sin
 short of the header (read from the first filled cell after `RecordType`); Juggluco writes mg/dL for every glucose column but `mmol/L`.
 Tests `HistoryImportTests` (end of `DataManagementServiceTests.swift`), numbers from `tools/history_import_reference.py`.
 
+## App exit diagnostics (why readings stop at night)
+
+`docs/app-exit-diagnostics.md`; Glucy logs Android's process exit reasons, iOS has no such API; **uncompiled, never tried on a phone**.
+`AppRunMonitor` (`Utilities/CrashDiagnostics.swift`): every `trace()` call is a heartbeat (saved at most every 30 s) into
+Application Support/`app-run.json` (no file protection, so it works before the first unlock), `willTerminate` marks a normal
+close, and `Trace.initialize` writes one Activity Log entry after "App started." when the previous run did not close: phone
+restarted (`kern.boottime` after the last activity), app updated, or unexplained (stopped by iOS, crash or swipe). MetricKit:
+`applicationExitMetrics` (daily) and `hangDiagnostics` become log entries, reported once (`metricKit*ReportedUntil`, excluded
+from backups). The pure logic is between `// MARK: - How the previous run ended` and `// MARK: - Running app values` and the
+text in `TroubleshootingLog.swift` under `// MARK: - How a run ended`; numbers in tests from `tools/app_exit_reference.py`.
+
 ## Localisation
 
 Ukrainian and English are complete; other languages are left as upstream has them. Every new

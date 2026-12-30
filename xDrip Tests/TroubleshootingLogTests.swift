@@ -181,6 +181,44 @@ final class TroubleshootingLogTests: XCTestCase {
         ])
     }
 
+    func testEveryExplanationOfAGapIsRetained() {
+        let fixture = makeStore()
+        defer { removeFixture(fixture.directory) }
+        let ended = TroubleshootingLogKind.previousRunEnded(cause: .unexplained, lastActivity: referenceDate.addingTimeInterval(-600))
+        let exits = TroubleshootingLogKind.systemExits(TroubleshootingExitCounts(memoryPressure: 1),
+                                                       from: referenceDate.addingTimeInterval(-86_400), to: referenceDate)
+        let hangs = TroubleshootingLogKind.systemHangs(count: 1, longestSeconds: 2.96,
+                                                       from: referenceDate.addingTimeInterval(-86_400), to: referenceDate)
+
+        // Two ends in a row are two interruptions, so none of these is removed as a repeat.
+        for kind in [ended, ended, exits, hangs] {
+            fixture.store.record(.standard(kind, timestamp: referenceDate))
+        }
+
+        // The snapshot is newest first; entries with the same time keep the later one first.
+        XCTAssertEqual(fixture.store.snapshot().map(\.kind), [hangs, exits, ended, ended])
+    }
+
+    func testHowARunEndedAndWhatIOSReportedReadAsSentences() {
+        let dayBefore = referenceDate.addingTimeInterval(-86_400)
+        let entries: [TroubleshootingLogEntry] = [
+            .standard(.previousRunEnded(cause: .unexplained, lastActivity: referenceDate.addingTimeInterval(-16_020)),
+                      timestamp: referenceDate),
+            .standard(.systemExits(TroubleshootingExitCounts(memoryPressure: 2, watchdog: 1), from: dayBefore, to: referenceDate),
+                      timestamp: referenceDate),
+            .standard(.systemHangs(count: 1, longestSeconds: 2.96, from: dayBefore, to: referenceDate), timestamp: referenceDate)
+        ]
+        let report = makeReport(entries: entries)
+
+        XCTAssertEqual(entries.map(report.message(for:)), [
+            "The app ended without being closed: iOS may have stopped it (for example to free memory), it may have crashed, "
+                + "or it was swiped away. Last activity: 03:33:00, about 4 h 27 min before this start.",
+            "iOS report, 14 January at 08:00:00 to 15 January at 08:00:00: the app was ended 3 times: "
+                + "2 × iOS freeing memory, 1 × not responding.",
+            "iOS report, 14 January at 08:00:00 to 15 January at 08:00:00: the app froze 1 time, for 3.0 s."
+        ])
+    }
+
     func testBluetoothKeepsOnlyMeaningfulFailureAndReconnection() {
         let fixture = makeStore()
         defer { removeFixture(fixture.directory) }

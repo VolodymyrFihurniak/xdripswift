@@ -36,6 +36,8 @@ final class BackupService: @unchecked Sendable {
         "vehicleModeState", "vehicleModeCarAudioName",
         // JSON address follower: the address is in the Keychain; these describe it and the last request.
         "jsonFollowerHost", "jsonFollowerFingerprint", "jsonFollowerRevision", "jsonFollowerLastError",
+        // What iOS reported about how the app ended on this phone, up to which report.
+        CrashDiagnostics.exitsReportedUntilKey, CrashDiagnostics.hangsReportedUntilKey,
         // System alarms: what iOS has planned on this phone and the Stop taps not yet applied.
         "systemAlarmIds", "systemAlarmStops",
         // Meter readings as calibrations: the waiting reading and what became of the last one belong to this phone's meter.

@@ -476,6 +476,9 @@ struct TroubleshootingLogView: View {
             case .deleted: return "trash.fill"
             }
         case .app: return "text.document"
+        case .previousRunEnded: return "arrow.clockwise.circle"
+        case .systemExits: return "memorychip"
+        case .systemHangs: return "hourglass"
         }
     }
 
@@ -512,6 +515,8 @@ struct TroubleshootingLogView: View {
         case let .integration(_, activity) where activity == .failed || activity == .permissionDenied:
             return .orange
         case .novoPen(.scanFailed), .novoPen(.penNotRegistered), .novoPen(.scan(_, _, false, _, _)):
+            return .orange
+        case .previousRunEnded(cause: .unexplained, lastActivity: _), .systemExits, .systemHangs:
             return .orange
         case .sensorLabelScan(.failed):
             return .orange

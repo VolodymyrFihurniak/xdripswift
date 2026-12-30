@@ -600,6 +600,9 @@ import AppIntents
         
         // add tracing when app will terminate - this only works for non-suspended apps, probably (not tested) also works for apps that crash in the background
         ApplicationManager.shared.addClosureToRunWhenAppWillTerminate(key: applicationManagerKeyTraceAppWillTerminate, closure: {
+            // The next start must not take this end for one that iOS forced.
+            AppRunMonitor.shared.noteNormalClose()
+
             // force the live activity to end if it exists to prevent it becoming "orphaned" and unclosable by the app
             Task { await LiveActivityManager.shared.endAllActivities() }
             
