@@ -332,6 +332,13 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                      setIsOn: { UserDefaults.standard.experimentalChartDateJumpEnabled = $0 }))
     }
 
+    /// Glucy's quick log button on the chart.
+    static func homeQuickLogRow() -> SettingsRow {
+        SettingsRow(id: "experimental.homeQuickLog", title: ExperimentalTexts.text("homeQuickLog", "Quick log button"),
+                    control: .toggle(isOn: { UserDefaults.standard.experimentalHomeQuickLogEnabled },
+                                     setIsOn: { UserDefaults.standard.experimentalHomeQuickLogEnabled = $0 }))
+    }
+
     /// Glucy's colours of the glucose bands and size of the glucose dots.
     static func glucoseColoursRow() -> SettingsRow {
         let title = ExperimentalTexts.text("colours.open", "Colours and dot size")
@@ -358,7 +365,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         switch group {
         case .chartMain:
             return [Self.chartStyleRow(), Self.chartCursorRow(), Self.chartExtremesRow(), Self.chartEventMarksRow(), Self.chartDateJumpRow(),
-                    Self.glucoseColoursRow()]
+                    Self.homeQuickLogRow(), Self.glucoseColoursRow()]
         case .chartRibbon:
             return [Self.uncertaintyRibbonRow()]
         case .homeSensor:

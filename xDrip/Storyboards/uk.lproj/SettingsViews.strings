@@ -924,6 +924,7 @@
 "experimental.chartDateJump.title" = "Перейти до дати";
 "experimental.chartDateJump.show" = "Показати";
 "experimental.chartDateJump.now" = "Зараз";
+"experimental.homeQuickLog" = "Кнопка швидкого запису";
 "experimental.uncertaintyRibbon" = "Імовірний діапазон навколо показників";
 "experimental.iobValue" = "IOB %@";
 "experimental.cobValue" = "COB %@";

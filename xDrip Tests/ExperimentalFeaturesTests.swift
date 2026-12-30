@@ -1081,7 +1081,7 @@ final class ExperimentalFeaturesTests: XCTestCase {
         }
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.chartAndHomeScreen),
                        ["experimental.chartStyle", "experimental.chartCursor", "experimental.chartExtremes", "experimental.chartEvents",
-                        "experimental.chartDateJump", "experimental.colours",
+                        "experimental.chartDateJump", "experimental.homeQuickLog", "experimental.colours",
                         "experimental.uncertaintyRibbon",
                         "experimental.sensorDayCounter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.trendScreen),

@@ -164,6 +164,7 @@ extension UserDefaults {
         static let chartEventMarks = "experimentalChartEventMarksEnabled"
         static let glucoseDotScale = "experimentalGlucoseDotScale"
         static let chartDateJump = "experimentalChartDateJumpEnabled"
+        static let homeQuickLog = "experimentalHomeQuickLogEnabled"
         static let uncertaintyRibbon = "experimentalUncertaintyRibbonEnabled"
         static let predictionEnabled = "experimentalPredictionEnabled"
         static let predictionHorizon = "experimentalPredictionHorizonMinutes"
@@ -220,6 +221,12 @@ extension UserDefaults {
     var experimentalChartDateJumpEnabled: Bool {
         get { object(forKey: ExperimentalKey.chartDateJump) as? Bool ?? true }
         set { set(newValue, forKey: ExperimentalKey.chartDateJump) }
+    }
+
+    /// Glucy's quick log button over the chart. `RootHomeView` reads the same key.
+    var experimentalHomeQuickLogEnabled: Bool {
+        get { object(forKey: ExperimentalKey.homeQuickLog) as? Bool ?? true }
+        set { set(newValue, forKey: ExperimentalKey.homeQuickLog) }
     }
 
     /// Glucy's size of the glucose dots on the main chart, a factor of their diameter. `GlucoseChartView` reads the

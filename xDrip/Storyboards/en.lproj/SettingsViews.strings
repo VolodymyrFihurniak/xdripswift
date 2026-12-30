@@ -697,6 +697,7 @@
 "experimental.chartDateJump.title" = "Go to date";
 "experimental.chartDateJump.show" = "Show";
 "experimental.chartDateJump.now" = "Now";
+"experimental.homeQuickLog" = "Quick log button";
 "experimental.uncertaintyRibbon" = "Likely range around readings";
 "experimental.iobValue" = "IOB %@";
 "experimental.cobValue" = "COB %@";
