@@ -1394,3 +1394,120 @@ enum OttaiCgmInfo {
         return max(streamActivityStaleMs, livePollIntervalMs * 3 + 15_000)
     }
 }
+
+// MARK: - Activation
+
+/// Glucy `ActStep`: the writes of an activation, in order, then the reads that confirm it.
+enum OttaiActivationStep: Equatable {
+    /// The phone's time, into the Current Time characteristic.
+    case clock
+    /// The life length of the sensor, encrypted.
+    case lifetime
+    /// How long the sensor keeps its data after the end.
+    case retention
+    /// The activate command: from here on there is no way back.
+    case command
+    /// The command status is read until the sensor says it is running.
+    case confirming
+}
+
+/// Why an activation the person asked for did not happen.
+enum OttaiActivationFailure: Equatable {
+    case noMaterial
+    /// The material has no expression, so the sensor would be started for readings that cannot be computed.
+    case noExpression
+    case notAnswered
+    case linkLost
+    case missingCharacteristic
+    case writeRefused
+    case lifetimeRefused
+    case notConfirmed
+}
+
+/// What the device screen says about an activation.
+enum OttaiActivationStatus: Equatable {
+    case waitingForSensor
+    case writing
+    case confirming
+    case activated
+    case failed(OttaiActivationFailure)
+}
+
+/// One activation the person asked for, kept in memory only, so it never outlives the app (the
+/// negotiation of Glucy `OttaiBleManager`).
+struct OttaiActivation: Equatable {
+    /// A request that has not started by then is dropped, so it can never start a sensor much later.
+    static let requestLifetimeMs: Int64 = 10 * 60_000
+    /// Glucy `POST_ACTIVATION_CONFIRM_MAX_ATTEMPTS`.
+    static let maxConfirmReads = 4
+
+    /// On the clock of the driver that asks `isExpired`.
+    let requestedAtMs: Int64
+    /// Longest first, `OttaiConstants.activationLifetimeCandidatesMs`.
+    let lifetimeCandidatesMs: [Int64]
+    private(set) var candidateIndex = 0
+    /// The step in progress; nil while waiting for a sensor that says it needs activation.
+    private(set) var step: OttaiActivationStep?
+    private(set) var confirmReads = 0
+
+    init(requestedAtMs: Int64, cloudActiveExpireMs: Int64) {
+        self.requestedAtMs = requestedAtMs
+        lifetimeCandidatesMs = OttaiConstants.activationLifetimeCandidatesMs(cloudActiveExpireMs: cloudActiveExpireMs)
+    }
+
+    var lifetimeMs: Int64 {
+        return lifetimeCandidatesMs[min(candidateIndex, lifetimeCandidatesMs.count - 1)]
+    }
+
+    /// A write is on its way: losing the link now fails the activation.
+    var isWriting: Bool {
+        switch step {
+        case .clock, .lifetime, .retention, .command: return true
+        case .confirming, nil: return false
+        }
+    }
+
+    /// Only a request that is still waiting for the sensor can run out of time.
+    func isExpired(at nowMs: Int64) -> Bool {
+        return step == nil && nowMs - requestedAtMs >= Self.requestLifetimeMs
+    }
+
+    /// A new sign-in found a sensor that needs activation: the writes start with the clock.
+    mutating func begin() {
+        step = .clock
+        confirmReads = 0
+    }
+
+    /// The sensor took the write of the current step (or has no characteristic for the life length).
+    mutating func writeAccepted() {
+        switch step {
+        case .clock: step = .lifetime
+        case .lifetime: step = .retention
+        case .retention: step = .command
+        case .command: step = .confirming
+        case .confirming, nil: break
+        }
+    }
+
+    /// The sensor refused the life length. True when a shorter one is left to offer after a new sign-in
+    /// (Glucy `retryMaxActiveTime`).
+    mutating func lifetimeRefused() -> Bool {
+        guard step == .lifetime, candidateIndex + 1 < lifetimeCandidatesMs.count else { return false }
+        candidateIndex += 1
+        step = nil
+        return true
+    }
+
+    /// After a status that does not say "running": true to read it again. False gives the activation up,
+    /// which happens only on a later sign-in with every read used.
+    func confirmsAgain(commandOnThisLink: Bool) -> Bool {
+        return step == .confirming && (commandOnThisLink || confirmReads < Self.maxConfirmReads)
+    }
+
+    /// True while another confirmation read may be made.
+    mutating func nextConfirmRead() -> Bool {
+        guard step == .confirming, confirmReads < Self.maxConfirmReads else { return false }
+        confirmReads += 1
+        return true
+    }
+}

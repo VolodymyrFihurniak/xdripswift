@@ -20,8 +20,8 @@
 //    sensor id that signs the handshake comes from the material.
 //  - iOS has no bond state API and CoreBluetooth cannot tell a read result from a notification of the
 //    same characteristic: a live value that arrives while a read is outstanding counts as that read.
-//  - A sensor that needs activation (command status 0 to 2) is not activated: the activation
-//    negotiation is not ported, the user activates it with the vendor's app.
+//  - A sensor that needs activation (command status 0 to 2) is activated only when the person asks for it
+//    on the device screen (`activateSensor`): an activation cannot be undone.
 //  - An ended sensor (status 4 or more) is not read and its last history is not fetched.
 //  - Gaps are filled from the counter alone: there is no Room diff and no hole ledger that survives a
 //    restart, and the first fill reaches back one day at most.
@@ -30,6 +30,9 @@
 //
 
 import CoreBluetooth
+#if canImport(CoreNFC)
+import CoreNFC
+#endif
 import CryptoKit
 import Foundation
 import os
@@ -289,6 +292,7 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         case connecting
         case settingUp
         case authenticating
+        case activating
         case streaming
     }
 
@@ -337,6 +341,14 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     private static let maxPendingGaps = 8
     /// A new sensor session is announced to xDrip when its start moved by more than this.
     private static let newSessionTolerance: Int64 = 60 * 60 * 1000
+    /// While an activation waits or retries, the sensor is connected to again at once.
+    private static let activationReconnectDelay: TimeInterval = 1
+    private static let activationDiscoveryTimeout: TimeInterval = 10
+    /// A write without response has no callback: the next step follows after a moment.
+    private static let unansweredWriteDelay: TimeInterval = 0.5
+    /// Glucy `POST_ACTIVATION_CONFIRM_DELAY_MS` and `POST_ACTIVATION_CONFIRM_RETRY_MS`.
+    private static let firstConfirmDelay: TimeInterval = 1
+    private static let confirmRetryDelay: TimeInterval = 1.5
 
     // MARK: - properties
 
@@ -418,6 +430,17 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var historyChecked = false
     private var initialHistoryAttempt = 0
     private var pendingGaps = [(start: Int, endExclusive: Int)]()
+
+    // activation the person asked for, kept in memory only
+    private var activation: OttaiActivation?
+    private var activationToken = 0
+    private var activationDiscoveryPending = false
+    private var activationServicesPending = Set<CBUUID>()
+    private var activationCommandOnThisLink = false
+    private var activationOnChange: (() -> Void)?
+    private var linkPeripheral: CBPeripheral?
+    private let activationStatusLock = NSLock()
+    private var lockedActivationStatus: OttaiActivationStatus?
 
     // MARK: - initialization
 
@@ -547,6 +570,10 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
             self.state.problem = nil
             self.state.problemDate = nil
             self.persistState()
+            // an activation was asked for with the material that is now gone or replaced
+            if self.activation != nil {
+                self.endActivation(status: removed ? .failed(.noMaterial) : nil)
+            }
             self.logLine("in sensorMaterialsDidChange, the sensor material was \(removed ? "removed" : "replaced")")
             if removed {
                 self.noteProblem(.noMaterial)
@@ -603,6 +630,7 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     override func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         resetConnectionState()
+        linkPeripheral = peripheral
         super.centralManager(central, didConnect: peripheral)
         loadStateIfNeeded()
         loadMaterialsForConnection()
@@ -634,6 +662,10 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
                 noteProblem(.linkLost)
             }
         }
+        // a link lost while a write is on its way leaves the activation half done: it is not repeated on its own
+        if activation?.isWriting == true {
+            failActivation(.linkLost, dropsLink: false)
+        }
         invalidateConnection()
         phase = .connecting
         disconnectedPeripheral = peripheral
@@ -663,6 +695,7 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     /// Without material there is nothing to connect for: the Keychain is looked at again after a minute.
     private func reconnectDelayForState() -> TimeInterval {
         if !currentMaterialAvailable() { return Self.noMaterialRecheckDelay }
+        if activation != nil { return Self.activationReconnectDelay }
         if OttaiConstants.commandNeedsActivation(state.commandStatus) { return Self.notActivatedReconnectDelay }
         if state.commandStatus >= 4 { return Self.endedReconnectDelay }
         return Self.reconnectDelay
@@ -686,6 +719,8 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     }
 
     private func performReconnect(_ central: CBCentralManager) {
+        // an activation may have connected in the meantime
+        if let status = getConnectionStatus(), status != .disconnected { return }
         super.reconnectAfterDisconnect(central)
     }
 
@@ -742,6 +777,9 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         lastHistoryRequestAtMs = 0
         historyChecked = false
         initialHistoryAttempt = 0
+        activationDiscoveryPending = false
+        activationServicesPending.removeAll()
+        activationCommandOnThisLink = false
     }
 
     /// JugglucoNG `noteGattActivity` and the connection watchdog: a link that shows no sign of life for
@@ -781,7 +819,9 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     override func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         super.peripheral(peripheral, didDiscoverServices: error)
         guard error == nil, !state.strangerRejected else { return }
+        linkPeripheral = peripheral
         let found = Set((peripheral.services ?? []).map { $0.uuid })
+        if activationDiscoveryPending { activationServicesPending = found }
         let required: [CBUUID] = [OttaiConstants.serviceDeviceInfo, OttaiConstants.serviceCgm, OttaiConstants.serviceAuth]
         if !required.allSatisfy({ found.contains($0) }) {
             logLine("in didDiscoverServices, an Ottai service is missing", type: .error)
@@ -795,6 +835,12 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
 
         for characteristic in service.characteristics ?? [] {
             characteristics[characteristic.uuid] = characteristic
+        }
+
+        if activationDiscoveryPending {
+            activationServicesPending.remove(service.uuid)
+            if activationServicesPending.isEmpty { activationDiscoveryFinished() }
+            return
         }
 
         // the session starts when every discovered service has reported its characteristics
@@ -1122,6 +1168,10 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         logLine("in didUpdateValueFor, \(uuid.uuidString) failed: \(error.localizedDescription)", type: .error)
         // the lifetime read is an optional display probe: its failure never ends a healthy stream
         if uuid == OttaiConstants.charMaxActiveTime { return }
+        if uuid == OttaiConstants.charCommand, activation?.step == .confirming {
+            scheduleActivationConfirmation(after: Self.confirmRetryDelay)
+            return
+        }
         if uuid == OttaiConstants.charGlucoseLive, liveReadsInFlight > 0 { liveReadsInFlight -= 1 }
         if phase == .authenticating || phase == .streaming {
             noteProblem(.readFailed)
@@ -1155,6 +1205,9 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
                 // the watchdog asks again
                 logLine("in didWriteValueFor, the history request was refused", type: .error)
             }
+        case OttaiConstants.charCurrentTime, OttaiConstants.charMaxActiveTime,
+             OttaiConstants.charDestructive, OttaiConstants.charCommand:
+            activationWriteAnswered(characteristic.uuid, error: error)
         default:
             break
         }
@@ -1162,26 +1215,46 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     // MARK: - command status and streaming start
 
-    /// JugglucoNG `handleCommandStatus` without the activation: 0 to 2 needs activation, 3 streams and
-    /// 4 or more is an ended sensor.
+    /// JugglucoNG `handleCommandStatus`: 0 to 2 needs activation, 3 streams and 4 or more is an ended sensor.
     private func handleCommandStatus(_ bytes: [UInt8]) {
         statusReadOnThisLink = true
         let status = bytes.isEmpty ? -1 : Int(bytes[0])
+        // a status that arrives while the activation writes are on their way changes nothing
+        if activation?.isWriting == true { return }
         state.commandStatus = status
         persistState()
         logLine("in handleCommandStatus, command status \(status) (3 = activated, below 3 = needs activation)")
 
+        if activation?.step == .confirming {
+            handleActivationConfirmation(status)
+            return
+        }
         if status < 0 {
             noteProblem(.commandStatusUnreadable)
             return
         }
         if OttaiConstants.commandNeedsActivation(status) {
-            // the activation negotiation is not ported: the vendor's app activates the sensor
+            if let run = activation {
+                if !run.isExpired(at: uptimeMs()) {
+                    startActivation()
+                    return
+                }
+                failActivation(.notAnswered, dropsLink: false)
+            }
+            // only the person activates a sensor: it cannot be undone
             noteProblem(.sensorNotActivated)
             disconnect()
             return
         }
+        // the sensor runs or has ended: a waiting request has nothing left to do and an earlier failure
+        // says nothing anymore
+        if activation != nil {
+            endActivation(status: nil)
+        } else if case .failed = activationStatus {
+            setActivationStatus(nil)
+        }
         if status == 3 {
+            phase = .streaming
             if !streamingStarted { startStreaming() }
             return
         }
@@ -1190,8 +1263,9 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         disconnect()
     }
 
-    /// JugglucoNG `startStreamingAfterCommandStatus`.
-    private func startStreaming() {
+    /// JugglucoNG `startStreamingAfterCommandStatus`. `warmup` is the time the readings of a sensor that was
+    /// just activated are still held back.
+    private func startStreaming(warmup: TimeInterval = 0) {
         streamingStarted = true
         streamingStartedAtMs = nowMs()
         let generation = connectionGeneration
@@ -1215,14 +1289,14 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
         // history does not wait for the first accepted live sample
         initialHistoryAttempt = 0
         scheduleInitialHistory(after: Self.initialHistoryDelay)
-        armNoReadingsWatchdog()
+        armNoReadingsWatchdog(warmup: warmup)
     }
 
-    private func armNoReadingsWatchdog() {
+    private func armNoReadingsWatchdog(warmup: TimeInterval) {
         noReadingsToken += 1
         let token = noReadingsToken
         let generation = connectionGeneration
-        runOnCentralQueue(after: Self.noReadingsTimeout) { [weak self] in
+        runOnCentralQueue(after: Self.noReadingsTimeout + warmup) { [weak self] in
             guard let self = self, !self.released, self.connectionGeneration == generation, self.noReadingsToken == token else { return }
             if !self.readingOnThisLink {
                 self.logLine("in noReadingsWatchdog, no reading \(Int(Self.noReadingsTimeout)) s after streaming started", type: .error)
@@ -1234,6 +1308,294 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
     private func pipelineHasMethod() -> Bool {
         guard let method = materials?.resolvedMethod else { return false }
         return !OttaiFormula.isBlank(method)
+    }
+
+    // MARK: - activation
+
+    /// What the device screen shows about an activation; readable from any thread.
+    var activationStatus: OttaiActivationStatus? {
+        activationStatusLock.lock()
+        defer { activationStatusLock.unlock() }
+        return lockedActivationStatus
+    }
+
+    /// The person asked to activate a new sensor (the device screen asks to confirm first: it cannot be
+    /// undone). It runs when the sensor has signed in and says it needs activation, for at most ten minutes.
+    /// `onChange` is called on the main queue whenever `activationStatus` changes.
+    func activateSensor(onChange: @escaping () -> Void) {
+        runOnCentralQueue { [weak self] in
+            guard let self = self, !self.released else { return }
+            self.activationOnChange = onChange
+            guard self.activation == nil else {
+                self.notifyActivationChange()
+                return
+            }
+            self.loadStateIfNeeded()
+            // only a sensor that is not running can be activated (-1: not read yet, the status read decides)
+            guard self.state.commandStatus < 0 || OttaiConstants.commandNeedsActivation(self.state.commandStatus) else {
+                self.notifyActivationChange()
+                return
+            }
+            guard let material = self.deviceAddress.flatMap({ OttaiMaterialsStore.load(address: $0) })
+                ?? OttaiMaterialsStore.loadPending() else {
+                self.setActivationStatus(.failed(.noMaterial))
+                return
+            }
+            // without an expression the sensor would be started for readings that cannot be computed
+            guard material.canAuthenticateAndCompute else {
+                self.setActivationStatus(.failed(.noExpression))
+                return
+            }
+            self.activation = OttaiActivation(requestedAtMs: self.uptimeMs(), cloudActiveExpireMs: material.activeExpireTimeMs)
+            self.logLine("in activateSensor, an activation was asked for")
+            self.setActivationStatus(.waitingForSensor)
+            self.armActivationExpiry()
+            switch self.getConnectionStatus() {
+            case .some(.connected):
+                // this link has read the status already: sign in again, so that it is read with the request in place
+                if self.statusReadOnThisLink {
+                    self.problemNotedOnThisLink = true
+                    self.disconnect()
+                }
+            default:
+                _ = self.requestConnectionToStoredPeripheral()
+            }
+        }
+    }
+
+    private func setActivationStatus(_ status: OttaiActivationStatus?) {
+        activationStatusLock.lock()
+        lockedActivationStatus = status
+        activationStatusLock.unlock()
+        notifyActivationChange()
+    }
+
+    private func notifyActivationChange() {
+        guard let onChange = activationOnChange else { return }
+        DispatchQueue.main.async(execute: onChange)
+    }
+
+    private func armActivationExpiry() {
+        activationToken += 1
+        let token = activationToken
+        runOnCentralQueue(after: TimeInterval(OttaiActivation.requestLifetimeMs) / 1000) { [weak self] in
+            guard let self = self, !self.released, self.activationToken == token,
+                  let run = self.activation, run.step == nil else { return }
+            self.failActivation(.notAnswered)
+        }
+    }
+
+    private func endActivation(status: OttaiActivationStatus?) {
+        activation = nil
+        activationToken += 1
+        activationDiscoveryPending = false
+        activationServicesPending.removeAll()
+        setActivationStatus(status)
+    }
+
+    /// Stops the activation. A link that was in the middle of it is dropped, so it signs in afresh.
+    private func failActivation(_ failure: OttaiActivationFailure, dropsLink: Bool = true) {
+        guard activation != nil else { return }
+        logLine("in failActivation, the activation failed: \(failure)", type: .error)
+        endActivation(status: .failed(failure))
+        if dropsLink && phase == .activating {
+            problemNotedOnThisLink = true
+            disconnect()
+        }
+    }
+
+    /// The sensor signed in and says it needs activation.
+    private func startActivation() {
+        guard activation != nil, let peripheral = linkPeripheral else { return }
+        activation?.begin()
+        phase = .activating
+        logLine("in startActivation, discovering the services again before the activation")
+        setActivationStatus(.writing)
+        noteActivity()
+        // the handles read before the sign-in can be stale for these characteristics (Glucy `requestActivation`)
+        activationDiscoveryPending = true
+        activationServicesPending = []
+        peripheral.discoverServices([
+            OttaiConstants.serviceDeviceInfo, OttaiConstants.serviceCgm, OttaiConstants.serviceAuth,
+            OttaiConstants.serviceDestructive
+        ])
+        let generation = connectionGeneration
+        runOnCentralQueue(after: Self.activationDiscoveryTimeout) { [weak self] in
+            guard let self = self, !self.released, self.connectionGeneration == generation, self.activationDiscoveryPending else { return }
+            self.logLine("in startActivation, the services were not discovered again in time, writing with the handles at hand", type: .error)
+            self.activationDiscoveryFinished()
+        }
+    }
+
+    private func activationDiscoveryFinished() {
+        activationDiscoveryPending = false
+        activationServicesPending.removeAll()
+        writeActivationStep()
+    }
+
+    private static func characteristicUUID(for step: OttaiActivationStep) -> CBUUID {
+        switch step {
+        case .clock: return OttaiConstants.charCurrentTime
+        case .lifetime: return OttaiConstants.charMaxActiveTime
+        case .retention: return OttaiConstants.charDestructive
+        case .command, .confirming: return OttaiConstants.charCommand
+        }
+    }
+
+    /// Glucy `writeRtc`, `writeMaxActiveTime`, `writeDestructionTime` and `writeActivateCmd`.
+    private func writeActivationStep() {
+        guard !released, let run = activation, let step = run.step, run.isWriting else { return }
+        guard let loaded = materials, !sessionKeyHex.isEmpty else {
+            failActivation(.noMaterial)
+            return
+        }
+
+        let payload: [UInt8]?
+        switch step {
+        case .clock:
+            // nothing is written unless every characteristic the activation needs is there
+            let needed = [OttaiConstants.charCurrentTime, OttaiConstants.charDestructive, OttaiConstants.charCommand]
+            guard needed.allSatisfy({ characteristics[$0] != nil }) else {
+                failActivation(.missingCharacteristic)
+                return
+            }
+            payload = OttaiActivationPayload.clock(unixSeconds: Int64(Date().timeIntervalSince1970))
+        case .lifetime:
+            guard characteristics[OttaiConstants.charMaxActiveTime] != nil else {
+                // some firmwares have none
+                logLine("in writeActivationStep, no lifetime characteristic, going on without it")
+                activation?.writeAccepted()
+                writeActivationStep()
+                return
+            }
+            logLine("in writeActivationStep, offering a lifetime of \(run.lifetimeMs / 86_400_000) days")
+            payload = OttaiActivationPayload.lifetime(ms: run.lifetimeMs, sessionKeyHex: sessionKeyHex)
+        case .retention:
+            payload = OttaiActivationPayload.retention(retainTimeMs: loaded.retainTimeMs ?? 0)
+        case .command, .confirming:
+            payload = OttaiActivationPayload.command(sessionKeyHex: sessionKeyHex)
+        }
+
+        let uuid = Self.characteristicUUID(for: step)
+        guard let bytes = payload, let characteristic = characteristics[uuid],
+              writeCharacteristic(uuid, bytes, logPayload: false) else {
+            failActivation(.writeRefused)
+            return
+        }
+        logLine("in writeActivationStep, writing \(step), length \(bytes.count)")
+        noteActivity()
+        if !characteristic.properties.contains(.write) {
+            let generation = connectionGeneration
+            runOnCentralQueue(after: Self.unansweredWriteDelay) { [weak self] in
+                guard let self = self, !self.released, self.connectionGeneration == generation, self.activation?.step == step else { return }
+                self.activationWriteAccepted()
+            }
+        }
+    }
+
+    private func activationWriteAnswered(_ uuid: CBUUID, error: Error?) {
+        guard let run = activation, let step = run.step, run.isWriting, Self.characteristicUUID(for: step) == uuid else { return }
+        guard let error = error else {
+            activationWriteAccepted()
+            return
+        }
+        logLine("in activationWriteAnswered, \(step) was refused: \(error.localizedDescription)", type: .error)
+        if step == .lifetime, activation?.lifetimeRefused() == true {
+            // Glucy signs in again before it offers the next shorter length
+            problemNotedOnThisLink = true
+            disconnect()
+            return
+        }
+        failActivation(step == .lifetime ? .lifetimeRefused : .writeRefused)
+    }
+
+    private func activationWriteAccepted() {
+        guard let run = activation, let step = run.step, run.isWriting else { return }
+        if step == .lifetime {
+            // the sensor holds it now, whatever happens next (Glucy `markMaxActiveAccepted`)
+            state.activatedMaxActiveMs = run.lifetimeMs
+            persistState()
+        }
+        activation?.writeAccepted()
+        if step == .command {
+            activationCommandAccepted()
+        } else {
+            writeActivationStep()
+        }
+    }
+
+    /// The sensor took the command: what is known of an earlier session says nothing about this one, and
+    /// the command status is read until the sensor says it is running.
+    private func activationCommandAccepted() {
+        logLine("in activationCommandAccepted, the activate command was accepted")
+        activationCommandOnThisLink = true
+        setActivationStatus(.confirming)
+        startSessionOver()
+        scheduleActivationConfirmation(after: Self.firstConfirmDelay)
+    }
+
+    /// Glucy `markActivationCommandSent`: the start of an earlier activation and its stream do not date this one.
+    private func startSessionOver() {
+        state.pipeline = OttaiPersistedPipeline()
+        state.announcedStartAtMs = 0
+        state.lastReadingDate = nil
+        state.lastReadingMgdl = nil
+        state.lastRawCurrent = nil
+        state.lastTemperatureC = nil
+        persistState()
+        if var loaded = materials, loaded.activeTimeMs != 0 {
+            loaded.activeTimeMs = 0
+            materials = loaded
+            if !materialsFromPending, let address = deviceAddress {
+                OttaiMaterialsStore.save(loaded, address: address)
+            }
+        }
+        pipeline = OttaiPipeline()
+        pipelineSensorId = materials?.sensorId
+        liveDelivered = OttaiLruMap<Int64>(capacity: 64)
+        historyChain = OttaiHistoryChain()
+        historyChecked = false
+        initialHistoryAttempt = 0
+        pendingGaps.removeAll()
+    }
+
+    private func scheduleActivationConfirmation(after delay: TimeInterval) {
+        let generation = connectionGeneration
+        runOnCentralQueue(after: delay) { [weak self] in
+            guard let self = self, !self.released, self.connectionGeneration == generation,
+                  self.activation?.step == .confirming else { return }
+            guard self.activation?.nextConfirmRead() == true, self.readCharacteristic(OttaiConstants.charCommand) else {
+                // the status after a new sign-in decides
+                self.problemNotedOnThisLink = true
+                self.disconnect()
+                return
+            }
+        }
+    }
+
+    private func handleActivationConfirmation(_ status: Int) {
+        if status == 3 {
+            logLine("in handleActivationConfirmation, the sensor says it is running")
+            endActivation(status: .activated)
+            state.problem = nil
+            state.problemDate = nil
+            persistState()
+            phase = .streaming
+            if !streamingStarted {
+                startStreaming(warmup: TimeInterval(OttaiConstants.warmupSuppressMs) / 1000)
+            }
+            return
+        }
+        if activation?.confirmsAgain(commandOnThisLink: activationCommandOnThisLink) == true {
+            scheduleActivationConfirmation(after: Self.confirmRetryDelay)
+            return
+        }
+        // the sensor still does not run after a new sign-in
+        failActivation(.notConfirmed, dropsLink: false)
+        if OttaiConstants.commandNeedsActivation(status) {
+            noteProblem(.sensorNotActivated)
+        }
+        disconnect()
     }
 
     // MARK: - cgm-info and lifetime
@@ -1837,3 +2199,35 @@ class CGMOttaiTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     func getCBUUID_Receive() -> String { return OttaiConstants.charGlucoseLive.uuidString }
 }
+
+// MARK: - NFC wake
+
+#if canImport(CoreNFC)
+/// Wakes a sensor with the NFC field (Glucy `OttaiNfc`): Glucy asks for such a tap before the sensors sold
+/// in China and by Syai are activated. Nothing is read from or written to the tag.
+final class OttaiNfcWake: NSObject, NFCTagReaderSessionDelegate {
+    static let shared = OttaiNfcWake()
+    static var isAvailable: Bool { return NFCTagReaderSession.readingAvailable }
+    private var session: NFCTagReaderSession?
+
+    /// Shows the system NFC sheet; the field is on while it is up.
+    func wake() {
+        guard NFCTagReaderSession.readingAvailable,
+              let session = NFCTagReaderSession(pollingOption: [.iso14443, .iso15693], delegate: self, queue: .main) else { return }
+        session.alertMessage = Texts_BluetoothPeripheralView.ottaiNfcWakeHold
+        self.session = session
+        session.begin()
+    }
+
+    func tagReaderSessionDidBecomeActive(_ session: NFCTagReaderSession) {}
+
+    func tagReaderSession(_ session: NFCTagReaderSession, didInvalidateWithError error: Error) {
+        if self.session === session { self.session = nil }
+    }
+
+    func tagReaderSession(_ session: NFCTagReaderSession, didDetect tags: [NFCTag]) {
+        session.alertMessage = Texts_BluetoothPeripheralView.ottaiNfcWakeDone
+        session.invalidate()
+    }
+}
+#endif

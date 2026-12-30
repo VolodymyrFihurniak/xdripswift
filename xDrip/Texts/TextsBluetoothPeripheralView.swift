@@ -868,7 +868,7 @@ extension Texts_BluetoothPeripheralView {
 extension Texts_BluetoothPeripheralView {
 
     static let ottaiScanNoticeTitle = NSLocalizedString("ottai.scanNoticeTitle", tableName: filename, bundle: .main, value: "Ottai Sensor Connection", comment: "Title of the notice shown before scanning for an Ottai sensor")
-    static let ottaiScanNoticeMessage = NSLocalizedString("ottai.scanNoticeMessage", tableName: filename, bundle: .main, value: "This app connects directly to an Ottai sensor over Bluetooth and never contacts the manufacturer's online service. That service is what issues the keys and the glucose coefficients of a sensor, so they must be imported first (see the sensor material section on this screen). The Ottai sensors found nearby are listed with their signal strength, pick yours. A sensor whose signature does not match the imported material is rejected.\n\nBefore scanning, close the manufacturer's app: a sensor talks to one phone at a time. A sensor that is not activated yet is not activated here; use the manufacturer's app for that.\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.", comment: "Notice shown before scanning for an Ottai sensor")
+    static let ottaiScanNoticeMessage = NSLocalizedString("ottai.scanNoticeMessage", tableName: filename, bundle: .main, value: "This app connects directly to an Ottai sensor over Bluetooth and never contacts the manufacturer's online service. That service is what issues the keys and the glucose coefficients of a sensor, so they must be imported first (see the sensor material section on this screen). The Ottai sensors found nearby are listed with their signal strength, pick yours. A sensor whose signature does not match the imported material is rejected.\n\nBefore scanning, close the manufacturer's app: a sensor talks to one phone at a time. A new sensor that is not activated yet can be activated from its device screen once it is added.\n\nScanning works only while this app is open. This driver has not been tried on a real sensor.", comment: "Notice shown before scanning for an Ottai sensor")
     static let ottaiMaterialSectionTitle = NSLocalizedString("ottai.materialSectionTitle", tableName: filename, bundle: .main, value: "Sensor material", comment: "Title of the section with the imported Ottai sensor keys and coefficients")
     static let ottaiMaterialAddFooter = NSLocalizedString("ottai.materialAddFooter", tableName: filename, bundle: .main, value: "Copy the sensor material (the JSON that JugglucoNG exports), then tap Import. Scanning needs it.", comment: "Footer of the sensor material section while adding an Ottai sensor")
     static let ottaiMaterialRow = NSLocalizedString("ottai.materialRow", tableName: filename, bundle: .main, value: "Sensor material", comment: "Ottai device screen row")
@@ -916,7 +916,7 @@ extension Texts_BluetoothPeripheralView {
     static let ottaiProblemReadFailed = NSLocalizedString("ottai.problemReadFailed", tableName: filename, bundle: .main, value: "A value could not be read from the sensor", comment: "Ottai link problem")
     static let ottaiProblemAuthRejected = NSLocalizedString("ottai.problemAuthRejected", tableName: filename, bundle: .main, value: "The sensor rejected the handshake", comment: "Ottai link problem")
     static let ottaiProblemSessionKeyFailed = NSLocalizedString("ottai.problemSessionKeyFailed", tableName: filename, bundle: .main, value: "The session key could not be derived", comment: "Ottai link problem")
-    static let ottaiProblemSensorNotActivated = NSLocalizedString("ottai.problemSensorNotActivated", tableName: filename, bundle: .main, value: "The sensor is not activated; use the manufacturer's app", comment: "Ottai link problem")
+    static let ottaiProblemSensorNotActivated = NSLocalizedString("ottai.problemSensorNotActivated", tableName: filename, bundle: .main, value: "The sensor is not activated", comment: "Ottai link problem")
     static let ottaiProblemSensorEnded = NSLocalizedString("ottai.problemSensorEnded", tableName: filename, bundle: .main, value: "The sensor session has ended", comment: "Ottai link problem")
     static let ottaiProblemCommandStatusUnreadable = NSLocalizedString("ottai.problemCommandStatusUnreadable", tableName: filename, bundle: .main, value: "The sensor state could not be read", comment: "Ottai link problem")
     static let ottaiProblemLinkSilent = NSLocalizedString("ottai.problemLinkSilent", tableName: filename, bundle: .main, value: "The sensor went silent", comment: "Ottai link problem")
@@ -924,6 +924,44 @@ extension Texts_BluetoothPeripheralView {
     static let ottaiProblemFrameNotDecryptable = NSLocalizedString("ottai.problemFrameNotDecryptable", tableName: filename, bundle: .main, value: "Data frames could not be decrypted", comment: "Ottai link problem")
     static let ottaiProblemNoExpression = NSLocalizedString("ottai.problemNoExpression", tableName: filename, bundle: .main, value: "The material has no usable glucose expression", comment: "Ottai link problem")
     static let ottaiProblemStaleSessionKey = NSLocalizedString("ottai.problemStaleSessionKey", tableName: filename, bundle: .main, value: "Unreadable data: another app may be using the sensor", comment: "Ottai link problem")
+
+    static let ottaiActivate = NSLocalizedString("ottai.activate", tableName: filename, bundle: .main, value: "Activate the new sensor", comment: "Ottai device screen row")
+    static let ottaiActivateConfirmTitle = NSLocalizedString("ottai.activateConfirmTitle", tableName: filename, bundle: .main, value: "Activate this sensor?", comment: "Confirmation title before activating an Ottai sensor")
+    static let ottaiActivateConfirmMessage = NSLocalizedString("ottai.activateConfirmMessage", tableName: filename, bundle: .main, value: "This starts the sensor's life and cannot be undone. Activate only a new sensor that is already applied and that you will follow with this app, not with the manufacturer's app. Keep the phone next to it until the activation is confirmed. This driver has not been tried on a real sensor.", comment: "Confirmation message before activating an Ottai sensor")
+    static let ottaiActivateConfirmButton = NSLocalizedString("ottai.activateConfirmButton", tableName: filename, bundle: .main, value: "Activate", comment: "Button that activates an Ottai sensor")
+    static let ottaiActivationRow = NSLocalizedString("ottai.activationRow", tableName: filename, bundle: .main, value: "Activation", comment: "Ottai device screen row")
+    static let ottaiActivationWaiting = NSLocalizedString("ottai.activationWaiting", tableName: filename, bundle: .main, value: "Waiting for the sensor", comment: "Ottai activation status")
+    static let ottaiActivationWriting = NSLocalizedString("ottai.activationWriting", tableName: filename, bundle: .main, value: "Activating", comment: "Ottai activation status")
+    static let ottaiActivationConfirming = NSLocalizedString("ottai.activationConfirming", tableName: filename, bundle: .main, value: "Waiting for the sensor to confirm", comment: "Ottai activation status")
+    static let ottaiActivationDone = NSLocalizedString("ottai.activationDone", tableName: filename, bundle: .main, value: "Activated, the first reading comes after 10 minutes", comment: "Ottai activation status")
+    static let ottaiActivationNoMaterial = NSLocalizedString("ottai.activationNoMaterial", tableName: filename, bundle: .main, value: "Not activated: import the sensor material first", comment: "Ottai activation status")
+    static let ottaiActivationNoExpression = NSLocalizedString("ottai.activationNoExpression", tableName: filename, bundle: .main, value: "Not activated: the material cannot give glucose values", comment: "Ottai activation status")
+    static let ottaiActivationNotAnswered = NSLocalizedString("ottai.activationNotAnswered", tableName: filename, bundle: .main, value: "Not activated: the sensor did not answer in time", comment: "Ottai activation status")
+    static let ottaiActivationLinkLost = NSLocalizedString("ottai.activationLinkLost", tableName: filename, bundle: .main, value: "Not activated: the connection was lost", comment: "Ottai activation status")
+    static let ottaiActivationMissing = NSLocalizedString("ottai.activationMissing", tableName: filename, bundle: .main, value: "Not activated: the sensor lacks a setting the activation needs", comment: "Ottai activation status")
+    static let ottaiActivationWriteRefused = NSLocalizedString("ottai.activationWriteRefused", tableName: filename, bundle: .main, value: "Not activated: the sensor refused a setting", comment: "Ottai activation status")
+    static let ottaiActivationLifetimeRefused = NSLocalizedString("ottai.activationLifetimeRefused", tableName: filename, bundle: .main, value: "Not activated: the sensor refused every lifetime", comment: "Ottai activation status")
+    static let ottaiActivationNotConfirmed = NSLocalizedString("ottai.activationNotConfirmed", tableName: filename, bundle: .main, value: "The sensor did not confirm the activation", comment: "Ottai activation status")
+    static let ottaiNfcWake = NSLocalizedString("ottai.nfcWake", tableName: filename, bundle: .main, value: "Wake the sensor with NFC", comment: "Ottai row that opens an NFC session")
+    static let ottaiNfcWakeHold = NSLocalizedString("ottai.nfcWakeHold", tableName: filename, bundle: .main, value: "Hold the top of the iPhone to the sensor.", comment: "Message of the NFC sheet that wakes an Ottai sensor")
+    static let ottaiNfcWakeDone = NSLocalizedString("ottai.nfcWakeDone", tableName: filename, bundle: .main, value: "Sensor detected.", comment: "Message of the NFC sheet after it found an Ottai sensor")
+
+    static func ottaiActivationStatusText(_ status: OttaiActivationStatus) -> String {
+        switch status {
+        case .waitingForSensor: return ottaiActivationWaiting
+        case .writing: return ottaiActivationWriting
+        case .confirming: return ottaiActivationConfirming
+        case .activated: return ottaiActivationDone
+        case .failed(.noMaterial): return ottaiActivationNoMaterial
+        case .failed(.noExpression): return ottaiActivationNoExpression
+        case .failed(.notAnswered): return ottaiActivationNotAnswered
+        case .failed(.linkLost): return ottaiActivationLinkLost
+        case .failed(.missingCharacteristic): return ottaiActivationMissing
+        case .failed(.writeRefused): return ottaiActivationWriteRefused
+        case .failed(.lifetimeRefused): return ottaiActivationLifetimeRefused
+        case .failed(.notConfirmed): return ottaiActivationNotConfirmed
+        }
+    }
 
     static func ottaiProblem(_ problem: OttaiLinkProblem) -> String {
         switch problem {

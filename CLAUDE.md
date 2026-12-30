@@ -612,8 +612,12 @@ not match the material rejects the peripheral for good (address kept in `OttaiDe
 still creates a Core Data peripheral for it before the handshake (accepted). iOS has no MAC (the 12-digit sensor id comes from the material), no bond-state API, no way to tell a
 read from a notification of `2AA7` (reads in flight counter), and a 185-byte MTU against Android's 247 (history frames may arrive truncated: the largest untested risk). The
 transmitter owns its copy of the state: the screen calls `sensorMaterialsDidChange(removed:)` instead of writing the store. Skipped on purpose: the cloud, firmware/OTA,
-activation of a new sensor (command status 0-2 only hangs up and retries after 5 minutes), NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
+the NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
 provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery.
+**Activation** (Glucy 777bbc43a, device screen, **irreversible**, uncompiled, never tried): only on the person's confirmed request (`activateSensor`), kept in memory, dropped after 10 min
+(`OttaiActivation`), rediscovery, then time → encrypted lifetime (`activationLifetimeCandidatesMs`, a refusal re-signs and offers the next shorter) → retain time (`retainTimeMs`, else 48 h) to
+`84C5B711…` → encrypted `0x03`; command status read until 3; a link lost while writing fails it (never retried alone); writes nothing without the needed characteristics. **Wake with NFC**
+(`OttaiNfcWake`, CN/Syai sensors) only opens the field. Not ported: ended-sensor reactivation, Syai cloud binding, the woken-sensor rescan.
 
 Sensor accuracy against fingersticks (`docs/sensor-accuracy.md`, xDrip+ `Accuracy.java` / `BloodTest.evaluateAccuracy`, no setting; **uncompiled, never tried on a phone**):
 Statistics → CGM data card from `StatisticsManager.makeSensorAccuracy` (`BgCheck` treatments vs the displayed reading 10 min later, nearest within 5 min, derived on every load,

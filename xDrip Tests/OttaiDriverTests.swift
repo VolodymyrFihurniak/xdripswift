@@ -284,6 +284,17 @@ final class OttaiDriverTests: XCTestCase {
         XCTAssertEqual(OttaiLinkProblem.noExpression.rawValue, "noExpression")
     }
 
+    func testEveryActivationStatusHasADistinctText() {
+        let statuses: [OttaiActivationStatus] = [
+            .waitingForSensor, .writing, .confirming, .activated, .failed(.noMaterial), .failed(.noExpression),
+            .failed(.notAnswered), .failed(.linkLost), .failed(.missingCharacteristic), .failed(.writeRefused),
+            .failed(.lifetimeRefused), .failed(.notConfirmed)
+        ]
+        let texts = statuses.map { Texts_BluetoothPeripheralView.ottaiActivationStatusText($0) }
+        XCTAssertFalse(texts.contains(""))
+        XCTAssertEqual(Set(texts).count, statuses.count)
+    }
+
     func testEveryImportFailureHasADistinctText() {
         let failures: [OttaiMaterials.ImportFailure] = [.notJson, .missingSensorId, .sensorIdNotTwelveHex, .invalidKeys]
         let texts = failures.map { Texts_BluetoothPeripheralView.ottaiImportFailure($0) }

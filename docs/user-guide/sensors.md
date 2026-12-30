@@ -126,7 +126,11 @@ Accuracy has never been compared with a reference. Details: [MQ](../mq.md).
 
 ## Ottai
 
-- **The sensor must already be activated** with the manufacturer's app.
+- A sensor activated with the manufacturer's app works as it is. A **new** sensor can instead be activated
+  from its device screen (**Activate the new sensor**); this cannot be undone and has not been tried on a
+  real sensor.
+- If a new sensor does not show up, try **Wake the sensor with NFC** (in the **Sensor material** section)
+  before you scan.
 - **You need the sensor material:** the keys and coefficients of your sensor, in the JSON format that
   JugglucoNG exports. Copy it, then use **Import from clipboard** in the **Sensor material** section
   before you scan. This app cannot obtain it for you.

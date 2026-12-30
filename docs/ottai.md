@@ -33,8 +33,8 @@ only.
 ## Before you scan
 
 1. Close the manufacturer's app. A sensor talks to one phone at a time.
-2. The sensor has to be **activated** already. This driver does not activate a sensor (see "What is not
-   done"); use the manufacturer's app for that, then close it.
+2. A sensor activated with the manufacturer's app works as it is. A **new** sensor can instead be
+   activated from its device screen once it is added (see "Activating a new sensor").
 3. Import the sensor material of that sensor.
 4. Pick your sensor from the list of nearby sensors. The first connection checks the sensor's
    signature against the imported material and drops a sensor that does not match (see "A sensor that
@@ -68,8 +68,9 @@ for a sensor (format version 1). It is read from the clipboard. The fields the f
 | `activeTimeMs` | The activation time (epoch milliseconds, or seconds when 10 digits or fewer); optional, learned from the stream when missing |
 | `activeExpireTimeMs`, `acceptedMaxActiveMs` | The rated lifetime; optional (15 days when unknown) |
 | `deviceVersion` | Firmware text; optional |
+| `retainTimeMs` | How long the sensor keeps its data after the end, written by an activation; optional (48 hours when missing) |
 
-Other fields JugglucoNG writes (`bleAddress`, calibration values, retain and preheat times, `deviceId`)
+Other fields JugglucoNG writes (`bleAddress`, calibration values, preheat time, `deviceId`)
 are ignored. Import fails with a plain message when the text is not JSON, has no sensor id, the id is
 not 12 hexadecimal digits, or the keys are not valid.
 
@@ -98,9 +99,9 @@ Deleting the peripheral deletes the item.
   forgives the rejection). A sensor that matched before and fails once is only noted; JugglucoNG does
   the same, the sensor's own check decides.
 - **Command status** (`D78D0706…`): 0 to 2 means the sensor is not activated (the driver notes it,
-  hangs up and tries again in 5 minutes), 3 means running, 4 and above means ended (hangs up, tries
-  again in 30 minutes, nothing is published). Without material the app does not touch the radio and
-  looks again after a minute.
+  hangs up and tries again in 5 minutes, unless you asked to activate it), 3 means running, 4 and above
+  means ended (hangs up, tries again in 30 minutes, nothing is published). Without material the app does
+  not touch the radio and looks again after a minute.
 - **Live value**: a read of `2AA7` shortly after the command status, then every 60 seconds (the sensor
   can ask for another interval in its CGM info; the app keeps it for the next connection). The same
   characteristic also notifies; notifications and reads are both decrypted with the session key.
@@ -155,6 +156,34 @@ Deleting the peripheral deletes the item.
   another app using the sensor).
   A reading clears it.
 
+## Activating a new sensor
+
+A port of the activation negotiation of Glucy (formerly JugglucoNG, commit `777bbc43a`). Compared with
+the Kotlin only in the bytes it writes and the lifetimes it offers; **never tried on a sensor**.
+An activation starts the sensor's life and **cannot be undone**.
+
+- The device screen shows **Activate the new sensor** while the sensor says it needs activation. Tapping
+  it asks to confirm. The request lives in memory only and is dropped if the sensor has not signed in
+  within 10 minutes, so it can never start a sensor later. Imported material with an expression is
+  required.
+- After the sign-in the driver discovers the services again and writes, in this order: the phone's time
+  to `2A2B`; the life length (seconds, encrypted) to the lifetime characteristic; the retain time
+  (seconds and `0x04`, in clear) to the service `84C5B711…`; and the activate command `0x03`
+  (encrypted) to the command characteristic. Nothing is written unless the time, retain and command
+  characteristics are all there; some firmwares have no lifetime characteristic.
+- The life lengths offered are the material's own when it is over 30 days, then 30 down to 15 days,
+  then the material's own. A refused length signs in again and offers the next shorter one.
+- The command status is then read until it says running (after 1 s, then every 1.5 s, four times); if
+  it never does, the driver signs in again and reports that the sensor did not confirm.
+- A connection lost while writing ends the activation; it is not repeated on its own. The **Activation**
+  row says what happened.
+- After the activation the driver forgets what it knew of an earlier session, the stream dates the new
+  one, and readings start after the usual 10 minutes.
+- **Wake the sensor with NFC** (add screen and device screen) opens the iOS NFC sheet; nothing is read or
+  written. Glucy asks for such a tap before the sensors sold in China and by Syai are activated. Glucy
+  also notes that a woken Chinese sensor can advertise under a new Bluetooth address; if it does not
+  connect, delete it and add it again.
+
 ## What differs from JugglucoNG because of iOS or the missing cloud
 
 - **No MAC address.** The peripheral is known by its Core Bluetooth identifier. The 12-digit sensor id
@@ -199,9 +228,9 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
   from you.
 - **Firmware update**: `OttaiFirmwareController`, `OttaiFirmwareDiscovery`, `OttaiFirmwareJournal`,
   `OttaiFirmwareSession`, `OttaiOtaPackage`.
-- **Activating a new sensor** (the activation negotiation after command status 0 to 2) and NFC
-  (`OttaiNfc`, `OttaiNfcWakeReminder`: an optional reminder that wakes the connection by tapping the
-  sensor; iOS opens an NFC session only on the user's tap, so it would need its own screen).
+- **Parts of the activation**: reactivating an ended sensor, the cloud binding of a Syai sensor, the
+  scan for a woken sensor under a new address, the reminder to tap (`OttaiNfcWakeReminder`) and the NFC tag dump
+  (`OttaiNfc`).
 - **Ended sensors**: the last history of an ended sensor is not fetched.
 - The Room diff and the history hole ledger that survives a restart (here pending gaps live in memory
   and the first fill reaches back one day at most), the provisional start taken from the CGM-info
@@ -217,6 +246,7 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
 | Services, identity rules, handshake maths, AES-ECB payloads, record parser, expression evaluator, output gate, material format | `xDrip/BluetoothTransmitter/CGM/Ottai/OttaiProtocol.swift` |
 | Timing helpers, stream clock, continuity gate, pipeline, history window and chain, CGM info and lifetime | `xDrip/BluetoothTransmitter/CGM/Ottai/OttaiSession.swift` |
 | Connection, device state store, material store (Keychain), link problems, history engine, delivery to xDrip | `xDrip/BluetoothTransmitter/CGM/Ottai/CGMOttaiTransmitter.swift` |
+| Activation: lifetimes offered and payloads, step machine, writes and confirmation, NFC wake | `OttaiConstants.activationLifetimeCandidatesMs` and `OttaiActivationPayload` (`OttaiProtocol.swift`), `OttaiActivation` (`OttaiSession.swift`), `activateSensor` and `OttaiNfcWake` (`CGMOttaiTransmitter.swift`), `makeOttaiActivationRows` (device screen) |
 | Peripheral and Core Data entity | `xDrip/BluetoothPeripheral/CGM/Ottai/`, model `xdrip v43 Ottai` |
 | Device screen, add-screen material section, scan notice and guard | `BluetoothPeripheralDetailState.swift` (`makeOttaiSections`, `makeOttaiMaterialAddSection`, `importOttaiMaterialsFromClipboard`, `scanPreparationNotice`) |
 | Strings | `Texts_BluetoothPeripheralView` (`ottai*`), `xDrip/Storyboards/{en,uk}.lproj/BluetoothPeripheralView.strings` (`ottai.*`) |

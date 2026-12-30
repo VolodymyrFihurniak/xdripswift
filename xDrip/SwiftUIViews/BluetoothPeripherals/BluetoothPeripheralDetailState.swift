@@ -4750,28 +4750,112 @@ private extension BluetoothPeripheralDetailState {
             )
         ]
 
-        return [
+        var sections = [
             BluetoothPeripheralDetailSection(
                 id: "ottai",
                 title: Texts_BluetoothPeripheralView.ottaiSectionTitle,
                 footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
                 rows: statusRows
-            ),
-            BluetoothPeripheralDetailSection(
-                id: "ottai-material",
-                title: Texts_BluetoothPeripheralView.ottaiMaterialSectionTitle,
-                rows: makeOttaiMaterialRows(materials: materials, bluetoothPeripheral: bluetoothPeripheral)
             )
         ]
+        let activationRows = makeOttaiActivationRows(commandStatus: state.commandStatus, bluetoothPeripheral: bluetoothPeripheral)
+        if !activationRows.isEmpty {
+            sections.append(BluetoothPeripheralDetailSection(id: "ottai-activation", title: nil, rows: activationRows))
+        }
+        sections.append(BluetoothPeripheralDetailSection(
+            id: "ottai-material",
+            title: Texts_BluetoothPeripheralView.ottaiMaterialSectionTitle,
+            rows: makeOttaiMaterialRows(materials: materials, bluetoothPeripheral: bluetoothPeripheral)
+        ))
+        return sections
+    }
+
+    /// Activation of a sensor that says it needs one, and how the activation asked for goes.
+    func makeOttaiActivationRows(commandStatus: Int, bluetoothPeripheral: BluetoothPeripheral) -> [BluetoothPeripheralDetailRow] {
+        let status = ottaiTransmitter(for: bluetoothPeripheral)?.activationStatus
+        let needsActivation = OttaiConstants.commandNeedsActivation(commandStatus)
+        var rows = [BluetoothPeripheralDetailRow]()
+        var inProgress = false
+        switch status {
+        case .waitingForSensor, .writing, .confirming: inProgress = true
+        default: break
+        }
+
+        if needsActivation && !inProgress {
+            rows.append(row(
+                id: "ottai-activate",
+                title: Texts_BluetoothPeripheralView.ottaiActivate,
+                showsDisclosure: true,
+                action: { [weak self] in
+                    self?.confirmOttaiActivation(for: bluetoothPeripheral)
+                }
+            ))
+        }
+        if needsActivation, let wakeRow = makeOttaiNfcWakeRow() {
+            rows.append(wakeRow)
+        }
+        if let status = status {
+            rows.append(row(
+                id: "ottai-activation-status",
+                title: Texts_BluetoothPeripheralView.ottaiActivationRow,
+                detail: Texts_BluetoothPeripheralView.ottaiActivationStatusText(status),
+                detailLineLimit: 3
+            ))
+        }
+        return rows
+    }
+
+    /// Some sensors (sold in China or by Syai) need an NFC tap before they can be activated.
+    func makeOttaiNfcWakeRow() -> BluetoothPeripheralDetailRow? {
+        guard OttaiNfcWake.isAvailable else { return nil }
+        return row(
+            id: "ottai-nfc-wake",
+            title: Texts_BluetoothPeripheralView.ottaiNfcWake,
+            showsDisclosure: true,
+            action: {
+                OttaiNfcWake.shared.wake()
+            }
+        )
+    }
+
+    /// An activation cannot be undone, so it asks first.
+    func confirmOttaiActivation(for bluetoothPeripheral: BluetoothPeripheral) {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.ottaiActivateConfirmTitle,
+            message: Texts_BluetoothPeripheralView.ottaiActivateConfirmMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.ottaiActivateConfirmButton,
+            primaryAction: { [weak self] in
+                guard let self = self else { return }
+                if self.ottaiTransmitter(for: bluetoothPeripheral) == nil {
+                    self.bluetoothPeripheralManager?.connect(to: bluetoothPeripheral)
+                }
+                self.ottaiTransmitter(for: bluetoothPeripheral)?.activateSensor { [weak self] in
+                    self?.refresh()
+                }
+                self.refresh()
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
+    }
+
+    func ottaiTransmitter(for bluetoothPeripheral: BluetoothPeripheral) -> CGMOttaiTransmitter? {
+        return bluetoothPeripheralManager?.getBluetoothTransmitter(
+            for: bluetoothPeripheral,
+            createANewOneIfNecesssary: false
+        ) as? CGMOttaiTransmitter
     }
 
     /// While adding an Ottai sensor: the material the first connection will be checked against.
     func makeOttaiMaterialAddSection() -> BluetoothPeripheralDetailSection {
+        var rows = makeOttaiMaterialRows(materials: OttaiMaterialsStore.loadPending(), bluetoothPeripheral: nil)
+        if let wakeRow = makeOttaiNfcWakeRow() {
+            rows.append(wakeRow)
+        }
         return BluetoothPeripheralDetailSection(
             id: "ottai-material",
             title: Texts_BluetoothPeripheralView.ottaiMaterialSectionTitle,
             footer: Texts_BluetoothPeripheralView.ottaiMaterialAddFooter,
-            rows: makeOttaiMaterialRows(materials: OttaiMaterialsStore.loadPending(), bluetoothPeripheral: nil)
+            rows: rows
         )
     }
 
@@ -4869,11 +4953,7 @@ private extension BluetoothPeripheralDetailState {
 
     /// The transmitter keeps its own copy of the persisted state, so it applies the change itself.
     func notifyOttaiTransmitterOfMaterialChange(for bluetoothPeripheral: BluetoothPeripheral, removed: Bool) {
-        let transmitter = bluetoothPeripheralManager?.getBluetoothTransmitter(
-            for: bluetoothPeripheral,
-            createANewOneIfNecesssary: false
-        ) as? CGMOttaiTransmitter
-        if let transmitter = transmitter {
+        if let transmitter = ottaiTransmitter(for: bluetoothPeripheral) {
             transmitter.sensorMaterialsDidChange(removed: removed)
         } else if !removed {
             // no transmitter yet: creating one connects to the stored address

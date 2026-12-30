@@ -1704,3 +1704,132 @@ final class OttaiSessionKeyMonitorTests: XCTestCase {
         XCTAssertTrue(pipeline.ceilingDistrusted)
     }
 }
+
+// MARK: - activation
+
+/// Expected values come from Glucy's Kotlin (`activationMaxActiveCandidatesMs`, `encryptPayload`,
+/// `encryptActivateCmd`, `intToBytesLE`) run unchanged on the JVM.
+final class OttaiActivationTests: XCTestCase {
+
+    private static let day: Int64 = 24 * 3600 * 1000
+    private static let sessionKey = "7f3a9c01d4e5b6a7c8d9e0f1a2b3c4d5"
+
+    private func candidateDays(_ cloudDays: Int64) -> [Int64] {
+        return OttaiConstants.activationLifetimeCandidatesMs(cloudActiveExpireMs: cloudDays * Self.day).map { $0 / Self.day }
+    }
+
+    func testLifetimeCandidates() {
+        let usual: [Int64] = [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15]
+        for cloud: Int64 in [0, 15, 28, 30, 9, 46] {
+            XCTAssertEqual(candidateDays(cloud), usual, "cloud \(cloud)")
+        }
+        XCTAssertEqual(candidateDays(31), [31] + usual)
+        XCTAssertEqual(candidateDays(40), [40] + usual)
+        XCTAssertEqual(candidateDays(12), usual + [12])
+    }
+
+    func testWritePayloads() throws {
+        XCTAssertEqual(OttaiHex.string(OttaiActivationPayload.clock(unixSeconds: 1_796_731_200)), "40f1176b")
+        let thirtyDays = try XCTUnwrap(OttaiActivationPayload.lifetime(ms: 30 * Self.day, sessionKeyHex: Self.sessionKey))
+        XCTAssertEqual(OttaiHex.string(thirtyDays), "2a827af5c64bac6bb1993cfc91865220")
+        let fifteenDays = try XCTUnwrap(OttaiActivationPayload.lifetime(ms: 15 * Self.day, sessionKeyHex: Self.sessionKey))
+        XCTAssertEqual(OttaiHex.string(fifteenDays), "91cabb0eec263fe7343418885a4cefe1")
+        XCTAssertEqual(OttaiHex.string(OttaiActivationPayload.retention(retainTimeMs: 0)), "00a302000000000004")
+        XCTAssertEqual(OttaiHex.string(OttaiActivationPayload.retention(retainTimeMs: 100_000_000)), "a08601000000000004")
+        let command = try XCTUnwrap(OttaiActivationPayload.command(sessionKeyHex: Self.sessionKey))
+        XCTAssertEqual(OttaiHex.string(command), "6fa17a8455fddb1339bbb9f8b3eebcf8")
+        XCTAssertNil(OttaiActivationPayload.command(sessionKeyHex: ""))
+    }
+
+    func testTheWritesComeInOrderAndEndInTheConfirmation() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        XCTAssertNil(activation.step)
+        activation.begin()
+        XCTAssertEqual(activation.step, .clock)
+        XCTAssertTrue(activation.isWriting)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .lifetime)
+        XCTAssertEqual(activation.lifetimeMs, 30 * Self.day)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .retention)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .command)
+        XCTAssertTrue(activation.isWriting)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .confirming)
+        XCTAssertFalse(activation.isWriting)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .confirming)
+    }
+
+    func testARefusedLifetimeTriesTheNextShorterOneAfterANewSignIn() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        for days: Int64 in [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16] {
+            activation.begin()
+            activation.writeAccepted()
+            XCTAssertEqual(activation.lifetimeMs, days * Self.day)
+            XCTAssertTrue(activation.lifetimeRefused())
+            XCTAssertNil(activation.step)
+            XCTAssertFalse(activation.isWriting)
+        }
+        activation.begin()
+        activation.writeAccepted()
+        XCTAssertEqual(activation.lifetimeMs, 15 * Self.day)
+        XCTAssertFalse(activation.lifetimeRefused(), "nothing shorter is left")
+        XCTAssertEqual(activation.step, .lifetime)
+    }
+
+    func testOnlyARefusedLifetimeIsTriedAgain() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        activation.begin()
+        XCTAssertFalse(activation.lifetimeRefused())
+        XCTAssertEqual(activation.step, .clock)
+    }
+
+    func testOnlyAWaitingRequestExpires() {
+        let requested: Int64 = 5_000_000
+        let late = requested + 10 * 60_000
+        var activation = OttaiActivation(requestedAtMs: requested, cloudActiveExpireMs: 0)
+        XCTAssertFalse(activation.isExpired(at: late - 1))
+        XCTAssertTrue(activation.isExpired(at: late))
+        activation.begin()
+        XCTAssertFalse(activation.isExpired(at: late), "a write on its way is not dropped")
+    }
+
+    func testTheConfirmationIsReadFourTimes() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        XCTAssertFalse(activation.nextConfirmRead())
+        activation.begin()
+        for _ in 0..<4 { activation.writeAccepted() }
+        XCTAssertEqual(activation.step, .confirming)
+        for _ in 0..<4 { XCTAssertTrue(activation.nextConfirmRead()) }
+        XCTAssertFalse(activation.nextConfirmRead())
+    }
+
+    func testAStatusThatDoesNotSayRunningIsReadAgainWhileReadsAreLeft() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        activation.begin()
+        XCTAssertFalse(activation.confirmsAgain(commandOnThisLink: true), "nothing to confirm before the command")
+        for _ in 0..<4 { activation.writeAccepted() }
+        // the link dropped right after the command: the next sign-in still has its reads
+        XCTAssertTrue(activation.confirmsAgain(commandOnThisLink: false))
+        while activation.nextConfirmRead() {}
+        XCTAssertFalse(activation.confirmsAgain(commandOnThisLink: false))
+        // with none left on the command's own link, one more sign-in reads the status
+        XCTAssertTrue(activation.confirmsAgain(commandOnThisLink: true))
+    }
+
+    func testTheMaterialKeepsTheRetainTimeAndOldItemsStillLoad() throws {
+        let keys = String(repeating: "ab", count: 96)
+        let json = "{\"v\":1,\"sensorId\":\"AABBCCDDEEFF\",\"keyAHex\":\"\(keys)\",\"retainTimeMs\":259200000}"
+        XCTAssertEqual(OttaiMaterials.parse(json: json).materials?.retainTimeMs, 259_200_000)
+        let without = "{\"v\":1,\"sensorId\":\"AABBCCDDEEFF\",\"keyAHex\":\"\(keys)\"}"
+        let parsed = try XCTUnwrap(OttaiMaterials.parse(json: without).materials)
+        XCTAssertNil(parsed.retainTimeMs)
+        // an item the earlier build saved to the Keychain has no such key
+        var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(parsed)) as? [String: Any])
+        stored.removeValue(forKey: "retainTimeMs")
+        let decoded = try JSONDecoder().decode(OttaiMaterials.self, from: JSONSerialization.data(withJSONObject: stored))
+        XCTAssertEqual(decoded, parsed)
+    }
+}
