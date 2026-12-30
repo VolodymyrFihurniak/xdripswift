@@ -16,7 +16,7 @@ Devices → **+** → CGM → **Anytime**. A notice explains the preparation, th
 every advertisement whose name belongs to a supported family and connects to the one you tap. Scanning runs in the foreground
 only; once a transmitter is known the app reconnects to its address. The device screen shows the
 family, Bluetooth name, transmitter version, whether it is bound to this phone, the sensor code (when
-one is known; a CT4 has its own section to enter it), session start, expected end, latest record number, battery, last reading, working and
+one is known), session start, expected end, latest record number, battery, last reading, working and
 baseline currents, temperature, counter electrode voltage, and the last link problem.
 
 ## Families

@@ -534,8 +534,8 @@ Own Core Data entity `ICan` (model `xdrip v39 iCan` = v38 + entity, only a link 
 no service filter, every name that looks like an iCan sensor goes into the add screen's list of nearby sensors (picker, see "Sensor
 discovery list" below). A status read that says idle is no "sensor not started" while the counter runs (`ICanLauncherPolicy`), and a live
 frame's launcher byte corrects the stored state. Skipped on purpose: vendor cloud and
-provisioning, native-library rebuild, finger calibration (CE), battery, original-history RACP phase, direct 16-bit encoding, ENDED
-28-day cap, `0x1A`/`F2`/`F7` writes, history beyond 24 h. JugglucoNG's hyphenated `h6-14/15/7` checks never
+provisioning, native-library rebuild, finger calibration (CE), battery, original-history import (read only for the skin temperature),
+direct 16-bit encoding, ENDED 28-day cap, `0x1A`/`F2`/`F7` writes. JugglucoNG's hyphenated `h6-14/15/7` checks never
 match and are ported as they are.
 iCan history (Glucy `777bbc43a`, 2026-12-30; Linux tests and a simulation only): `ICanHistoryLedger` (in `ICanDeviceState.history`) is the
 account of delivered sequences. The last 24 h come first (readings before `lowest`, holes, the tail after `newest`, `floor`), then the rest of
@@ -547,6 +547,10 @@ reaching-back transfer is delivered in pieces of 240; history times snap to the 
 them as duplicates (150 s rule). `RootApplicationCoordinator` skips iCan backfill that repeats an earlier sensor entry's reading (sensor added
 again) and writes the Troubleshooting log only for readings of the last 24 h (every transmitter). Kotlin vectors:
 `tools/ican_history_reference/run.py <Glucy clone> <ref>`, ledger numbers: `ledger.py`.
+iCan skin temperature (`ICanTemperaturePolicy`, Glucy `maybeRequestTemperatureHistory`, display only): the original records of the last
+30 min, asked 10-20 s after a live frame, at most every 15 min, modern command only, never while glucose history runs (and a glucose
+request waits for it); refusal or no answer (8 s) pauses it 6 h, no answer also retires history for that link. Values go to
+`SibionicsSkinTemperatureStore` (`sample(date:celsius:)`, the same as the AiDex branch's).
 
 AiDex X / LinX CGM (`docs/aidex.md`, JugglucoNG `drivers/aidex`; **uncompiled, never tried on a real sensor**):
 `xDrip/BluetoothTransmitter/CGM/AiDex/AiDexProtocol.swift` (pure: serial-derived MD5 secret/IV, AES-128-CFB, CRC-8/MAXIM and CRC-16, F001/F002/F003

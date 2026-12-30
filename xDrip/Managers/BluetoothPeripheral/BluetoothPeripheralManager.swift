@@ -1791,8 +1791,9 @@ extension BluetoothPeripheralManager: BluetoothPeripheralManaging {
             Sibionics2Configuration.setManualSensitivity(nil, for: bluetoothPeripheral.blePeripheral.address)
             Sibionics2DeviceStatus.clear(for: bluetoothPeripheral.blePeripheral.address)
             Sibionics2ConnectionLog.clear(for: bluetoothPeripheral.blePeripheral.address)
-            SibionicsSkinTemperatureStore.clear(for: bluetoothPeripheral.blePeripheral.address)
         }
+        // every sensor that reports a skin temperature keeps its own history
+        SibionicsSkinTemperatureStore.clear(for: bluetoothPeripheral.blePeripheral.address)
 
         // a Dexcom transmitter that is added again starts with the preemptive session restart off
         if bluetoothPeripheral.bluetoothPeripheralType() == .DexcomType, let transmitterID = bluetoothPeripheral.blePeripheral.transmitterId {

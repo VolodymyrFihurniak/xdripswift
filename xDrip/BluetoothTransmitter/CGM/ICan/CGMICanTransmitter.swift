@@ -114,6 +114,20 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         var software: String?
     }
 
+    /// The newest live reading, which a temperature request is timed and dated by
+    private struct LiveFrame {
+        let sequence: Int
+        let date: Date
+        let receivedAt: Date
+    }
+
+    /// A request for the original records that is waiting for its answer
+    private struct TemperatureRequest {
+        let token: Int
+        let start: Int
+        let frame: LiveFrame
+    }
+
     private struct SampleToDeliver {
         let sequence: Int
         let date: Date
@@ -213,6 +227,10 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var historyReceived = 0
     private var historyNew = 0
     private var historyRefusedUntil: Date?
+    private var lastLiveFrame: LiveFrame?
+    private var temperatureRequest: TemperatureRequest?
+    private var temperatureRequestCount = 0
+    private var temperatureNextAt = Date.distantPast
     /// A transfer went quiet or could not be written: nothing new is asked on this link
     private var historyRetiredOnLink = false
     /// A completed transfer of this link reached this sequence: what it left out above the newest
@@ -315,6 +333,8 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         historyToken += 1
         historyActive = false
         historyBuffer.removeAll()
+        lastLiveFrame = nil
+        temperatureRequest = nil
         phase = .connecting
     }
 
@@ -726,7 +746,10 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
         super.peripheral(peripheral, didWriteValueFor: characteristic, error: error)
         guard error != nil else { return }
 
-        if characteristic.uuid == ICanGATT.racp, historyActive {
+        if characteristic.uuid == ICanGATT.racp, temperatureRequest != nil {
+            historyRetiredOnLink = true
+            finishTemperatureRequest()
+        } else if characteristic.uuid == ICanGATT.racp, historyActive {
             noteProblem(.historyRefused)
             historyRetiredOnLink = true
             finishHistory(.interrupted)
@@ -739,13 +762,19 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     private func handleMeasurement(_ bytes: [UInt8]) {
         if ICanParser.isSnNotification(bytes) {
-            handleSnBatch(bytes)
+            if temperatureRequest != nil {
+                handleTemperatureBatch(bytes)
+            } else {
+                handleSnBatch(bytes)
+            }
             return
         }
         guard authenticated, let challenge = challenge else { return }
 
         if bytes.count == ICanConstants.aesBlockSize {
-            if historyActive {
+            if temperatureRequest != nil {
+                handleTemperatureRecord(bytes, challenge: challenge)
+            } else if historyActive {
                 handleRawHistoryRecord(bytes, challenge: challenge)
             }
             return
@@ -759,8 +788,12 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
             warmupMinutes: profile.warmupMinutes
         ) else {
             // an encrypted history frame has the live shape but another subtype
-            if historyActive && bytes.count >= ICanConstants.liveFrameSize {
-                handleRawHistoryRecord(bytes, challenge: challenge)
+            if bytes.count >= ICanConstants.liveFrameSize {
+                if temperatureRequest != nil {
+                    handleTemperatureRecord(bytes, challenge: challenge)
+                } else if historyActive {
+                    handleRawHistoryRecord(bytes, challenge: challenge)
+                }
             }
             return
         }
@@ -815,6 +848,7 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
             ledger.record(reading.sequence, date: timestamp, interval: interval)
             persistLedger()
             deliver([SampleToDeliver(sequence: reading.sequence, date: timestamp, mgdl: reading.mgdl)], live: true)
+            scheduleTemperatureRequest(after: LiveFrame(sequence: reading.sequence, date: timestamp, receivedAt: now))
         }
         // asks for a gap this frame revealed, or one that is due again
         startHistoryIfPossible()
@@ -852,7 +886,7 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     /// Asks for what the ledger says is due; a request returns everything from its start on.
     private func startHistoryIfPossible() {
-        guard authenticated, setupStarted, !historyActive, !historyRetiredOnLink else { return }
+        guard authenticated, setupStarted, !historyActive, temperatureRequest == nil, !historyRetiredOnLink else { return }
         guard racpIndicating, measurementNotifying, statusRead, sessionStartRead else { return }
         guard let counter = clock.counter, counter > 0 else { return }
         let now = Date()
@@ -917,6 +951,10 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
 
     private func handleRacp(_ bytes: [UInt8]) {
         guard let code = ICanParser.parseRacpResultCode(bytes) else { return }
+        if temperatureRequest != nil {
+            handleTemperatureResult(code)
+            return
+        }
         guard historyActive else { return }
 
         if code == ICanConstants.racpResultSuccess || code == ICanConstants.racpResultNoData {
@@ -1092,6 +1130,112 @@ class CGMICanTransmitter: BluetoothTransmitter, CGMTransmitter {
 
         // an older gap, or readings that came in the meantime, are asked next
         if outcome == .completed { startHistoryIfPossible() }
+    }
+
+    // MARK: - skin temperature (original records)
+
+    private func scheduleTemperatureRequest(after frame: LiveFrame) {
+        lastLiveFrame = frame
+        let generation = connectionGeneration
+        runOnCentralQueue(after: ICanTemperaturePolicy.delayAfterLiveFrame) { [weak self] in
+            guard let self = self, self.connectionGeneration == generation, self.lastLiveFrame?.sequence == frame.sequence else { return }
+            self.requestTemperatureIfDue(now: Date())
+        }
+    }
+
+    /// Asks for the original records of the last half hour, which carry the skin temperature, in the
+    /// quiet stretch after a live frame. Only when no glucose history is asked for: RACP answers carry
+    /// no request number (Glucy `maybeRequestTemperatureHistory`).
+    private func requestTemperatureIfDue(now: Date) {
+        guard authenticated, setupStarted, racpIndicating, measurementNotifying,
+              let racp = characteristics[ICanGATT.racp], let frame = lastLiveFrame else { return }
+        guard !historyActive, temperatureRequest == nil, !historyRetiredOnLink, historyRefusedUntil.map({ now >= $0 }) ?? true else { return }
+        guard startsWithModernCommand, launcherState == ICanConstants.launcherStateRunning, now >= temperatureNextAt else { return }
+        let interval = profile.readingIntervalMinutes
+        guard frame.sequence >= interval,
+              ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: now.timeIntervalSince(frame.receivedAt), readingInterval: interval) else { return }
+
+        temperatureRequestCount += 1
+        let request = TemperatureRequest(
+            token: temperatureRequestCount,
+            start: ICanTemperaturePolicy.startSequence(anchor: frame.sequence, interval: interval),
+            frame: frame
+        )
+        temperatureRequest = request
+        temperatureNextAt = now.addingTimeInterval(ICanTemperaturePolicy.requestInterval)
+        trace("in requestTemperatureIfDue, original records from sequence %{public}d", log: log, category: ConstantsLog.categoryCGMICan, type: .info, request.start)
+        let command = ICanParser.racpReportFromOriginal(offset: request.start)
+        guard writeDataToPeripheral(data: Data(command), characteristicToWriteTo: racp, type: .withResponse) else {
+            temperatureRequest = nil
+            return
+        }
+        let generation = connectionGeneration
+        runOnCentralQueue(after: ICanTemperaturePolicy.answerTimeout) { [weak self] in
+            guard let self = self, self.connectionGeneration == generation, self.temperatureRequest?.token == request.token else { return }
+            trace("in temperature request timeout", log: self.log, category: ConstantsLog.categoryCGMICan, type: .info)
+            // a late answer must not answer a glucose request
+            self.historyRetiredOnLink = true
+            self.temperatureNextAt = Date().addingTimeInterval(ICanTemperaturePolicy.refusedInterval)
+            self.finishTemperatureRequest()
+        }
+    }
+
+    private func handleTemperatureResult(_ code: Int) {
+        switch code {
+        case ICanConstants.racpResultSuccess, ICanConstants.racpResultNoData:
+            finishTemperatureRequest()
+        case ICanConstants.racpResultNotSupported, ICanConstants.racpResultFailed:
+            trace("in handleTemperatureResult, the sensor refused the original records", log: log, category: ConstantsLog.categoryCGMICan, type: .info)
+            temperatureNextAt = Date().addingTimeInterval(ICanTemperaturePolicy.refusedInterval)
+            finishTemperatureRequest()
+        default:
+            break
+        }
+    }
+
+    private func finishTemperatureRequest() {
+        temperatureRequest = nil
+        // glucose history waited for the request
+        startHistoryIfPossible()
+    }
+
+    private func handleTemperatureBatch(_ bytes: [UInt8]) {
+        guard let challenge = challenge, let batch = ICanParser.parseSnHistoryBatch(
+            bytes,
+            challenge: challenge,
+            direct: false,
+            launcherSerial: identity.rawSerial,
+            softwareVersion: identity.software,
+            readingIntervalMinutes: profile.readingIntervalMinutes
+        ) else { return }
+        recordTemperatures(batch.records)
+    }
+
+    private func handleTemperatureRecord(_ bytes: [UInt8], challenge: [UInt8]) {
+        guard let record = ICanParser.parseEncryptedHistoryRecord(
+            bytes,
+            challenge: challenge,
+            readingOriginalHistory: true,
+            direct: false,
+            launcherSerial: identity.rawSerial,
+            softwareVersion: identity.software,
+            warmupMinutes: profile.warmupMinutes
+        ) else { return }
+        recordTemperatures([record])
+    }
+
+    /// Display only: the store feeds the device screen and the Statistics temperature card.
+    private func recordTemperatures(_ records: [ICanHistoryRecord]) {
+        guard let request = temperatureRequest, let address = deviceAddress else { return }
+        let samples = ICanTemperaturePolicy.temperatures(
+            records,
+            from: request.start,
+            anchorSequence: request.frame.sequence,
+            anchorDate: request.frame.date,
+            now: Date()
+        ).compactMap { SibionicsSkinTemperatureStore.sample(date: $0.date, celsius: $0.celsius) }
+        guard !samples.isEmpty else { return }
+        SibionicsSkinTemperatureStore.record(samples, for: address)
     }
 
     // MARK: - delivery to xDrip

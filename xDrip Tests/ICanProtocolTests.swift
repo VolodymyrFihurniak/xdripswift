@@ -897,3 +897,43 @@ final class ICanHistoryLedgerTests: XCTestCase {
         XCTAssertTrue(ledger.isMissing(303))
     }
 }
+
+// Expected values from a Python port of Glucy's request and dating rules (`maybeRequestTemperatureHistory`,
+// `storeOriginalTemperature`).
+final class ICanTemperaturePolicyTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    private func record(_ sequence: Int, _ celsius: Float?, subtype: Int = ICanConstants.snSubtypeOriginal) -> ICanHistoryRecord {
+        return ICanHistoryRecord(sequence: sequence, subtype: subtype, glucose: nil, currentValue: nil, temperatureC: celsius)
+    }
+
+    func testTheRequestCoversTheLastThirtyMinutes() {
+        XCTAssertEqual(ICanTemperaturePolicy.startSequence(anchor: 300, interval: 3), 270)
+        XCTAssertEqual(ICanTemperaturePolicy.startSequence(anchor: 300, interval: 1), 270)
+        XCTAssertEqual(ICanTemperaturePolicy.startSequence(anchor: 12, interval: 3), 3)
+        XCTAssertEqual(ICanTemperaturePolicy.startSequence(anchor: 20, interval: 1), 1)
+    }
+
+    func testTheRequestFitsBetweenTwoLiveFrames() {
+        XCTAssertFalse(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 9.9, readingInterval: 3))
+        XCTAssertTrue(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 10, readingInterval: 3))
+        XCTAssertTrue(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 20, readingInterval: 3))
+        XCTAssertFalse(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 21, readingInterval: 3))
+        XCTAssertTrue(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 20, readingInterval: 1))
+    }
+
+    func testTheRecordsAskedForAreDatedFromTheLiveFrame() {
+        let records = [
+            record(267, 33), record(270, 33), record(279, 33.5), record(282, nil),
+            record(285, 34, subtype: ICanConstants.snSubtypeGlucose), record(300, 34.25), record(303, 34.5)
+        ]
+        let found = ICanTemperaturePolicy.temperatures(records, from: 270, anchorSequence: 300, anchorDate: t0, now: t0.addingTimeInterval(10))
+        XCTAssertEqual(found.map { $0.date.timeIntervalSince(t0) }, [-1800, -1260, 0])
+        XCTAssertEqual(found.map { $0.celsius }, [33, 33.5, 34.25])
+    }
+
+    func testARecordFromTheFutureIsLeftOut() {
+        let found = ICanTemperaturePolicy.temperatures([record(300, 34)], from: 270, anchorSequence: 300, anchorDate: t0, now: t0.addingTimeInterval(-1))
+        XCTAssertTrue(found.isEmpty)
+    }
+}

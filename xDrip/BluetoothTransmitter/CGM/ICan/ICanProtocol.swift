@@ -1115,3 +1115,49 @@ enum ICanTimeline {
         return resolved
     }
 }
+
+// MARK: - Skin temperature
+
+struct ICanTemperature: Equatable {
+    let date: Date
+    let celsius: Double
+}
+
+/// The optional request for the original records, which carry the sensor's skin temperature (live
+/// frames have zero fill there; display only). Glucy `maybeRequestTemperatureHistory` and
+/// `storeOriginalTemperature`.
+enum ICanTemperaturePolicy {
+    /// At most one request per this long.
+    static let requestInterval: TimeInterval = 15 * 60
+    /// A sensor that refuses, or does not answer, is left alone for this long.
+    static let refusedInterval: TimeInterval = 6 * 60 * 60
+    static let answerTimeout: TimeInterval = 8
+    /// The request is made this long after a live frame, and not later than `latestAfterLiveFrame`,
+    /// with `quietBeforeNextFrame` left before the next one is due.
+    static let delayAfterLiveFrame: TimeInterval = 10
+    static let latestAfterLiveFrame: TimeInterval = 20
+    static let quietBeforeNextFrame: TimeInterval = 15
+    /// How many minutes of records are asked for.
+    static let spanMinutes = 30
+
+    static func startSequence(anchor: Int, interval: Int) -> Int {
+        return max(interval, anchor - (spanMinutes / interval) * interval)
+    }
+
+    static func fitsBetweenFrames(sinceLiveFrame elapsed: TimeInterval, readingInterval: Int) -> Bool {
+        return elapsed >= delayAfterLiveFrame && elapsed <= latestAfterLiveFrame
+            && Double(readingInterval) * 60 - elapsed >= quietBeforeNextFrame
+    }
+
+    /// The temperatures of the records asked for (`start` to the live frame the request followed),
+    /// dated from that frame.
+    static func temperatures(_ records: [ICanHistoryRecord], from start: Int, anchorSequence: Int, anchorDate: Date, now: Date) -> [ICanTemperature] {
+        return records.compactMap { record in
+            guard record.subtype == ICanConstants.snSubtypeOriginal, let celsius = record.temperatureC,
+                  record.sequence >= start, record.sequence <= anchorSequence else { return nil }
+            let date = anchorDate.addingTimeInterval(Double(record.sequence - anchorSequence) * ICanTimeline.sequenceUnit)
+            guard date <= now else { return nil }
+            return ICanTemperature(date: date, celsius: Double(celsius))
+        }
+    }
+}

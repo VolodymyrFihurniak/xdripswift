@@ -55,6 +55,11 @@ session start, rated end (the model's rated life), expected end (start plus the 
   Records of a transfer cut by a lost link are kept.
 - A sensor that is added again sends its whole session again. Readings already stored for the
   earlier entry are not stored twice.
+- The skin temperature is in the sensor's original records (display only). At most every 15
+  minutes, 10 to 20 seconds after a live reading and only when no glucose history is being fetched,
+  the driver asks for the last 30 minutes of them. It uses the modern command, so only with a
+  Bluetooth MTU of 247 or more (as in Glucy). A refusal, or no answer within 8 seconds, stops these
+  requests for 6 hours, and no answer also stops history requests on that connection.
 - History readings are put on the minute grid of the readings already delivered when they are within
   90 s of it, so that xDrip does not take them for duplicates of their neighbours.
 - The sensor's own readings are delivered as they are. A fingerstick entered in xDrip is applied on top of them by xDrip's
@@ -76,8 +81,8 @@ available.
   (provisioning of a sensor that has no calibration code, the native-library rebuild).
 - **Finger-stick calibration** (the CE algorithm) and writing a calibration code. The calibration
   marker is only displayed (`0xFFFF` means the sensor holds no factory calibration).
-- Battery level, the original-history (raw) RACP phase, the "direct 16-bit glucose" encoding (it is
-  parsed and tested, the transmitter never uses it), the 28-day ENDED cap, the sensor `0x1A` start
+- Battery level, the original (raw current) records beyond their temperature, the "direct 16-bit
+  glucose" encoding (it is parsed and tested, the transmitter never uses it), the 28-day ENDED cap, the sensor `0x1A` start
   command and the `F2` / `F7` writes.
 - Glucy compares its history requests with the stored readings; the driver keeps its own account
   instead, so a reading deleted in xDrip is not fetched again.
