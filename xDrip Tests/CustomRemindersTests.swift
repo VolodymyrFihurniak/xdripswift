@@ -306,6 +306,96 @@ final class CustomRemindersTests: XCTestCase {
         XCTAssertEqual(store.reminder(id: "r1")?.lastFired?.timeIntervalSince1970, 1_796_720_400) // 09:00
     }
 
+    // MARK: time zone changes
+
+    private func calendar(_ identifier: String) throws -> Calendar {
+        var calendar = utc
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: identifier))
+        return calendar
+    }
+
+    /// Daily at 22:00 on 2026-12-08 in Kyiv (20:00 UTC), eight hours after `now`.
+    private func kyivEvening(_ offset: TimeInterval = 28_800, period: TimeInterval = 86_400) -> CustomReminder {
+        var item = reminder(due: offset, period: period)
+        item.timeZone = "Europe/Kyiv"
+        return item
+    }
+
+    func testAWholeDayPeriodKeepsItsTimeOfDayInTheNewTimeZone() throws {
+        var west = kyivEvening()
+        west.follow(try calendar("Europe/London"), now: now)
+        XCTAssertEqual(seconds(west.nextDue), 36_000)
+        XCTAssertEqual(west.timeZone, "Europe/London")
+
+        var east = kyivEvening()
+        east.follow(try calendar("Asia/Tokyo"), now: now)
+        XCTAssertEqual(seconds(east.nextDue), 3_600)
+        XCTAssertEqual(east.timeZone, "Asia/Tokyo")
+    }
+
+    func testATimeThatHasPassedInTheNewZoneIsNotSkipped() throws {
+        let tokyo = try calendar("Asia/Tokyo")
+        var item = kyivEvening()
+        // 14:00 UTC is 23:00 in Tokyo: 22:00 is gone, the alert stays where it was.
+        item.follow(tokyo, now: now.addingTimeInterval(7_200))
+        XCTAssertEqual(seconds(item.nextDue), 28_800)
+        XCTAssertEqual(item.timeZone, "Europe/Kyiv")
+        XCTAssertEqual(seconds(item.scheduledDate(following: item.nextDue, calendar: tokyo)), 90_000)
+        // answered at 20:05 UTC: the next one is at 22:00 Tokyo time
+        item.acknowledge(at: now.addingTimeInterval(29_100), startingFromNow: false, calendar: tokyo)
+        XCTAssertEqual(seconds(item.nextDue), 90_000)
+        XCTAssertEqual(item.timeZone, "Asia/Tokyo")
+    }
+
+    func testAReminderAlreadyDueKeepsItsMomentAndTheNextOneFollows() throws {
+        let london = try calendar("Europe/London")
+        var item = kyivEvening(-57_600)
+        item.follow(london, now: now)
+        XCTAssertEqual(seconds(item.nextDue), -57_600)
+        item.acknowledge(at: now, startingFromNow: false, calendar: london)
+        XCTAssertEqual(seconds(item.nextDue), 36_000)
+    }
+
+    func testAShorterPeriodIsAnIntervalAndDoesNotMove() throws {
+        var item = kyivEvening(period: 12 * 3_600)
+        item.follow(try calendar("Asia/Tokyo"), now: now)
+        XCTAssertEqual(seconds(item.nextDue), 28_800)
+        XCTAssertEqual(item.timeZone, "Asia/Tokyo")
+    }
+
+    func testAPostponementMovesWithItsDueTime() throws {
+        var item = kyivEvening()
+        item.snooze(for: 1_800, at: now)
+        XCTAssertEqual(seconds(try XCTUnwrap(item.snoozedUntil)), 30_600)
+        item.follow(try calendar("Europe/London"), now: now)
+        XCTAssertEqual(seconds(item.nextDue), 36_000)
+        XCTAssertEqual(seconds(try XCTUnwrap(item.snoozedUntil)), 37_800)
+    }
+
+    func testAReminderWithoutAZoneOnlyRecordsIt() throws {
+        var item = reminder(due: 28_800)
+        item.follow(try calendar("Europe/London"), now: now)
+        XCTAssertEqual(seconds(item.nextDue), 28_800)
+        XCTAssertEqual(item.timeZone, "Europe/London")
+    }
+
+    func testADailyReminderKeepsItsTimeAcrossAClockChange() throws {
+        // 22:00 on 2027-03-27 in Kyiv; the clocks go forward that night, so the next one is 23 hours later.
+        var item = reminder(due: 0)
+        item.nextDue = Date(timeIntervalSince1970: 1_806_177_600)
+        let next = item.nextScheduledDate(after: item.nextDue.addingTimeInterval(1), calendar: try calendar("Europe/Kyiv"))
+        XCTAssertEqual(next.timeIntervalSince(item.nextDue), 82_800)
+    }
+
+    func testTheStoreSavesTheNewTimesAfterATimeZoneChange() throws {
+        let store = try makeStore()
+        store.upsert(kyivEvening())
+        store.follow(try calendar("Europe/London"), now: now)
+        let saved = try XCTUnwrap(store.reminder(id: "r1"))
+        XCTAssertEqual(seconds(saved.nextDue), 36_000)
+        XCTAssertEqual(saved.timeZone, "Europe/London")
+    }
+
     // MARK: store
 
     func testStoreSortsRemindersThatAreOnFirstThenBySoonestDue() throws {

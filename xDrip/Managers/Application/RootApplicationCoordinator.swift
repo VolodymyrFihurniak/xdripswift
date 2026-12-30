@@ -848,6 +848,14 @@ import AppIntents
         NotificationCenter.default.addObserver(self, selector: #selector(vehicleModeDidChange), name: .vehicleModeDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(vehicleModeCarConnected), name: .vehicleModeCarConnected, object: nil)
         
+        // custom reminders keep their time of day, and the morning summary its send time, after a time zone change
+        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                CustomReminderScheduler.refreshIfTimeZoneChanged(coreDataManager: self?.coreDataManager)
+                MorningSummaryScheduler.shared.refresh()
+            }
+        }
+        
         // setup bgPostProcessingManager
         bgPostProcessingManager = BgPostProcessingManager(coreDataManager: coreDataManager, nightscoutSyncManager: nightscoutSyncManager, healthKitManager: healthKitManager)
         if UserDefaults.standard.enableSmoothing || UserDefaults.standard.enableLatestReadingSmoothing {
@@ -1672,6 +1680,9 @@ import AppIntents
                 
                 // Outbound API: Telegram bot and JSON webhook destinations, if the user set any up
                 OutboundApiManager.shared.processNewReading()
+                
+                // custom reminders: iOS does not wake the app for a new time zone, so look at each reading
+                CustomReminderScheduler.refreshIfTimeZoneChanged(coreDataManager: coreDataManager)
                 
                 // the pending morning summary of the night gets the newest figures
                 MorningSummaryScheduler.shared.refresh()
@@ -4296,6 +4307,9 @@ extension RootApplicationCoordinator: @preconcurrency FollowerDelegate {
                 
                 // check alerts, create notification, set app badge
                 checkAlertsCreateNotificationAndSetAppBadge()
+                
+                // custom reminders: iOS does not wake the app for a new time zone, so look at each reading
+                CustomReminderScheduler.refreshIfTimeZoneChanged(coreDataManager: coreDataManager)
                 
                 // the pending morning summary of the night gets the newest figures
                 MorningSummaryScheduler.shared.refresh()

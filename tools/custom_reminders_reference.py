@@ -6,6 +6,7 @@ as the repository rule says: never guess a numeric expectation. Run `python3 too
 to print them again.
 """
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 UTC = timezone.utc
 FOLLOW_UPS = [600, 1800, 3600, 6000, 9000]
@@ -47,6 +48,7 @@ class Reminder:
         self.lastSnoozedFor = kw.get("lastSnoozedFor", 0)
         self.lastFired = kw.get("lastFired")
         self.firedTimes = kw.get("firedTimes", 0)
+        self.timeZone = kw.get("timeZone")
 
     @property
     def step(self):
@@ -100,6 +102,85 @@ class Reminder:
         else:
             self.enabled = False
             self.snoozedUntil = None
+
+
+# --- time zone changes: a period of whole days keeps its time of day (CustomReminder.follow) ---
+
+def follows_the_clock(r):
+    return r.step % 86400 == 0
+
+
+def wall_clock_due(r, zone):
+    """`nextDue` as the same day and time of day in `zone`; `r.timeZone` is the zone it was set in."""
+    if not follows_the_clock(r) or r.timeZone is None or r.timeZone == zone:
+        return r.nextDue
+    d = datetime.fromtimestamp(r.nextDue, ZoneInfo(r.timeZone))
+    return datetime(d.year, d.month, d.day, d.hour, d.minute, d.second, tzinfo=ZoneInfo(zone)).timestamp()
+
+
+def stepped(r, t, count, zone):
+    if not follows_the_clock(r):
+        return t + count * r.step
+    # aware datetime arithmetic keeps the time of day across a clock change
+    return (datetime.fromtimestamp(t, ZoneInfo(zone)) + timedelta(days=count * int(r.step // 86400))).timestamp()
+
+
+def next_scheduled_in(r, now, zone):
+    import math
+    start = wall_clock_due(r, zone)
+    periods = max(1, math.floor((now - start) / r.step))
+    while stepped(r, start, periods, zone) < now:
+        periods += 1
+    return stepped(r, start, periods, zone)
+
+
+def follow(r, zone, now):
+    if r.timeZone is None or not follows_the_clock(r):
+        r.timeZone = zone
+        return
+    if r.timeZone == zone:
+        return
+    moved = wall_clock_due(r, zone)
+    if r.nextDue <= now or moved <= now:
+        return
+    if r.snoozedUntil is not None and r.snoozedUntil > r.nextDue:
+        r.snoozedUntil += moved - r.nextDue
+    r.nextDue = moved
+    r.timeZone = zone
+
+
+def zone_cases(now):
+    kyiv = "Europe/Kyiv"
+    london = "Europe/London"
+    tokyo = "Asia/Tokyo"
+    at = datetime(2026, 12, 8, 22, tzinfo=ZoneInfo(kyiv)).timestamp()
+    print("22:00 Kyiv on the 8th: now +", at - now)
+    for zone in (london, tokyo):
+        r = Reminder("a", at, 86400, timeZone=kyiv)
+        follow(r, zone, now)
+        print("follow", zone, "-> now +", r.nextDue - now, r.timeZone)
+    later = now + 2 * 3600
+    r = Reminder("a", at, 86400, timeZone=kyiv)
+    follow(r, tokyo, later)
+    print("14:00 UTC, follow Tokyo: kept now +", r.nextDue - now, r.timeZone)
+    print("  second chime:", stepped(r, wall_clock_due(r, tokyo), 1, tokyo) - now)
+    answered = at + 300
+    print("  answered at 20:05 UTC, next now +", next_scheduled_in(r, answered, tokyo) - now)
+    r = Reminder("a", at - 86400, 86400, timeZone=kyiv)
+    follow(r, london, now)
+    print("due, follow London: now +", r.nextDue - now, r.timeZone)
+    print("  answered now, next now +", next_scheduled_in(r, now, london) - now)
+    r = Reminder("a", at, 12 * 3600, timeZone=kyiv)
+    follow(r, tokyo, now)
+    print("12 h period, follow Tokyo: now +", r.nextDue - now, r.timeZone)
+    r = Reminder("a", at, 86400, timeZone=kyiv)
+    r.snooze(1800, now)
+    print("postponed by 1800: snoozedUntil now +", r.snoozedUntil - now)
+    follow(r, london, now)
+    print("  follow London:", r.nextDue - now, r.snoozedUntil - now)
+    spring = datetime(2027, 3, 27, 22, tzinfo=ZoneInfo(kyiv)).timestamp()
+    r = Reminder("a", spring, 86400, timeZone=kyiv)
+    print("daily across the spring clock change:", int(spring), "+", next_scheduled_in(r, spring + 1, kyiv) - spring)
 
 
 def split(period):
@@ -195,6 +276,8 @@ def next_morning(now):
 def main():
     now = ts(2026, 12, 8, 12)
     print("now", int(now), date(now).strftime("%A"))
+    print("--- time zones")
+    zone_cases(now)
     print("--- split")
     for period in (5 * 3600, 3 * 86400, 14 * 86400, 7 * 86400, 5400, 30, 36 * 3600):
         print(period, split(period))

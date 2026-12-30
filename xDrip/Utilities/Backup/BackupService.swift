@@ -20,6 +20,8 @@ final class BackupService: @unchecked Sendable {
         UserDefaults.Key.dexcomSensorSessionIdentityData.rawValue,
         // Outbound API destinations: their tokens live in the Keychain and cannot move, and the delivery state is local.
         "outboundApiDestinations", "outboundApiState",
+        // Custom reminders: the time zone of the pending notifications belongs to this phone.
+        "customReminderPlannedTimeZone",
         // Alarm escalation: it works only with the destinations above, and what it waited for belongs to this phone.
         "alarmEscalationSettings", "alarmEscalationState", "alarmEscalationLastLocation",
         // Tidepool: what was uploaded and the device name belong to this phone; the sign-in is in the Keychain.
