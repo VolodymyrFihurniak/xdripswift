@@ -15,6 +15,8 @@ struct TreatmentEditorContainerView: View {
     let editorState: TreatmentEditorState
     let onSave: () -> Void
     let onCancel: () -> Void
+    /// A deletion that can be undone, reported before `onSave`.
+    var onDelete: ((TreatmentDeletion) -> Void)?
 
     var body: some View {
         NavigationStack {
@@ -60,7 +62,8 @@ struct TreatmentEditorContainerView: View {
                         coreDataManager: coreDataManager,
                         treatmentToEdit: entry,
                         onSave: onSave,
-                        onCancel: onCancel
+                        onCancel: onCancel,
+                        onDelete: onDelete
                     )
                 } else {
                     Text(Texts_TreatmentsView.noTreatmentsToShow)
@@ -83,13 +86,15 @@ private struct TreatmentEditorScreen: View {
 
     let onSave: () -> Void
     let onCancel: (() -> Void)?
+    let onDelete: ((TreatmentDeletion) -> Void)?
 
     init(
         coreDataManager: CoreDataManager,
         treatmentToEdit: TreatmentEntry?,
         initialType: TreatmentType = .Carbs,
         onSave: @escaping () -> Void,
-        onCancel: (() -> Void)? = nil
+        onCancel: (() -> Void)? = nil,
+        onDelete: ((TreatmentDeletion) -> Void)? = nil
     ) {
         _viewModel = StateObject(wrappedValue: TreatmentEditorViewModel(
             coreDataManager: coreDataManager,
@@ -98,6 +103,7 @@ private struct TreatmentEditorScreen: View {
         ))
         self.onSave = onSave
         self.onCancel = onCancel
+        self.onDelete = onDelete
     }
 
     var body: some View {
@@ -105,6 +111,7 @@ private struct TreatmentEditorScreen: View {
             viewModel: viewModel,
             onDelete: {
                 if viewModel.deleteTreatment() {
+                    if let deletion = viewModel.deletion { onDelete?(deletion) }
                     onSave()
                 }
             }

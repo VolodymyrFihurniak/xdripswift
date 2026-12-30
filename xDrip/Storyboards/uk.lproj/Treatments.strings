@@ -90,6 +90,8 @@
 "treatments_notes" = "Нотатки";
 "treatments_notePlaceholder" = "Введіть нотатку";
 "treatments_deleteTreatment" = "Видалити запис";
+"treatments_treatmentDeleted" = "Запис видалено";
+"treatments_undoDelete" = "Скасувати";
 "treatments_invalidValueMessage" = "Введіть коректне значення, більше за нуль.";
 "treatments_invalidNoteMessage" = "Введіть нотатку.";
 "treatments_saveTreatment" = "Зберегти";

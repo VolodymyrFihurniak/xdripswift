@@ -64,7 +64,8 @@ struct TreatmentsView: View {
                 },
                 onCancel: {
                     treatmentEditorState = nil
-                }
+                },
+                onDelete: { viewModel.offerUndo($0) }
             )
         }
         .sheet(isPresented: $showsDictation) {
@@ -139,8 +140,18 @@ struct TreatmentsListView: View {
                     .padding(.bottom, 20)
                     .transition(.scale.combined(with: .opacity))
                 }
+
+                if let deletion = viewModel.undoableDeletion {
+                    undoBanner(deletion)
+                        .padding(.horizontal, 20)
+                        // Above the scroll-to-top button when it shows.
+                        .padding(.bottom, showScrollToTopButton ? 80 : 20)
+                        .frame(maxWidth: .infinity)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
             .animation(.easeInOut(duration: 0.2), value: showScrollToTopButton)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.undoableDeletion)
             .navigationTitle(Texts_TreatmentsView.treatmentsTitle)
             .navigationBarTitleDisplayMode(.large)
             .colorScheme(.dark)
@@ -236,6 +247,32 @@ struct TreatmentsListView: View {
         .frame(maxWidth: .infinity, alignment: .center)
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
+    }
+
+    /// A swipe or the editor deleted an entry: a few seconds to take it back.
+    private func undoBanner(_ deletion: TreatmentDeletion) -> some View {
+        HStack(spacing: 16) {
+            Text(Texts_TreatmentsView.treatmentDeleted)
+            Spacer(minLength: 0)
+            Button(Texts_TreatmentsView.undoDelete) {
+                viewModel.undoDeletion()
+            }
+            .fontWeight(.semibold)
+            .tint(ConstantsAppColors.toolbarAction)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.25), radius: 10, x: 0, y: 4)
+        .task(id: deletion) {
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            viewModel.expireUndo(deletion)
+        }
+        // Leaving the list ends the offer, so it does not come back later.
+        .onDisappear {
+            viewModel.expireUndo(deletion)
+        }
     }
 
     private var controlsCard: some View {

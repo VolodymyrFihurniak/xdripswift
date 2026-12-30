@@ -4789,3 +4789,50 @@ final class GlucoseChartDateJumpTests: XCTestCase {
         XCTAssertEqual(end(1798581600, hours: 3), 1798621200)
     }
 }
+
+final class TreatmentDeletionTests: XCTestCase {
+
+    func testAnUndoneDeletionIsSentAgainWhereNightscoutAlreadyRemovedIt() {
+        // The deletion was not sent yet: the entry is as it was.
+        XCTAssertTrue(TreatmentDeletion.uploadedAfterUndo(uploadedNow: false, wasUploaded: true))
+        XCTAssertFalse(TreatmentDeletion.uploadedAfterUndo(uploadedNow: false, wasUploaded: false))
+        // Nightscout already removed it: send it again.
+        XCTAssertFalse(TreatmentDeletion.uploadedAfterUndo(uploadedNow: true, wasUploaded: true))
+        XCTAssertFalse(TreatmentDeletion.uploadedAfterUndo(uploadedNow: true, wasUploaded: false))
+    }
+}
+
+final class TreatmentUndoStateTests: XCTestCase {
+
+    @MainActor func testASwipedAwayTreatmentCanBePutBack() async {
+        let coreDataManager = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let entry = TreatmentEntry(date: Date(), value: 3, treatmentType: .Insulin, nightscoutEventType: nil, enteredBy: "Test",
+                                   nsManagedObjectContext: coreDataManager.mainManagedObjectContext)
+        entry.uploaded = true
+        XCTAssertTrue(coreDataManager.saveChangesSynchronously())
+        let model = TreatmentsViewModel(coreDataManager: coreDataManager)
+
+        model.deleteTreatment(TreatmentSnapshot(treatmentEntry: entry))
+        XCTAssertTrue(entry.treatmentdeleted)
+        XCTAssertEqual(model.undoableDeletion?.wasUploaded, true)
+        model.undoDeletion()
+
+        XCTAssertFalse(entry.treatmentdeleted)
+        XCTAssertTrue(entry.uploaded)
+        XCTAssertNil(model.undoableDeletion)
+        await model.reloadTask?.value
+    }
+
+    @MainActor func testTheEditorRemembersWhatItDeleted() {
+        let coreDataManager = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let entry = TreatmentEntry(date: Date(), value: 20, treatmentType: .Carbs, nightscoutEventType: nil, enteredBy: "Test",
+                                   nsManagedObjectContext: coreDataManager.mainManagedObjectContext)
+        XCTAssertTrue(coreDataManager.saveChangesSynchronously())
+        let editor = TreatmentEditorViewModel(coreDataManager: coreDataManager, treatmentToEdit: entry)
+
+        XCTAssertTrue(editor.deleteTreatment())
+
+        XCTAssertEqual(editor.deletion, TreatmentDeletion(objectID: entry.objectID, wasUploaded: false))
+    }
+}
+

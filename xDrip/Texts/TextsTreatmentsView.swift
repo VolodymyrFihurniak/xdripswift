@@ -120,6 +120,14 @@ enum Texts_TreatmentsView {
         return NSLocalizedString("treatments_notePlaceholder", tableName: filename, bundle: Bundle.main, value: "Enter note", comment: "Placeholder for a treatment note")
     }()
 
+    static let treatmentDeleted:String = {
+        return NSLocalizedString("treatments_treatmentDeleted", tableName: filename, bundle: Bundle.main, value: "Treatment deleted", comment: "Banner after deleting a treatment.")
+    }()
+
+    static let undoDelete:String = {
+        return NSLocalizedString("treatments_undoDelete", tableName: filename, bundle: Bundle.main, value: "Undo", comment: "Button that puts a deleted treatment back.")
+    }()
+
     static let deleteTreatment:String = {
         return NSLocalizedString("treatments_deleteTreatment", tableName: filename, bundle: Bundle.main, value: "Delete Treatment", comment: "Delete treatment button title.")
     }()
