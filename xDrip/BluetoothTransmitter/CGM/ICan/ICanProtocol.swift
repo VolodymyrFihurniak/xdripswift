@@ -774,60 +774,178 @@ enum ICanParser {
     }
 }
 
-// MARK: - History policy
+// MARK: - History ledger
 
-struct ICanSequenceGap: Equatable {
-    let startSequence: Int
-    let endSequenceExclusive: Int
-    let intervalMinutes: Int
+/// When a request the sensor did not answer may be repeated (Glucy `historySlotRetries`).
+struct ICanHistoryRetry: Codable, Equatable {
+    var attempts = 0
+    var notBefore: Date?
 
-    var readingCount: Int { return (endSequenceExclusive - startSequence) / intervalMinutes }
+    func isDue(at now: Date) -> Bool {
+        guard let notBefore = notBefore else { return true }
+        return now >= notBefore
+    }
 
-    func contains(_ sequence: Int) -> Bool {
-        return sequence >= startSequence && sequence < endSequenceExclusive && (sequence - startSequence) % intervalMinutes == 0
+    mutating func fail(sequence: Int, currentSequence: Int, now: Date) {
+        attempts += 1
+        notBefore = now.addingTimeInterval(ICanHistoryPolicy.slotRetryDelay(sequence: sequence, currentSequence: currentSequence, failures: attempts))
     }
 }
 
+/// Sequence numbers between two delivered readings (both ends inclusive) that hold a reading which
+/// has not arrived.
+struct ICanSequenceHole: Codable, Equatable {
+    var first: Int
+    var last: Int
+    var retry = ICanHistoryRetry()
+
+    /// One reading interval has no room for a reading in between; a missed one leaves at least
+    /// `2 * interval - 1` numbers.
+    func holdsAReading(interval: Int) -> Bool {
+        return last - first + 1 >= 2 * interval - 1
+    }
+
+    /// Where the request for this hole starts: the first reading that can be missing.
+    func requestStart(interval: Int) -> Int {
+        return min(first + interval - 1, last)
+    }
+}
+
+/// What has been delivered of one sensor session: the lowest and the newest sequence and the holes
+/// between them. Kept per sensor in `ICanDeviceState`, so a gap survives a reconnect and an app
+/// restart. Glucy finds its gaps against the stored readings; the transmitters here do not read
+/// them, so the driver keeps its own account.
+struct ICanHistoryLedger: Codable, Equatable {
+    private(set) var lowest = -1
+    private(set) var newest = -1
+    /// Time of the newest delivered reading, the minute grid later readings are kept on
+    private(set) var newestDate: Date?
+    private(set) var holes = [ICanSequenceHole]()
+    /// The readings before `lowest`; nil once the sensor has answered for them
+    private(set) var earlier: ICanHistoryRetry? = ICanHistoryRetry()
+
+    init() {}
+
+    /// A state saved before the ledger existed: everything up to `newest` counts as delivered.
+    init(newest: Int, newestDate: Date?) {
+        lowest = 0
+        self.newest = newest
+        self.newestDate = newestDate
+        earlier = nil
+    }
+
+    /// Whether this sequence has not been delivered.
+    func isMissing(_ sequence: Int) -> Bool {
+        if newest < 0 || sequence > newest || sequence < lowest { return true }
+        return holes.contains { sequence >= $0.first && sequence <= $0.last }
+    }
+
+    /// Notes a reading; false when it has been delivered before.
+    @discardableResult
+    mutating func record(_ sequence: Int, date: Date, interval: Int) -> Bool {
+        guard isMissing(sequence) else { return false }
+        if newest < 0 {
+            lowest = sequence
+            newest = sequence
+            newestDate = date
+        } else if sequence > newest {
+            let hole = ICanSequenceHole(first: newest + 1, last: sequence - 1)
+            if hole.holdsAReading(interval: interval) { holes.append(hole) }
+            newest = sequence
+            newestDate = date
+        } else if sequence < lowest {
+            let hole = ICanSequenceHole(first: sequence + 1, last: lowest - 1)
+            if hole.holdsAReading(interval: interval) { holes.insert(hole, at: 0) }
+            lowest = sequence
+        } else if let index = holes.firstIndex(where: { sequence >= $0.first && sequence <= $0.last }) {
+            let hole = holes.remove(at: index)
+            let rest = [
+                ICanSequenceHole(first: hole.first, last: sequence - 1, retry: hole.retry),
+                ICanSequenceHole(first: sequence + 1, last: hole.last, retry: hole.retry)
+            ].filter { $0.holdsAReading(interval: interval) }
+            holes.insert(contentsOf: rest, at: index)
+        }
+        return true
+    }
+
+    /// Forgets holes older than the window a request reaches back. A hole cut at `floor` keeps its
+    /// request start there.
+    mutating func trim(before floor: Int, interval: Int) {
+        holes = holes.compactMap { hole in
+            guard hole.last >= floor else { return nil }
+            var trimmed = hole
+            trimmed.first = max(hole.first, floor - interval + 1)
+            return trimmed
+        }
+    }
+
+    /// The first sequence to ask the sensor for next (a request returns everything from it on), or
+    /// nil when nothing is due. The readings before `lowest` come first, then a hole of the last
+    /// hour, then an older one; the readings after the newest only when they are past `tailAbove`.
+    func nextRequestStart(interval: Int, counter: Int, floor: Int, now: Date, tailAbove: Int = -1) -> Int? {
+        if let earlier = earlier, earlier.isDue(at: now), newest < 0 || lowest > floor {
+            return floor <= counter ? floor : nil
+        }
+        var candidates = holes.filter { $0.retry.isDue(at: now) }.map { $0.requestStart(interval: interval) }
+        if newest >= 0, counter >= newest + interval, newest + interval > tailAbove {
+            candidates.append(newest + interval)
+        }
+        return ICanHistoryPolicy.dueRecoveryStart(candidates: candidates, interval: interval, currentSequence: counter)
+    }
+
+    /// The sensor answered the request from `start` to `through`: what is still missing there waits
+    /// before it is asked again.
+    mutating func answered(from start: Int, through: Int, floor: Int, interval: Int, counter: Int, now: Date) {
+        if start <= floor { earlier = nil }
+        failHoles(from: start, through: through, interval: interval, counter: counter, now: now)
+    }
+
+    /// The sensor refused the request: everything it asked for waits.
+    mutating func refused(from start: Int, through: Int, floor: Int, interval: Int, counter: Int, now: Date) {
+        if start <= floor { earlier?.fail(sequence: floor, currentSequence: counter, now: now) }
+        failHoles(from: start, through: through, interval: interval, counter: counter, now: now)
+    }
+
+    /// The transfer was cut before the sensor said it had sent everything. Records arrive in
+    /// ascending order, so once some arrived the start of the window counts as answered; the rest
+    /// is still missing and asked again.
+    mutating func interrupted(from start: Int, floor: Int, received: Bool) {
+        if start <= floor, received { earlier = nil }
+    }
+
+    private mutating func failHoles(from start: Int, through: Int, interval: Int, counter: Int, now: Date) {
+        for index in holes.indices where holes[index].requestStart(interval: interval) >= start && holes[index].first <= through {
+            holes[index].retry.fail(sequence: holes[index].requestStart(interval: interval), currentSequence: counter, now: now)
+        }
+    }
+}
+
+// MARK: - History policy
+
 enum ICanHistoryPolicy {
-    /// Readings the sensor produced between two live sequences that were never delivered. The
-    /// counter advances one unit per minute, so a three-minute sensor steps by three.
-    static func missedReadingsBetween(previousSequence: Int, currentSequence: Int, readingIntervalMinutes: Int) -> Int {
-        if previousSequence < 0 || currentSequence <= previousSequence || readingIntervalMinutes <= 0 {
-            return 0
-        }
-        return max(0, (currentSequence - previousSequence) / readingIntervalMinutes - 1)
+    /// Slots of the last hour are asked again sooner than older ones.
+    private static let recentSlotMinutes = 60
+
+    /// How long a sequence the sensor did not deliver waits before it is asked again: within the
+    /// last hour 1, 2, 4, then 5 minutes, older ones 30 minutes doubling up to a day (Glucy
+    /// `slotRetryDelayMs`).
+    static func slotRetryDelay(sequence: Int, currentSequence: Int, failures: Int) -> TimeInterval {
+        let recent = sequence <= currentSequence && currentSequence - sequence <= recentSlotMinutes
+        let base: TimeInterval = recent ? 60 : 30 * 60
+        let cap: TimeInterval = recent ? 5 * 60 : 24 * 60 * 60
+        return min(base * TimeInterval(1 << max(0, min(failures - 1, 6))), cap)
     }
 
-    static func liveGapBetween(previousSequence: Int, currentSequence: Int, readingIntervalMinutes: Int) -> ICanSequenceGap? {
-        let missed = missedReadingsBetween(
-            previousSequence: previousSequence,
-            currentSequence: currentSequence,
-            readingIntervalMinutes: readingIntervalMinutes
-        )
-        if missed < 1 { return nil }
-        return ICanSequenceGap(
-            startSequence: previousSequence + readingIntervalMinutes,
-            endSequenceExclusive: currentSequence,
-            intervalMinutes: readingIntervalMinutes
-        )
+    /// The earliest candidate of the last hour, else the earliest of all (Glucy `dueRecoveryStart`).
+    static func dueRecoveryStart(candidates: [Int], interval: Int, currentSequence: Int) -> Int? {
+        let valid = candidates.filter { $0 >= interval && $0 <= currentSequence }
+        return valid.filter { currentSequence - $0 <= recentSlotMinutes }.min() ?? valid.min()
     }
 
-    /// Where a history request starts: the pending live gap, else the reading after the newest
-    /// known one (when the live edge is past it), else the first reading.
-    static func automaticGlucoseHistoryStartSequence(
-        readingIntervalMinutes: Int,
-        currentSequence: Int,
-        latestKnownSequence: Int,
-        pendingLiveGap: ICanSequenceGap?
-    ) -> Int? {
-        if let gap = pendingLiveGap, gap.startSequence >= readingIntervalMinutes, gap.startSequence < currentSequence {
-            return gap.startSequence
-        }
-        if latestKnownSequence >= readingIntervalMinutes {
-            let next = latestKnownSequence + readingIntervalMinutes
-            return currentSequence >= next ? next : nil
-        }
-        return readingIntervalMinutes
+    /// Glucy sends the modern (F1) history command only at an ATT MTU of 247 or more
+    /// (`MIN_VENDOR_HISTORY_MTU`); below it only the legacy family is used.
+    static func allowsModernHistoryCommand(attMTU: Int) -> Bool {
+        return attMTU >= 247
     }
 
     /// One live-edge retry after a refused request: only when the refused request was well behind
@@ -837,19 +955,6 @@ enum ICanHistoryPolicy {
         let liveEdge = currentSequence - readingIntervalMinutes
         if liveEdge < readingIntervalMinutes { return nil }
         return requestedSequence < liveEdge - readingIntervalMinutes ? liveEdge : nil
-    }
-
-    static func shouldSkipHistoryOverlap(
-        sequence: Int,
-        sampleTime: Date?,
-        coveredSequence: Int,
-        coveredTime: Date?,
-        pendingLiveGap: ICanSequenceGap?
-    ) -> Bool {
-        if let gap = pendingLiveGap, gap.contains(sequence) { return false }
-        if coveredSequence >= 0, sequence >= 0, sequence <= coveredSequence { return true }
-        if let covered = coveredTime, let sample = sampleTime { return sample <= covered }
-        return false
     }
 }
 
@@ -925,6 +1030,16 @@ enum ICanTimeline {
             }
         }
         return nil
+    }
+
+    /// Keeps a reading on the minute grid of the newest delivered one: a time from the sensor's
+    /// clock within 89.999 s of where that reading puts it is replaced by the latter, so readings
+    /// from history and from live frames do not drift apart (Glucy `preferCoveredTimeline`).
+    /// Sensors that read every minute keep the candidate.
+    static func onCoveredPhase(_ candidate: Date, sequence: Int, coveredSequence: Int, coveredDate: Date?, intervalMinutes: Int) -> Date {
+        guard intervalMinutes >= 3, coveredSequence >= 0, let coveredDate = coveredDate else { return candidate }
+        let projected = coveredDate.addingTimeInterval(Double(sequence - coveredSequence) * sequenceUnit)
+        return abs(projected.timeIntervalSince(candidate)) < 90 ? projected : candidate
     }
 
     /// Timestamp for a frame that has just arrived. A candidate at most five seconds ahead is

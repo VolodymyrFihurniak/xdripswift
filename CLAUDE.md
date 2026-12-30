@@ -535,8 +535,14 @@ no service filter, every name that looks like an iCan sensor goes into the add s
 discovery list" below). A status read that says idle is no "sensor not started" while the counter runs (`ICanLauncherPolicy`), and a live
 frame's launcher byte corrects the stored state. Skipped on purpose: vendor cloud and
 provisioning, native-library rebuild, finger calibration (CE), battery, original-history RACP phase, direct 16-bit encoding, ENDED
-28-day cap, covered-edge persistence, `0x1A`/`F2`/`F7` writes, history beyond 24 h. JugglucoNG's hyphenated `h6-14/15/7` checks never
+28-day cap, `0x1A`/`F2`/`F7` writes, history beyond 24 h. JugglucoNG's hyphenated `h6-14/15/7` checks never
 match and are ported as they are.
+iCan history (Glucy `777bbc43a`, 2026-12-30; Linux tests and a simulation only): `ICanHistoryLedger` (in `ICanDeviceState.history`) is the
+account of delivered sequences — readings before `lowest`, holes and the tail after `newest` are asked until the sensor answers (24 h back,
+per-slot backoff `slotRetryDelay`, recent holes first). Never go back to "newest sequence only": that lost history behind live frames, on
+reconnects and on cut transfers. Modern F1 command only at ATT MTU >= 247; refusal -> legacy -> one tail retry -> 60 min pause; 4 min idle /
+15 min max retires history for that link; history times snap to the delivered phase (`onCoveredPhase`, < 90 s), else xDrip drops them as
+duplicates (150 s rule). Kotlin vectors: `tools/ican_history_reference/run.py <Glucy clone> <ref>`, ledger numbers: `ledger.py`.
 
 AiDex X / LinX CGM (`docs/aidex.md`, JugglucoNG `drivers/aidex`; **uncompiled, never tried on a real sensor**):
 `xDrip/BluetoothTransmitter/CGM/AiDex/AiDexProtocol.swift` (pure: serial-derived MD5 secret/IV, AES-128-CFB, CRC-8/MAXIM and CRC-16, F001/F002/F003
