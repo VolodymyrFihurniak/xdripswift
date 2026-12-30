@@ -102,8 +102,9 @@ Details: [AiDex](../aidex.md).
 
 - Supported families: CT2, CT4 and CT5. CT2.5 and every CT3 model are refused.
 - Readings start after a warm-up of 40 to 180 minutes, depending on the family.
-- A CT4 uses a default factory slope, because there is no way to enter the code from the box, so its
-  values can be less accurate.
+- CT4: scan or type the code on the sensor box under **Sensor code (CT4)**, on the add screen before
+  you pick the transmitter or later on its device screen. Without it xDrip uses a standard factory
+  slope, so values can be less accurate. Enter the new code with each new sensor.
 - **Estimate from current after rated life** (CT5, off by default) keeps showing an estimate after the
   sensor has stopped computing glucose. These look like normal readings. Do not dose on them.
 

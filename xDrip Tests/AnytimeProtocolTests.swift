@@ -903,3 +903,56 @@ final class AnytimeProtocolTests: XCTestCase {
         XCTAssertEqual(anytimeClamp(2, 0, 3), 2)
     }
 }
+
+// MARK: - Sensor code the person enters (CT4)
+
+/// Vectors come from Glucy's unchanged `AnytimeQr.parse` and the wizard's `normalizeAnytimeQrCode` on the JVM
+/// (`tools/anytime_code_reference/run.py`).
+final class AnytimeSensorCodeTests: XCTestCase {
+    func testTextIsKeptAsUpperCaseLettersAndDigits() {
+        XCTAssertEqual(AnytimeQr.normalizedSensorCode("  a6-4521 0531368109100a4 \n"), "A645210531368109100A4")
+        XCTAssertEqual(AnytimeQr.normalizedSensorCode("(01)16975124206236(11)260219(17)280219(10)CQ6212"),
+                       "0116975124206236112602191728021910CQ6212")
+        XCTAssertEqual(AnytimeQr.normalizedSensorCode(" - - "), "")
+    }
+
+    func testFactoryCodeIsAcceptedWithItsSlopeAndIntercept() {
+        guard case .accepted(let calibration) = AnytimeQr.checkSensorCode("a6-4521 0531368109100a4") else {
+            return XCTFail("expected a factory code")
+        }
+        XCTAssertEqual(calibration.rawQr, "A645210531368109100A4")
+        XCTAssertEqual(calibration.k, 1.09)
+        XCTAssertEqual(calibration.r, 1)
+        XCTAssertEqual(calibration.voltageFlag, 1)
+        XCTAssertTrue(calibration.isFactoryCalibration)
+    }
+
+    func testShortCodeIsAccepted() {
+        guard case .accepted(let calibration) = AnytimeQr.checkSensorCode("111061B") else {
+            return XCTFail("expected a factory code")
+        }
+        XCTAssertEqual(calibration.k, 1.06)
+        XCTAssertEqual(calibration.r, 1)
+        XCTAssertEqual(calibration.voltageFlag, 0)
+    }
+
+    func testProductLabelHasNoCalibration() {
+        XCTAssertEqual(AnytimeQr.checkSensorCode("(01)16975124206236(11)260219(17)280219(10)CQ6212"), .noCalibration)
+        XCTAssertEqual(AnytimeQr.checkSensorCode("0116975124206236112602191728021910CQ6212"), .noCalibration)
+    }
+
+    func testOtherTextIsNotACode() {
+        XCTAssertEqual(AnytimeQr.checkSensorCode("hello world"), .unknown)
+        XCTAssertEqual(AnytimeQr.checkSensorCode("AB00000"), .unknown)
+        XCTAssertEqual(AnytimeQr.checkSensorCode(""), .unknown)
+        XCTAssertEqual(AnytimeQr.checkSensorCode(" - "), .unknown)
+    }
+
+    func testCodeEnteredBeforeThePreviousSessionsLastReadingBelongsToIt() {
+        XCTAssertTrue(AnytimeQr.sensorCodeIsStale(enteredAtMs: 1_000, previousReadingAtMs: 2_000))
+        // scanned after the old session ended: it is for the sensor that follows
+        XCTAssertFalse(AnytimeQr.sensorCodeIsStale(enteredAtMs: 3_000, previousReadingAtMs: 2_000))
+        XCTAssertFalse(AnytimeQr.sensorCodeIsStale(enteredAtMs: 0, previousReadingAtMs: 2_000))
+        XCTAssertFalse(AnytimeQr.sensorCodeIsStale(enteredAtMs: 1_000, previousReadingAtMs: 0))
+    }
+}

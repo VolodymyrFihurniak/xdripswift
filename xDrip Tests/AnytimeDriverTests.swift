@@ -84,6 +84,8 @@ final class AnytimeDriverTests: XCTestCase {
         state.rawScale = 13.5
         state.rawScaleSamples = 42
         state.resolvedIds = [1, 2, 3]
+        state.qrRaw = "A645210531368109100A4"
+        state.qrEnteredAtMs = 1_700_000_000_000
         state.problem = .noData
         state.problemDate = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -117,6 +119,20 @@ final class AnytimeDriverTests: XCTestCase {
         XCTAssertNil(AnytimeDeviceStore.load(address: address).advertisedName)
         XCTAssertFalse(AnytimeDeviceStore.load(address: address).bound)
         XCTAssertEqual(AnytimeDeviceStore.load(address: address).lastGlucoseId, -1)
+    }
+
+    func testEnteredCodeIsStoredWithItsTimeAndRemoved() throws {
+        let code = try XCTUnwrap(AnytimeQr.parse("A645210531368109100A4"))
+        var state = AnytimeDeviceState()
+        state.setEnteredCode(code, atMs: 1_000)
+        XCTAssertEqual(state.qrRaw, "A645210531368109100A4")
+        XCTAssertEqual(state.voltageFlag, 1)
+        XCTAssertEqual(state.qrEnteredAtMs, 1_000)
+
+        state.setEnteredCode(nil, atMs: 2_000)
+        XCTAssertNil(state.qrRaw)
+        XCTAssertEqual(state.voltageFlag, 0)
+        XCTAssertNil(state.qrEnteredAtMs)
     }
 
     func testCurrentEstimateIsOffUntilTheUserTurnsItOn() {

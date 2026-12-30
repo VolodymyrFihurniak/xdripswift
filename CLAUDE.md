@@ -570,8 +570,11 @@ connection; the pending CT2/CT4 gap survives reconnects (memory only). Own Core 
 (`SN04…`, legacy `FFF0`), CT4 (`SN72…SN90`), CT5 (`Anytime…`, encrypted); **CT2.5, every CT3 family and unknown names are refused** with a link problem (their glucose is
 JugglucoNG's `AnytimeNativeAlgorithm`, a decompiled vendor kernel, not ported). The CT5 "estimate from current after the rated life" (JugglucoNG `AnytimeCt5RawScale`) is
 an opt-in toggle, off by default, because the estimates look like ordinary readings (`AnytimeConfiguration.ct5EstimatesFromCurrent`). iOS has no bond-state API: "bound" is
-the transmitter's own answer. CT5 identity frames (`0x30/0x31/0x38/0x3F`) bypass `super.didUpdateValueFor`. Skipped on purpose: fingerstick calibration, typing or
-scanning a sensor code (a CT4 uses `K0` 1.13), reset/unbind/end-cycle commands, CT5 credential export, `tryCt4HandshakeFallback`, the Room import buffer, the older-history
+the transmitter's own answer. CT5 identity frames (`0x30/0x31/0x38/0x3F`) bypass `super.didUpdateValueFor`. The CT4 box code can be typed or scanned
+(`AnytimeQr.checkSensorCode` = JugglucoNG's setup wizard; add screen section, held until a sensor is picked, or device screen; `AnytimeDeviceState.qrEnteredAtMs`; it sets
+MK4 `K0` for later records and the voltage mode of an unbound handshake, is never written to the transmitter, and is dropped on a new session entered before the old
+session's last reading; scanner is the shared `SensorLabelScannerView` + `SensorLabelScanRequest`, also used by Sibionics). Skipped on purpose: fingerstick calibration,
+reset/unbind/end-cycle commands, CT5 credential export, `tryCt4HandshakeFallback`, the Room import buffer, the older-history
 background pass, the persisted interrupted-backfill record of CT2/CT4, periodic telemetry for CT2/CT5.
 
 MQ / Glutec CGM (`docs/mq.md`, JugglucoNG `drivers/mq`; **uncompiled, never tried on a real sensor**):

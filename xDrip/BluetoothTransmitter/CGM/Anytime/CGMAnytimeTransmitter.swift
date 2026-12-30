@@ -57,6 +57,8 @@ struct AnytimeDeviceState: Codable, Equatable {
     var transmitterVersion: String?
     /// The sensor code (or the code the CT5 transmitter reported), as typed or decoded.
     var qrRaw: String?
+    /// When the person entered `qrRaw`; nil for a code the transmitter reported (and in states saved before).
+    var qrEnteredAtMs: Int64?
     var voltageFlag = 0
     var batteryVolts: Float?
     var batteryPercent: Int?
@@ -84,6 +86,15 @@ struct AnytimeDeviceState: Codable, Equatable {
     var skippedIds: [Int] = []
     var problem: AnytimeLinkProblem?
     var problemDate: Date?
+}
+
+extension AnytimeDeviceState {
+    /// The code the person entered for this sensor; nil removes it.
+    mutating func setEnteredCode(_ calibration: AnytimeQrCalibration?, atMs: Int64) {
+        qrRaw = calibration?.rawQr
+        voltageFlag = calibration?.voltageFlag ?? 0
+        qrEnteredAtMs = calibration == nil ? nil : atMs
+    }
 }
 
 enum AnytimeDeviceStore {
@@ -364,6 +375,10 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
     private var transmitterVersion: String?
     private var qr: AnytimeQrCalibration?
     private var voltageFlag = 0
+    /// Set while `qr` is a code the person entered.
+    private var qrEnteredAtMs: Int64?
+    /// A code entered on the add screen, before the picked sensor had an address.
+    private var pendingEnteredCode: (calibration: AnytimeQrCalibration, atMs: Int64)?
 
     // CT5 session
     private var ct5CipherKey = -1
@@ -513,6 +528,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             $0.bound = bound
             $0.transmitterVersion = transmitterVersion
             $0.qrRaw = qr?.rawQr
+            $0.qrEnteredAtMs = qrEnteredAtMs
             $0.voltageFlag = voltageFlag
             $0.batteryVolts = finite(batteryVolts)
             $0.batteryPercent = batteryPercent
@@ -549,7 +565,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         }
     }
 
-    /// Reads the persisted state once per object, at the first connection (the address is known then).
+    /// Reads the persisted state once per object, at the first connection or code entry that finds an address.
     private func restoreStateIfNeeded() {
         guard !stateRestored, let address = deviceAddress else { return }
         stateRestored = true
@@ -562,6 +578,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             qr = AnytimeQr.parse(raw)
         }
         voltageFlag = qr?.voltageFlag ?? state.voltageFlag
+        qrEnteredAtMs = state.qrEnteredAtMs
         batteryVolts = state.batteryVolts
         batteryPercent = state.batteryPercent
         lastGlucoseId = AnytimeHistoryPolicy.sanitizeRestoredGlucoseId(
@@ -609,6 +626,38 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
             ct5TempId = secrets.tempId ?? ""
         }
         restoredGlucoseState = lastGlucoseId >= 0
+        if let pending = pendingEnteredCode {
+            pendingEnteredCode = nil
+            applyEnteredSensorCode(pending.calibration, atMs: pending.atMs)
+            persistState()
+        }
+    }
+
+    /// A code the person entered on the add or the device screen; nil removes it. Before the first connection the
+    /// picked sensor has no address yet, so the code waits for it. K applies to the records computed from now on,
+    /// the voltage mode to the next handshake that binds the transmitter.
+    func setEnteredSensorCode(_ calibration: AnytimeQrCalibration?, atMs: Int64) {
+        runOnCentralQueue { [weak self] in
+            guard let self = self, !self.released else { return }
+            self.restoreStateIfNeeded()
+            guard self.stateRestored else {
+                self.pendingEnteredCode = calibration.map { (calibration: $0, atMs: atMs) }
+                return
+            }
+            self.applyEnteredSensorCode(calibration, atMs: atMs)
+            self.persistState()
+        }
+    }
+
+    private func applyEnteredSensorCode(_ calibration: AnytimeQrCalibration?, atMs: Int64) {
+        qr = calibration
+        voltageFlag = calibration?.voltageFlag ?? 0
+        qrEnteredAtMs = calibration == nil ? nil : atMs
+        if let calibration = calibration {
+            logLine("Sensor code entered: K \(calibration.k), R \(calibration.r), voltage mode \(calibration.voltageFlag)")
+        } else {
+            logLine("Sensor code removed")
+        }
     }
 
     private func applyName(_ name: String?) {
@@ -1502,6 +1551,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         let parsed = candidates.lazy.compactMap { AnytimeQr.parse($0) }.first
         if let parsed = parsed {
             qr = parsed
+            qrEnteredAtMs = nil
             voltageFlag = parsed.voltageFlag
             logLine("CT5 sensor code decoded from the transmitter: K=\(parsed.k) R=\(parsed.r) life=\(parsed.lifeTime) d")
             persistState()
@@ -1512,6 +1562,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         if parsed == nil && calibration != qr {
             // without K/R the bind cannot finish: the CT5 default stands in until a code is known
             qr = calibration
+            qrEnteredAtMs = nil
             persistState()
             logLine("CT5 SSN gave no K/R; using the default K=\(calibration.k) R=\(calibration.r)", type: .error)
         }
@@ -1693,6 +1744,10 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         processedIds.removeAll()
         caughtUpCooldown.clear()
         lastGlucoseId = -1
+        // the transmitter can take a new sensor, and the code entered for the old one would mislead it
+        if let enteredAtMs = qrEnteredAtMs, AnytimeQr.sensorCodeIsStale(enteredAtMs: enteredAtMs, previousReadingAtMs: lastGlucoseAtMs) {
+            applyEnteredSensorCode(nil, atMs: nowMs())
+        }
         lastGlucoseAtMs = 0
         lastMgdl = nil
         lastWasEstimate = false

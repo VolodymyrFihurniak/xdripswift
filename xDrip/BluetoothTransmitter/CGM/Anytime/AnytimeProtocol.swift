@@ -1731,3 +1731,35 @@ enum AnytimeQr {
         return AnytimeConstants.defaultRatedLifetimeDays
     }
 }
+
+// MARK: - Sensor code the person enters
+
+/// What a typed or scanned text turned out to be, judged like the setup wizard of JugglucoNG
+/// (`validateAnytimeSetupQr`).
+enum AnytimeSensorCodeCheck: Equatable {
+    /// A factory code: the K and R of this sensor.
+    case accepted(AnytimeQrCalibration)
+    /// Not a code in any layout `AnytimeQr` knows, or no text at all.
+    case unknown
+    /// A product label (GS1 / UDI): it names the sensor but holds no K and R.
+    case noCalibration
+}
+
+extension AnytimeQr {
+    /// The form the wizard keeps: upper case, letters and digits only.
+    static func normalizedSensorCode(_ text: String) -> String {
+        return String(text.uppercased().filter { $0.isLetter || $0.isNumber })
+    }
+
+    static func checkSensorCode(_ text: String) -> AnytimeSensorCodeCheck {
+        guard let calibration = parse(normalizedSensorCode(text)) else { return .unknown }
+        return calibration.isFactoryCalibration ? .accepted(calibration) : .noCalibration
+    }
+
+    /// A transmitter can be given a new sensor, and a code scanned for the old one would then mislead it. When the record
+    /// counter goes back (a new session), a code entered before the old session's last reading belongs to that session. A
+    /// code entered after the old session stopped is for the sensor that follows.
+    static func sensorCodeIsStale(enteredAtMs: Int64, previousReadingAtMs: Int64) -> Bool {
+        return enteredAtMs > 0 && enteredAtMs < previousReadingAtMs
+    }
+}

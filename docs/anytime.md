@@ -16,7 +16,7 @@ Devices → **+** → CGM → **Anytime**. A notice explains the preparation, th
 every advertisement whose name belongs to a supported family and connects to the one you tap. Scanning runs in the foreground
 only; once a transmitter is known the app reconnects to its address. The device screen shows the
 family, Bluetooth name, transmitter version, whether it is bound to this phone, the sensor code (when
-one is known), session start, expected end, latest record number, battery, last reading, working and
+one is known; a CT4 has its own section to enter it), session start, expected end, latest record number, battery, last reading, working and
 baseline currents, temperature, counter electrode voltage, and the last link problem.
 
 ## Families
@@ -37,6 +37,24 @@ port of a decompiled vendor kernel, which this fork does not carry (see below).
 Reading interval is 3 minutes for every family. Warm-up is held back by the driver itself (CT2 60
 or 180 minutes depending on the prefix, CT5 40, CT4 60, counted from the sensor's own start); xDrip's
 own warm-up is 0 so it does not hide readings twice.
+
+## Sensor code (CT4)
+
+A CT4 computes nothing itself and does not report its code, so the factory slope has to come from the
+box. Enter it under **Sensor code (CT4)**: on the add screen before you pick the transmitter, or on its
+device screen. **Scan code** reads the QR or Data Matrix on the box, **Type code** takes it as text.
+Accepted codes are the ones JugglucoNG's setup wizard accepts; a product (UDI) label is refused because
+it carries no calibration.
+
+- The code sets `K0` of the MK4 model (without it `1.13`). It applies to readings computed from then
+  on; readings already stored are not computed again.
+- A code with voltage mode 1 makes the first binding skip the voltage switch, and V13xx / V14xx
+  firmware is told the code's voltage mode only when there is a code. Both happen only while the
+  transmitter is being bound.
+- The code is not written into the transmitter (JugglucoNG's app never does either).
+- A code entered before the last reading of the previous sensor is dropped when the record counter goes
+  back, so a new sensor on the same transmitter does not get the old one's slope. Enter its code then.
+- CT5 reports its own code and CT2 does not use one.
 
 ## Before you scan
 
@@ -121,9 +139,6 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
   perturbation) and was never compared with a real CT3 capture. The fork refuses these names
   rather than show a guess; JugglucoNG's linear K/R fallback is ported but never presented as glucose.
 - **Fingerstick calibration inside the driver** (`inputBg`) and the calibration-acceptance UI. A fingerstick entered in xDrip is applied by xDrip's own weighted calibration on top of the driver's value.
-- **Typing or scanning a sensor code.** CT5 gets K and R from its own answer (`querySSN`). A CT4
-  has no code on the phone and uses the default factory slope `K0 = 1.13`, so its values are less
-  accurate than with the code from the box. A CT2 uses its model without one.
 - Reset, unbind and end-cycle commands from the app.
 - CT5 credential export and import (`AnytimeCt5CredentialFile`), so a new phone cannot take over a
   bound CT5 without unbinding it first.
@@ -141,9 +156,9 @@ Deliberate differences from JugglucoNG. Each one is a gap to close with a real s
 | CT2 / CT4 / CT5 glucose paths, MK4 calibrator | `xDrip/BluetoothTransmitter/CGM/Anytime/AnytimeAlgorithm.swift` |
 | Connection, state store, CT5 secret store, settings, link problems | `xDrip/BluetoothTransmitter/CGM/Anytime/CGMAnytimeTransmitter.swift` |
 | Peripheral and Core Data entity | `xDrip/BluetoothPeripheral/CGM/Anytime/`, `xDrip/Core Data/classes/Anytime+*.swift`, model `xdrip v41 Anytime` |
-| Device screen, scan notice | `BluetoothPeripheralDetailState.swift` (`makeAnytimeSections`, `scanPreparationNotice`) |
+| Device screen, scan notice, code entry | `BluetoothPeripheralDetailState.swift` (`makeAnytimeSections`, `makeAnytimeCodeRows`, `scanPreparationNotice`), camera in `SensorCodeScannerView.swift` |
 | Strings | `Texts_BluetoothPeripheralView` (`anytime.*`), `xDrip/Storyboards/{en,uk}.lproj/BluetoothPeripheralView.strings` |
-| Tests | `xDrip Tests/Anytime{Protocol,Session,Algorithm,Driver}Tests.swift` |
+| Tests | `xDrip Tests/Anytime{Protocol,Session,Algorithm,Driver}Tests.swift`, code vectors from `tools/anytime_code_reference/run.py` |
 
 The Core Data entity (`Anytime`, model `xdrip v41 Anytime` = v40 AiDex + this entity) only links to
 its `BLEPeripheral`. The type is `BluetoothPeripheralType.anytimeType` (raw value `Anytime`) and
