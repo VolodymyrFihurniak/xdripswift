@@ -683,6 +683,19 @@ Sensor history (`docs/sensor-history.md`, Sensor management → Sensor history; 
 Cleanup removes old readings and checks, so `SensorHistoryStore` (Application Support/`sensor-history.json`) keeps each sensor's compared pairs and last reading;
 `HouseKeeper` runs the loader before deleting. Test numbers: `tools/sensor_history_reference.py`.
 
+## JSON address follower (Glucy "API source")
+
+Data source "JSON Address" (`FollowerDataSourceType.jsonURL`, raw 7; `docs/user-guide/features.md#json-address-follower`; **uncompiled, never
+tried against a server**). Everything is at the end of `FollowerBgReading.swift` (no new file): `JsonFollowerParser` (pure port of Glucy's
+`parseOutboundJson` and GlucoWatch text), `JsonFollowerSettings` (URL + headers in the Keychain, service `<app>.jsonfollower`, never in backups or
+logs; `remember` keeps the host and a SHA-256 prefix in UserDefaults for Home and the post-processing context) and `JsonFollowManager` (GET every
+30 s to 5 min, calendar follower structure: timer unless heartbeat keep-alive, keep-alive source `.jsonAddress`, last 24 h newest first to
+`followerInfoReceived`; a settings change bumps `jsonFollowerRevision`). The sender's IOB/COB go to `ExperimentalRemoteIobStore.jsonFollower`
+(Home only, no local treatments, 15 minutes, never watch or widgets). Test vectors in `JsonFollowerTests` (end of `FollowerSettingsTests.swift`) come from
+the unchanged Kotlin on the JVM (`tools/json_follower_reference/run.py <Glucy clone> HEAD`). Deviations from Glucy: only http/https, IOB time
+read like reading times, sorted keys when texts are collected, COB alone not shown, only the last 24 h, journal entries not imported, no
+Telegram or VK presets.
+
 ## Nightscout API v3 (follower)
 
 Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,

@@ -892,6 +892,8 @@
 "experimental.remoteCobTitle" = "Віддалений COB";
 "experimental.remoteIobAccessibility" = "Активний інсулін з основного телефона";
 "experimental.remoteCobAccessibility" = "Активні вуглеводи з основного телефона";
+"experimental.jsonIobSource" = "З JSON-адреси";
+"experimental.jsonIobFooter" = "На цьому телефоні немає власних записів лікування, з яких це можна обчислити. Значення показуються, лише поки дані з адреси молодші за 15 хвилин.";
 "experimental.remoteIobSource" = "З основного телефона через Nightscout";
 "experimental.remoteIobFooter" = "На цьому телефоні немає власних записів лікування, з яких це можна обчислити. Значення показуються, лише поки останнє відвантаження основного телефона молодше за 15 хвилин.";
 
@@ -1034,6 +1036,23 @@
 "settingsviews_followerLogIn" = "Увійти";
 "settingsviews_followerLogOut" = "Вийти";
 "settingsviews_followerRefresh" = "Оновити";
+"settingsviews_jsonFollowerSectionAddress" = "Адреса";
+"settingsviews_jsonFollowerAddress" = "Вебадреса";
+"settingsviews_jsonFollowerHeaders" = "Заголовки (необов’язково)";
+"settingsviews_jsonFollowerHeadersHint" = "Кожен з нового рядка, наприклад Authorization: Bearer …";
+"settingsviews_jsonFollowerFormat" = "Формат відповіді";
+"settingsviews_jsonFollowerFormatJson" = "JSON";
+"settingsviews_jsonFollowerFormatText" = "Текст GlucoWatch";
+"settingsviews_jsonFollowerInterval" = "Перевіряти кожні";
+"settingsviews_jsonFollowerSeconds" = "%d с";
+"settingsviews_jsonFollowerCheck" = "Перевірити зараз";
+"settingsviews_jsonFollowerCheckResult" = "Показів: %1$d. Найновіший %2$@ о %3$@.";
+"settingsviews_jsonFollowerInvalidAddress" = "Це не вебадреса.";
+"settingsviews_jsonFollowerNotConfigured" = "Введіть адресу, яку застосунок має опитувати.";
+"settingsviews_jsonFollowerNoReadings" = "У відповіді немає показів глюкози.";
+"settingsviews_jsonFollowerUnreadable" = "Відповідь не вдалося прочитати як JSON.";
+"settingsviews_jsonFollowerHttpError" = "Сервер відповів %1$d. %2$@";
+"settingsviews_jsonFollowerEditorFooter" = "Застосунок надсилає на цю адресу запит GET і переносить покази глюкози за останню добу. Адреса та заголовки можуть містити токен, тому зберігаються у Звʼязці ключів цього iPhone й не потрапляють у резервні копії. Звичайний http працює лише для пристроїв у вашій локальній мережі; серверу в інтернеті потрібен https.";
 "settingsviews_followerNotConfigured" = "Не налаштовано";
 "settingsviews_followerLogInRequired" = "Потрібно увійти";
 "settingsviews_followerAcceptTerms" = "Прийняти умови";

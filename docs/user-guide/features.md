@@ -32,6 +32,37 @@ Under **Settings → Sharing and Services**.
 | Upload to Tidepool | **Tidepool** | [Tidepool](../tidepool.md) |
 | Upload to Nocturne | **Nocturne** | [Nocturne](../nocturne.md) |
 
+## JSON address follower
+
+Follows any server or home-made device that answers a web address with glucose readings.
+
+1. In **Settings → Data Source** set **Master or Follower** to **Follower**, then **Data Source** to
+   **JSON Address**.
+2. Open **Status** below it, then **Web Address**, and type the address. **Check Now** asks it once
+   without saving.
+3. Choose **Answer Format** and **Check Every** (30 s to 5 min). Optional **Headers**, one per line,
+   for example `Authorization: Bearer …`.
+
+The app sends a GET request and takes the readings of the last 24 hours. The address and headers are
+kept in the Keychain and are not part of backups. A server on the internet needs https; plain http
+works only for devices in your local network. To be read in the background the app needs background
+keep-alive (it is switched from Disabled to Normal when you choose this source; with Heartbeat, the
+address is asked when the heartbeat arrives).
+
+**JSON** answers: one reading, a list, or an object with `readings` or `entries`. A reading has
+`timestamp` (or `date`, `mills`, `datetime`) and `glucose_mgdl` (or `sgv`, `mgdl`) or
+`glucose_mmol` (or `mmol`). The body of this app's own [Outbound API](../outbound-api.md) JSON
+webhook is one such reading, so a server that keeps the last one can be followed.
+
+**GlucoWatch Text** answers: lines such as `TS:<time>|GV:5.6` (`GV` is mmol/L, `MGDL:` is mg/dL),
+alone or inside the `message`, `text` or `body` fields of a JSON answer.
+
+If the answer also carries the sender's insulin on board (`iob`, and optionally `cob`, with its own
+`timestamp`), and this phone has no treatments of its own, **Home** shows it as **Remote IOB/COB**
+while it is under 15 minutes old. Other entries in an answer are not imported.
+
+Never tried with a real server or device.
+
 ## Treatments
 
 | Feature | Where | More |

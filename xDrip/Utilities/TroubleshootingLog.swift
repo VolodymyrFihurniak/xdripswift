@@ -63,6 +63,7 @@ enum TroubleshootingLogSource: String, Codable {
     case medtrumEasyView
     case calendar
     case careLink
+    case jsonAddress
 
     /// Converts the persisted follower selection to its safe troubleshooting equivalent.
     init(_ followerSource: FollowerDataSourceType) {
@@ -74,6 +75,7 @@ enum TroubleshootingLogSource: String, Codable {
         case .medtrumEasyView: self = .medtrumEasyView
         case .calendar: self = .calendar
         case .careLink: self = .careLink
+        case .jsonURL: self = .jsonAddress
         }
     }
 
@@ -231,6 +233,7 @@ enum TroubleshootingLogSource: String, Codable {
         case .medtrumEasyView: return "Medtrum EasyView"
         case .calendar: return "Shared Calendar"
         case .careLink: return "CareLink"
+        case .jsonAddress: return "JSON address"
         }
     }
 
@@ -246,7 +249,7 @@ enum TroubleshootingLogSource: String, Codable {
     var isFollowerSource: Bool {
         switch self {
         case .nightscout, .libreLinkUp, .libreLinkUpRussia, .dexcomShare,
-             .medtrumEasyView, .calendar, .careLink:
+             .medtrumEasyView, .calendar, .careLink, .jsonAddress:
             return true
         case .dexcom, .dexcomG5, .dexcomG6, .dexcomOne, .dexcomG7, .dexcomOnePlus,
              .dexcomStelo, .miaoMiao, .bubble, .libre3, .libre2, .libre2Gen2, .libre2PlusGen2, .libre2EU, .libre2PlusEU,

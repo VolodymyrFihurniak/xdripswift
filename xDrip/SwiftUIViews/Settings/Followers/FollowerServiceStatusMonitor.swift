@@ -100,7 +100,7 @@ final class FollowerServiceStatusMonitor: ObservableObject {
             case .dexcomShare, .libreLinkUp, .libreLinkUpRussia:
                 let indicator = try JSONDecoder().decode(StatusPagePayload.self, from: data).status.indicator
                 return map(indicator: indicator)
-            case .medtrumEasyView, .calendar, .careLink:
+            case .medtrumEasyView, .calendar, .careLink, .jsonURL:
                 return .unavailable
             }
         } catch {
@@ -150,7 +150,7 @@ final class FollowerServiceStatusMonitor: ObservableObject {
                 apiPath: ConstantsFollower.followerStatusAtlassianApiPath
             )
 
-        case .medtrumEasyView, .calendar, .careLink:
+        case .medtrumEasyView, .calendar, .careLink, .jsonURL:
             return nil
         }
     }

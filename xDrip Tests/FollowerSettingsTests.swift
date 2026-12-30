@@ -88,7 +88,7 @@ final class FollowerSettingsTests: XCTestCase {
 
     @MainActor
     func testFollowerEnumRawValuesAndFactoryCoverageRemainExhaustive() {
-        XCTAssertEqual(FollowerDataSourceType.allCases.map(\.rawValue), Array(0 ... 6))
+        XCTAssertEqual(FollowerDataSourceType.allCases.map(\.rawValue), Array(0 ... 7))
         for source in FollowerDataSourceType.allCases {
             let screen = FollowerSettingsScreenFactory.make(source: source, actions: .none)
             XCTAssertEqual(screen.title, source.description)
@@ -753,5 +753,131 @@ final class FollowerSettingsTests: XCTestCase {
         }
 
         try body(standard)
+    }
+}
+
+/// The reading of what a JSON address follower gets back. The expected values come from Glucy's (JugglucoNG) own
+/// parsing functions run on the JVM: `tools/json_follower_reference/run.py`.
+final class JsonFollowerTests: XCTestCase {
+
+    private static let now = Date(timeIntervalSince1970: 1_796_731_200)
+
+    private struct Vector {
+        let name: String
+        let format: JsonFollowerFormat
+        let body: String
+        /// (milliseconds, mg/dL), oldest first; nil when the answer cannot be read at all.
+        let readings: [(Int64, Double)]?
+        /// (IOB, eIOB, COB, milliseconds); nil when the answer carries none.
+        let iob: (Double?, Double?, Double?, Int64)?
+
+        init(_ name: String, _ format: JsonFollowerFormat, _ body: String,
+             _ readings: [(Int64, Double)]?, _ iob: (Double?, Double?, Double?, Int64)?) {
+            self.name = name
+            self.format = format
+            self.body = body
+            self.readings = readings
+            self.iob = iob
+        }
+    }
+
+    private static let vectors: [Vector] = [
+        Vector("webhookBody", .outboundJson, #"{"schema":"xdrip.outbound.glucose.v1","type":"glucose","timestamp":1796727600000,"glucose_mgdl":142,"rate_mgdl_per_min":-0.5,"iob":1.25,"cob":12}"#, [(1796727600000, 142.0)], (1.25, nil, 12.0, 1796727600000)),
+        Vector("nightscoutEntries", .outboundJson, #"[{"sgv":120,"date":1796727600000,"direction":"Flat"},{"sgv":118,"date":1796727300000}]"#, [(1796727300000, 118.0), (1796727600000, 120.0)], nil),
+        Vector("readingsInMmol", .outboundJson, #"{"readings":[{"mmol":6.1,"timestamp":1796727600},{"glucose_mmol":5.5,"mills":1796727300000}]}"#, [(1796727300000, 99.1001), (1796727600000, 109.91102)], nil),
+        Vector("calibratedWins", .outboundJson, #"{"timestamp":1796727600000,"glucose_mgdl":100,"calibrated_glucose_mgdl":110}"#, [(1796727600000, 110.0)], nil),
+        Vector("autoValueKeepsThePrimary", .outboundJson, #"{"timestamp":1796727600000,"glucose_mgdl":100,"auto_mgdl":95,"calibrated_mgdl":110}"#, [(1796727600000, 100.0)], nil),
+        Vector("calibratedInMmol", .outboundJson, #"{"timestamp":1796727600000,"glucose_mgdl":100,"calibrated_mmol":6}"#, [(1796727600000, 108.1092)], nil),
+        Vector("numbersAsStrings", .outboundJson, #"{"timestamp":"1796727600000","sgv":"133"}"#, [(1796727600000, 133.0)], nil),
+        Vector("firstPositiveKey", .outboundJson, #"{"timestamp":1796727600000,"glucose_mgdl":0,"sgv":115,"mgdl":120}"#, [(1796727600000, 115.0)], nil),
+        Vector("zeroMgdlFallsToMmol", .outboundJson, #"{"timestamp":1796727600000,"mgdl":0,"mmol":5}"#, [(1796727600000, 90.091)], nil),
+        Vector("unusableValues", .outboundJson, #"[{"timestamp":1796727600000,"sgv":0},{"timestamp":1796727599000,"sgv":-5},{"timestamp":1796727598000},{"timestamp":1796727597000,"sgv":true},{"timestamp":1796727596000,"sgv":"high"},{"sgv":90},7,null]"#, [], nil),
+        Vector("timestampUnits", .outboundJson, #"[{"timestamp":1796727000,"sgv":101},{"timestamp":17967271000000,"sgv":102},{"timestamp":1796727200000999,"sgv":103},{"timestamp":1796727300000999999,"sgv":104},{"datetime":1796727400000,"sgv":105},{"timestamp":0,"date":1796727500000,"sgv":106},{"timestamp":1796727550000.9,"sgv":107}]"#, [(1796727000000, 101.0), (1796727100000, 102.0), (1796727200000, 103.0), (1796727300000, 104.0), (1796727400000, 105.0), (1796727500000, 106.0), (1796727550000, 107.0)], nil),
+        Vector("rejectedTimestamps", .outboundJson, #"[{"timestamp":17967271000003,"sgv":1},{"timestamp":12345678901,"sgv":2},{"timestamp":900000000,"sgv":3},{"timestamp":1796731800001,"sgv":4},{"timestamp":"2026-12-08T10:00:00Z","sgv":5},{"timestamp":1796731800000,"sgv":6}]"#, [(1796731800000, 6.0)], nil),
+        Vector("duplicatesKeepTheFirst", .outboundJson, #"[{"timestamp":1796727600000,"sgv":100},{"timestamp":1796727600000,"sgv":200},{"timestamp":1796727540000,"sgv":90}]"#, [(1796727540000, 90.0), (1796727600000, 100.0)], nil),
+        Vector("entriesWithoutReadings", .outboundJson, #"{"entries":[]}"#, [], nil),
+        Vector("entriesWrapper", .outboundJson, #"{"entries":[{"sgv":111,"date":1796727600000}]}"#, [(1796727600000, 111.0)], nil),
+        Vector("readingsNotAnArray", .outboundJson, #"{"readings":5,"timestamp":1796727600000,"sgv":99}"#, [(1796727600000, 99.0)], nil),
+        Vector("journalSnapshot", .outboundJson, #"{"timestamp":1796727600000,"glucose_mgdl":142,"iob":9,"cob":1,"journal":{"timestamp":1796727600000,"journal_iob":1.85,"iob":1.1,"eiob":1.2,"cob":"24"}}"#, [(1796727600000, 142.0)], (1.85, 1.2, 24.0, 1796727600000)),
+        Vector("newestSnapshotOfAnArray", .outboundJson, #"[{"timestamp":1796727300000,"sgv":1,"iob":3},{"timestamp":1796727600000,"sgv":2,"iob":2},{"timestamp":1796727600000,"sgv":3,"iob":4}]"#, [(1796727300000, 1.0), (1796727600000, 2.0)], (2.0, nil, nil, 1796727600000)),
+        Vector("cobOnly", .outboundJson, #"{"timestamp":1796727600000,"sgv":100,"journal_cob":8}"#, [(1796727600000, 100.0)], (nil, nil, 8.0, 1796727600000)),
+        Vector("snapshotWithoutValues", .outboundJson, #"{"timestamp":1796727600000,"sgv":100,"iob":"x","cob":null}"#, [(1796727600000, 100.0)], nil),
+        Vector("journalWithoutValuesFallsBack", .outboundJson, #"{"timestamp":1796727600000,"sgv":100,"iob":3,"journal":{"timestamp":1796727600000}}"#, [(1796727600000, 100.0)], (3.0, nil, nil, 1796727600000)),
+        Vector("notJson", .outboundJson, #"not json"#, nil, nil),
+        Vector("emptyBody", .outboundJson, #"  "#, [], nil),
+        Vector("textLines", .glucoWatchText, #"TS:1796727600000|GV:6.2|IOB:0.5|COB:10\#nTS:1796727300000|MGDL:130|RT:0.1\#nnothing here"#, [(1796727300000, 130.0), (1796727600000, 111.71284)], (0.5, nil, 10.0, 1796727600000)),
+        Vector("textSeconds", .glucoWatchText, #"TS:1796727600|glucose_mgdl:99|MGDL:99"#, [(1796727600000, 99.0)], nil),
+        Vector("textKeyOrder", .glucoWatchText, #"ts : 1796727600000 | mgdl : 131 | GV:5\#nTIMESTAMP:1796727540000|GLUCOSE_MGDL:132|MGDL:1"#, [(1796727540000, 1.0), (1796727600000, 131.0)], nil),
+        Vector("textUnusable", .glucoWatchText, #"TS:1796727600000|GV:0|MMOL:6\#nTS:1796727600000.0|MGDL:100\#nMGDL:100\#nTS:1796727600000|MGDL:high"#, [], nil),
+        Vector("textInJson", .glucoWatchText, #"{"ok":true,"result":[{"message":{"text":"TS:1796727600000|MGDL:99"}},{"body":"{\"timestamp\":1796727300000,\"sgv\":101}"},{"text":"hello"}]}"#, [(1796727300000, 101.0), (1796727600000, 99.0)], nil),
+        Vector("textObjectBody", .glucoWatchText, #"[{"body":{"timestamp":1796727300000,"sgv":101,"iob":4}},{"message":{"timestamp":1796727300000,"sgv":77}}]"#, [(1796727300000, 101.0)], (4.0, nil, nil, 1796727300000)),
+        Vector("textBrokenJson", .glucoWatchText, #"[1,\#nTS:1796727600000|MGDL:105"#, [(1796727600000, 105.0)], nil),
+        Vector("textNone", .glucoWatchText, #"hello"#, [], nil),
+    ]
+
+    private func milliseconds(_ date: Date) -> Int64 {
+        Int64((date.timeIntervalSince1970 * 1000).rounded())
+    }
+
+    func testReadsTheAnswersTheWayGlucyDoes() throws {
+        for vector in Self.vectors {
+            let payload: JsonFollowerPayload
+            do {
+                payload = try JsonFollowerParser.parse(vector.body, format: vector.format, now: Self.now)
+            } catch {
+                XCTAssertNil(vector.readings, "\(vector.name): \(error)")
+                continue
+            }
+            guard let expected = vector.readings else {
+                XCTFail("\(vector.name): should not be readable")
+                continue
+            }
+            XCTAssertEqual(payload.readings.map { milliseconds($0.date) }, expected.map { $0.0 }, vector.name)
+            for (reading, value) in zip(payload.readings, expected.map { $0.1 }) {
+                XCTAssertEqual(reading.mgdl, value, accuracy: 0.001, vector.name)
+            }
+            XCTAssertEqual(payload.iob == nil, vector.iob == nil, vector.name)
+            if let iob = payload.iob, let expectedIob = vector.iob {
+                XCTAssertEqual(iob.iob == nil, expectedIob.0 == nil, vector.name)
+                XCTAssertEqual(iob.iob ?? 0, expectedIob.0 ?? 0, accuracy: 0.001, vector.name)
+                XCTAssertEqual(iob.eiob == nil, expectedIob.1 == nil, vector.name)
+                XCTAssertEqual(iob.eiob ?? 0, expectedIob.1 ?? 0, accuracy: 0.001, vector.name)
+                XCTAssertEqual(iob.cob == nil, expectedIob.2 == nil, vector.name)
+                XCTAssertEqual(iob.cob ?? 0, expectedIob.2 ?? 0, accuracy: 0.001, vector.name)
+                XCTAssertEqual(milliseconds(iob.date), expectedIob.3, vector.name)
+            }
+        }
+    }
+
+    func testAddsHttpsToAnAddressTypedWithoutAScheme() {
+        let pairs: [(String, String?)] = [
+            ("", nil),
+            ("   ", nil),
+            ("example.com/api", "https://example.com/api"),
+            (" HTTP://x.local:8080/a?b=1 ", "HTTP://x.local:8080/a?b=1"),
+            ("https://x/y", "https://x/y"),
+            ("192.168.1.2:1337", "https://192.168.1.2:1337")
+        ]
+        for (text, expected) in pairs {
+            XCTAssertEqual(JsonFollowerParser.normalizedURL(text)?.absoluteString, expected, text)
+        }
+    }
+
+    func testRefusesAnAddressThatIsNotAWebAddress() {
+        // Glucy turns these into "https://ftp://x" and fails later; here the screen can say so at once.
+        XCTAssertNil(JsonFollowerParser.normalizedURL("ftp://x"))
+        XCTAssertNil(JsonFollowerParser.normalizedURL("https://"))
+    }
+
+    func testReadsTheSendersTimestampInTheSameUnitsAsItsReadings() throws {
+        // Glucy keeps the raw number, so insulin sent with a time in seconds is never fresh.
+        let text = try JsonFollowerParser.parse("TS:1796727600|MGDL:99|IOB:0.5", format: .glucoWatchText, now: Self.now)
+        XCTAssertEqual(text.iob?.date, Date(timeIntervalSince1970: 1_796_727_600))
+
+        let json = try JsonFollowerParser.parse(#"{"timestamp":1796727600,"sgv":100,"iob":2}"#, format: .outboundJson, now: Self.now)
+        XCTAssertEqual(json.iob?.date, Date(timeIntervalSince1970: 1_796_727_600))
+
+        let implausible = try JsonFollowerParser.parse(#"{"timestamp":5,"sgv":100,"iob":2}"#, format: .outboundJson, now: Self.now)
+        XCTAssertNil(implausible.iob)
     }
 }

@@ -175,16 +175,21 @@ struct TherapyMetricDetailsView: View {
     var body: some View {
         List {
             if metric.source == .remote {
-                // The main phone's own numbers, read from its Nightscout devicestatus.
+                // The sender's own numbers: the main phone's Nightscout devicestatus, or the JSON address.
+                let fromJSONAddress = UserDefaults.standard.dataFlowPolicy.importsGlucoseFromJSONAddress
                 Section {
                     Text(metric.formatted(isIOB: isIOB, at: metric.referenceDate)).font(.title2)
-                    Text(ExperimentalTexts.text("remoteIobSource", "From the main phone, through Nightscout"))
+                    Text(fromJSONAddress
+                        ? ExperimentalTexts.text("jsonIobSource", "From the JSON address")
+                        : ExperimentalTexts.text("remoteIobSource", "From the main phone, through Nightscout"))
                     Text(metric.referenceDate.formatted(date: .abbreviated, time: .shortened))
                     if isIOB, let effective = metric.effectiveAmount {
                         LabeledContent("eIOB", value: ChartCursorCard.units(effective))
                     }
                 } footer: {
-                    Text(ExperimentalTexts.text("remoteIobFooter", "This phone has no treatments of its own to work these out from. They are shown only while the main phone's last upload is under 15 minutes old."))
+                    Text(fromJSONAddress
+                        ? ExperimentalTexts.text("jsonIobFooter", "This phone has no treatments of its own to work these out from. They are shown only while the values from the address are under 15 minutes old.")
+                        : ExperimentalTexts.text("remoteIobFooter", "This phone has no treatments of its own to work these out from. They are shown only while the main phone's last upload is under 15 minutes old."))
                 }
             } else {
                 Section {

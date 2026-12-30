@@ -246,4 +246,5 @@
 "common_lastReadingAtFormat" = "Last reading at %@";
 "common_noDataAvailable" = "No Data Available";
 "common_sharedCalendar" = "Shared Calendar";
+"common_jsonAddress" = "JSON Address";
 "common_calendar" = "Calendar";

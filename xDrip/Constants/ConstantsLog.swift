@@ -204,6 +204,7 @@ enum ConstantsLog {
     
     /// CalendarManager logging
     static let categoryCalendarManager =                    "CalendarManager               "
+    static let categoryJsonFollowManager =                  "JsonFollowManager             "
 
     /// SettingsViewContactImageSettingsViewModel logging
     static let categorySettingsViewContactImageSettingsViewModel = 

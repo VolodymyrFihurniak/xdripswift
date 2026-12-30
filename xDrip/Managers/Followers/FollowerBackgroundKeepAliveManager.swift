@@ -655,7 +655,7 @@ final class FollowerBackgroundKeepAliveManager: NSObject, FollowerBackgroundKeep
 /// Identifies the operational follower that currently owns the shared keep-alive registration.
 ///
 /// This is deliberately separate from `FollowerDataSourceType`. It is an internal coordination
-/// value for the six follower managers and is not persisted, presented as a setting, or used to
+/// value for the follower managers and is not persisted, presented as a setting, or used to
 /// change the stored follower-source contract. Both LibreLinkUp selections use `.libreLinkUp`.
 enum FollowerBackgroundKeepAliveSource: CustomStringConvertible {
     case nightscout
@@ -664,6 +664,7 @@ enum FollowerBackgroundKeepAliveSource: CustomStringConvertible {
     case medtrumEasyView
     case sharedCalendar
     case careLink
+    case jsonAddress
 
     /// A developer-facing source name used in shared keep-alive diagnostic logging.
     var description: String {
@@ -674,6 +675,7 @@ enum FollowerBackgroundKeepAliveSource: CustomStringConvertible {
         case .medtrumEasyView: return "Medtrum EasyView"
         case .sharedCalendar: return "Shared Calendar"
         case .careLink: return "CareLink"
+        case .jsonAddress: return "JSON address"
         }
     }
 }

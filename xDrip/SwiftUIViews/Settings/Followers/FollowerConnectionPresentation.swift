@@ -176,6 +176,15 @@ struct FollowerConnectionPresentation: Equatable {
             case .notConfigured: return .init(state: .notConfigured, message: Texts_SettingsView.followerCalendarSelectionRequired)
             }
 
+        case .jsonURL:
+            guard hasValue(defaults.jsonFollowerHost) else {
+                return .init(state: .notConfigured, message: Texts_SettingsView.jsonFollowerNotConfigured)
+            }
+            // A failed request after a recent good one does not turn the banner red: the numbers are still recent.
+            let age = connectionAgePresentation(source: source, defaults: defaults, now: now)
+            guard age.state != .connected, let error = defaults.jsonFollowerLastError else { return age }
+            return .init(state: .failed, message: error)
+
         case .careLink:
             let snapshot = CareLinkAccountState.shared.snapshot
             let state: FollowerConnectionState

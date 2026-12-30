@@ -1505,6 +1505,9 @@ class BgPostProcessingManager {
             return "medtrumeasyview|\(UserDefaults.standard.medtrumEasyViewEmail ?? "unknown")|\(UserDefaults.standard.medtrumEasyViewSelectedPatientUid)"
         case .calendar:
             return "calendar|\(UserDefaults.standard.calendarFollowCalendarId ?? "unknown")|\(UserDefaults.standard.followerPatientName ?? "unknown")"
+        case .jsonURL:
+            // The address itself may carry a token; only its fingerprint is kept.
+            return "jsonaddress|\(UserDefaults.standard.jsonFollowerFingerprint ?? "unknown")"
         case .careLink:
             // Region and selected patient define a non-secret follower identity without tokens.
             return "carelink|\(UserDefaults.standard.careLinkRegion ?? "unknown")|\(UserDefaults.standard.careLinkSelectedPatientID ?? "unknown")"
