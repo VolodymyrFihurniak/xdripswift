@@ -36,6 +36,8 @@ final class BackupService: @unchecked Sendable {
         "vehicleModeState", "vehicleModeCarAudioName",
         // System alarms: what iOS has planned on this phone and the Stop taps not yet applied.
         "systemAlarmIds", "systemAlarmStops",
+        // Watch treatment log: which watch commands this phone has applied.
+        "watchTreatmentLedger",
         // Meter readings as calibrations: the waiting reading and what became of the last one belong to this phone's meter.
         MeterCalibrationStore.pendingKey, MeterCalibrationStore.handledKey, MeterCalibrationStore.outcomeKey,
         UserDefaults.Key.nightscoutFollowerGapFillLastAuditEndDate.rawValue,
