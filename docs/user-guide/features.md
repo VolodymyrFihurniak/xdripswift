@@ -4,10 +4,16 @@ Features this fork adds on top of xDrip4iOS. Everything that sends data elsewher
 set it up, except where noted. Many features have not been tried on real hardware or services; the
 linked page says what is unverified.
 
+## The Settings screen
+
+Settings fits one screen: one row per group, and each group opens its own screen with its settings. **General** holds what was
+under General before (screen, ranges, therapy, statistics). The activity log, the version and licence, and Advanced Settings are
+together under **About xDrip4iO5 and Help**. The search field finds a setting on any of these screens.
+
 ## Settings shown for your sensor
 
 Settings hides what your sensor or follower source cannot use. A hidden setting comes back with the
-right sensor, and all of them show while **Settings → Advanced Settings → Show Advanced** is on.
+right sensor, and all of them show while **Settings → About xDrip4iO5 and Help → Advanced Settings → Show Advanced** is on.
 
 | Setting | Shown |
 | --- | --- |
@@ -16,7 +22,7 @@ right sensor, and all of them show while **Settings → Advanced Settings → Sh
 | **Experimental features → Chart and Home → Likely range around readings** | in master mode with Sibionics 1 or 2 |
 | **Calibrate from meter readings** | in master mode with Sibionics, GS3 China, iCan, AiDex, Anytime, Ottai or CareSens Air, or while it is on |
 | **Show the main phone's IOB and COB** | when following Nightscout, or while it is on |
-| **Nightscout → Upload Options → Upload Every Reading** | everywhere except when following Nightscout |
+| **Sharing and Services → Nightscout → Upload Options → Upload Every Reading** | everywhere except when following Nightscout |
 | **Sensor Noise** (chart setting), sensor health notifications | in master mode |
 | Alarms for sensor failure, calibration, transmitter battery and not looping | when the alarm can fire: a follower has no sensor or transmitter, and not looping needs an AID follow type |
 
@@ -97,11 +103,12 @@ for carbs. The dots on the line sit on the insulin and carb curves. They replace
 - With **Show insulin activity on the chart** on (**Settings → Experimental features → Treatments and devices →
   Insulins**), the blue number is the insulin left on its own curves (rapid insulins). The blue area on the chart shows how fast the
   insulin acts, so its height is not this number. A tap lists every insulin with eIOB and the basal insulin.
+  The Apple Watch, Live Activity, glucose notification, Outbound API and the landscape chart show the same number.
 - Otherwise it is xDrip's IOB estimate, and a tap shows how it was worked out. A pump or AID system's numbers open its
   status, which also keeps its row above the chart.
 - The capsules move up to keep readings, treatments and the forecast visible. Scrolled back, they show the values of
   that moment, dimmed. The chart cursor hides them while it shows its own card.
-- With **Therapy Summary** off (**Settings → Home Screen**), only the insulin-curve capsule shows.
+- With **Therapy Summary** off (**Settings → General → Home Screen**), only the insulin-curve capsule shows.
 
 ## Treatments
 
@@ -173,7 +180,7 @@ Under **Settings → Data Management → Import Data**.
 
 ## When readings are missing
 
-Under **Settings → Troubleshooting**.
+Under **Settings → About xDrip4iO5 and Help**.
 
 | Feature | Where | More |
 | --- | --- | --- |
@@ -184,7 +191,7 @@ Under **Settings → Troubleshooting**.
 | Feature | Where | More |
 | --- | --- | --- |
 | Log carbs or insulin, delete an entry made on the watch | watch app, one swipe above the main page | [Apple Watch](../apple-watch.md#log-carbs-and-insulin) |
-| Treatment marks on the watch chart | follows **Settings → Home Screen → Therapy** on the iPhone | [Chart marks](../apple-watch.md#chart-marks) |
+| Treatment marks on the watch chart | follows **Settings → General → Home Screen → Therapy** on the iPhone | [Chart marks](../apple-watch.md#chart-marks) |
 | Snooze alarms | watch app, the same page, **Alarms** | [Snooze](../apple-watch.md#snooze-alarms) |
 | Sensor status and the last 48 readings | watch app, one page after the large number | [Readings](../apple-watch.md#readings-and-sensor) |
 | Fingerstick calibration | that page, **Calibrate** | [Calibrate](../apple-watch.md#calibrate) |

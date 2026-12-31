@@ -48,6 +48,21 @@ class Texts_SettingsView {
         return NSLocalizedString("settingsviews_sharingAndServicesSectionTitle", tableName: filename, bundle: Bundle.main, value: "Sharing and Services", comment: "settings group title for sharing and external services")
     }()
 
+    // MARK: - Short Settings root
+
+    static let rootGeneralSubtitle = NSLocalizedString("settingsviews_rootGeneralSubtitle", tableName: filename, bundle: Bundle.main, value: "Screen, ranges, therapy, statistics", comment: "settings root, second line of the General row")
+    static let rootAlertsSubtitle = NSLocalizedString("settingsviews_rootAlertsSubtitle", tableName: filename, bundle: Bundle.main, value: "Alarms, reminders, driving", comment: "settings root, second line of the Alerts and Notifications row")
+    static let rootSharingSubtitle = NSLocalizedString("settingsviews_rootSharingSubtitle", tableName: filename, bundle: Bundle.main, value: "Nightscout, Apple Health and more", comment: "settings root, second line of the Sharing and Services row")
+    static let rootDataManagementSubtitle = NSLocalizedString("settingsviews_rootDataManagementSubtitle", tableName: filename, bundle: Bundle.main, value: "Backups, import, storage", comment: "settings root, second line of the Data Management row")
+    static let rootExperimentalSubtitle = NSLocalizedString("settingsviews_rootExperimentalSubtitle", tableName: filename, bundle: Bundle.main, value: "Prediction, trend, chart line", comment: "settings root, second line of the Experimental features row")
+    static let rootAboutAndHelpSubtitle = NSLocalizedString("settingsviews_rootAboutAndHelpSubtitle", tableName: filename, bundle: Bundle.main, value: "Log, report, advanced", comment: "settings root, second line of the About and help row")
+    static let rootAboutAndHelpTitle: String = {
+        return String(format: NSLocalizedString("settingsviews_rootAboutAndHelpTitle", tableName: filename, bundle: Bundle.main, value: "About %@ and Help", comment: "settings root, row that opens troubleshooting, about and advanced settings"), ConstantsHomeView.applicationName)
+    }()
+    static let rootAlertsScreenTitle = NSLocalizedString("settingsviews_rootAlertsScreenTitle", tableName: filename, bundle: Bundle.main, value: "Alerts", comment: "settings screen title for alerts and notifications, short enough for a large title")
+    static let rootExperimentalScreenTitle = NSLocalizedString("settingsviews_rootExperimentalScreenTitle", tableName: filename, bundle: Bundle.main, value: "Experiments", comment: "settings screen title for experimental features, short enough for a large title")
+    static let rootHelpScreenTitle = NSLocalizedString("settingsviews_rootHelpScreenTitle", tableName: filename, bundle: Bundle.main, value: "Help", comment: "settings screen title for troubleshooting, about and advanced settings")
+
     static let osAidLoopShareSectionTitle: String = {
         return NSLocalizedString("settingsviews_osAidLoopShareSectionTitle", tableName: filename, bundle: Bundle.main, value: "OS-AID Share", comment: "settings section title for OS-AID sharing")
     }()

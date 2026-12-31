@@ -1060,14 +1060,17 @@ final class ExperimentalFeaturesTests: XCTestCase {
     }
 
     @MainActor
-    func testExperimentalSectionSitsBeforeAboutWithItsRows() throws {
-        let sections = SettingsListFactory.makeRootSections(coreDataManager: nil, selectedFollowerActions: .none,
-                                                            presenter: SettingsActionPresenter(router: SettingsRouter()))
-        let experimentalID = SettingsRootSection.experimental.rawValue * 10
-        let index = try XCTUnwrap(sections.firstIndex { $0.id == experimentalID })
-        let aboutIndex = try XCTUnwrap(sections.firstIndex { $0.id == SettingsRootSection.about.rawValue * 10 })
-        XCTAssertLessThan(index, aboutIndex)
-        XCTAssertEqual(sections[index].section().rows.map(\.id),
+    func testExperimentalScreenSitsBeforeAboutWithItsRows() throws {
+        let rootRows = SettingsListFactory.makeRootSections(coreDataManager: nil, selectedFollowerActions: .none)
+            .flatMap { $0.section().rows.map(\.id) }
+        XCTAssertLessThan(try XCTUnwrap(rootRows.firstIndex(of: "settingsRoot.experimental")),
+                          try XCTUnwrap(rootRows.firstIndex(of: "settingsRoot.aboutAndHelp")))
+        let sections = SettingsListFactory.makeGroupSections(.experimental, coreDataManager: nil, selectedFollowerActions: .none,
+                                                             presenter: SettingsActionPresenter(router: SettingsRouter()))
+        XCTAssertEqual(sections.map(\.id), [SettingsRootSection.experimental.rawValue * 10])
+        // The screen is named after the group, so the section does not repeat it.
+        XCTAssertNil(sections.first?.section().title)
+        XCTAssertEqual(sections.first?.section().rows.map(\.id),
                        ["experimental.recommended", "experimental.chartAndHome", "experimental.trend", "experimental.prediction",
                         "experimental.treatments", "experimental.alerts", "experimental.restricted", "experimental.powerSaving"])
     }
@@ -2737,6 +2740,24 @@ final class SettingsSearchTests: XCTestCase {
     func testARowReachableTwiceIsListedOnce() {
         let entries = [entry("Units", ["General"]), entry("Units", ["General"]), entry("Units", ["Other"])]
         XCTAssertEqual(SettingsSearchIndex.matches(entries, query: "units").map(\.location), [["General"], ["Other"]])
+    }
+}
+
+/// The short Settings root: one row per group, in three cards, and every section on one group screen.
+@MainActor
+final class SettingsRootTests: XCTestCase {
+    func testTheRootHasOneRowPerGroupInThreeCards() {
+        let cards = SettingsListFactory.makeRootSections(coreDataManager: nil, selectedFollowerActions: .none)
+        XCTAssertEqual(cards.map { $0.section().rows.map(\.id) }, [
+            ["settingsRoot.general", "settingsRoot.alertsAndNotifications"],
+            ["settingsRoot.dataSource", "settingsRoot.sharingAndServices"],
+            ["settingsRoot.dataManagement", "settingsRoot.experimental", "settingsRoot.aboutAndHelp"]
+        ])
+        XCTAssertEqual(cards[1].section().rows.first?.detail,
+                       UserDefaults.standard.isMaster ? Texts_SettingsView.master : Texts_SettingsView.follower)
+        XCTAssertEqual(Set(SettingsRootGroup.cards.flatMap { $0 }), Set(SettingsRootGroup.allCases))
+        XCTAssertEqual(SettingsRootGroup.allCases.flatMap(\.sections).map(\.rawValue).sorted(),
+                       SettingsRootSection.allCases.map(\.rawValue))
     }
 }
 

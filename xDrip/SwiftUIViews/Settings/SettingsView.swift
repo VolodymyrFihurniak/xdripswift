@@ -13,11 +13,11 @@ import MessageUI
 // This file is the starting point for the Settings screen.
 //
 // The important idea is that the Settings menu is now built from small section
-// providers. SettingsRootSection defines the
-// order of the top-level Settings sections, and each case creates the view model
-// that owns that section. The view model then exposes its SwiftUI rows through
-// settingsRows(sectionID:), which should be near the top of the view model file so
-// the row order, row ids and visibility rules are easy to inspect.
+// providers. SettingsRootGroup defines the rows of the short root and their order;
+// each row opens a screen with the SettingsRootSection cases of that group, and each
+// case creates the view model that owns that section. The view model then exposes its
+// SwiftUI rows through settingsRows(sectionID:), which should be near the top of the
+// view model file so the row order, row ids and visibility rules are easy to inspect.
 //
 // Stable Settings logic remains in the existing view models. Row titles, detail
 // text, enabled state and tap actions can come from the indexed
@@ -66,8 +66,7 @@ struct SettingsNavigationView: View {
         let sections = SettingsListFactory.makeRootSections(
             coreDataManager: coreDataManager,
             selectedFollowerActions: selectedFollowerActions,
-            dexcomShareUploadActions: dexcomShareUploadActions,
-            presenter: presenter
+            dexcomShareUploadActions: dexcomShareUploadActions
         )
 
         self.coreDataManager = coreDataManager
@@ -94,6 +93,8 @@ struct SettingsNavigationView: View {
         .onAppear {
             UserDefaults.standard.showDeveloperSettings = false
             listModel.reload(.all)
+            // A group screen stays pushed across tab switches and has to hide the advanced rows too.
+            presenter.objectWillChange.send()
             openIncomingBackupIfNeeded()
         }
         .onChange(of: incomingBackupRequest?.id) { _ in
@@ -147,7 +148,9 @@ struct SettingsNavigationView: View {
     @ViewBuilder private func destination(for route: SettingsRoute) -> some View {
         switch route.destination {
         case let .settingsScreen(settingsScreen):
+            // A replaced path (an iPad sidebar row, a search result) must not reuse the old screen's models.
             SettingsScreenDestinationView(settingsScreen: settingsScreen, presenter: presenter)
+                .id(route.id)
 
         case let .textEntry(textEntry):
             SettingsTextEntryView(textEntry: textEntry, close: router.closeCurrentView)
@@ -280,7 +283,7 @@ private struct SettingsIPadSidebarView: View {
                 .frame(maxWidth: 780)
                 .frame(maxWidth: .infinity)
         }
-        .background(ConstantsUI.listBackGroundColor.ignoresSafeArea())
+        .background(SettingsRootPalette.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
     }
 
@@ -442,7 +445,7 @@ private struct SettingsTraceMailView: UIViewControllerRepresentable {
 
 // MARK: - Root Settings View
 
-/// Displays the root Settings sections supplied by `SettingsListModel`, with a search field that
+/// Displays the root Settings cards supplied by `SettingsListModel`, with a search field that
 /// finds rows on every screen reachable from here (JugglucoNG settings search).
 struct SettingsView: View {
     @ObservedObject var listModel: SettingsListModel
@@ -453,13 +456,7 @@ struct SettingsView: View {
     var body: some View {
         Group {
             if SettingsSearchIndex.words(query).isEmpty {
-                SettingsListView(
-                    listModel: listModel,
-                    presenter: presenter,
-                    title: Texts_SettingsView.screenTitle,
-                    titleDisplayMode: .large,
-                    headerView: { AnyView(SettingsAppBannerView()) }
-                )
+                SettingsRootView(listModel: listModel, presenter: presenter)
             } else {
                 SettingsSearchResultsView(results: SettingsSearchIndex.matches(searchIndex ?? [], query: query)) { entry in
                     query = ""
@@ -467,7 +464,8 @@ struct SettingsView: View {
                 }
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Texts_SettingsView.searchPrompt)
+        // Always shown: the root fits one screen, so the field has nothing to scroll away from.
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Texts_SettingsView.searchPrompt)
         .onChange(of: query) { _, newValue in
             // Built once per search, so it reflects the settings as they are now.
             if SettingsSearchIndex.words(newValue).isEmpty {
@@ -494,7 +492,8 @@ struct SettingsSearchEntry: Identifiable {
 /// Walks the Settings tree through rows that open a child screen, as far as `maximumDepth`.
 @MainActor
 enum SettingsSearchIndex {
-    static let maximumDepth = 4
+    /// One more than the screens need, because every root row opens a group screen first.
+    static let maximumDepth = 5
     nonisolated static let maximumResults = 60
 
     static func build(sections: [SettingsSectionModel], presenter: SettingsActionPresenter) -> [SettingsSearchEntry] {
@@ -515,7 +514,9 @@ enum SettingsSearchIndex {
                     let screen = makeScreen()
                     entries.append(SettingsSearchEntry(id: id, title: row.title, location: place, screens: screens + [screen]))
                     if depth < maximumDepth {
-                        walk(sections: screen.makeSections(presenter), location: location + [screen.title], screens: screens + [screen],
+                        // A root row is found under its own name, not under its screen's shorter title.
+                        let name = depth == 0 ? row.title : screen.title
+                        walk(sections: screen.makeSections(presenter), location: location + [name], screens: screens + [screen],
                              depth: depth + 1, presenter: presenter, into: &entries)
                     }
                 } else {
@@ -588,6 +589,153 @@ private struct SettingsSearchResultsView: View {
     }
 }
 
+// MARK: - Short Root
+
+/// The colours of the short Settings root, from the approved design, for dark and light.
+enum SettingsRootPalette {
+    static let background = adaptive(light: 0xF2F2F7, dark: 0x000000)
+    static let card = adaptive(light: 0xFFFFFF, dark: 0x1A1A1C)
+    static let text = adaptive(light: 0x111114, dark: 0xF2F2F7)
+    static let secondaryText = adaptive(light: 0x6B6B73, dark: 0xA1A1AA)
+
+    static func color(_ rgb: Int) -> Color {
+        Color(uiColor: uiColor(rgb))
+    }
+
+    private static func adaptive(light: Int, dark: Int) -> Color {
+        Color(uiColor: UIColor { traits in
+            Self.uiColor(traits.userInterfaceStyle == .dark ? dark : light)
+        })
+    }
+
+    private static func uiColor(_ rgb: Int) -> UIColor {
+        UIColor(red: CGFloat((rgb >> 16) & 0xFF) / 255,
+                green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                blue: CGFloat(rgb & 0xFF) / 255,
+                alpha: 1)
+    }
+}
+
+/// The short Settings root: the app banner and one row per group, in cards that fit one screen.
+private struct SettingsRootView: View {
+    @ObservedObject var listModel: SettingsListModel
+    @ObservedObject var presenter: SettingsActionPresenter
+
+    var body: some View {
+        // Read so that a reload, such as coming back from a group, draws the current values.
+        let _ = listModel.reloadToken
+
+        ScrollView {
+            VStack(spacing: 12) {
+                SettingsRootCard {
+                    SettingsAppBannerView()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
+
+                ForEach(listModel.sections) { model in
+                    SettingsRootCard {
+                        card(rows: model.section().rows.filter(\.isVisible))
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: 780)
+            .frame(maxWidth: .infinity)
+        }
+        .background(SettingsRootPalette.background.ignoresSafeArea())
+        // The same title and appearance as every other Settings screen.
+        .settingsListStyle(title: Texts_SettingsView.screenTitle)
+        .settingsPresentation(presenter: presenter)
+        // The iPad sidebar hides the navigation bar and draws its own help button.
+        .onlineHelp(.settings)
+    }
+
+    private func card(rows: [SettingsRow]) -> some View {
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+            if index > 0 {
+                Divider()
+                    .padding(.leading, 54)
+            }
+            SettingsRootRowView(row: row) { openGroup(row) }
+        }
+    }
+
+    private func openGroup(_ row: SettingsRow) {
+        guard case let .settingsScreen(makeScreen) = row.action else { return }
+        // Replaces the path, so on iPad another sidebar row swaps the screen shown beside it.
+        presenter.show(settingsScreens: [makeScreen()])
+    }
+}
+
+private struct SettingsRootCard<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) { content() }
+            .background(SettingsRootPalette.card)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+private struct SettingsRootRowView: View {
+    let row: SettingsRow
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if let icon = row.icon {
+                    Image(systemName: icon.symbolName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(icon.color ?? .white)
+                        .frame(width: 30, height: 30)
+                        .background(icon.backgroundColor ?? .gray, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .accessibilityHidden(true)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title)
+                        .font(.callout)
+                        .foregroundStyle(SettingsRootPalette.text)
+
+                    if let subtitle = row.subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(SettingsRootPalette.secondaryText)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let detail = row.detail {
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(SettingsRootPalette.secondaryText)
+                }
+
+                SettingsDisclosureIndicator()
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SettingsRootButtonStyle())
+    }
+}
+
+/// Shades a root row while it is pressed, as a list row does.
+private struct SettingsRootButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? Color.primary.opacity(0.08) : Color.clear)
+    }
+}
+
 private struct SettingsAppBannerView: View {
     var body: some View {
         HStack(spacing: 18) {
@@ -627,6 +775,168 @@ enum SettingsAppInfo {
         let fallbackURL = ConstantsHomeView.gitHubURL + "/releases"
 
         return URL(string: releaseURL) ?? URL(string: fallbackURL)
+    }
+}
+
+/// The rows of the short Settings root. Each opens a screen with the sections that belong to it, so
+/// every setting stays one tap further in.
+enum SettingsRootGroup: String, CaseIterable {
+    case general
+    case alertsAndNotifications
+    case dataSource
+    case sharingAndServices
+    case dataManagement
+    case experimental
+    case aboutAndHelp
+
+    /// The root cards, top to bottom.
+    static let cards: [[SettingsRootGroup]] = [
+        [.general, .alertsAndNotifications],
+        [.dataSource, .sharingAndServices],
+        [.dataManagement, .experimental, .aboutAndHelp]
+    ]
+
+    var rowID: String { "settingsRoot." + rawValue }
+
+    /// The sections on the group's screen, top to bottom.
+    var sections: [SettingsRootSection] {
+        switch self {
+        case .general:
+            return [.glucoseDisplay]
+        case .alertsAndNotifications:
+            return [.alertsAndNotifications]
+        case .dataSource:
+            return [.dataSource]
+        case .sharingAndServices:
+            return [.sharingAndServices]
+        case .dataManagement:
+            return [.dataManagement]
+        case .experimental:
+            return [.experimental]
+        case .aboutAndHelp:
+            return [.troubleshooting, .about, .advanced]
+        }
+    }
+
+    /// The row title on the root.
+    var title: String {
+        switch self {
+        case .general:
+            return Texts_SettingsView.glucoseDisplaySectionTitle
+        case .alertsAndNotifications:
+            return Texts_SettingsView.alertsAndNotificationsSectionTitle
+        case .dataSource:
+            return Texts_SettingsView.sectionTitleDataSource
+        case .sharingAndServices:
+            return Texts_SettingsView.sharingAndServicesSectionTitle
+        case .dataManagement:
+            return Texts_SettingsView.sectionTitleHousekeeper
+        case .experimental:
+            return ExperimentalTexts.text("sectionTitle", "Experimental features")
+        case .aboutAndHelp:
+            return Texts_SettingsView.rootAboutAndHelpTitle
+        }
+    }
+
+    /// The large title of the group's screen: the row title, or a shorter one where that would be cut off.
+    var screenTitle: String {
+        switch self {
+        case .alertsAndNotifications:
+            return Texts_SettingsView.rootAlertsScreenTitle
+        case .experimental:
+            return Texts_SettingsView.rootExperimentalScreenTitle
+        case .aboutAndHelp:
+            return Texts_SettingsView.rootHelpScreenTitle
+        case .general, .dataSource, .sharingAndServices, .dataManagement:
+            return title
+        }
+    }
+
+    /// What the group holds, under the row title.
+    var subtitle: String? {
+        switch self {
+        case .general:
+            return Texts_SettingsView.rootGeneralSubtitle
+        case .alertsAndNotifications:
+            return Texts_SettingsView.rootAlertsSubtitle
+        case .dataSource:
+            return nil
+        case .sharingAndServices:
+            return Texts_SettingsView.rootSharingSubtitle
+        case .dataManagement:
+            return Texts_SettingsView.rootDataManagementSubtitle
+        case .experimental:
+            return Texts_SettingsView.rootExperimentalSubtitle
+        case .aboutAndHelp:
+            return Texts_SettingsView.rootAboutAndHelpSubtitle
+        }
+    }
+
+    /// The current value on the right of the row.
+    var detail: String? {
+        switch self {
+        case .dataSource:
+            return UserDefaults.standard.isMaster ? Texts_SettingsView.master : Texts_SettingsView.follower
+        case .general, .alertsAndNotifications, .sharingAndServices, .dataManagement, .experimental, .aboutAndHelp:
+            return nil
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .aboutAndHelp:
+            return SettingsRootSection.about.iconSymbolName
+        case .general, .alertsAndNotifications, .dataSource, .sharingAndServices, .dataManagement, .experimental:
+            return sections[0].iconSymbolName
+        }
+    }
+
+    /// The colour of the square behind the row's symbol.
+    var color: Color {
+        switch self {
+        case .general:
+            return SettingsRootPalette.color(0x0A84FF)
+        case .alertsAndNotifications:
+            return SettingsRootPalette.color(0xFF453A)
+        case .dataSource:
+            return SettingsRootPalette.color(0x30A14E)
+        case .sharingAndServices:
+            return SettingsRootPalette.color(0x0F8F9E)
+        case .dataManagement:
+            return SettingsRootPalette.color(0x7D6B57)
+        case .experimental:
+            return SettingsRootPalette.color(0xB0518F)
+        case .aboutAndHelp:
+            return SettingsRootPalette.color(0x6B6B73)
+        }
+    }
+
+    var onlineHelpTopic: OnlineHelpTopic {
+        switch self {
+        case .alertsAndNotifications:
+            return .alertsAndNotifications
+        case .dataManagement:
+            return .dataManagement
+        case .general, .dataSource, .sharingAndServices, .experimental, .aboutAndHelp:
+            return .settings
+        }
+    }
+
+    /// The group's screen. Its view models are created when the screen is.
+    func screen(
+        coreDataManager: CoreDataManager?,
+        selectedFollowerActions: SelectedFollowerActions,
+        dexcomShareUploadActions: DexcomShareUploadActions
+    ) -> SettingsScreen {
+        SettingsScreen(title: screenTitle, onlineHelpTopic: onlineHelpTopic) { presenter in
+            SettingsListFactory.makeGroupSections(
+                self,
+                coreDataManager: coreDataManager,
+                selectedFollowerActions: selectedFollowerActions,
+                dexcomShareUploadActions: dexcomShareUploadActions,
+                presenter: presenter
+            )
+        }
     }
 }
 
@@ -689,8 +999,8 @@ enum SettingsRootSection: Int, CaseIterable, SettingsProtocol {
         case .dataManagement:
             return SettingsViewDataManagementSettingsViewModel(coreDataManager: coreDataManager)
         case .troubleshooting:
-            // Consumer troubleshooting remains visible in the root menu. Developer e-mail reports
-            // are intentionally exposed only by Show Advanced in the Advanced Settings section.
+            // Consumer troubleshooting is always on the About and help screen. Developer e-mail
+            // reports are intentionally exposed only by Show Advanced in the Advanced Settings section.
             return SettingsViewTraceSettingsViewModel()
         case .experimental:
             return SettingsViewGroupedSettingsViewModel.experimental()
@@ -1221,73 +1531,132 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
 
 @MainActor
 enum SettingsListFactory {
-    /// Builds the root Settings sections and connects each view model to the presenter.
+    /// Builds the root cards: one row per group, which opens that group's screen.
     static func makeRootSections(
+        coreDataManager: CoreDataManager?,
+        selectedFollowerActions: SelectedFollowerActions,
+        dexcomShareUploadActions: DexcomShareUploadActions = .none
+    ) -> [SettingsSectionModel] {
+        // The data source view model is now created only with its screen, so the root does the check
+        // that it made when Settings opened.
+        SettingsViewDataSourceSettingsViewModel.validateStoredFollowerSource()
+
+        return SettingsRootGroup.cards.enumerated().map { index, groups in
+            SettingsSectionModel(id: index) {
+                SettingsSection(rows: groups.map { group in
+                    SettingsRow(
+                        id: group.rowID,
+                        title: group.title,
+                        detail: group.detail,
+                        subtitle: group.subtitle,
+                        icon: SettingsIcon(symbolName: group.symbolName, color: .white, backgroundColor: group.color),
+                        accessory: .disclosure,
+                        action: .settingsScreen {
+                            group.screen(
+                                coreDataManager: coreDataManager,
+                                selectedFollowerActions: selectedFollowerActions,
+                                dexcomShareUploadActions: dexcomShareUploadActions
+                            )
+                        }
+                    )
+                })
+            }
+        }
+    }
+
+    /// Builds the sections on one group's screen and connects each view model to the presenter.
+    static func makeGroupSections(
+        _ group: SettingsRootGroup,
         coreDataManager: CoreDataManager?,
         selectedFollowerActions: SelectedFollowerActions,
         dexcomShareUploadActions: DexcomShareUploadActions = .none,
         presenter: SettingsActionPresenter
     ) -> [SettingsSectionModel] {
-        SettingsRootSection.allCases.flatMap { section -> [SettingsSectionModel] in
-            let viewModel = section.viewModel(
+        let models = group.sections.flatMap { section in
+            makeSectionModels(
+                section,
                 coreDataManager: coreDataManager,
                 selectedFollowerActions: selectedFollowerActions,
-                dexcomShareUploadActions: dexcomShareUploadActions
+                dexcomShareUploadActions: dexcomShareUploadActions,
+                presenter: presenter
             )
-
-            configure(viewModel: viewModel, presenter: presenter)
-
-            if section == .advanced, let advanced = viewModel as? SettingsViewDevelopmentSettingsViewModel {
-                let groups: [SettingsViewDevelopmentSettingsRowGroup] = [.advanced, .issueReporting, .advancedOptions]
-                return groups.enumerated().map { offset, group in
-                    let provider = offset == 0 ? advanced
-                        : SettingsViewDevelopmentSettingsViewModel(rowGroup: group)
-                    configure(viewModel: provider, presenter: presenter)
-                    let id = section.rawValue * 10 + offset
-                    return SettingsSectionModel(id: id) {
-                        SettingsSection(title: offset == 0 ? provider.sectionTitle() : nil,
-                                        iconSymbolName: offset == 0 ? section.iconSymbolName : nil,
-                                        rows: provider.settingsRows(sectionID: id))
-                    }
-                }
-            }
-
-            if let dataSourceViewModel = viewModel as? SettingsViewDataSourceSettingsViewModel {
-                let sectionIDBase = section.rawValue * 10
-
-                return (0 ..< 2).map { offset in
-                    let sectionID = sectionIDBase + offset
-
-                    return SettingsSectionModel(id: sectionID) {
-                        let settingsSection = dataSourceViewModel.settingsSections(sectionIDBase: sectionIDBase)[offset]
-
-                        return SettingsSection(
-                            title: settingsSection.title,
-                            iconSymbolName: offset == 0 ? section.iconSymbolName : nil,
-                            footer: settingsSection.footer,
-                            rows: settingsSection.rows
-                        )
-                    }
-                }
-            }
-
-            let sectionID = section.rawValue * 10
-
-            return [SettingsSectionModel(id: sectionID) {
-                guard let nativeProvider = viewModel as? SettingsNativeSectionProvider else {
-                    fatalError("Settings view model must provide a native Settings section")
-                }
-
-                let settingsSection = nativeProvider.settingsSection(sectionID: sectionID)
-
-                return SettingsSection(
-                    title: settingsSection.title,
-                    iconSymbolName: section.iconSymbolName,
-                    footer: settingsSection.footer,
-                    rows: settingsSection.rows
-                )
-            }]
         }
+
+        // A screen with one group of settings is named after it, so that section does not repeat the name.
+        guard group.sections.count == 1, let first = models.first else { return models }
+
+        let untitled = SettingsSectionModel(id: first.id) {
+            let section = first.section()
+            return SettingsSection(footer: section.footer, footerIndicator: section.footerIndicator, rows: section.rows)
+        }
+        return [untitled] + models.dropFirst()
+    }
+
+    private static func makeSectionModels(
+        _ section: SettingsRootSection,
+        coreDataManager: CoreDataManager?,
+        selectedFollowerActions: SelectedFollowerActions,
+        dexcomShareUploadActions: DexcomShareUploadActions,
+        presenter: SettingsActionPresenter
+    ) -> [SettingsSectionModel] {
+        let viewModel = section.viewModel(
+            coreDataManager: coreDataManager,
+            selectedFollowerActions: selectedFollowerActions,
+            dexcomShareUploadActions: dexcomShareUploadActions
+        )
+
+        configure(viewModel: viewModel, presenter: presenter)
+
+        if section == .advanced, let advanced = viewModel as? SettingsViewDevelopmentSettingsViewModel {
+            let groups: [SettingsViewDevelopmentSettingsRowGroup] = [.advanced, .issueReporting, .advancedOptions]
+            return groups.enumerated().map { offset, group in
+                let provider = offset == 0 ? advanced
+                    : SettingsViewDevelopmentSettingsViewModel(rowGroup: group)
+                configure(viewModel: provider, presenter: presenter)
+                let id = section.rawValue * 10 + offset
+                return SettingsSectionModel(id: id) {
+                    SettingsSection(title: offset == 0 ? provider.sectionTitle() : nil,
+                                    iconSymbolName: offset == 0 ? section.iconSymbolName : nil,
+                                    rows: provider.settingsRows(sectionID: id))
+                }
+            }
+        }
+
+        if let dataSourceViewModel = viewModel as? SettingsViewDataSourceSettingsViewModel {
+            let sectionIDBase = section.rawValue * 10
+
+            return (0 ..< 2).map { offset in
+                let sectionID = sectionIDBase + offset
+
+                return SettingsSectionModel(id: sectionID) {
+                    let settingsSection = dataSourceViewModel.settingsSections(sectionIDBase: sectionIDBase)[offset]
+
+                    return SettingsSection(
+                        title: settingsSection.title,
+                        iconSymbolName: offset == 0 ? section.iconSymbolName : nil,
+                        footer: settingsSection.footer,
+                        rows: settingsSection.rows
+                    )
+                }
+            }
+        }
+
+        let sectionID = section.rawValue * 10
+
+        return [SettingsSectionModel(id: sectionID) {
+            guard let nativeProvider = viewModel as? SettingsNativeSectionProvider else {
+                fatalError("Settings view model must provide a native Settings section")
+            }
+
+            let settingsSection = nativeProvider.settingsSection(sectionID: sectionID)
+
+            return SettingsSection(
+                title: settingsSection.title,
+                iconSymbolName: section.iconSymbolName,
+                footer: settingsSection.footer,
+                rows: settingsSection.rows
+            )
+        }]
     }
 
     /// Builds the M5Stack child sections from their existing section providers.

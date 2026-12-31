@@ -59,5 +59,5 @@ notification, so the silent switch and a Focus apply to it.
 
 **Notifications → IOB and COB**, shown while **Glucose Notifications** is on. Adds insulin and carbohydrates on board
 under the value: xDrip's IOB and COB estimate (or the pump or AID system's), never the remote values of another phone.
-With the experimental insulins on, the Home IOB capsule counts from the insulin curves instead and can differ. A value
-that is not available is left out.
+With the experimental insulins on, xDrip's IOB comes from the insulin curves, the same number as the Home IOB capsule.
+A value that is not available is left out.

@@ -46,12 +46,7 @@ final class SettingsViewDataSourceSettingsViewModel: NSObject, SettingsViewModel
         self.selectedFollowerActions = selectedFollowerActions
         super.init()
 
-        let stored = UserDefaults.standard.followerDataSourceType
-        let validated = FollowerDataSourceType.validatedSelection(storedRawValue: stored.rawValue)
-        if stored != validated {
-            UserDefaults.standard.followerDataSourceType = validated
-            UserDefaults.standard.timeStampOfLastFollowerConnection = nil
-        }
+        Self.validateStoredFollowerSource()
 
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
@@ -75,6 +70,17 @@ final class SettingsViewDataSourceSettingsViewModel: NSObject, SettingsViewModel
     deinit {
         if let defaultsObserver {
             NotificationCenter.default.removeObserver(defaultsObserver)
+        }
+    }
+
+    /// Replaces a stored follower source that this build does not offer. The Settings root also
+    /// calls it, because it does not create this view model.
+    static func validateStoredFollowerSource() {
+        let stored = UserDefaults.standard.followerDataSourceType
+        let validated = FollowerDataSourceType.validatedSelection(storedRawValue: stored.rawValue)
+        if stored != validated {
+            UserDefaults.standard.followerDataSourceType = validated
+            UserDefaults.standard.timeStampOfLastFollowerConnection = nil
         }
     }
 

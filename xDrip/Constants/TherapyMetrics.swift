@@ -58,7 +58,9 @@ struct TherapyMetricState: Codable, Hashable, Sendable {
     func number(isIOB: Bool, at date: Date = .now) -> String {
         guard let value = value(at: date) else { return "-" }
         let formatter = NumberFormatter()
-        formatter.maximumFractionDigits = isIOB ? 2 : 0
+        // xDrip's own IOB is printed as the Home capsule shows it, one decimal below ten units.
+        // A pump's or an AID system's keeps its two.
+        formatter.maximumFractionDigits = !isIOB ? 0 : source != .local ? 2 : value < 10 ? 1 : 0
         formatter.minimumFractionDigits = 0
         let text = formatter.string(from: NSNumber(value: value)) ?? "-"
         return text

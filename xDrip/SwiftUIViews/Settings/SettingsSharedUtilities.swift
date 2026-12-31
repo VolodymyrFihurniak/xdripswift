@@ -260,6 +260,8 @@ struct SettingsRow: Identifiable {
     let id: String
     let title: String
     var detail: String? = nil
+    /// A second line under the title. Only the short Settings root draws it.
+    var subtitle: String? = nil
     var icon: SettingsIcon? = nil
     var titleColor: Color? = nil
     var detailColor: Color? = nil

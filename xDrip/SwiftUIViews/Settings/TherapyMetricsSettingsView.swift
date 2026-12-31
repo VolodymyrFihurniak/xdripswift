@@ -25,6 +25,7 @@ struct TreatmentSettingsViewModel: SettingsNativeSectionProvider {
     enum Group { case insulin, carbs, display, scale }
     let group: Group
     var policyProvider: () -> DataFlowPolicy = { UserDefaults.standard.dataFlowPolicy }
+    var usesInsulinCurves: () -> Bool = { UserDefaults.standard.experimentalInsulinsEnabled }
 
     static var screen: SettingsScreen {
         SettingsScreen(title: TherapyTexts.text("treatmentSettings"),
@@ -144,6 +145,12 @@ struct TreatmentSettingsViewModel: SettingsNativeSectionProvider {
             return TherapyTexts.text("treatmentScaleExplanation")
         case .insulin:
             guard policy.externalIOBSource == nil else { return nil }
+            // The curves replace the ten-hour model that the sentence below describes. The type
+            // above still picks the curve of a dose that names no insulin.
+            if usesInsulinCurves() {
+                return ExperimentalTexts.text("iobFromCurves",
+                    "IOB follows the insulin curves (Experimental features > Treatments and devices > Insulins).")
+            }
             return String(format: TherapyTexts.text("insulinModel"),
                 TherapyInsulinPreset.nearest(to: settings.insulinPeak).rawValue,
                 Self.durationText(settings.insulinDuration),
