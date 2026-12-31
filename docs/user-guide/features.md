@@ -148,6 +148,15 @@ Under **Settings → Troubleshooting**.
 | Feature | Where | More |
 | --- | --- | --- |
 | How the app ended when nobody closed it (phone restart, update, stopped by iOS), and iOS's own counts of exits and freezes | **Activity Log** | [Why the app stopped](../app-exit-diagnostics.md) |
+## Apple Watch
+
+| Feature | Where | More |
+| --- | --- | --- |
+| Log carbs or insulin, delete an entry made on the watch | watch app, one swipe above the main page | [Apple Watch](../apple-watch.md#log-carbs-and-insulin) |
+| Treatment marks on the watch chart | follows **Settings → Home Screen → Therapy** on the iPhone | [Chart marks](../apple-watch.md#chart-marks) |
+| Snooze alarms | watch app, the same page, **Alarms** | [Snooze](../apple-watch.md#snooze-alarms) |
+| Sensor status and the last 48 readings | watch app, one page after the large number | [Readings](../apple-watch.md#readings-and-sensor) |
+| Fingerstick calibration | that page, **Calibrate** | [Calibrate](../apple-watch.md#calibrate) |
 
 ## Statistics and widgets
 

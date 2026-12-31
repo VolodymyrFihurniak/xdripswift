@@ -165,6 +165,18 @@ private struct WatchAGPProfilePoint {
     @Published var therapyMetrics: TherapyMetricsSnapshot?
     var resolvedTherapyMetrics: TherapyMetricsSnapshot { therapyMetrics ?? .external(aidStatus) }
     @Published var aidStatus: AIDStatus?
+    /// Treatments from the iPhone and the entries this watch still has to deliver (Glucy #1248).
+    @Published private(set) var treatmentJournal = WatchTreatmentJournal()
+    @Published private(set) var showsTreatmentsOnChart = true
+    /// The iPhone's enabled alarms, for snoozing from the watch.
+    @Published private(set) var alarms: [WatchAlarm] = []
+    @Published private(set) var snoozeAllUntil: Date?
+    @Published var snoozeFailed = false
+    @Published private(set) var calibrationOffer: WatchCalibrationOffer?
+    /// The iPhone's answer to a calibration, to show once.
+    @Published var calibrationResult: String?
+    @Published private(set) var sensorIssue: String?
+    private static let treatmentJournalKey = "watchTreatmentJournal"
 
     // we use the following to record when the user has manually requested a state update on each view so that we can trigger the animation on just this view
     // this is to prevent the UI animating "pending animations" when we switch view tabs
@@ -177,6 +189,7 @@ private struct WatchAGPProfilePoint {
 
         watchCollectionConfigured = directWatchCollector.isConfigured
         updateWatchCollectionViewAvailability()
+        restoreTreatmentJournal()
         session.delegate = self
         session.activate()
         directWatchSubscription = directWatchCollector.objectWillChange.sink { [weak self] _ in
@@ -974,6 +987,10 @@ private struct WatchAGPProfilePoint {
         }
 
         phoneStatusGeneratedAt = generatedAt
+        receiveTreatments(from: dictionary)
+        receiveAlarms(from: dictionary)
+        calibrationOffer = (dictionary["calibration"] as? [String: Any]).map { WatchCalibrationOffer(warning: $0["warning"] as? String) }
+        sensorIssue = dictionary["sensorIssue"] as? String
         phoneStatus = (dictionary["isMgDl"] as? Bool ?? true, dictionary["lowLimitInMgDl"] as? Double ?? 70,
             dictionary["highLimitInMgDl"] as? Double ?? 180, dictionary["keepAliveIsDisabled"] as? Bool ?? false,
             dictionary["sensorAgeInMinutes"] as? Double ?? 0)
@@ -1135,6 +1152,7 @@ extension WatchStateModel: WCSessionDelegate {
             )
             self.directWatchCollector.sync()
             self.requestWatchStateUpdate()
+            self.sendTreatmentCommands()
             // if the AGP tab requested data while activation was pending, send it now
             self.sendPendingAGPRequestIfPossible()
         }
@@ -1148,6 +1166,7 @@ extension WatchStateModel: WCSessionDelegate {
                 self.probePhoneLink()
             }
             self.directWatchCollector.sync()
+            if self.session.isReachable { self.sendTreatmentCommands() }
             // retry AGP requests that were made before the phone became reachable
             self.sendPendingAGPRequestIfPossible()
         }
@@ -1304,4 +1323,118 @@ extension WatchStateModel: WCSessionDelegate {
         session.activate()
     }
     #endif
+}
+
+// MARK: - Treatment log (Glucy #1248)
+
+extension WatchStateModel {
+    /// Marks for the watch chart, placed as the iPhone places them; nil when the iPhone chart hides treatments.
+    /// Entries the iPhone has not saved yet are not drawn.
+    var chartTreatmentPoints: GlucoseChartTreatmentPoints? {
+        guard showsTreatmentsOnChart else { return nil }
+        let saved = treatmentJournal.rows(now: Date()).filter { !$0.isPending }.map(\.treatment)
+        guard !saved.isEmpty else { return nil }
+        return WatchTreatmentPlacement.points(for: saved, readingDates: bgReadingDates, readingValues: bgReadingValues)
+    }
+
+    func logTreatment(_ kind: WatchTreatment.Kind, value: Double) {
+        var journal = treatmentJournal
+        guard journal.log(kind, value: value, id: UUID().uuidString, now: Date()) != nil else { return }
+        storeTreatmentJournal(journal)
+        sendTreatmentCommands()
+    }
+
+    func deleteTreatment(commandID: String) {
+        var journal = treatmentJournal
+        guard journal.delete(commandID, now: Date()) != nil else { return }
+        storeTreatmentJournal(journal)
+        sendTreatmentCommands()
+    }
+
+    /// Queued delivery survives a closed or unreachable iPhone app; a live message also brings the answer back.
+    /// The iPhone applies each command once, so sending one both ways, or again, is harmless.
+    func sendTreatmentCommands() {
+        let commands = treatmentJournal.commandsToSend(now: Date())
+        guard !commands.isEmpty else { return }
+        guard session.activationState == .activated else {
+            session.activate()
+            return
+        }
+        let queued = Set(session.outstandingUserInfoTransfers.flatMap {
+            WatchTreatmentCommand.commands(in: $0.userInfo).map(\.key)
+        })
+        let unsent = commands.filter { !queued.contains($0.key) }
+        if !unsent.isEmpty { session.transferUserInfo(WatchTreatmentCommand.payload(unsent)) }
+        guard session.isReachable else { return }
+        session.sendMessage(WatchTreatmentCommand.payload(commands), replyHandler: { [weak self] reply in
+            DispatchQueue.main.async { self?.receiveLivePhoneMessage(reply) }
+        }, errorHandler: nil)
+    }
+
+    private func receiveTreatments(from status: [String: Any]) {
+        showsTreatmentsOnChart = status["showsTreatmentsOnChart"] as? Bool ?? true
+        // The shared chart reads the small-dose settings from the watch's own defaults.
+        for key in ["smallBolusTreatmentThreshold", "smallCarbTreatmentThreshold", "useSmallDoseTreatmentScale"] {
+            if let value = status[key] { UserDefaults.standard.set(value, forKey: key) }
+        }
+        let treatments = (status["treatments"] as? [[String: Any]])
+            .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+            .flatMap { try? JSONDecoder().decode([WatchTreatment].self, from: $0) }
+        var journal = treatmentJournal
+        journal.receive(treatments: treatments,
+                        saved: status["savedTreatmentCommands"] as? [String] ?? [],
+                        deleted: status["deletedTreatmentCommands"] as? [String] ?? [])
+        storeTreatmentJournal(journal)
+    }
+
+    /// Snoozes an alarm, or all of them with a nil kind, on the iPhone. Only sent live, never queued.
+    func snoozeAlarm(_ kind: Int?, minutes: Int) {
+        guard session.activationState == .activated, session.isReachable else {
+            snoozeFailed = true
+            return
+        }
+        let command = WatchSnoozeCommand(kind: kind, minutes: minutes, sentAt: Date().timeIntervalSince1970)
+        session.sendMessage(command.payload, replyHandler: { [weak self] reply in
+            DispatchQueue.main.async { self?.receiveLivePhoneMessage(reply) }
+        }, errorHandler: { [weak self] _ in
+            DispatchQueue.main.async { self?.snoozeFailed = true }
+        })
+    }
+
+    /// Sends a fingerstick, in the watch's unit, to the iPhone. Only sent live, never queued.
+    func calibrate(value: Double) {
+        guard session.activationState == .activated, session.isReachable else {
+            calibrationResult = Texts_WatchApp.watchPhoneUnreachable
+            return
+        }
+        let command = WatchCalibrationCommand(value: value, isMgDl: isMgDl, sentAt: Date().timeIntervalSince1970)
+        session.sendMessage(command.payload, replyHandler: { [weak self] reply in
+            DispatchQueue.main.async {
+                self?.receiveLivePhoneMessage(reply)
+                self?.calibrationResult = reply[WatchCalibrationCommand.problemKey] as? String ?? Texts_WatchApp.watchCalibrationSaved
+            }
+        }, errorHandler: { [weak self] _ in
+            DispatchQueue.main.async { self?.calibrationResult = Texts_WatchApp.watchPhoneUnreachable }
+        })
+    }
+
+    private func receiveAlarms(from status: [String: Any]) {
+        guard let list = status["alarms"] as? [[String: Any]],
+              let data = try? JSONSerialization.data(withJSONObject: list),
+              let decoded = try? JSONDecoder().decode([WatchAlarm].self, from: data) else { return }
+        alarms = decoded
+        snoozeAllUntil = (status["snoozeAllUntil"] as? Double).map { Date(timeIntervalSince1970: $0) }
+    }
+
+    private func restoreTreatmentJournal() {
+        guard let data = UserDefaults.standard.data(forKey: Self.treatmentJournalKey),
+              let journal = try? JSONDecoder().decode(WatchTreatmentJournal.self, from: data) else { return }
+        treatmentJournal = journal
+    }
+
+    private func storeTreatmentJournal(_ journal: WatchTreatmentJournal) {
+        guard journal != treatmentJournal else { return }
+        treatmentJournal = journal
+        UserDefaults.standard.set(try? JSONEncoder().encode(journal), forKey: Self.treatmentJournalKey)
+    }
 }

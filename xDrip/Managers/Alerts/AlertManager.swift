@@ -800,12 +800,13 @@ public class AlertManager: NSObject {
     ///     - alertKind
     ///     - snoozePeriodInMinutes
     ///     - response  the UNNotificationResponse received from iOS when user clicks the notification
-    public func snooze(alertKind: AlertKind, snoozePeriodInMinutes: Int, response: UNNotificationResponse?) {
+    public func snooze(alertKind: AlertKind, snoozePeriodInMinutes: Int, response: UNNotificationResponse?, userChosen: Bool = false) {
         stopAlarmSound(alertKind: alertKind, content: response?.notification.request.content)
         // A response means the user snoozed a notification that had already fired. Calls without a
         // response prepare the alert ahead of a possible condition, such as the short automatic
         // rise/drop suppression after calibration, and must be described as a pre-snooze.
-        let troubleshootingActivity: TroubleshootingAlertActivity = response == nil
+        let chosen = response != nil || userChosen
+        let troubleshootingActivity: TroubleshootingAlertActivity = !chosen
             ? .preSnoozed(minutes: snoozePeriodInMinutes)
             : .snoozed(minutes: snoozePeriodInMinutes)
         trace(
@@ -825,7 +826,7 @@ public class AlertManager: NSObject {
         if alertKind == .verylow { systemAlarms.cancel(alertKind) }
 
         // Alarm escalation: only a snooze the person chose answers an alarm, not an automatic pre-snooze
-        if response != nil {
+        if chosen {
             AlarmEscalationStore.shared.acknowledge(alertKind: alertKind)
             noteAnswered(alertKind)
         }
@@ -2110,3 +2111,37 @@ final class AlarmKitCenter: SystemAlarmScheduling {
 @available(iOS 26.0, *)
 struct XDripAlarmMetadata: AlarmMetadata {}
 #endif
+
+// MARK: - Watch app
+
+extension AlertManager {
+    /// The enabled alarms and their snoozes, for the watch app.
+    func watchAlarms(now: Date = Date()) -> [WatchAlarm] {
+        AlertKind.allCases.compactMap { kind in
+            let (entry, _) = alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: kind, forWhen: now, alertTypesAccessor: alertTypesAccessor)
+            guard !entry.isDisabled, entry.alertType.enabled else { return nil }
+            let snooze = getSnoozeParameters(alertKind: kind).getSnoozeValue()
+            let until = snooze.isSnoozed ? snooze.remainingSeconds.map { now.timeIntervalSince1970 + Double($0) } : nil
+            return WatchAlarm(id: kind.rawValue, title: kind.alertTitle(), snoozedUntil: until)
+        }
+    }
+
+    /// A snooze, or its end, chosen in the watch app.
+    func apply(_ command: WatchSnoozeCommand) {
+        guard let rawValue = command.kind else {
+            // Setting the dates is all the snooze screen does; the observer silences a ringing alarm.
+            let until = command.minutes > 0 ? Date().addingTimeInterval(Double(command.minutes) * 60) : nil
+            UserDefaults.standard.snoozeAllAlertsFromDate = until == nil ? nil : Date()
+            UserDefaults.standard.snoozeAllAlertsUntilDate = until
+            return
+        }
+        guard let kind = AlertKind(rawValue: rawValue) else { return }
+        guard command.minutes > 0 else {
+            unSnooze(alertKind: kind)
+            return
+        }
+        answerRingingSystemAlarm(kind)
+        snooze(alertKind: kind, snoozePeriodInMinutes: command.minutes, response: nil, userChosen: true)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [kind.notificationIdentifier()])
+    }
+}

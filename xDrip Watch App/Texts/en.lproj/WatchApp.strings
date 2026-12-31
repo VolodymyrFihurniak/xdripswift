@@ -141,3 +141,32 @@
 "directWatchPending" = "Pending";
 "directWatchKeepWatchAwakeForHandoff" = "Keep this screen awake until the switch finishes.";
 "directWatchOpenPhoneForHandoff" = "Open the iPhone app and keep both devices nearby.";
+
+/* Watch treatment log */
+"watchLogCarbs" = "Carbs";
+"watchLogInsulin" = "Insulin";
+"watchLogSave" = "Save";
+"watchLogDelete" = "Delete";
+"watchLogDeleteEntry" = "Delete this entry?";
+"watchLogWaiting" = "Waiting for iPhone";
+"watchLogEmpty" = "No entries in 12 hours";
+"watchLogGrams" = "g";
+"watchLogUnits" = "U";
+"watchLogBasal" = "Basal";
+"watchLogBgCheck" = "BG check";
+"watchLogNote" = "Note";
+"watchAlarms" = "Alarms";
+"watchAllAlarms" = "All alarms";
+"watchSnoozedUntil" = "Snoozed until";
+"watchEndSnooze" = "End snooze";
+"watchPhoneUnreachable" = "iPhone is not reachable";
+"watchMinutes" = "min";
+"watchHours" = "h";
+"watchSensor" = "Sensor";
+"watchSensorAge" = "Age";
+"watchSensorRemaining" = "Left";
+"watchNoisySignal" = "Noisy signal";
+"watchReadings" = "Readings";
+"watchCalibrate" = "Calibrate";
+"watchCalibrationSaved" = "Calibration saved";
+"watchDays" = "d";

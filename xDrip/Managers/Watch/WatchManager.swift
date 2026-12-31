@@ -30,6 +30,14 @@ struct DirectWatchImportBatch {
 final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
     /// Returns only identities confirmed in the phone's persistent glucose store.
     var importDirectWatchReadings: (([DirectWatchBgReading]) -> [String])?
+    private var statusUpdateScheduled = false
+    /// Set by the coordinator, which owns the alarm manager.
+    var watchAlarms: (() -> [WatchAlarm])?
+    var applyWatchSnooze: ((WatchSnoozeCommand) -> Void)?
+    var watchCalibrationOffer: (() -> WatchCalibrationOffer?)?
+    var applyWatchCalibration: ((WatchCalibrationCommand) -> String?)?
+    var sensorIssueTitle: (() -> String?)?
+    private var treatmentRecorder: WatchTreatmentRecorder { WatchTreatmentRecorder(coreDataManager: coreDataManager) }
     private var directWatchObservers: [NSObjectProtocol] = []
     private var lastWatchUploadStatus: [DirectWatchUploadService: DirectWatchUploadServiceStatus] = [:]
     private static let directWatchUploadSettingsKeys: [UserDefaults.Key] = [
@@ -177,6 +185,9 @@ final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
         directWatchObservers.append(NotificationCenter.default.addObserver(forName: .NSManagedObjectContextDidSave, object: nil, queue: nil) { [weak self] notification in
             let keys = [NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey]
             let objects = keys.flatMap { notification.userInfo?[$0] as? Set<NSManagedObject> ?? [] }
+            if objects.contains(where: { $0 is TreatmentEntry || $0 is SnoozeParameters }) {
+                DispatchQueue.main.async { self?.scheduleStatusUpdate() }
+            }
             guard objects.contains(where: { $0 is AlertEntry || $0 is Sensor }) else { return }
             DispatchQueue.main.async { self?.sendDirectWatchConfiguration(refreshSingleLink: true) }
         })
@@ -688,6 +699,21 @@ final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
         }
 
         status.therapyMetrics = therapyMetrics ?? TherapyMetricsManager.shared.snapshot()
+
+        status.showsTreatmentsOnChart = UserDefaults.standard.showTreatmentsOnChart
+        status.smallBolusTreatmentThreshold = UserDefaults.standard.smallBolusTreatmentThreshold
+        status.smallCarbTreatmentThreshold = UserDefaults.standard.smallCarbTreatmentThreshold
+        status.useSmallDoseTreatmentScale = UserDefaults.standard.useSmallDoseTreatmentScale
+        let recorder = treatmentRecorder
+        status.treatments = recorder.treatments()
+        let ledger = recorder.ledger
+        status.savedTreatmentCommands = ledger.saved(now: Date())
+        status.deletedTreatmentCommands = ledger.deleted(now: Date())
+
+        status.alarms = watchAlarms?()
+        status.snoozeAllUntil = UserDefaults.standard.snoozeAllAlertsUntilDate.flatMap { $0 > Date() ? $0.timeIntervalSince1970 : nil }
+        status.calibration = watchCalibrationOffer?()
+        status.sensorIssue = sensorIssueTitle?()
         return status
     }
 
@@ -870,6 +896,66 @@ final class WatchManager: NSObject, ObservableObject, @unchecked Sendable {
         processWatchUpdate(updateTypes: [.status, .bgReadings], forceComplicationUpdate: forceComplicationUpdate)
     }
 
+    // MARK: - Watch treatment log and alarms
+
+    /// A treatment or snooze saved anywhere in the app reaches an open watch app without waiting for the next
+    /// reading. An unreachable watch gets it with the next reading's status, so that transfers do not pile up.
+    private func scheduleStatusUpdate() {
+        guard !statusUpdateScheduled else { return }
+        statusUpdateScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            self.statusUpdateScheduled = false
+            guard self.session.activationState == .activated, self.session.isReachable else { return }
+            self.processWatchUpdate(updateTypes: [.status], forceComplicationUpdate: false)
+        }
+    }
+
+    /// A snooze from the watch app, answered with the resulting status.
+    private func receiveWatchSnooze(_ command: WatchSnoozeCommand, reply: @escaping ([String: Any]) -> Void) {
+        DispatchQueue.main.async {
+            if command.isCurrent(now: Date()) {
+                trace("Watch snooze: kind %{public}@ for %{public}@ minutes", log: self.log, category: ConstantsLog.categoryWatchManager, type: .info,
+                      command.kind?.description ?? "all", command.minutes.description)
+                self.applyWatchSnooze?(command)
+            }
+            self.status = self.currentStatus()
+            reply(self.status.asDictionary.map { ["status": $0] } ?? [:])
+        }
+    }
+
+    /// A fingerstick from the watch app, answered with the refusal, if any, and the resulting status.
+    private func receiveWatchCalibration(_ command: WatchCalibrationCommand, reply: @escaping ([String: Any]) -> Void) {
+        DispatchQueue.main.async {
+            trace("Watch calibration received", log: self.log, category: ConstantsLog.categoryWatchManager, type: .info)
+            let unavailable = Texts_HomeView.sensorManagementCalibrationUnavailable
+            let problem: String?
+            if command.isCurrent(now: Date()), let apply = self.applyWatchCalibration {
+                problem = apply(command)
+            } else {
+                problem = unavailable
+            }
+            self.status = self.currentStatus()
+            var response: [String: Any] = self.status.asDictionary.map { ["status": $0] } ?? [:]
+            if let problem { response[WatchCalibrationCommand.problemKey] = problem }
+            reply(response)
+        }
+    }
+
+    /// Commands from the watch log. A live message is answered with the resulting status.
+    private func receiveWatchTreatments(_ commands: [WatchTreatmentCommand], reply: (([String: Any]) -> Void)?) {
+        DispatchQueue.main.async {
+            // A change also reaches the chart and the Watch through the treatment update counter.
+            _ = self.treatmentRecorder.apply(commands)
+            guard let reply else {
+                self.processWatchUpdate(updateTypes: [.status], forceComplicationUpdate: false)
+                return
+            }
+            self.status = self.currentStatus()
+            reply(self.status.asDictionary.map { ["status": $0] } ?? [:])
+        }
+    }
+
     deinit {
         directWatchObservers.forEach { NotificationCenter.default.removeObserver($0) }
         for key in Self.directWatchUploadSettingsKeys {
@@ -1022,6 +1108,11 @@ extension WatchManager: WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        let commands = WatchTreatmentCommand.commands(in: userInfo)
+        if !commands.isEmpty {
+            receiveWatchTreatments(commands, reply: nil)
+            return
+        }
         let payload = DirectWatchCompatibility.normalized(userInfo)
         if DirectWatchMessages.StandbyRequest.isStandbyPayload(payload) {
             guard session === self.session else { return }
@@ -1044,6 +1135,19 @@ extension WatchManager: WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        let commands = WatchTreatmentCommand.commands(in: message)
+        if !commands.isEmpty {
+            receiveWatchTreatments(commands, reply: replyHandler)
+            return
+        }
+        if let command = WatchSnoozeCommand(payload: message) {
+            receiveWatchSnooze(command, reply: replyHandler)
+            return
+        }
+        if let command = WatchCalibrationCommand(payload: message) {
+            receiveWatchCalibration(command, reply: replyHandler)
+            return
+        }
         let message = DirectWatchCompatibility.normalized(message)
         if DirectWatchMessages.HandoffRequest.isHandoffPayload(message) {
             // A request already delivered before NFC recovery or a Watch switch cannot start a new handoff.
@@ -1268,5 +1372,143 @@ final class DirectWatchConfigurationSender {
             // Do not suppress the background retry when activation completes again.
             if send(snapshot.payload, changed, snapshot.sendIfCurrent) { lastSent = snapshot.payload }
         }
+    }
+}
+
+/// Saves what the watch logs, once per command, and lists the treatments the watch shows (Glucy #1248). The watch
+/// entries are ordinary treatments: they go to Nightscout and count in IOB and COB like ones typed on the phone.
+struct WatchTreatmentRecorder {
+    static let ledgerKey = "watchTreatmentLedger"
+    private static let listedWindow: TimeInterval = 12 * 3600
+    /// Enough for half a day of automatic micro boluses, small enough for one WatchConnectivity message.
+    private static let listedLimit = 150
+    private static let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryWatchManager)
+
+    let coreDataManager: CoreDataManager
+    var defaults: UserDefaults = .standard
+
+    private(set) var ledger: WatchTreatmentLedger {
+        get {
+            defaults.data(forKey: Self.ledgerKey).flatMap { try? JSONDecoder().decode(WatchTreatmentLedger.self, from: $0) }
+                ?? WatchTreatmentLedger()
+        }
+        nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.ledgerKey) }
+    }
+
+    /// Returns whether a treatment was saved or deleted.
+    func apply(_ commands: [WatchTreatmentCommand], now: Date = Date()) -> Bool {
+        var ledger = self.ledger
+        var changed = false
+        for command in commands where !command.id.isEmpty {
+            switch ledger.step(for: command) {
+            case .done:
+                continue
+            case .forget:
+                ledger.record(command.id, row: nil, now: now)
+            case .save:
+                if !WatchTreatmentInput.accepts(command, now: now) {
+                    // Nothing could ever save it, so report it back to the watch as gone.
+                    ledger.record(command.id, row: nil, now: now)
+                } else if let row = save(command) {
+                    ledger.record(command.id, row: row, now: now)
+                    changed = true
+                }
+            case .delete(let row):
+                if delete(row: row) {
+                    ledger.record(command.id, row: nil, now: now)
+                    changed = true
+                }
+            }
+        }
+        self.ledger = ledger
+        if changed {
+            defaults.timeStampLatestNightscoutSyncRequest = .now
+            defaults.nightscoutSyncRequired = true
+            defaults.nightscoutTreatmentsUpdateCounter += 1
+        }
+        return changed
+    }
+
+    /// The last 12 hours of treatments, newest first, of the kinds the phone chart marks.
+    func treatments(now: Date = Date()) -> [WatchTreatment] {
+        let context = coreDataManager.mainManagedObjectContext
+        let entries = TreatmentEntryAccessor(coreDataManager: coreDataManager)
+            .getTreatments(fromDate: now.addingTimeInterval(-Self.listedWindow), toDate: nil, on: context)
+        let ledger = self.ledger
+        var result: [WatchTreatment] = []
+        context.performAndWait {
+            let shown = entries.filter { !$0.treatmentdeleted }
+                .compactMap { entry in Self.kind(entry.treatmentType).map { (entry: entry, kind: $0) } }
+                .prefix(Self.listedLimit)
+            let commandIDs = ledger.commandIDs(byRow: shown.map { $0.entry.objectID.uriRepresentation().absoluteString })
+            result = shown.map { item -> WatchTreatment in
+                let url = item.entry.objectID.uriRepresentation()
+                return WatchTreatment(id: url.lastPathComponent, kind: item.kind, date: item.entry.date.timeIntervalSince1970,
+                                      value: item.kind == .note ? 0 : item.entry.value,
+                                      note: item.kind == .note ? GlucoseChartTreatmentStyle.noteLabel(item.entry.notes) : nil,
+                                      commandID: commandIDs[url.absoluteString])
+            }
+        }
+        return result
+    }
+
+    private static func kind(_ type: TreatmentType) -> WatchTreatment.Kind? {
+        switch type {
+        case .Carbs: return .carbs
+        case .Insulin: return .insulin
+        case .BasalInjection: return .basalInjection
+        case .BgCheck: return .bgCheck
+        case .Note: return .note
+        default: return nil
+        }
+    }
+
+    /// Returns the saved row, or nil when the store refused it (the watch then asks again).
+    private func save(_ command: WatchTreatmentCommand) -> String? {
+        let context = coreDataManager.mainManagedObjectContext
+        var saved: TreatmentEntry?
+        context.performAndWait {
+            saved = TreatmentEntry(date: Date(timeIntervalSince1970: command.date), value: command.value,
+                                   treatmentType: command.kind == .carbs ? .Carbs : .Insulin, nightscoutEventType: nil,
+                                   enteredBy: nil, nsManagedObjectContext: context)
+        }
+        guard let entry = saved else { return nil }
+        guard coreDataManager.saveChangesSynchronously() else {
+            context.performAndWait { context.delete(entry) }
+            trace("failed to save a treatment logged on the watch", log: Self.log, category: ConstantsLog.categoryWatchManager, type: .error)
+            return nil
+        }
+        let type: TreatmentType = command.kind == .carbs ? .Carbs : .Insulin
+        let date = Date(timeIntervalSince1970: command.date)
+        trace("added %{public}@ treatment from the watch at %{public}@", log: Self.log, category: ConstantsLog.categoryWatchManager, type: .info,
+              troubleshooting: .standard(.treatment(.added(kind: TroubleshootingTreatmentKind(type), treatmentAt: date))),
+              type.asString(), date.description)
+        return entry.objectID.uriRepresentation().absoluteString
+    }
+
+    /// Marks the row deleted as the Treatments tab does; true when there is nothing left to delete.
+    private func delete(row: String) -> Bool {
+        let context = coreDataManager.mainManagedObjectContext
+        var coordinator: NSPersistentStoreCoordinator?
+        coreDataManager.privateManagedObjectContext.performAndWait {
+            coordinator = coreDataManager.privateManagedObjectContext.persistentStoreCoordinator
+        }
+        guard let url = URL(string: row), let objectID = coordinator?.managedObjectID(forURIRepresentation: url) else { return true }
+        var found: (type: TreatmentType, date: Date)?
+        context.performAndWait {
+            guard let entry = (try? context.existingObject(with: objectID)) as? TreatmentEntry else { return }
+            found = (entry.treatmentType, entry.date)
+            entry.treatmentdeleted = true
+            entry.uploaded = false
+        }
+        guard let found else { return true }
+        guard coreDataManager.saveChangesSynchronously() else {
+            trace("failed to delete a treatment from the watch", log: Self.log, category: ConstantsLog.categoryWatchManager, type: .error)
+            return false
+        }
+        trace("deleted %{public}@ treatment from the watch at %{public}@", log: Self.log, category: ConstantsLog.categoryWatchManager, type: .info,
+              troubleshooting: .standard(.treatment(.deleted(kind: TroubleshootingTreatmentKind(found.type), treatmentAt: found.date))),
+              found.type.asString(), found.date.description)
+        return true
     }
 }

@@ -1007,6 +1007,19 @@ restarted (`kern.boottime` after the last activity), app updated, or unexplained
 `applicationExitMetrics` (daily) and `hangDiagnostics` become log entries, reported once (`metricKit*ReportedUntil`, excluded
 from backups). The pure logic is between `// MARK: - How the previous run ended` and `// MARK: - Running app values` and the
 text in `TroubleshootingLog.swift` under `// MARK: - How a run ended`; numbers in tests from `tools/app_exit_reference.py`.
+## Apple Watch: treatments, alarms, readings, calibration
+
+Glucy Wear OS port (#1248 and its Alerts, Readings, Calibration and Sensor screens; `docs/apple-watch.md`; **uncompiled,
+never tried on a watch**). Shared types at the end of `Managers/Watch/WatchState.swift` (`WatchTreatment`, `...Command`,
+`...Ledger`, `...Journal`, `...Placement`, `WatchAlarm`, `WatchSnoozeCommand`, `WatchReadingRow`, `WatchCalibrationOffer` /
+`Command`); `WatchStatus` carries them as optional fields, so either side may be older. The watch never stores a
+treatment: an entry stays pending until the iPhone confirms its command id (ledger in UserDefaults `watchTreatmentLedger`,
+excluded from backups; resent for 3 days, applied once); `WatchTreatmentRecorder` (end of `WatchManager.swift`) saves plain
+`TreatmentEntry` rows. Snooze and calibration go live only (never queued, stale ones ignored): `AlertManager.watchAlarms` /
+`apply(_:)` (a watch snooze answers the alarm for escalation), calibration through `submitCalibrationFromManagementView`
+with the sensor screen's rules. The watch chart takes marks through `GlucoseChartView.treatmentMarks(_:)`. The pure types
+and `WatchTreatmentTests` compile and run with Swift on Linux (cut the sections out of the files, numbers from
+`tools/watch_treatment_reference.py`); `WatchTreatmentRecorderTests` (in-memory Core Data) runs only in CI.
 
 ## Localisation
 

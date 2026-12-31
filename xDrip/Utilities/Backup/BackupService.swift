@@ -46,6 +46,8 @@ final class BackupService: @unchecked Sendable {
         "systemAlarmIds", "systemAlarmStops",
         // Low and High alarms answered in the running episode belong to the glucose this phone has seen.
         UserDefaults.Key.alarmAnsweredEpisodes.rawValue,
+        // Watch treatment log: which watch commands this phone has applied.
+        "watchTreatmentLedger",
         // Meter readings as calibrations: the waiting reading and what became of the last one belong to this phone's meter.
         MeterCalibrationStore.pendingKey, MeterCalibrationStore.handledKey, MeterCalibrationStore.outcomeKey,
         // Next sensor: the session a takeover started belongs to the sensor running on this phone.

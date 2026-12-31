@@ -1117,6 +1117,22 @@ import AppIntents
         watchManager?.importDirectWatchReadings = { [weak self] readings in
             self?.importDirectWatchReadings(readings) ?? []
         }
+        watchManager?.watchAlarms = { [weak self] in
+            self?.alertManager?.watchAlarms() ?? []
+        }
+        watchManager?.applyWatchSnooze = { [weak self] command in
+            self?.alertManager?.apply(command)
+        }
+        watchManager?.watchCalibrationOffer = { [weak self] in
+            self?.watchCalibrationOffer()
+        }
+        watchManager?.applyWatchCalibration = { [weak self] command in
+            guard let self else { return Texts_HomeView.sensorManagementCalibrationUnavailable }
+            return self.calibrateFromWatch(command)
+        }
+        watchManager?.sensorIssueTitle = { [weak self] in
+            self?.sensorHealthIssueManager.visibleIssue?.title
+        }
         watchManager?.singleLink.readWatchCollectionAdjustment = { [weak self] binding in
             self?.bgPostProcessingManager?.watchCollectionAdjustment(forSensorID: binding.sensorSessionID)
         }
@@ -3367,6 +3383,55 @@ import AppIntents
         )
     }
     
+    // MARK: - Watch calibration
+
+    /// Whether a fingerstick typed on the watch can calibrate now, under the same conditions as the sensor screen.
+    private func watchCalibrationOffer() -> WatchCalibrationOffer? {
+        guard UserDefaults.standard.isMaster, let activeSensor,
+              let cgmTransmitter = bluetoothPeripheralManager?.getCGMTransmitter(),
+              cgmTransmitter.transmitterCalibrationStatus()?.preventsCalibrationSubmission != true,
+              !cgmTransmitter.isWebOOPEnabled() || cgmTransmitter.overruleIsWebOOPEnabled(),
+              cgmTransmitter.overruleIsWebOOPEnabled()
+                || calibrationsAccessor?.firstCalibrationForActiveSensor(withActivesensor: activeSensor) != nil else { return nil }
+        let readiness = calibrationReadiness(for: activeSensor)
+        let warnings = [readiness.stableTrend, readiness.sensorNoise].filter { $0.level != .good }.map(\.detail)
+        return WatchCalibrationOffer(warning: warnings.isEmpty ? nil : warnings.joined(separator: " "))
+    }
+
+    /// A fingerstick typed on the watch, applied exactly like one entered on the sensor screen.
+    private func calibrateFromWatch(_ command: WatchCalibrationCommand) -> String? {
+        guard watchCalibrationOffer() != nil, let activeSensor else {
+            return Texts_HomeView.sensorManagementCalibrationUnavailable
+        }
+        let readiness = calibrationReadiness(for: activeSensor)
+            .evaluating(calibrationValueInMgDl: command.value.mmolToMgdl(mgDl: command.isMgDl))
+        return submitCalibrationFromManagementView(CalibrationSubmission(enteredValue: command.value, isMgDl: command.isMgDl,
+                                                                        readiness: readiness))
+    }
+
+    /// The sensor screen's steadiness and noise checks.
+    private func calibrationReadiness(for activeSensor: Sensor) -> CalibrationReadinessEvaluation {
+        let now = Date()
+        let recentReadings = bgReadingsAccessor?.getLatestBgReadingSnapshots(
+            limit: nil,
+            fromDate: now.addingTimeInterval(-CalibrationReadinessConstants.trendLookback),
+            forSensor: activeSensor,
+            ignoreRawData: true,
+            ignoreCalculatedValue: false
+        ) ?? []
+        let noiseState = ConstantsSensorNoise.displayState(
+            rawState: SensorNoiseState(rawValue: activeSensor.noiseStateRaw) ?? .collecting,
+            shortTermNoise: activeSensor.shortTermNoise?.doubleValue,
+            longTermNoise: activeSensor.longTermNoise?.doubleValue,
+            sensitivity: UserDefaults.standard.sensorNoiseSensitivity
+        )
+        return CalibrationReadinessEvaluator(now: now).evaluate(
+            hasActiveSensor: true,
+            recentReadings: recentReadings.map { CalibrationReadinessReading(timeStamp: $0.timeStamp, valueInMgDl: $0.finalValue) },
+            noiseState: noiseState
+        )
+    }
+
     /// A reading from the paired Bluetooth meter and what it does to the calibration: xDrip+ `bluetooth_meter_for_calibrations`
     /// (ask) and `bluetooth_meter_for_calibrations_auto`. `MeterCalibration.decide` holds the rules. Runs when a meter read brings a
     /// new reading and after every new sensor reading while a reading waits for the sensor reading that goes with it.

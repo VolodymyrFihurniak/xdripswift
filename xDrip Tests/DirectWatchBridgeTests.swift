@@ -2212,3 +2212,272 @@ private final class DirectWatchMemorySecretStore: DirectWatchSecretStore {
         items["\(service)|\(account)"]
     }
 }
+
+// MARK: - Watch treatments
+
+/// The treatments the watch shows and logs (Glucy #1248). Numbers from `tools/watch_treatment_reference.py`.
+final class WatchTreatmentTests: XCTestCase {
+    private let t0 = 1_800_000_000.0
+
+    private func now(_ offset: TimeInterval = 0) -> Date { Date(timeIntervalSince1970: t0 + offset) }
+
+    private func command(_ id: String, _ action: WatchTreatmentCommand.Action = .add, kind: WatchTreatment.Kind = .carbs,
+                         value: Double = 20, at offset: TimeInterval = 0) -> WatchTreatmentCommand {
+        WatchTreatmentCommand(id: id, action: action, kind: kind, date: t0 + offset, value: value, queuedAt: t0 + offset)
+    }
+
+    func testAmountsStayInTheSiriLoggingLimits() {
+        XCTAssertEqual(WatchTreatmentInput.range(.carbs), 1...300)
+        XCTAssertEqual(WatchTreatmentInput.range(.insulin), 0.1...50)
+        XCTAssertEqual(WatchTreatmentInput.defaultAmount(.carbs), 20)
+        XCTAssertEqual(WatchTreatmentInput.defaultAmount(.insulin), 2)
+        XCTAssertEqual(WatchTreatmentInput.rounded(301, .carbs), 300)
+        XCTAssertEqual(WatchTreatmentInput.rounded(0.04, .insulin), 0.1)
+        XCTAssertEqual(WatchTreatmentInput.rounded(2.25, .insulin), 2.3)
+        XCTAssertEqual(WatchTreatmentInput.rounded(.nan, .carbs), 20)
+    }
+
+    func testButtonStepsMoveToTheNextMultiple() {
+        XCTAssertEqual(WatchTreatmentInput.stepped(1, .carbs, up: true), 5)
+        XCTAssertEqual(WatchTreatmentInput.stepped(6, .carbs, up: true), 10)
+        XCTAssertEqual(WatchTreatmentInput.stepped(5, .carbs, up: false), 1)
+        XCTAssertEqual(WatchTreatmentInput.stepped(20, .carbs, up: false), 15)
+        XCTAssertEqual(WatchTreatmentInput.stepped(300, .carbs, up: true), 300)
+        XCTAssertEqual(WatchTreatmentInput.stepped(2, .insulin, up: true), 2.5)
+        XCTAssertEqual(WatchTreatmentInput.stepped(0.1, .insulin, up: true), 0.5)
+        XCTAssertEqual(WatchTreatmentInput.stepped(2.3, .insulin, up: false), 2)
+        XCTAssertEqual(WatchTreatmentInput.stepped(0.5, .insulin, up: false), 0.1)
+        XCTAssertEqual(WatchTreatmentInput.stepped(50, .insulin, up: true), 50)
+    }
+
+    func testPhoneAcceptsOnlyRecentCarbsAndInsulinInRange() {
+        XCTAssertTrue(WatchTreatmentInput.accepts(command("a"), now: now()))
+        XCTAssertTrue(WatchTreatmentInput.accepts(command("a", kind: .insulin, value: 0.1), now: now(6 * 24 * 3600)))
+        XCTAssertFalse(WatchTreatmentInput.accepts(command("a"), now: now(8 * 24 * 3600)))
+        XCTAssertFalse(WatchTreatmentInput.accepts(command("a", at: 2 * 3600), now: now()))
+        XCTAssertFalse(WatchTreatmentInput.accepts(command("a", value: 0), now: now()))
+        XCTAssertFalse(WatchTreatmentInput.accepts(command("a", value: .infinity), now: now()))
+        XCTAssertFalse(WatchTreatmentInput.accepts(command("a", kind: .note), now: now()))
+        XCTAssertFalse(WatchTreatmentInput.accepts(command("a", kind: .bgCheck, value: 100), now: now()))
+    }
+
+    func testLedgerAppliesEveryCommandOnce() {
+        var ledger = WatchTreatmentLedger()
+        XCTAssertEqual(ledger.step(for: command("a")), .save)
+        ledger.record("a", row: "row-a", now: now())
+        XCTAssertEqual(ledger.step(for: command("a")), .done)
+        XCTAssertEqual(ledger.commandIDs(byRow: ["row-a", "row-b"]), ["row-a": "a"])
+        XCTAssertEqual(ledger.saved(now: now(60)), ["a"])
+        XCTAssertEqual(ledger.deleted(now: now(60)), [])
+
+        XCTAssertEqual(ledger.step(for: command("a", .delete)), .delete(row: "row-a"))
+        ledger.record("a", row: nil, now: now(30))
+        XCTAssertEqual(ledger.step(for: command("a", .delete)), .done)
+        XCTAssertEqual(ledger.step(for: command("a")), .done)
+        XCTAssertEqual(ledger.saved(now: now(60)), [])
+        XCTAssertEqual(ledger.deleted(now: now(60)), ["a"])
+
+        // The delete overtook its add: the late add must not be saved.
+        XCTAssertEqual(ledger.step(for: command("b", .delete)), .forget)
+        ledger.record("b", row: nil, now: now(40))
+        XCTAssertEqual(ledger.step(for: command("b")), .done)
+    }
+
+    func testLedgerReportsAWeekAndForgetsAfterAMonth() {
+        var ledger = WatchTreatmentLedger()
+        ledger.record("old", row: "row-old", now: now())
+        ledger.record("new", row: "row-new", now: now(8 * 24 * 3600))
+        XCTAssertEqual(ledger.saved(now: now(8 * 24 * 3600)), ["new"])
+        XCTAssertEqual(ledger.step(for: command("old")), .done)
+        ledger.record("later", row: "row-later", now: now(31 * 24 * 3600))
+        XCTAssertEqual(ledger.step(for: command("old")), .save)
+        XCTAssertEqual(ledger.step(for: command("new")), .done)
+    }
+
+    func testJournalKeepsAnEntryPendingUntilThePhoneHasIt() {
+        var journal = WatchTreatmentJournal()
+        let logged = journal.log(.carbs, value: 30.4, id: "a", now: now())
+        XCTAssertEqual(logged, command("a", value: 30))
+        XCTAssertEqual(journal.rows(now: now()).map(\.isPending), [true])
+        XCTAssertEqual(journal.commandsToSend(now: now(60)), [command("a", value: 30)])
+
+        // The phone's list without the entry changes nothing.
+        journal.receive(treatments: [], saved: [], deleted: [])
+        XCTAssertEqual(journal.rows(now: now(60)).map(\.isPending), [true])
+
+        let row = WatchTreatment(id: "p1", kind: .carbs, date: t0, value: 30, commandID: "a")
+        journal.receive(treatments: [row], saved: ["a"], deleted: [])
+        XCTAssertEqual(journal.rows(now: now(60)), [.init(treatment: row, isPending: false)])
+        XCTAssertEqual(journal.commandsToSend(now: now(60)), [])
+    }
+
+    func testJournalRefusesAnAmountThatCannotBeLogged() {
+        var journal = WatchTreatmentJournal()
+        XCTAssertNil(journal.log(.note, value: 3, id: "a", now: now()))
+        XCTAssertNil(journal.log(.carbs, value: .nan, id: "a", now: now()))
+        XCTAssertEqual(journal.rows(now: now()), [])
+    }
+
+    func testDeletingAPendingEntryHidesItAndSendsBothCommands() {
+        var journal = WatchTreatmentJournal()
+        _ = journal.log(.insulin, value: 2, id: "a", now: now())
+        let deletion = journal.delete("a", now: now(10))
+        XCTAssertEqual(deletion, WatchTreatmentCommand(id: "a", action: .delete, kind: .insulin, date: t0, value: 2, queuedAt: t0 + 10))
+        XCTAssertNil(journal.delete("a", now: now(11)))
+        XCTAssertEqual(journal.rows(now: now(12)), [])
+        XCTAssertEqual(journal.commandsToSend(now: now(12)).map(\.action), [.add, .delete])
+        journal.receive(treatments: [], saved: [], deleted: ["a"])
+        XCTAssertEqual(journal.commandsToSend(now: now(13)), [])
+    }
+
+    func testDeletingASavedEntryNeedsThePhonesAnswer() {
+        var journal = WatchTreatmentJournal()
+        let row = WatchTreatment(id: "p1", kind: .carbs, date: t0, value: 15, commandID: "a")
+        let other = WatchTreatment(id: "p2", kind: .insulin, date: t0 + 60, value: 1)
+        journal.receive(treatments: [other, row], saved: ["a"], deleted: [])
+        XCTAssertNil(journal.delete("p2", now: now()), "only entries logged on the watch can be deleted there")
+        XCTAssertNotNil(journal.delete("a", now: now(5)))
+        XCTAssertEqual(journal.rows(now: now(6)).map(\.treatment.id), ["p2"])
+        // The phone still has it: the delete stays.
+        journal.receive(treatments: [other, row], saved: ["a"], deleted: [])
+        XCTAssertEqual(journal.commandsToSend(now: now(7)).map(\.action), [.delete])
+        journal.receive(treatments: [other], saved: [], deleted: ["a"])
+        XCTAssertEqual(journal.commandsToSend(now: now(8)), [])
+        XCTAssertEqual(journal.rows(now: now(8)).map(\.treatment.id), ["p2"])
+    }
+
+    func testJournalShowsTwelveHoursNewestFirstAndStopsSendingAfterThreeDays() {
+        var journal = WatchTreatmentJournal()
+        journal.receive(treatments: [WatchTreatment(id: "p1", kind: .carbs, date: t0 - 13 * 3600, value: 10),
+                                     WatchTreatment(id: "p2", kind: .carbs, date: t0 - 3600, value: 10),
+                                     WatchTreatment(id: "p3", kind: .note, date: t0 - 60, value: 0, note: "tea")],
+                        saved: [], deleted: [])
+        _ = journal.log(.carbs, value: 5, id: "a", now: now(-30))
+        XCTAssertEqual(journal.rows(now: now()).map(\.treatment.id), ["a", "p3", "p2"])
+        XCTAssertEqual(journal.commandsToSend(now: now(2 * 24 * 3600)).map(\.id), ["a"])
+        XCTAssertEqual(journal.commandsToSend(now: now(4 * 24 * 3600)), [])
+        XCTAssertEqual(journal.rows(now: now(4 * 24 * 3600)).map(\.treatment.id), ["a"], "an unconfirmed entry stays visible")
+    }
+
+    func testCommandsSurviveTheWatchConnectivityDictionary() {
+        let commands = [command("a"), command("b", .delete, kind: .insulin, value: 1.5)]
+        let payload = WatchTreatmentCommand.payload(commands)
+        XCTAssertEqual(WatchTreatmentCommand.commands(in: payload), commands)
+        XCTAssertEqual(WatchTreatmentCommand.commands(in: ["status": 1]), [])
+        XCTAssertEqual(WatchTreatmentCommand.commands(in: ["watchTreatmentCommands": [["id": "a"]]]), [])
+    }
+
+    private let readings: [(TimeInterval, Double)] = [(0, 100), (300, 140), (600, 180)]
+
+    private func points(_ treatments: [WatchTreatment], readings: [(TimeInterval, Double)]) -> GlucoseChartTreatmentPoints {
+        // The watch keeps its readings newest first.
+        WatchTreatmentPlacement.points(for: treatments, readingDates: readings.reversed().map { now($0.0) },
+                                       readingValues: readings.reversed().map(\.1))
+    }
+
+    private func treatment(_ kind: WatchTreatment.Kind, at offset: TimeInterval, value: Double = 1, note: String? = nil) -> WatchTreatment {
+        WatchTreatment(id: "\(kind.rawValue)\(offset)", kind: kind, date: t0 + offset, value: value, note: note)
+    }
+
+    func testMarksSitWhereThePhoneChartPutsThem() {
+        let marks = points([treatment(.carbs, at: 150, value: 30), treatment(.insulin, at: 150, value: 4),
+                            treatment(.basalInjection, at: 450, value: 12), treatment(.note, at: 450, value: 0, note: "walk"),
+                            treatment(.bgCheck, at: 450, value: 133), treatment(.carbs, at: -100, value: 10),
+                            treatment(.insulin, at: 900, value: 1)], readings: readings)
+        XCTAssertEqual(marks.carbs.map(\.yValue), [148.8, 128.8])
+        XCTAssertEqual(marks.boluses.map(\.yValue), [91.2, 151.2])
+        XCTAssertEqual(marks.basalInjections.map(\.yValue), [131.2])
+        XCTAssertEqual(marks.notes.map(\.yValue), [160])
+        XCTAssertEqual(marks.notes.map(\.label), ["walk"])
+        XCTAssertEqual(marks.bgChecks.map(\.yValue), [133])
+        XCTAssertEqual(marks.bgChecks.map(\.label), [nil])
+        XCTAssertEqual(marks.carbs.map(\.label), [Double(30).formatted(.number.precision(.fractionLength(0))),
+                                                  Double(10).formatted(.number.precision(.fractionLength(0)))])
+        XCTAssertEqual(points([treatment(.insulin, at: 150, value: 2.25)], readings: readings).boluses.map(\.label),
+                       [Double(2.25).formatted(.number.precision(.fractionLength(0...2)))])
+    }
+
+    func testMarkOffsetGrowsWithHighGlucoseAsOnThePhone() {
+        func yValues(maximum: Double) -> [Double] {
+            let marks = points([treatment(.carbs, at: 150), treatment(.insulin, at: 150)], readings: [(0, maximum), (300, maximum)])
+            return [marks.carbs[0].yValue, marks.boluses[0].yValue]
+        }
+        XCTAssertEqual(yValues(maximum: 199), [227.8, 170.2])
+        XCTAssertEqual(yValues(maximum: 200), [236.8, 163.2])
+        XCTAssertEqual(yValues(maximum: 299), [335.8, 262.2])
+        XCTAssertEqual(yValues(maximum: 300), [352.8, 247.2])
+        XCTAssertEqual(points([treatment(.carbs, at: 0)], readings: []).carbs.map(\.yValue), [148.8])
+    }
+
+    func testRecentReadingRowsShowTheNewestWithTheirChange() {
+        // Newest first, as the watch keeps them: 0, 1, 2 and 30 minutes ago.
+        let rows = WatchReadingRow.rows(dates: [now(), now(-60), now(-120), now(-1800)], values: [120, 115, 118, 90], limit: 3)
+        XCTAssertEqual(rows.map(\.date), [now(), now(-60), now(-120)])
+        XCTAssertEqual(rows.map(\.value), [120, 115, 118])
+        // A gap of more than 16 minutes gives no change.
+        XCTAssertEqual(rows.map(\.change), [5, -3, nil])
+        XCTAssertEqual(WatchReadingRow.rows(dates: [], values: [], limit: 48), [])
+    }
+
+    func testWatchCalibrationValuesAndCommands() {
+        XCTAssertEqual(WatchCalibrationInput.rounded(6.44, isMgDl: false), 6.4)
+        XCTAssertEqual(WatchCalibrationInput.rounded(1, isMgDl: false), 2.2)
+        XCTAssertEqual(WatchCalibrationInput.rounded(401, isMgDl: true), 400)
+        XCTAssertEqual(WatchCalibrationInput.rounded(.nan, isMgDl: true), 100)
+        XCTAssertEqual(WatchCalibrationInput.rounded(.nan, isMgDl: false), 5.5)
+        let command = WatchCalibrationCommand(value: 6.4, isMgDl: false, sentAt: t0)
+        XCTAssertEqual(WatchCalibrationCommand(payload: command.payload), command)
+        XCTAssertNil(WatchCalibrationCommand(payload: ["watchSnoozeCommand": [:]]))
+        XCTAssertTrue(command.isCurrent(now: now(120)))
+        XCTAssertFalse(command.isCurrent(now: now(121)))
+        XCTAssertFalse(WatchCalibrationCommand(value: -1, isMgDl: true, sentAt: t0).isCurrent(now: now()))
+    }
+
+    func testSnoozeCommandsAreOnlyAcceptedRightAway() {
+        let snooze = WatchSnoozeCommand(kind: 1, minutes: 30, sentAt: t0)
+        XCTAssertEqual(WatchSnoozeCommand(payload: snooze.payload), snooze)
+        let all = WatchSnoozeCommand(kind: nil, minutes: 0, sentAt: t0)
+        XCTAssertEqual(WatchSnoozeCommand(payload: all.payload), all)
+        XCTAssertNil(WatchSnoozeCommand(payload: ["watchTreatmentCommands": [["id": "a"]]]))
+        XCTAssertTrue(snooze.isCurrent(now: now(299)))
+        XCTAssertFalse(snooze.isCurrent(now: now(301)))
+        XCTAssertFalse(WatchSnoozeCommand(kind: 1, minutes: -1, sentAt: t0).isCurrent(now: now()))
+        XCTAssertFalse(WatchSnoozeCommand(kind: 1, minutes: 10081, sentAt: t0).isCurrent(now: now()))
+    }
+}
+
+// MARK: - Watch treatment recorder
+
+/// The iPhone side of the watch log against a real in-memory store: what it saves, lists and deletes.
+final class WatchTreatmentRecorderTests: XCTestCase {
+    private let suite = "WatchTreatmentRecorderTests"
+
+    override func tearDown() {
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        super.tearDown()
+    }
+
+    func testAWatchEntryIsSavedOnceListedWithItsCommandAndDeleted() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let recorder = WatchTreatmentRecorder(coreDataManager: CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName),
+                                              defaults: defaults)
+        let now = Date()
+        let add = WatchTreatmentCommand(id: "a", action: .add, kind: .carbs, date: now.timeIntervalSince1970 - 600, value: 30,
+                                        queuedAt: now.timeIntervalSince1970)
+
+        XCTAssertTrue(recorder.apply([add], now: now))
+        XCTAssertFalse(recorder.apply([add], now: now), "a resent command must not add a second treatment")
+        let listed = recorder.treatments(now: now)
+        XCTAssertEqual(listed.map(\.kind), [.carbs])
+        XCTAssertEqual(listed.map(\.value), [30])
+        XCTAssertEqual(listed.map(\.commandID), ["a"])
+        XCTAssertEqual(recorder.ledger.saved(now: now), ["a"])
+
+        var delete = add
+        delete.action = .delete
+        XCTAssertTrue(recorder.apply([delete], now: now))
+        XCTAssertEqual(recorder.treatments(now: now), [])
+        XCTAssertEqual(recorder.ledger.deleted(now: now), ["a"])
+    }
+}
