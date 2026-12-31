@@ -3600,7 +3600,7 @@ enum ExperimentalQuietWindow {
     /// A silenced delivery this long after the previous one of the same alarm starts a new episode.
     static let silencedEpisodeStale: TimeInterval = 30 * 60
 
-    private static let untilKey = "experimentalQuietWindowUntil"
+    static let untilKey = "experimentalQuietWindowUntil"
     private static let modeKey = "experimentalQuietWindowMode"
     private static let scopeKey = "experimentalQuietWindowScope"
     private static let breakthroughKey = "experimentalQuietWindowBreakthroughMinutes"

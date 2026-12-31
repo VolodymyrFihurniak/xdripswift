@@ -41,6 +41,7 @@ import SwiftUI
 
         if !isRunningUnitTests {
             applicationCoordinator.start(rootTabStateModel: stateModel)
+            ControlCenterController.shared.start(rootTabStateModel: stateModel)
         }
     }
 

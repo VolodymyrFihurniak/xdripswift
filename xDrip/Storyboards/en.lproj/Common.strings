@@ -306,3 +306,24 @@
 "common_statistics_summaryFigures" = "Average, GMI, CV, data capture";
 "common_statistics_advancedMetrics" = "Advanced metrics";
 "common_statistics_trendCharts" = "Trend charts";
+
+/* Control Center controls (iOS 18), docs/control-center.md */
+"controlCenter.on" = "On";
+"controlCenter.off" = "Off";
+"controlCenter.locked" = "Locked";
+"controlCenter.until" = "Until %@";
+"controlCenter.logCarbs" = "Log carbs";
+"controlCenter.logCarbsDescription" = "Opens the app to enter carbs.";
+"controlCenter.snoozeAll" = "Snooze all";
+"controlCenter.snoozeAllName" = "Snooze all alarms";
+"controlCenter.snoozeAllDescription" = "Silences alarms for the chosen time, like Snooze All in the app.";
+"controlCenter.quietWindow" = "Quiet window";
+"controlCenter.quietWindowDescription" = "Holds back alarm sounds for the chosen time. Lows still break through after a few minutes.";
+"controlCenter.speakReadings" = "Speak readings";
+"controlCenter.speakReadingsDescription" = "Reads new glucose values aloud.";
+"controlCenter.duration" = "Duration";
+"controlCenter.minutes30" = "30 minutes";
+"controlCenter.hour1" = "1 hour";
+"controlCenter.hours2" = "2 hours";
+"controlCenter.hours3" = "3 hours";
+"controlCenter.screen" = "Screen";

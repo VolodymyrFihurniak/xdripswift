@@ -422,3 +422,24 @@
 "common_statistics_summaryFigures" = "Середнє, GMI, КВ, повнота даних";
 "common_statistics_advancedMetrics" = "Розширені показники";
 "common_statistics_trendCharts" = "Графіки трендів";
+
+/* Control Center controls (iOS 18), docs/control-center.md */
+"controlCenter.on" = "Увімкнено";
+"controlCenter.off" = "Вимкнено";
+"controlCenter.locked" = "Заблоковано";
+"controlCenter.until" = "До %@";
+"controlCenter.logCarbs" = "Записати вуглеводи";
+"controlCenter.logCarbsDescription" = "Відкриває застосунок, щоб записати вуглеводи.";
+"controlCenter.snoozeAll" = "Відкласти все";
+"controlCenter.snoozeAllName" = "Відкласти всі сигнали";
+"controlCenter.snoozeAllDescription" = "Вимикає сигнали на вибраний час, як «Відкласти все» в застосунку.";
+"controlCenter.quietWindow" = "Тихе вікно";
+"controlCenter.quietWindowDescription" = "Приглушує звук сигналів на вибраний час. Низька глюкоза все одно пролунає через кілька хвилин.";
+"controlCenter.speakReadings" = "Озвучувати показники";
+"controlCenter.speakReadingsDescription" = "Озвучує нові показники глюкози.";
+"controlCenter.duration" = "Тривалість";
+"controlCenter.minutes30" = "30 хвилин";
+"controlCenter.hour1" = "1 година";
+"controlCenter.hours2" = "2 години";
+"controlCenter.hours3" = "3 години";
+"controlCenter.screen" = "Екран";

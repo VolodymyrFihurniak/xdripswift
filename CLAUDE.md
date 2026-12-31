@@ -1020,6 +1020,19 @@ excluded from backups; resent for 3 days, applied once); `WatchTreatmentRecorder
 with the sensor screen's rules. The watch chart takes marks through `GlucoseChartView.treatmentMarks(_:)`. The pure types
 and `WatchTreatmentTests` compile and run with Swift on Linux (cut the sections out of the files, numbers from
 `tools/watch_treatment_reference.py`); `WatchTreatmentRecorderTests` (in-memory Core Data) runs only in CI.
+## Control Center buttons (iOS 18)
+
+`docs/control-center.md`; Glucy's only quick settings tile is the quiet window (`QuietTileService`); **uncompiled, never tried on a phone**.
+Four controls in `xDrip Widget/XDripWidgetBundle.swift` (Log carbs, Snooze all, Quiet window, Speak readings), listed behind
+`if #available(iOS 18.0, *)`. `ControlCenterState` (app group, what the controls show), `ControlCenterChange` and the intents are in
+`Managers/Widgets/WidgetSharedUserDefaultsModel.swift` (compiled into app and widget). The toggles are `LiveActivityIntent`s and
+Log carbs an `OpenIntent`, so they run in the app process; `ControlCenterBridge.handler` is `ControlCenterController` (end of
+`AppShortcuts.swift`), registered in `XdripApp.init()`. The controller publishes the state on KVO of the settings, on app active and
+from `updateLiveActivityAndWidgets`, and calls `ControlCenter.shared.reloadAllControls()` only when it changed. Silencing toggles need
+an unlocked phone; restricted mode can end a quiet window, not start one. Log carbs opens `TreatmentEditorState.new(.Carbs)` as a
+root sheet (`RootTabStateModel.quickTreatmentEntry`). Strings: `controlCenter.*` in `Common.strings` (the widget bundles only Common
+and HomeView). Tests: `ControlCenterStateTests` (pure) and `ControlCenterControllerTests` (app), both at the end of
+`LiveActivityWarmupTests.swift`.
 
 ## Localisation
 

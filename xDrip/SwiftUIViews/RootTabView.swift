@@ -126,6 +126,8 @@ struct RootTabDependencies {
     @Published var pickerData: SnoozePickerData?
     /// The full alarm screen of a fired alarm, shown instead of the picker sheet.
     @Published var alarmScreen: AlarmScreenModel?
+    /// A treatment entry asked for from outside the app (the Control Center's "Log carbs").
+    @Published var quickTreatmentEntry: TreatmentEditorState?
     weak var sensorProvider: ActiveSensorProviding?
     private var pendingAlertRequests: [RootAlertRequest] = []
     private var isAdvancingAlertQueue = false
@@ -139,6 +141,11 @@ struct RootTabDependencies {
 
     func dismissSnooze() {
         snoozeDismissalRequest += 1
+    }
+
+    func requestCarbsEntry() {
+        dependencies?.cancelScreenLock()
+        quickTreatmentEntry = .new(.Carbs)
     }
 
     func presentAlert(
@@ -529,6 +536,24 @@ struct RootTabView: View {
             } else {
                 StandardAlertSnoozePickerView(pickerData: pickerData)
                     .colorScheme(.dark)
+            }
+        }
+        .sheet(item: Binding(
+            // Presented once the services exist, so a tap that launched the app is not lost.
+            get: { stateModel.dependencies == nil ? nil : stateModel.quickTreatmentEntry },
+            set: { stateModel.quickTreatmentEntry = $0 }
+        )) { entry in
+            if let dependencies = stateModel.dependencies {
+                TreatmentEditorContainerView(
+                    coreDataManager: dependencies.coreDataManager,
+                    editorState: entry,
+                    onSave: {
+                        // The chart and the Treatments tab reload when this counter changes.
+                        UserDefaults.standard.nightscoutTreatmentsUpdateCounter += 1
+                        stateModel.quickTreatmentEntry = nil
+                    },
+                    onCancel: { stateModel.quickTreatmentEntry = nil }
+                )
             }
         }
         .fullScreenCover(item: $stateModel.alarmScreen) { alarmScreen in
