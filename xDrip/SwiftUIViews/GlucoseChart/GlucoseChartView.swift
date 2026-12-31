@@ -369,11 +369,13 @@ struct GlucoseChartView: View {
 
     /// The plot area in the overlay's own coordinates. `plotFrame` needs iOS 17, and the availability check stays
     /// out of the view builder: the iOS 27 SDK warns that a builder holding one may crash on older systems.
+    /// Only charts in the main chart's y-axis context ask (Home and the Statistics day chart), and those are drawn
+    /// by the app alone (iOS 17), so older systems need no answer.
     private func plotArea(of chartProxy: ChartProxy, in geometryProxy: GeometryProxy) -> CGRect? {
         if #available(iOS 17.0, watchOS 10.0, *) {
             return chartProxy.plotFrame.map { geometryProxy[$0] }
         }
-        return geometryProxy[chartProxy.plotAreaFrame]
+        return nil
     }
 
     /// The forecast is shown only while the chart ends at the present.

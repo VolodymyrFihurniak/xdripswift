@@ -3287,8 +3287,10 @@ import AppIntents
     private func calibrationSensorValue(at date: Date) -> Double? {
         guard let coreDataManager = self.coreDataManager, let activeSensor = self.activeSensor else { return nil }
         let context = coreDataManager.mainManagedObjectContext
+        let sensorID = activeSensor.objectID
         return context.performAndWait { () -> Double? in
-            guard let reading = Sibionics2CalibrationEditing.reading(near: date, sensor: activeSensor, in: context) else { return nil }
+            guard let sensor = (try? context.existingObject(with: sensorID)) as? Sensor,
+                  let reading = Sibionics2CalibrationEditing.reading(near: date, sensor: sensor, in: context) else { return nil }
             return reading.ageAdjustedRawValue > 0 ? reading.ageAdjustedRawValue : reading.rawData
         }
     }
@@ -3825,8 +3827,9 @@ import AppIntents
               let context = coreDataManager?.mainManagedObjectContext else { return AdaptiveActiveInsulin(iob, at: date) }
         let model = ExperimentalPredictionModel(defaults: defaults)
         let lookBack = max(ExperimentalPredictionModel.lookBack, ExperimentalChartInputs.insulinLookBack(basal: model.basalInsulin, defaults: defaults))
+        let policy = defaults.dataFlowPolicy
         let treatments = context.performAndWait {
-            ExperimentalTreatment.fetch(from: date.addingTimeInterval(-lookBack), to: date, in: context, policy: defaults.dataFlowPolicy)
+            ExperimentalTreatment.fetch(from: date.addingTimeInterval(-lookBack), to: date, in: context, policy: policy)
         }
         guard let treatments else { return AdaptiveActiveInsulin(units: nil) }
         return AdaptiveActiveInsulin(curveTreatments: treatments, model: model, at: date)
