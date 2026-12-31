@@ -419,6 +419,8 @@ struct RootHomeMainChartView: View {
 /// Historical overview chart and the active main-chart window.
 struct RootHomeMiniChartView: View {
     @AppStorage(UserDefaults.Key.targetMarkValue.rawValue) private var targetValueInMgDl = 0.0
+    // The overview draws glucose as the main chart does (Settings > Experimental > Chart and Home).
+    @AppStorage("experimentalGlucoseChartStyle") private var glucoseChartStyle = ExperimentalGlucoseChartStyle.points.rawValue
     let miniChartHoursToShow: Double
     let chartState: GlucoseChartState
     let scrollCoordinator: GlucoseChartScrollCoordinator
@@ -432,6 +434,13 @@ struct RootHomeMiniChartView: View {
 
     private enum Layout {
         static let chartHeight: CGFloat = 60
+    }
+
+    /// Only the line style: the overview has no forecast, insulin or other experimental layers.
+    private var linePlots: GlucoseChartExperimentalPlots {
+        var plots = GlucoseChartExperimentalPlots()
+        plots.drawsGlucoseAsLine = glucoseChartStyle == ExperimentalGlucoseChartStyle.line.rawValue
+        return plots
     }
 
     var body: some View {
@@ -459,6 +468,7 @@ struct RootHomeMiniChartView: View {
                     highContrast: nil,
                     chartState: chartState
                 )
+                .experimentalPlots(linePlots)
                 .transaction { transaction in
                     transaction.animation = nil
                 }
