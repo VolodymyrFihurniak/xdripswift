@@ -2749,7 +2749,7 @@ final class SettingsRootTests: XCTestCase {
     func testTheRootHasOneRowPerGroupInThreeCards() {
         let cards = SettingsListFactory.makeRootSections(coreDataManager: nil, selectedFollowerActions: .none)
         XCTAssertEqual(cards.map { $0.section().rows.map(\.id) }, [
-            ["settingsRoot.general", "settingsRoot.alertsAndNotifications"],
+            ["settingsRoot.appearance", "settingsRoot.general", "settingsRoot.alertsAndNotifications"],
             ["settingsRoot.dataSource", "settingsRoot.sharingAndServices"],
             ["settingsRoot.dataManagement", "settingsRoot.experimental", "settingsRoot.aboutAndHelp"]
         ])

@@ -781,6 +781,7 @@ enum SettingsAppInfo {
 /// The rows of the short Settings root. Each opens a screen with the sections that belong to it, so
 /// every setting stays one tap further in.
 enum SettingsRootGroup: String, CaseIterable {
+    case appearance
     case general
     case alertsAndNotifications
     case dataSource
@@ -791,7 +792,7 @@ enum SettingsRootGroup: String, CaseIterable {
 
     /// The root cards, top to bottom.
     static let cards: [[SettingsRootGroup]] = [
-        [.general, .alertsAndNotifications],
+        [.appearance, .general, .alertsAndNotifications],
         [.dataSource, .sharingAndServices],
         [.dataManagement, .experimental, .aboutAndHelp]
     ]
@@ -801,6 +802,9 @@ enum SettingsRootGroup: String, CaseIterable {
     /// The sections on the group's screen, top to bottom.
     var sections: [SettingsRootSection] {
         switch self {
+        case .appearance:
+            // Its screen is AppearanceSettingsProvider's own.
+            return []
         case .general:
             return [.glucoseDisplay]
         case .alertsAndNotifications:
@@ -821,6 +825,8 @@ enum SettingsRootGroup: String, CaseIterable {
     /// The row title on the root.
     var title: String {
         switch self {
+        case .appearance:
+            return AppearanceText.title
         case .general:
             return Texts_SettingsView.glucoseDisplaySectionTitle
         case .alertsAndNotifications:
@@ -847,7 +853,7 @@ enum SettingsRootGroup: String, CaseIterable {
             return Texts_SettingsView.rootExperimentalScreenTitle
         case .aboutAndHelp:
             return Texts_SettingsView.rootHelpScreenTitle
-        case .general, .dataSource, .sharingAndServices, .dataManagement:
+        case .appearance, .general, .dataSource, .sharingAndServices, .dataManagement:
             return title
         }
     }
@@ -855,6 +861,8 @@ enum SettingsRootGroup: String, CaseIterable {
     /// What the group holds, under the row title.
     var subtitle: String? {
         switch self {
+        case .appearance:
+            return nil
         case .general:
             return Texts_SettingsView.rootGeneralSubtitle
         case .alertsAndNotifications:
@@ -875,6 +883,8 @@ enum SettingsRootGroup: String, CaseIterable {
     /// The current value on the right of the row.
     var detail: String? {
         switch self {
+        case .appearance:
+            return AppearanceSettings.summary
         case .dataSource:
             return UserDefaults.standard.isMaster ? Texts_SettingsView.master : Texts_SettingsView.follower
         case .general, .alertsAndNotifications, .sharingAndServices, .dataManagement, .experimental, .aboutAndHelp:
@@ -884,6 +894,8 @@ enum SettingsRootGroup: String, CaseIterable {
 
     var symbolName: String {
         switch self {
+        case .appearance:
+            return "circle.lefthalf.filled"
         case .aboutAndHelp:
             return SettingsRootSection.about.iconSymbolName
         case .general, .alertsAndNotifications, .dataSource, .sharingAndServices, .dataManagement, .experimental:
@@ -894,6 +906,8 @@ enum SettingsRootGroup: String, CaseIterable {
     /// The colour of the square behind the row's symbol.
     var color: Color {
         switch self {
+        case .appearance:
+            return SettingsRootPalette.color(0x5E5CE6)
         case .general:
             return SettingsRootPalette.color(0x0A84FF)
         case .alertsAndNotifications:
@@ -917,7 +931,7 @@ enum SettingsRootGroup: String, CaseIterable {
             return .alertsAndNotifications
         case .dataManagement:
             return .dataManagement
-        case .general, .dataSource, .sharingAndServices, .experimental, .aboutAndHelp:
+        case .appearance, .general, .dataSource, .sharingAndServices, .experimental, .aboutAndHelp:
             return .settings
         }
     }
@@ -928,7 +942,8 @@ enum SettingsRootGroup: String, CaseIterable {
         selectedFollowerActions: SelectedFollowerActions,
         dexcomShareUploadActions: DexcomShareUploadActions
     ) -> SettingsScreen {
-        SettingsScreen(title: screenTitle, onlineHelpTopic: onlineHelpTopic) { presenter in
+        if self == .appearance { return AppearanceSettingsProvider.screen }
+        return SettingsScreen(title: screenTitle, onlineHelpTopic: onlineHelpTopic) { presenter in
             SettingsListFactory.makeGroupSections(
                 self,
                 coreDataManager: coreDataManager,
