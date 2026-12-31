@@ -6,6 +6,7 @@
 //  (LibreViewManager.swift, docs/libreview-upload.md).
 //
 
+import Combine
 import SwiftUI
 
 /// The row of Sharing and services that opens the LibreView screen.

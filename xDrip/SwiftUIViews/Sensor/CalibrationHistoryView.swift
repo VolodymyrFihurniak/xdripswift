@@ -668,7 +668,7 @@ private struct CalibrationPointEditor: View {
                         .disabled(!canSave)
                 }
             }
-            .onChange(of: date) { newDate in
+            .onChange(of: date) { _, newDate in
                 sensorMgDl = abs(newDate.timeIntervalSince(point.date)) >= 60 ? actions.sensorMgDl(newDate) : point.sensorMgDl
             }
             .alert(item: $failureMessage) { message in

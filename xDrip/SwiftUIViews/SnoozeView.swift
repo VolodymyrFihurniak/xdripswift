@@ -821,7 +821,7 @@ struct AlarmScreenView: View {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
         }
-        .onChange(of: scenePhase) { phase in
+        .onChange(of: scenePhase) { _, phase in
             if phase == .active { shown = snapshot() }
         }
         // a newer notification of the same alarm arrives with a newer reading

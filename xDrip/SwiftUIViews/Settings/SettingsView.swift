@@ -469,7 +469,7 @@ struct SettingsView: View {
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Texts_SettingsView.searchPrompt)
-        .onChange(of: query) { newValue in
+        .onChange(of: query) { _, newValue in
             // Built once per search, so it reflects the settings as they are now.
             if SettingsSearchIndex.words(newValue).isEmpty {
                 searchIndex = nil

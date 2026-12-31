@@ -2144,7 +2144,7 @@ struct PredictedLowEvidence {
             let end = points[endIndex]
             let baseline = points[0...endIndex].filter { end.date.timeIntervalSince($0.date) <= 6 * minute }
             guard baseline.count >= 2, let first = baseline.first, end.date.timeIntervalSince(first.date) >= 5 * minute - 30,
-                  let low = baseline.map { $0.mgDl }.min(), let high = baseline.map { $0.mgDl }.max(), high - low <= 6 else { continue }
+                  let low = baseline.map({ $0.mgDl }).min(), let high = baseline.map({ $0.mgDl }).max(), high - low <= 6 else { continue }
             let level = baseline.map { $0.mgDl }.sorted()[baseline.count / 2]
             // The earliest highest value after the baseline, so a falling edge cannot move the peak.
             var peakIndex = endIndex + 1
@@ -2164,7 +2164,7 @@ struct PredictedLowEvidence {
     /// mg/dL per minute over the last ten minutes of readings (least squares), nil with fewer than two.
     static func rate(readings: [(date: Date, mgDl: Double)], now: Date) -> Double? {
         let recent = readings.filter { $0.mgDl > 0 && $0.date <= now && now.timeIntervalSince($0.date) <= 10.5 * 60 }
-        guard recent.count >= 2, let origin = recent.map { $0.date }.min() else { return nil }
+        guard recent.count >= 2, let origin = recent.map({ $0.date }).min() else { return nil }
         let xs = recent.map { $0.date.timeIntervalSince(origin) / 60 }
         let ys = recent.map { $0.mgDl }
         let meanX = xs.reduce(0, +) / Double(xs.count), meanY = ys.reduce(0, +) / Double(ys.count)

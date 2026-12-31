@@ -6,6 +6,7 @@
 //  (CustomReminders.swift, docs/custom-reminders.md). Port of xDrip+ `Reminders.java` (list, swipe actions, editor).
 //
 
+import Combine
 import SwiftUI
 
 /// The row of Alerts and notifications that opens the reminders.

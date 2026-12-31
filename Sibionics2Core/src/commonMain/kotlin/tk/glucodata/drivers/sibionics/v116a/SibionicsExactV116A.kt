@@ -1,7 +1,9 @@
 // Derived from ctqvva/JugglucoNG commit 34ad7bbdcf3b53d1690347738a6a70f6a985b251,
 // Common/src/main/java/tk/glucodata/drivers/sibionics/v116a/SibionicsExactV116A.kt.
 // GPL-3.0. Modified only to use common Kotlin unsigned/float helpers and portable DTOs.
-@file:Suppress("UNUSED_VARIABLE", "UNUSED_PARAMETER", "LocalVariableName")
+// The decompiled arithmetic is kept as it is, so the compiler's notes on unused results and
+// repeated conversions are silenced here.
+@file:Suppress("UNUSED_VARIABLE", "UNUSED_PARAMETER", "LocalVariableName", "RETURN_VALUE_NOT_USED", "REDUNDANT_CALL_OF_CONVERSION_METHOD")
 
 package tk.glucodata.drivers.sibionics.v116a
 

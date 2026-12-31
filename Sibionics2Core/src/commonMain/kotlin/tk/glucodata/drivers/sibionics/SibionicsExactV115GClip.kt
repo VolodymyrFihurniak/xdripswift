@@ -1,6 +1,8 @@
 // Adapted from ctqvva/JugglucoNG a2070a6b7af03cc255e0b32f124c3200b13da30f (GPL-3.0).
 // See THIRD_PARTY_NOTICES.md. Algorithm branches and constants are preserved.
-@file:Suppress("UNUSED_VARIABLE", "UNUSED_PARAMETER", "LocalVariableName")
+// The decompiled arithmetic is kept as it is, so the compiler's notes on unused results and
+// repeated conversions are silenced here.
+@file:Suppress("UNUSED_VARIABLE", "UNUSED_PARAMETER", "LocalVariableName", "RETURN_VALUE_NOT_USED", "REDUNDANT_CALL_OF_CONVERSION_METHOD")
 
 package tk.glucodata.drivers.sibionics
 

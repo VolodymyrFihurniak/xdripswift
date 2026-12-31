@@ -152,11 +152,10 @@ import OSLog
             return
         }
         let now = Date()
-        var treatments: [ExperimentalTreatment]?
-        coreDataManager.mainManagedObjectContext.performAndWait {
-            treatments = ExperimentalTreatment.fetch(from: now.addingTimeInterval(-ExperimentalPredictionModel.lookBack), to: now,
-                                                     in: coreDataManager.mainManagedObjectContext,
-                                                     policy: UserDefaults.standard.dataFlowPolicy)
+        let context = coreDataManager.mainManagedObjectContext
+        let treatments = context.performAndWait {
+            ExperimentalTreatment.fetch(from: now.addingTimeInterval(-ExperimentalPredictionModel.lookBack), to: now,
+                                        in: context, policy: UserDefaults.standard.dataFlowPolicy)
         }
         let step = TreatmentAmountAssist.insulinHabit(typedEntries(.Insulin, matchingInsulin: false), at: now).step
         doseInputs = DoseInputs(treatments: treatments, stepUnits: step)

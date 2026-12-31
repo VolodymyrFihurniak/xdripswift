@@ -3228,9 +3228,8 @@ import AppIntents
     private func saveCalibrationChange(_ coreDataManager: CoreDataManager, activeSensor: Sensor) -> Bool {
         activeSensor.noiseHistoryIsComplete = false
         guard coreDataManager.saveChanges() else {
-            coreDataManager.mainManagedObjectContext.performAndWait {
-                coreDataManager.mainManagedObjectContext.rollback()
-            }
+            let context = coreDataManager.mainManagedObjectContext
+            context.performAndWait { context.rollback() }
             return false
         }
         return true
@@ -3288,13 +3287,10 @@ import AppIntents
     private func calibrationSensorValue(at date: Date) -> Double? {
         guard let coreDataManager = self.coreDataManager, let activeSensor = self.activeSensor else { return nil }
         let context = coreDataManager.mainManagedObjectContext
-        var value: Double?
-        context.performAndWait {
-            if let reading = Sibionics2CalibrationEditing.reading(near: date, sensor: activeSensor, in: context) {
-                value = reading.ageAdjustedRawValue > 0 ? reading.ageAdjustedRawValue : reading.rawData
-            }
+        return context.performAndWait { () -> Double? in
+            guard let reading = Sibionics2CalibrationEditing.reading(near: date, sensor: activeSensor, in: context) else { return nil }
+            return reading.ageAdjustedRawValue > 0 ? reading.ageAdjustedRawValue : reading.rawData
         }
-        return value
     }
 
     /// Switches calibrations of the active sensor off or on and evaluates the readings since then again.

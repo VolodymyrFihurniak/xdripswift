@@ -167,8 +167,8 @@ struct OutboundApiDestinationEditor: View {
             deleteSection
         }
         .navigationTitle(destination.resolvedName)
-        .onChange(of: destination) { _ in persist() }
-        .onChange(of: secrets) { _ in persist() }
+        .onChange(of: destination) { persist() }
+        .onChange(of: secrets) { persist() }
         .onDisappear { persist() }
         .confirmationDialog(OutboundApiTexts.text("deleteConfirm", "Delete this destination?"), isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(OutboundApiTexts.text("delete", "Delete destination"), role: .destructive) {
@@ -528,7 +528,7 @@ struct AlarmEscalationSettingsView: View {
             }
         }
         .navigationTitle(AlarmEscalationTexts.text("title", "Alarm escalation"))
-        .onChange(of: settings) { _ in
+        .onChange(of: settings) {
             AlarmEscalationStore.shared.updateSettings { $0 = settings }
             state = AlarmEscalationStore.shared.state
         }
