@@ -13,8 +13,16 @@ import UIKit
 @MainActor
 final class GlucoseReportPDFGenerator {
     /// Generates every report page and returns the completed file URL.
-    func generatePDF(configuration: GlucoseReportConfiguration, analytics: GlucoseReportAnalytics, generatedAt: Date) async throws -> URL {
-        let pageCount = analytics.aidAnalytics == nil ? 3 : 4
+    func generatePDF(configuration: GlucoseReportConfiguration, analytics: GlucoseReportAnalytics,
+                     detail: GlucoseReportDetail, generatedAt: Date) async throws -> URL {
+        let pages = GlucoseReportPage.plan(
+            sections: configuration.sections,
+            paperSize: configuration.paperSize,
+            hasReadings: analytics.hasData,
+            chartDayCount: detail.dayCharts.count,
+            logDayCount: analytics.daysWithReadings.count,
+            hasInsulinDelivery: analytics.aidAnalytics != nil
+        )
         let pageSize = configuration.paperSize.pageSize
         let reportsDirectory = try reportsDirectory()
         let fileURL = reportsDirectory
@@ -23,24 +31,29 @@ final class GlucoseReportPDFGenerator {
 
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: pageSize))
         try renderer.writePDF(to: fileURL) { context in
-            for pageNumber in 1 ... pageCount {
+            for (index, page) in pages.enumerated() {
                 context.beginPage()
 
-                let pageView = GlucoseReportClinicalPageView(
-                    configuration: configuration,
-                    analytics: analytics,
-                    generatedAt: generatedAt,
-                    pageNumber: pageNumber,
-                    pageCount: pageCount
-                )
-                .environment(\.colorScheme, .light)
-                .environment(\.locale, configuration.language.locale)
+                // A long report has many pages; each one's bitmap is released before the next is drawn.
+                autoreleasepool {
+                    let pageView = GlucoseReportClinicalPageView(
+                        configuration: configuration,
+                        analytics: analytics,
+                        detail: detail,
+                        page: page,
+                        generatedAt: generatedAt,
+                        pageNumber: index + 1,
+                        pageCount: pages.count
+                    )
+                    .environment(\.colorScheme, .light)
+                    .environment(\.locale, configuration.language.locale)
 
-                let renderer = ImageRenderer(content: pageView)
-                renderer.scale = UIScreen.main.scale
+                    let renderer = ImageRenderer(content: pageView)
+                    renderer.scale = UIScreen.main.scale
 
-                if let image = renderer.uiImage {
-                    image.draw(in: CGRect(origin: .zero, size: pageSize))
+                    if let image = renderer.uiImage {
+                        image.draw(in: CGRect(origin: .zero, size: pageSize))
+                    }
                 }
             }
         }

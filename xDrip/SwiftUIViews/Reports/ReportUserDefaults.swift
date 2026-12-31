@@ -42,6 +42,19 @@ extension UserDefaults {
         }
     }
 
+    var reportSections: GlucoseReportSections {
+        get {
+            guard let rawValue = object(forKey: Key.reportSections.rawValue) as? Int else {
+                return .standard
+            }
+
+            return GlucoseReportSections(rawValue: rawValue)
+        }
+        set {
+            set(newValue.rawValue, forKey: Key.reportSections.rawValue)
+        }
+    }
+
     var reportPeriod: GlucoseReportPeriod {
         get {
             let days = integer(forKey: Key.reportPeriod.rawValue)

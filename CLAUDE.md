@@ -894,11 +894,56 @@ the master and the follower path, `.vehicleModeDidChange` republishes Home), `Ro
 mode (fork addition), walking/running/cycling at once, 12 hours without a word from the motion source ends it. New file `VehicleMode.swift` + `VehicleModeTests.swift`
 use pbxproj ids `7B1C0DE5...`.
 
+## Statistics periods and day calendar
+
+Glucy `ui/stats` (`StatsScreen.kt`, `CalendarHeatGrid` / `tirHeatColor` in `StatsVisualizations.kt`); **uncompiled, never tried on a phone**.
+- Chips: Today, 7/14/30/60/90/180 days, 1 year, **Dates** (`StatisticsRange` in `StatisticsViewModel.swift`; the PDF report picker has 14 days too).
+  `GlucoseReportWindow` is the one time window (`GlucoseReportConfiguration.window` overrides `period`). Today and Dates need no coverage
+  (fixed periods still need 70 %); Today has no previous-period comparison; custom ranges compare with the same length before (up to 90 days).
+  Trend points are daily up to 14 days, 3-day up to 45, weekly beyond; a one-day window shows the Home chart on Trends instead of the calendar and trends.
+- Under the TIR, TITR and day-part percentages: how long that is per day (`minutesPerDay`), for Today the time so far
+  (`GlucoseReportDailySummary.measuredSeconds`: a reading covers up to the next one, at most 330 s).
+- Calendar (Trends, `StatisticsCalendarSection`, `GlucoseReportCalendarMonth`, `GlucoseReportDayHeat`): months newest first, the locale's first weekday,
+  Glucy's thresholds (>= 70 % good, blends between 50-70 and 25-50) in the app's in-range / high / low colours, percentages in the cells only with
+  Differentiate Without Color; a tap opens the day (TIR, average, min, max, chart with treatments).
+- Test numbers: `tools/statistics_calendar_reference.py` (Europe/Kyiv); tests `StatisticsDateRangeAndCalendarTests` at the end of `GMIStatisticsTests.swift`.
+
+## Statistics episodes, days of the week, insights and card order
+
+Glucy `ui/stats` (`StatsAnalytics.kt` `detectEpisodes` / `summarizeEpisodes` / `weekdayStats` / `findings`, `StatsLayout.kt`;
+the night drift rule is from Glucy's screen before efa1d32e8); **uncompiled, never tried on a phone**.
+- Pure parts in `ReportModels.swift`, after `GlucoseReportInsights`: `GlucoseReportEpisodes` (below 70 / above 180 for 15 min or
+  more, runs at most 15 min apart are one, more than 30 min without readings ends one, severe past 54 / 250, one median reading
+  interval after the last reading), `GlucoseReportWeekday` (shown from three weekdays with data), `GlucoseReportFinding.make`
+  (at most 5, in the order of the enum; the recurring lows of `GlucoseReportInsights` replace Glucy's low cluster). Cards and the
+  episode list in `StatisticsView.swift`.
+- Card order and visibility: `StatisticsCardKind` / `StatisticsCardLayout` in `StatisticsViewModel.swift` (UserDefaults
+  `statisticsCardOrder` / `statisticsHiddenCards`, in settings backups), **Arrange cards** under the last card of each page.
+  Every card draws itself in `StatisticsCardView`; a new card needs a case there, a title and a place in `summaryPage` or
+  `trendsPage`. The iPad layout draws the same cards, pairing TIR with TITR and trend with daily pattern.
+- Test numbers: `tools/statistics_insights_reference.py`; tests `StatisticsEpisodeAndInsightTests` and `StatisticsCardLayoutTests`.
+
+## Detailed PDF report
+
+Glucy `StatsReportExporter` / `StatsReportCharts` (section choice, a chart per day, hourly and threshold tables, daily log);
+**uncompiled, never tried on a phone**.
+- Sections (`GlucoseReportSections`, UserDefaults `reportSections`, in backups): the summary page with the AGP is always there;
+  last 7 days, daily summary and trends, patterns and episodes, closed loop data are on, every day and data tables off.
+- `GlucoseReportPage.plan` gives the pages (14 day charts or 42 log rows on A4, 12 and 38 on US Letter); the view switches on
+  the page, so a new one needs a case there and in the plan.
+- The figures only the longer sections need (`GlucoseReportDetail`: latest 90 days with readings, hour statistics, episodes past
+  54 / 70 / 180 / 250) come from `StatisticsManager.reportDetail(for:)` over the analytics' window, not from the cached
+  analytics. Day traces are drawn with `Canvas` (14 Swift Charts a page would be slow).
+- Text of the new pages is `GlucoseReportDetailText` (Ukrainian or English, other report languages get English); upstream's
+  `GlucoseReportText` stays as it is.
+- Test numbers: `tools/report_detail_reference.py`; tests `GlucoseReportDetailTests`.
+
 ## CSV export
 
 Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncompiled, never tried on a phone**): `GlucoseCSVBuilder` / `GlucoseCSVFormat` at the end of
 `ReportModels.swift` (pure rows; `;` and decimal comma follow the region), `StatisticsManager.exportCSV` at the end of `StatisticsManager.swift` (dictionary fetch of readings a
-week at a time, treatments, two files in `tmp/csv-export`), the date screen at the end of `GenerateReportView.swift`, strings `common_csv_*`, tests
+week at a time, then calibrations and treatments, up to three files in `tmp/csv-export`; `NoCalibrator` rows have no sensor value or curve, `raw` is
+`BgReading.rawData`, `calibrated` is `calculatedValue`), the date screen at the end of `GenerateReportView.swift`, strings `common_csv_*`, tests
 `GlucoseCSVExportTests` at the end of `GMIStatisticsTests.swift`.
 
 ## Localisation

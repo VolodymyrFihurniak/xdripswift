@@ -64,6 +64,7 @@ struct GenerateReportView: View {
         Form {
             patientSection
             reportDataSection
+            pagesSection
             outputOptionsSection
             csvExportSection
         }
@@ -150,6 +151,36 @@ struct GenerateReportView: View {
         } header: {
             Text(Texts_Common.reportOptions)
         }
+    }
+
+    private var pagesSection: some View {
+        Section {
+            pageToggle(Texts_Common.reportSectionLastSevenDays, .lastSevenDays)
+            pageToggle(Texts_Common.reportSectionDailySummary, .dailySummary)
+            pageToggle(Texts_Common.reportSectionPatterns, .patterns)
+            pageToggle(Texts_Common.reportSectionEveryDay, .everyDay)
+            pageToggle(Texts_Common.reportSectionDataTables, .dataTables)
+            if viewModel.aidReportIsAvailable {
+                pageToggle(Texts_Common.reportSectionInsulinDelivery, .insulinDelivery)
+            }
+        } header: {
+            Text(Texts_Common.reportSections)
+        } footer: {
+            Text(Texts_Common.reportSectionsFooter)
+        }
+    }
+
+    private func pageToggle(_ title: String, _ section: GlucoseReportSections) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { viewModel.sections.contains(section) },
+            set: { isIncluded in
+                if isIncluded {
+                    viewModel.sections.insert(section)
+                } else {
+                    viewModel.sections.remove(section)
+                }
+            }
+        ))
     }
 
     private var outputOptionsSection: some View {

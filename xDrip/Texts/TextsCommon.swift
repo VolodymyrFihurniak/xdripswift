@@ -259,6 +259,50 @@ class Texts_Common {
         return NSLocalizedString("common_statistics_period", tableName: filename, bundle: Bundle.main, value: "Period", comment: "statistics period picker title")
     }()
 
+    static let statisticsDates = {
+        return NSLocalizedString("common_statistics_dates", tableName: filename, bundle: Bundle.main, value: "Dates", comment: "chip and title of the custom date range")
+    }()
+
+    static let statisticsDaysCount = {
+        return NSLocalizedString("common_statistics_days_count", tableName: filename, bundle: Bundle.main, value: "Days: %ld", comment: "number of days in the chosen date range")
+    }()
+
+    static let statisticsTimePerDay = {
+        return NSLocalizedString("common_statistics_time_per_day", tableName: filename, bundle: Bundle.main, value: "Average time per day", comment: "what the durations under the percentages are")
+    }()
+
+    static let statisticsTimeSoFar = {
+        return NSLocalizedString("common_statistics_time_so_far", tableName: filename, bundle: Bundle.main, value: "Time so far today", comment: "what the durations are for the running day")
+    }()
+
+    static let statisticsReadingsCover = {
+        return NSLocalizedString("common_statistics_readings_cover", tableName: filename, bundle: Bundle.main, value: "Readings cover %@ of the day", comment: "time with readings in one day")
+    }()
+
+    static let statisticsDurationHoursMinutes = {
+        return NSLocalizedString("common_statistics_duration_hours_minutes", tableName: filename, bundle: Bundle.main, value: "%ld h %ld min", comment: "duration in hours and minutes")
+    }()
+
+    static let statisticsDurationHours = {
+        return NSLocalizedString("common_statistics_duration_hours", tableName: filename, bundle: Bundle.main, value: "%ld h", comment: "duration in whole hours")
+    }()
+
+    static let statisticsDurationMinutes = {
+        return NSLocalizedString("common_statistics_duration_minutes", tableName: filename, bundle: Bundle.main, value: "%ld min", comment: "duration under one hour")
+    }()
+
+    static let statisticsCalendar = {
+        return NSLocalizedString("common_statistics_calendar", tableName: filename, bundle: Bundle.main, value: "Day by day", comment: "calendar of days shaded by time in range")
+    }()
+
+    static let statisticsCalendarFooter = {
+        return NSLocalizedString("common_statistics_calendar_footer", tableName: filename, bundle: Bundle.main, value: "Colour shows time in range (%@). Tap a day for its chart.", comment: "footer of the day calendar")
+    }()
+
+    static let statisticsDayChart = {
+        return NSLocalizedString("common_statistics_day_chart", tableName: filename, bundle: Bundle.main, value: "Day chart", comment: "glucose chart of one day")
+    }()
+
     static let statisticsSummary = {
         return NSLocalizedString("common_statistics_summary", tableName: filename, bundle: Bundle.main, value: "Summary", comment: "statistics summary section tab")
     }()
@@ -363,12 +407,12 @@ class Texts_Common {
         return NSLocalizedString("common_statistics_dayParts", tableName: filename, bundle: Bundle.main, value: "Time in ranges by time of day", comment: "statistics day parts card title")
     }()
 
-    static let statisticsPatterns = {
-        return NSLocalizedString("common_statistics_patterns", tableName: filename, bundle: Bundle.main, value: "Patterns", comment: "statistics card title: recurring lows/highs and the rise after meals")
+    static let statisticsInsights = {
+        return NSLocalizedString("common_statistics_insights", tableName: filename, bundle: Bundle.main, value: "Insights", comment: "statistics card title: conclusions, recurring lows/highs and the rise after meals")
     }()
 
-    static let statisticsPatternsFooter = {
-        return NSLocalizedString("common_statistics_patternsFooter", tableName: filename, bundle: Bundle.main, value: "Counted from your readings and logged carbs in this period; a pattern to look at, not a diagnosis.", comment: "statistics patterns footer")
+    static let statisticsInsightsFooter = {
+        return NSLocalizedString("common_statistics_insightsFooter", tableName: filename, bundle: Bundle.main, value: "Counted from your readings and logged carbs in this period; something to look at, not a diagnosis.", comment: "statistics insights footer")
     }()
 
     static let statisticsRecurringLows = {
@@ -389,6 +433,138 @@ class Texts_Common {
 
     static let statisticsRiseAfterDinner = {
         return NSLocalizedString("common_statistics_riseAfterDinner", tableName: filename, bundle: Bundle.main, value: "After dinner glucose rose by %@ on average (%ld meals)", comment: "statistics pattern: average rise after dinner")
+    }()
+
+    static let statisticsWeekdays = {
+        return NSLocalizedString("common_statistics_weekdays", tableName: filename, bundle: Bundle.main, value: "Days of the week", comment: "statistics card title: figures per day of the week")
+    }()
+
+    static let statisticsWeekdaysFooter = {
+        return NSLocalizedString("common_statistics_weekdaysFooter", tableName: filename, bundle: Bundle.main, value: "In bold: the day with the most time in range.", comment: "statistics weekdays footer")
+    }()
+
+    static let statisticsEpisodes = {
+        return NSLocalizedString("common_statistics_episodes", tableName: filename, bundle: Bundle.main, value: "Low and high episodes", comment: "statistics card and list title: low and high glucose episodes")
+    }()
+
+    static let statisticsEpisodesLows = {
+        return NSLocalizedString("common_statistics_episodesLows", tableName: filename, bundle: Bundle.main, value: "Lows", comment: "statistics episodes column title: low episodes")
+    }()
+
+    static let statisticsEpisodesHighs = {
+        return NSLocalizedString("common_statistics_episodesHighs", tableName: filename, bundle: Bundle.main, value: "Highs", comment: "statistics episodes column title: high episodes")
+    }()
+
+    static let statisticsEpisodesFooter = {
+        return NSLocalizedString("common_statistics_episodesFooter", tableName: filename, bundle: Bundle.main, value: "An episode is glucose below %@ or above %@ for 15 minutes or more.", comment: "statistics episodes footer: low limit and high limit with unit")
+    }()
+
+    static let statisticsEpisodesNone = {
+        return NSLocalizedString("common_statistics_episodesNone", tableName: filename, bundle: Bundle.main, value: "None", comment: "statistics episodes: no episode of this kind")
+    }()
+
+    static let statisticsEpisodesBelow = {
+        return NSLocalizedString("common_statistics_episodesBelow", tableName: filename, bundle: Bundle.main, value: "%ld below %@", comment: "statistics episodes: how many lows went past the very low limit")
+    }()
+
+    static let statisticsEpisodesAbove = {
+        return NSLocalizedString("common_statistics_episodesAbove", tableName: filename, bundle: Bundle.main, value: "%ld above %@", comment: "statistics episodes: how many highs went past the very high limit")
+    }()
+
+    static let statisticsEpisodesPerDay = {
+        return NSLocalizedString("common_statistics_episodesPerDay", tableName: filename, bundle: Bundle.main, value: "Per day", comment: "statistics episodes: average count per day")
+    }()
+
+    static let statisticsEpisodesTypical = {
+        return NSLocalizedString("common_statistics_episodesTypical", tableName: filename, bundle: Bundle.main, value: "Typical", comment: "statistics episodes: median length")
+    }()
+
+    static let statisticsEpisodesLongest = {
+        return NSLocalizedString("common_statistics_episodesLongest", tableName: filename, bundle: Bundle.main, value: "Longest", comment: "statistics episodes: longest length")
+    }()
+
+    static let statisticsEpisodesTotal = {
+        return NSLocalizedString("common_statistics_episodesTotal", tableName: filename, bundle: Bundle.main, value: "In total", comment: "statistics episodes: summed length")
+    }()
+
+    static let statisticsEpisodesBusiest = {
+        return NSLocalizedString("common_statistics_episodesBusiest", tableName: filename, bundle: Bundle.main, value: "Mostly %@–%@", comment: "statistics episodes: four hours in which most of them start")
+    }()
+
+    static let statisticsEpisodesShowAll = {
+        return NSLocalizedString("common_statistics_episodesShowAll", tableName: filename, bundle: Bundle.main, value: "Show all (%ld)", comment: "statistics episodes button")
+    }()
+
+    static let statisticsFindingGaps = {
+        return NSLocalizedString("common_statistics_findingGaps", tableName: filename, bundle: Bundle.main, value: "The sensor data covers %@ of the period, so the figures may be off.", comment: "statistics insight: little data")
+    }()
+
+    static let statisticsFindingSevereLows = {
+        return NSLocalizedString("common_statistics_findingSevereLows", tableName: filename, bundle: Bundle.main, value: "Lows below %1$@: %2$ld. All low episodes together took %3$@.", comment: "statistics insight: very low episodes, their count and the time in all low episodes")
+    }()
+
+    static let statisticsFindingLongHighs = {
+        return NSLocalizedString("common_statistics_findingLongHighs", tableName: filename, bundle: Bundle.main, value: "The longest high lasted %1$@ (high episodes: %2$ld).", comment: "statistics insight: long high episodes")
+    }()
+
+    static let statisticsFindingDayPartHigh = {
+        return NSLocalizedString("common_statistics_findingDayPartHigh", tableName: filename, bundle: Bundle.main, value: "%1$@: %2$@ on average, %3$@ above the period's average.", comment: "statistics insight: part of the day, its average glucose and the difference")
+    }()
+
+    static let statisticsFindingDayPartLow = {
+        return NSLocalizedString("common_statistics_findingDayPartLow", tableName: filename, bundle: Bundle.main, value: "%1$@: %2$@ on average, %3$@ below the period's average.", comment: "statistics insight: part of the day, its average glucose and the difference")
+    }()
+
+    static let statisticsFindingNightDrift = {
+        return NSLocalizedString("common_statistics_findingNightDrift", tableName: filename, bundle: Bundle.main, value: "Nights run higher than days: %1$@ from 00:00 to 06:00, %2$@ from 10:00 to 19:00.", comment: "statistics insight: night higher than day")
+    }()
+
+    static let statisticsFindingTrendUp = {
+        return NSLocalizedString("common_statistics_findingTrendUp", tableName: filename, bundle: Bundle.main, value: "Time in range is %1$ld points up on the period before, which had %2$@.", comment: "statistics insight: time in range rose")
+    }()
+
+    static let statisticsFindingTrendDown = {
+        return NSLocalizedString("common_statistics_findingTrendDown", tableName: filename, bundle: Bundle.main, value: "Time in range is %1$ld points down on the period before, which had %2$@.", comment: "statistics insight: time in range fell")
+    }()
+
+    static let statisticsFindingSteady = {
+        return NSLocalizedString("common_statistics_findingSteady", tableName: filename, bundle: Bundle.main, value: "All %1$ld days had at least %2$@ time in range.", comment: "statistics insight: every day in range")
+    }()
+
+    static let statisticsFindingUneven = {
+        return NSLocalizedString("common_statistics_findingUneven", tableName: filename, bundle: Bundle.main, value: "Days with less than %1$@ in range: %2$ld of %3$ld.", comment: "statistics insight: several rough days")
+    }()
+
+    static let statisticsFindingVariability = {
+        return NSLocalizedString("common_statistics_findingVariability", tableName: filename, bundle: Bundle.main, value: "Glucose swings a lot: variability (CV) %1$@, above the %2$@ target.", comment: "statistics insight: high variability")
+    }()
+
+    static let statisticsFindingOnTarget = {
+        return NSLocalizedString("common_statistics_findingOnTarget", tableName: filename, bundle: Bundle.main, value: "On target: %1$@ in range with variability (CV) of %2$@.", comment: "statistics insight: everything fine")
+    }()
+
+    static let statisticsArrangeCards = {
+        return NSLocalizedString("common_statistics_arrangeCards", tableName: filename, bundle: Bundle.main, value: "Arrange cards", comment: "button and title: choose and order the statistics cards")
+    }()
+
+    static let statisticsCardsReset = {
+        return NSLocalizedString("common_statistics_cardsReset", tableName: filename, bundle: Bundle.main, value: "Reset to default", comment: "button: default order of the statistics cards")
+    }()
+
+    static let statisticsCardsFooter = {
+        return NSLocalizedString("common_statistics_cardsFooter", tableName: filename, bundle: Bundle.main, value: "Drag to reorder; turn a card off to hide it.", comment: "arrange cards footer")
+    }()
+
+    static let statisticsSummaryFigures = {
+        return NSLocalizedString("common_statistics_summaryFigures", tableName: filename, bundle: Bundle.main, value: "Average, GMI, CV, data capture", comment: "name of the card with the main figures")
+    }()
+
+    static let statisticsAdvancedMetrics = {
+        return NSLocalizedString("common_statistics_advancedMetrics", tableName: filename, bundle: Bundle.main, value: "Advanced metrics", comment: "name of the advanced metrics cards")
+    }()
+
+    static let statisticsTrendCharts = {
+        return NSLocalizedString("common_statistics_trendCharts", tableName: filename, bundle: Bundle.main, value: "Trend charts", comment: "name of the trend chart cards")
     }()
 
     static let statisticsSkinTemperature = {
@@ -737,6 +913,38 @@ class Texts_Common {
         return NSLocalizedString("common_report_options", tableName: filename, bundle: Bundle.main, value: "Report Options", comment: "generate report options section title")
     }()
 
+    static let reportSections = {
+        return NSLocalizedString("common_report_sections", tableName: filename, bundle: Bundle.main, value: "Sections", comment: "generate report: optional pages section title")
+    }()
+
+    static let reportSectionsFooter = {
+        return NSLocalizedString("common_report_sectionsFooter", tableName: filename, bundle: Bundle.main, value: "The summary with the AGP chart is always included.", comment: "generate report: optional pages footer")
+    }()
+
+    static let reportSectionLastSevenDays = {
+        return NSLocalizedString("common_report_sectionLastSevenDays", tableName: filename, bundle: Bundle.main, value: "Last 7 days", comment: "generate report page toggle: day-by-day glucose of the last week")
+    }()
+
+    static let reportSectionDailySummary = {
+        return NSLocalizedString("common_report_sectionDailySummary", tableName: filename, bundle: Bundle.main, value: "Daily summary and trends", comment: "generate report page toggle: daily summary and trends")
+    }()
+
+    static let reportSectionPatterns = {
+        return NSLocalizedString("common_report_sectionPatterns", tableName: filename, bundle: Bundle.main, value: "Patterns and episodes", comment: "generate report page toggle: episodes, days of the week and insights")
+    }()
+
+    static let reportSectionEveryDay = {
+        return NSLocalizedString("common_report_sectionEveryDay", tableName: filename, bundle: Bundle.main, value: "Chart of every day (up to 90)", comment: "generate report page toggle: one small chart per day")
+    }()
+
+    static let reportSectionDataTables = {
+        return NSLocalizedString("common_report_sectionDataTables", tableName: filename, bundle: Bundle.main, value: "Data tables", comment: "generate report page toggle: hourly table, limits and daily log")
+    }()
+
+    static let reportSectionInsulinDelivery = {
+        return NSLocalizedString("common_report_sectionInsulinDelivery", tableName: filename, bundle: Bundle.main, value: "Looping data", comment: "generate report page toggle: automated insulin delivery page")
+    }()
+
     static let reportWillBePasswordProtected = {
         return NSLocalizedString("common_report_willBePasswordProtected", tableName: filename, bundle: Bundle.main, value: "Report will be password protected", comment: "generate report password enabled status")
     }()
@@ -782,7 +990,7 @@ class Texts_Common {
     }()
 
     static let csvFooter = {
-        return NSLocalizedString("common_csv_footer", tableName: filename, bundle: Bundle.main, value: "Glucose readings and treatments as spreadsheet files.", comment: "CSV export footer")
+        return NSLocalizedString("common_csv_footer", tableName: filename, bundle: Bundle.main, value: "Glucose readings, treatments and calibrations as spreadsheet files.", comment: "CSV export footer")
     }()
 
     static let csvNoData = {
@@ -827,6 +1035,30 @@ class Texts_Common {
 
     static let csvUTCOffset = {
         return NSLocalizedString("common_csv_utcOffset", tableName: filename, bundle: Bundle.main, value: "UTC offset", comment: "CSV column")
+    }()
+
+    static let csvRawColumnFormat = {
+        return NSLocalizedString("common_csv_rawColumnFormat", tableName: filename, bundle: Bundle.main, value: "Raw value (%@)", comment: "CSV export: column of the sensor value before calibration, with the unit")
+    }()
+
+    static let csvCalibratedColumnFormat = {
+        return NSLocalizedString("common_csv_calibratedColumnFormat", tableName: filename, bundle: Bundle.main, value: "Calibrated (%@)", comment: "CSV export: column of the value after calibration, with the unit")
+    }()
+
+    static let csvMeterColumnFormat = {
+        return NSLocalizedString("common_csv_meterColumnFormat", tableName: filename, bundle: Bundle.main, value: "Fingerstick (%@)", comment: "CSV export: column of the entered fingerstick value, with the unit")
+    }()
+
+    static let csvSensorColumnFormat = {
+        return NSLocalizedString("common_csv_sensorColumnFormat", tableName: filename, bundle: Bundle.main, value: "Sensor value (%@)", comment: "CSV export: column of the sensor value at a calibration, with the unit")
+    }()
+
+    static let csvSlope = {
+        return NSLocalizedString("common_csv_slope", tableName: filename, bundle: Bundle.main, value: "Slope", comment: "CSV export: column of the calibration slope")
+    }()
+
+    static let csvInterceptColumnFormat = {
+        return NSLocalizedString("common_csv_interceptColumnFormat", tableName: filename, bundle: Bundle.main, value: "Intercept (%@)", comment: "CSV export: column of the calibration intercept, with the unit")
     }()
 
     static let reportPeriodTitleFormat = {

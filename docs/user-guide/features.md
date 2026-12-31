@@ -99,7 +99,14 @@ that only show or check more, without touching alarms or uploads.
 | Feature | Where | More |
 | --- | --- | --- |
 | Time in ranges by time of day, recurring lows and very highs, average rise after meals, skin temperature (Sibionics, AiDex, iCan, Anytime, Ottai) | **Statistics → Summary** | |
+| Time in ranges by time of day, Sibionics skin temperature | **Statistics → Summary** | |
+| Low and high episodes of 15 minutes or more (how many, how long, when most start, and the list), and the days of the week side by side | **Statistics → Summary** | |
+| Conclusions in words (**Insights**): gaps in the data, very lows, long highs, a part of the day that stands out, high nights, the change on the period before, uneven days, variability, and recurring lows, very highs and rises after meals | **Statistics → Summary → Insights** | |
+| Choose which cards show and in what order | **Statistics → Arrange cards**, under the last card | |
+| Today, a fixed period or your own dates; under each range percentage, how many hours a day that is | **Statistics**, the buttons above the cards | |
+| A calendar of days coloured by time in range; tap a day to see its chart | **Statistics → Trends → Day by day** | |
 | Sensor accuracy against fingersticks | **Statistics → Summary** | [Sensor accuracy](../sensor-accuracy.md) |
 | GRI, MAGE, MODD and other metrics, comparison with the period before | **Statistics → Summary** | [Advanced metrics](../advanced-glucose-metrics.md) |
 | A widget that changes with the glucose status | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |
-| Export readings and treatments as CSV files | **Statistics → Generate Report → Export to CSV** | [Export to CSV](../csv-export.md) |
+| A PDF report; choose its pages: the last 7 days, daily summary and trends, patterns and episodes, a chart of every day (the latest 90), data tables (by hour, past each limit, day by day), closed loop data | **Statistics → Generate Report → Sections** | |
+| Export readings (with raw and calibrated values), calibrations and treatments as CSV files | **Statistics → Generate Report → Export to CSV** | [Export to CSV](../csv-export.md) |

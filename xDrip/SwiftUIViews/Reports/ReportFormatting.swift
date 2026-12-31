@@ -92,6 +92,34 @@ enum GlucoseReportFormatting {
         (duration / 60).minutesToDaysAndHours()
     }
 
+    /// Weekday and date of one day, "Mon, Dec 7".
+    static func weekdayAndDay(_ date: Date, language: GlucoseReportLanguage) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = language.locale
+        formatter.setLocalizedDateFormatFromTemplate("EEEdMMM")
+        return formatter.string(from: date)
+    }
+
+    /// Full weekday name, capitalised; `weekday` is `Calendar`'s 1 (Sunday) to 7.
+    static func weekdayName(_ weekday: Int, language: GlucoseReportLanguage) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = language.locale
+        let symbols = calendar.standaloneWeekdaySymbols
+        let name = symbols[max(0, weekday - 1) % symbols.count]
+        return String(name.prefix(1)).uppercased(with: language.locale) + name.dropFirst()
+    }
+
+    /// The length of an episode: "2 год 5 хв" in Ukrainian, "2h 5m" in the other report languages.
+    static func duration(minutes total: Int, language: GlucoseReportLanguage) -> String {
+        let hours = total / 60
+        let minutes = total % 60
+        let hourUnit = language == .ukrainian ? " год" : "h"
+        let minuteUnit = language == .ukrainian ? " хв" : "m"
+        if hours == 0 { return "\(minutes)\(minuteUnit)" }
+        if minutes == 0 { return "\(hours)\(hourUnit)" }
+        return "\(hours)\(hourUnit) \(minutes)\(minuteUnit)"
+    }
+
     /// Formats one bucket from a jointly allocated 1,440-minute day.
     /// Accepting minutes rather than a percentage prevents each report bucket from rounding its
     /// duration independently and guarantees that the three displayed durations total 24 hours.
