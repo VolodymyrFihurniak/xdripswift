@@ -886,6 +886,7 @@ struct AlarmScreenView: View {
         let defaults = UserDefaults.standard
 
         return GlucoseChartView(glucoseChartType: .siriGlucoseIntent, bgReadingValues: shown.readingValues, bgReadingDates: shown.readingDates, isMgDl: defaults.bloodGlucoseUnitIsMgDl, urgentLowLimitInMgDl: defaults.urgentLowMarkValue, lowLimitInMgDl: defaults.lowMarkValue, highLimitInMgDl: defaults.highMarkValue, urgentHighLimitInMgDl: defaults.urgentHighMarkValue, liveActivityType: nil, hoursToShowScalingHours: AlarmScreenSnapshot.chartHours, glucoseCircleDiameterScalingHours: AlarmScreenSnapshot.chartHours, overrideChartHeight: Double(height), overrideChartWidth: nil, highContrast: nil)
+            .experimentalPlots(.styleOnly(defaults.experimentalGlucoseChartStyle))
             .dynamicTypeSize(...DynamicTypeSize.large)
     }
 
