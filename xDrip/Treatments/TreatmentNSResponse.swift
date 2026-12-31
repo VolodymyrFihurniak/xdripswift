@@ -175,8 +175,8 @@ public struct TreatmentNSResponse {
             && entry.treatmentType == self.eventType
             && entry.value == self.value
             && entry.valueSecondary == (self.valueSecondary ?? 0)
-            && entry.notesForNightscoutSync == self.notes
-        
+            && (!entry.treatmentType.notesRoundTripWithNightscout || entry.notesForNightscoutSync == self.notes)
+
 	}
 	
 	/// Converts self (TreatmentNSResponse) to TreatmentEntry and creates a TreatmentEntry

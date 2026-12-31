@@ -528,9 +528,11 @@ struct AdaptiveTreatmentFeatures: Sendable {
 
     /// The prediction settings the features depend on; a model fitted under other settings is refitted.
     static func signature(_ model: ExperimentalPredictionModel) -> String {
-        [model.carbRatio.description, model.insulinSensitivityMgDl.description, model.carbAbsorption.description,
-         model.bolusInsulin.rawValue, model.basalInsulin.rawValue, model.bodyWeightKg?.description ?? "-",
-         ExperimentalPredictionPeriod.encode(model.periods), model.macrosEnabled.description].joined(separator: "|")
+        let custom = CustomInsulinStore.signature()
+        return ([model.carbRatio.description, model.insulinSensitivityMgDl.description, model.carbAbsorption.description,
+                 model.bolusInsulin.rawValue, model.basalInsulin.rawValue, model.bodyWeightKg?.description ?? "-",
+                 ExperimentalPredictionPeriod.encode(model.periods), model.macrosEnabled.description]
+            + (custom.isEmpty ? [] : [custom])).joined(separator: "|")
     }
 }
 

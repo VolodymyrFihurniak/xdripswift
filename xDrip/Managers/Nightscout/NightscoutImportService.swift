@@ -1774,7 +1774,9 @@ final class NightscoutImportService: @unchecked Sendable {
         secondary: Double,
         notes: String?
     ) -> String {
-        "\(Int64(date.timeIntervalSince1970 * 1_000))|\(type.rawValue)|\(value.bitPattern)|\(secondary.bitPattern)|\(notes ?? "")"
+        // Notes that Nightscout never gives back (a meal's foods) must not turn one treatment into two.
+        let comparedNotes = type.notesRoundTripWithNightscout ? notes ?? "" : ""
+        return "\(Int64(date.timeIntervalSince1970 * 1_000))|\(type.rawValue)|\(value.bitPattern)|\(secondary.bitPattern)|\(comparedNotes)"
     }
 
     private static func apply(_ status: NightscoutDeviceStatus, to entry: NightscoutDeviceStatusEntry) {

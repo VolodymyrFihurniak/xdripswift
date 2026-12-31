@@ -293,6 +293,23 @@ per kilogram use the study's reference dose (see Body weight under Glucose predi
   after bolus.
 - The IOB/COB numbers and curves of the Treatments settings are unchanged.
 
+### Custom insulins
+
+Settings → Experimental features → Treatments and devices → Insulins → **Custom insulins** adds
+your own insulin: a name, bolus or basal, and when its action starts, peaks and ends (up to 24 hours
+for one counted in IOB and the forecast, up to 14 days otherwise). The screen draws the curve as you
+type. JugglucoNG builds such curves the same way (`buildTimingCurve`); a basal insulin gets a
+flatter shoulder and tail. The curve comes from your three numbers, not from a study, and applies to
+every dose size.
+
+- A custom insulin is offered next to the built-in ones: as a default, in the bolus picker, the
+  basal list and for a pen. A dose names it in its notes, as with a built-in insulin, and the whole
+  name has to be there.
+- A change applies to the doses already logged. A renamed insulin still answers to its old names.
+- Swipe to delete: it leaves the pickers, and the doses logged with it keep its curve. Adding an
+  insulin with the same name brings it back.
+- Up to 20 insulins. They are part of the settings backup.
+
 ## Power saving
 
 Settings → Experimental features → **Power saving**: Off (default), On, or Automatic (while iPhone
@@ -491,8 +508,16 @@ amounts typed in xDrip count, not pump or Nightscout entries. While adding a bol
 
 In the treatment editor, a carbs entry has a **Food library** button (it needs no setting). Pick
 foods, set their amounts in grams (or tap a portion such as "+1 piece"), and **Use** fills in the
-meal's carbs — and its protein and fat when *Protein and fat* is on. The meal itself is not stored,
-only the totals; the amount last used for a food is remembered.
+meal's carbs — and its protein and fat when *Protein and fat* is on. The amount last used for a
+food is remembered.
+
+The foods stay with the entry, each with its grams, carbs, protein and fat. The Treatments list
+shows them under the entry with the protein and fat totals, and the editor has a **Meal** section;
+**Food library** opens with those foods so that you can change them, and **Remove the food list**
+leaves just the totals. Changing the carbs by hand keeps the list. It is written into the entry's
+notes (`P:6 F:2 Meal: Apple 182g C20.7 P0.5 F0.4; …`), so backups and the CSV export include it.
+Nightscout gets the carbs, protein and fat totals only, and a meal logged on another device has
+no food list.
 
 - **Staples**: JugglucoNG's 232 common foods with values per 100 g, named in Ukrainian or English.
 - **Your own foods**: *New food*, from a nutrition label (per 100 g, optional portion weight).

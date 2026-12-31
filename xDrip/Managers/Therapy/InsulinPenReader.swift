@@ -906,7 +906,7 @@ struct InsulinPen: Codable, Equatable, Identifiable {
         kind = stored.kind
     }
     /// A pen filled with a basal or premixed insulin logs basal injections.
-    var isBasal: Bool { profile.map(InsulinProfile.basalChoices.contains) ?? false }
+    var isBasal: Bool { profile?.isBasal ?? false }
 }
 
 enum InsulinPenStore {
@@ -3168,7 +3168,12 @@ struct InsulinPenSettingsView: View {
     @State private var scanner = InsulinPenScanner()
     #endif
 
-    private var insulinChoices: [InsulinProfile] { InsulinProfile.perDoseBolusChoices + InsulinProfile.basalChoices }
+    /// The insulins a pen can hold, with the pen's own one even when it has been deleted since.
+    private func insulinChoices(for pen: InsulinPen) -> [InsulinProfile] {
+        let choices = InsulinProfile.perDoseBolusChoices + InsulinProfile.basalChoices
+        guard let current = pen.profile, !choices.contains(current) else { return choices }
+        return choices + [current]
+    }
     private var hasPendiq: Bool { pens.contains { $0.kind == .pendiq } }
 
     var body: some View {
@@ -3294,7 +3299,7 @@ struct InsulinPenSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Picker(pen.displayName, selection: insulinBinding(for: pen)) {
                         Text(ExperimentalTexts.text("notSet", "Not set")).tag(String?.none)
-                        ForEach(insulinChoices, id: \.self) { profile in
+                        ForEach(insulinChoices(for: pen), id: \.self) { profile in
                             Text(profile.displayName).tag(String?.some(profile.rawValue))
                         }
                     }

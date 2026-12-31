@@ -493,6 +493,19 @@ struct TreatmentSnapshot: Hashable {
         return nil
     }
 
+    /// What a carb entry's meal was made of ("Apple 182 g, Bread 59 g").
+    var mealFoodsText: String? {
+        guard treatmentType == .Carbs else { return nil }
+        return MealComposition(notes: notes)?.summary
+    }
+
+    /// A carb entry's protein and fat, when it has any.
+    var mealMacrosText: String? {
+        guard treatmentType == .Carbs, let macros = MealComposition.macros(notes: notes) else { return nil }
+        return String(format: ExperimentalTexts.text("food.rowMacros", "Protein %@ · fat %@"),
+                      MealComposition.gramsText(macros.protein), MealComposition.gramsText(macros.fat))
+    }
+
     var primaryTextColor: Color {
         if date > Date() {
             return Color(.colorTertiary)

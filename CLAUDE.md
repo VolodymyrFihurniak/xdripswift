@@ -354,7 +354,19 @@ under 44 pt, main chart, with treatments), cursor card ±5 min. Statistics → C
 Food library (`xDrip/SwiftUIViews/Treatments/FoodLibrary.swift`, button in the carbs treatment
 editor, no setting): JugglucoNG staples embedded as a `key|carbs|protein|fat|portions|en|uk` table,
 custom foods and recents as UserDefaults JSON, Open Food Facts search/barcode (network only on
-request). It fills the editor's carbs/protein/fat; the meal itself is not stored.
+request). It fills the editor's carbs/protein/fat; the foods are kept with the entry as `MealComposition` in its notes
+after the `P:`/`F:` tokens (no Core Data change), shown in the Treatments list and the editor's Meal section. Food
+keys starting `meal:` are foods rebuilt from a logged meal and never enter the recent list. Nightscout returns notes only
+for `TreatmentType.notesRoundTripWithNightscout` types (insulin, basal injection, note): the matcher, the change check and
+the history import must not compare or overwrite the notes of the others, or a carb entry with tokens is duplicated.
+
+Custom insulins (Experimental features → Insulins → Custom insulins, `docs/experimental-features.md` "Custom insulins"):
+`CustomInsulin` / `CustomInsulinStore` (UserDefaults `experimentalCustomInsulins`, in backups) and the
+`InsulinProfile.custom` case in `ExperimentalTherapy.swift`; the curve is the fork's `timingCurve` over onset, peak and end.
+`InsulinProfile.bolusChoices`/`basalChoices` are computed (built-in + custom), `allCases` includes archived ones; delete
+only archives, a rename keeps `formerNames`, so logged doses keep resolving by whole-word name match. A cache that
+depends on curves must include `CustomInsulinStore.signature()`. Tests: `CustomInsulinTests` / `MealCompositionTests`,
+numbers from `tools/meals_and_custom_insulins_reference.py`.
 
 Food photo (`docs/food-photo.md`, Settings → Experimental features → Treatments and devices → Meals, key `experimentalFoodPhotoEnabled`, off;
 no JugglucoNG counterpart; **uncompiled, never tried on a phone, a LiDAR frame, Apple Intelligence or the real API**):

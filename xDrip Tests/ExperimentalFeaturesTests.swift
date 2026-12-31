@@ -4777,3 +4777,195 @@ final class ExperimentalDoseCalculatorTests: XCTestCase {
         XCTAssertEqual(ExperimentalDoseCalculator.insulinOnBoard(treatments: treatments, model: model, at: now), 4.5093, accuracy: 0.05)
     }
 }
+
+// MARK: - Logged meals
+
+/// The numbers come from `tools/meals_and_custom_insulins_reference.py`.
+final class MealCompositionTests: XCTestCase {
+    private let table = "apple|11.4|0.3|0.2|piece:182,cup:109|Apple|Яблуко\nbanana|20.2|1.1|0.3|piece:118|Banana|Банан"
+    private let logged = "Meal: Apple 182g C20.7 P0.5 F0.4; Banana 59g C11.9 P0.6 F0.2"
+
+    private var foods: [FoodItem] { FoodLibrary.parseStaples(table, ukrainian: false) }
+
+    private func appleAndBanana() throws -> MealComposition {
+        try XCTUnwrap(MealComposition(ingredients: [MealIngredient(food: foods[0], grams: 182), MealIngredient(food: foods[1], grams: 59)]))
+    }
+
+    func testNotesKeepEveryFoodWithItsAmounts() throws {
+        let meal = try appleAndBanana()
+        XCTAssertEqual(meal.notes, logged)
+        XCTAssertEqual(MealComposition(notes: meal.notes), meal)
+        let notes = try XCTUnwrap(MealComposition.carbNotes(macros: "P:1.1 F:0.6", meal: meal))
+        XCTAssertEqual(notes, "P:1.1 F:0.6 " + logged)
+        XCTAssertEqual(MealComposition(notes: notes), meal)
+        // The prediction still reads protein and fat from the tokens in front.
+        let macros = try XCTUnwrap(ExperimentalTreatment(date: .distantPast, amount: 33, kind: .carbs, notes: notes).macros)
+        XCTAssertEqual(macros.protein, 1.1, accuracy: 1e-9)
+        XCTAssertEqual(macros.fat, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(MealComposition.carbNotes(macros: "P:6", meal: nil), "P:6")
+        XCTAssertNil(MealComposition.carbNotes(macros: nil, meal: nil))
+    }
+
+    func testProteinAndFatComeFromTheTokensOrTheFoods() throws {
+        let summed = try XCTUnwrap(MealComposition.macros(notes: logged))
+        XCTAssertEqual(summed.protein, 1.1, accuracy: 1e-9)
+        XCTAssertEqual(summed.fat, 0.6, accuracy: 1e-9)
+        let typed = try XCTUnwrap(MealComposition.macros(notes: "P:20 F:15 " + logged))
+        XCTAssertEqual(typed.protein, 20)
+        XCTAssertEqual(typed.fat, 15)
+        XCTAssertNil(MealComposition.macros(notes: nil))
+        XCTAssertNil(MealComposition.macros(notes: "Meal: Sugar 5g C5 P0 F0"))
+    }
+
+    func testOtherNotesHoldNoMeal() {
+        for notes in [nil, "", "P:5 F:2", "Meal: ", "Meal: something", "Meal: Apple 0g C0 P0 F0"] as [String?] {
+            XCTAssertNil(MealComposition(notes: notes), notes ?? "nil")
+        }
+    }
+
+    func testFoodNamesCannotBreakTheFormat() throws {
+        XCTAssertEqual(MealComposition.storedName("Soup; tomato: home\nmade  "), "Soup, tomato home made")
+        XCTAssertEqual(MealComposition.storedName(" "), "?")
+        XCTAssertEqual(MealComposition.storedName(String(repeating: "a", count: 80)).count, MealComposition.maximumNameLength)
+        let odd = try XCTUnwrap(MealComposition(items: [MealComposition.Item(name: "Milk 3g fat 2%", grams: 250, carbs: 12, protein: 8, fat: 5)]))
+        XCTAssertEqual(MealComposition(notes: odd.notes), odd)
+    }
+
+    func testEditingAMealUsesTheLibraryFoodOrRebuildsIt() throws {
+        let meal = try appleAndBanana()
+        let known = meal.ingredients(library: foods)
+        XCTAssertEqual(known.map(\.food.key), ["staple:apple", "staple:banana"])
+        XCTAssertEqual(known.map(\.grams), [182, 59])
+        // The library no longer gives what was logged: the logged amounts stay.
+        var changed = foods
+        changed[0].carbsPer100 = 14
+        let rebuilt = meal.ingredients(library: changed)
+        XCTAssertEqual(rebuilt[0].food.key, "meal:Apple")
+        XCTAssertEqual(rebuilt[1].food.key, "staple:banana")
+        // The logged 20.7 g of the apple, and the library's banana.
+        XCTAssertEqual(MealTotals(rebuilt).carbs, 32.618, accuracy: 1e-9)
+    }
+}
+
+// MARK: - Custom insulins
+
+/// The numbers come from `tools/meals_and_custom_insulins_reference.py`.
+final class CustomInsulinTests: XCTestCase {
+    private let keys = [CustomInsulinStore.key, "experimentalBolusInsulin", "experimentalBasalInsulin"]
+    private var previous: [Any?] = []
+    private let start = Date(timeIntervalSince1970: 1_780_000_000)
+
+    override func setUp() {
+        super.setUp()
+        previous = keys.map { UserDefaults.standard.object(forKey: $0) }
+        keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+    }
+
+    override func tearDown() {
+        for (key, value) in zip(keys, previous) {
+            if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        super.tearDown()
+    }
+
+    private func insulin(_ name: String, basal: Bool = false, onset: Int = 20, peak: Int = 90, duration: Int = 360) -> CustomInsulin {
+        CustomInsulin(name: name, isBasal: basal, countsTowardPrediction: !basal, onsetMinutes: onset, peakMinutes: peak, durationMinutes: duration)
+    }
+
+    func testNameAndCurveMustMakeSense() {
+        var draft = insulin("")
+        XCTAssertEqual(draft.problem(others: []), .name)
+        draft.name = "42"
+        XCTAssertEqual(draft.problem(others: []), .name)
+        for taken in ["Fiasp", "tresiba", "Новорапід", "NovoLog"] {
+            draft.name = taken
+            XCTAssertEqual(draft.problem(others: []), .nameTaken, taken)
+        }
+        draft.name = "My insulin"
+        XCTAssertNil(draft.problem(others: [draft]))
+        XCTAssertEqual(draft.problem(others: [insulin("my INSULIN")]), .nameTaken)
+
+        draft.onsetMinutes = 721
+        XCTAssertEqual(draft.curveProblem, .onset)
+        draft.onsetMinutes = 20
+        draft.durationMinutes = 25 * 60
+        XCTAssertEqual(draft.curveProblem, .duration, "an insulin counted in IOB ends within a day")
+        draft.countsTowardPrediction = false
+        XCTAssertNil(draft.curveProblem)
+        draft.durationMinutes = 119
+        XCTAssertEqual(draft.curveProblem, .duration)
+        draft.durationMinutes = 360
+        draft.peakMinutes = 24
+        XCTAssertEqual(draft.curveProblem, .peak)
+        draft.peakMinutes = 331
+        XCTAssertEqual(draft.curveProblem, .peak)
+        draft.peakMinutes = 330
+        XCTAssertNil(draft.curveProblem)
+        draft.peakMinutes = 25
+        XCTAssertNil(draft.curveProblem)
+    }
+
+    func testCurveRisesToThePeakAndEnds() {
+        let bolus = InsulinCurveCatalogue.customCurve(insulin("Mine"))
+        XCTAssertEqual(bolus.map(\.minute), [0, 20, 52, 90, 166, 274, 360])
+        XCTAssertEqual(bolus.map(\.activity), [0, 0.16, 0.62, 1, 0.65, 0.2, 0])
+        let basal = InsulinCurveCatalogue.customCurve(insulin("Night", basal: true, onset: 90, peak: 480, duration: 1440))
+        XCTAssertEqual(basal.map(\.minute), [0, 90, 266, 480, 749, 1133, 1440])
+        XCTAssertEqual(basal.map(\.activity), [0, 0.16, 0.62, 1, 0.7, 0.42, 0])
+        let shape = InsulinActivityStack.shape(for: .custom(insulin("Mine")), units: 4)
+        XCTAssertEqual(InsulinActivityStack.remaining(units: 4, shape: shape, minutes: 90), 2.892756, accuracy: 1e-6)
+        XCTAssertEqual(InsulinActivityStack.remaining(units: 4, shape: shape, minutes: 200), 0.859147, accuracy: 1e-6)
+    }
+
+    func testSavedInsulinIsOfferedAndFoundByItsName() {
+        let mine = insulin("Mine")
+        CustomInsulinStore.save(mine)
+        XCTAssertEqual(CustomInsulinStore.active().map(\.name), ["Mine"])
+        XCTAssertTrue(InsulinProfile.perDoseBolusChoices.contains(.custom(mine)))
+        XCTAssertFalse(InsulinProfile.perDoseBasalChoices.contains(.custom(mine)))
+        XCTAssertEqual(InsulinProfile(rawValue: "custom:" + mine.id), .custom(mine))
+        XCTAssertEqual(InsulinProfile.matching(notes: "mine, before lunch"), .custom(mine))
+        XCTAssertNil(InsulinProfile.matching(notes: "undermined"))
+        CustomInsulinStore.save(insulin("Fiasp pen"))
+        XCTAssertEqual(InsulinProfile.matching(notes: "Fiasp pen 3")?.shortName, "Fiasp pen")
+        XCTAssertEqual(InsulinProfile.matching(notes: "Fiasp"), .fiasp)
+    }
+
+    func testRenamedAndDeletedInsulinsKeepTheirDoses() throws {
+        var mine = insulin("Mine")
+        CustomInsulinStore.save(mine)
+        mine.name = "Mine new"
+        CustomInsulinStore.save(mine)
+        XCTAssertEqual(CustomInsulinStore.active().count, 1)
+        XCTAssertEqual(InsulinProfile.matching(notes: "Mine")?.shortName, "Mine new")
+
+        CustomInsulinStore.delete(id: mine.id)
+        XCTAssertTrue(CustomInsulinStore.active().isEmpty)
+        XCTAssertFalse(InsulinProfile.perDoseBolusChoices.contains(.custom(mine)))
+        let old = try XCTUnwrap(InsulinProfile.matching(notes: "Mine new"))
+        XCTAssertTrue(old.isArchived)
+        let dose = ExperimentalTreatment(date: start, amount: 4, kind: .bolus, notes: "Mine new")
+        let band = InsulinActivityStack.band(treatments: [dose], dates: [start.addingTimeInterval(3600)], bolusDefault: .aspart, basalDefault: .glargineU100)
+        XCTAssertEqual(band.layers.map(\.insulin), [.custom(mine)])
+
+        // A new insulin with a deleted one's name takes its place.
+        CustomInsulinStore.save(insulin("mine new", duration: 300))
+        XCTAssertEqual(CustomInsulinStore.all().count, 1)
+        XCTAssertEqual(CustomInsulinStore.active().first?.id, mine.id)
+        XCTAssertEqual(CustomInsulinStore.active().first?.durationMinutes, 300)
+        XCTAssertEqual(InsulinProfile.matching(notes: "Mine")?.shortName, "mine new")
+    }
+
+    func testDeletedDefaultFallsBackAndALongInsulinIsLookedBackFor() {
+        let night = insulin("Night", basal: true, onset: 90, peak: 480, duration: 1440)
+        CustomInsulinStore.save(night)
+        UserDefaults.standard.experimentalBasalInsulin = .custom(night)
+        XCTAssertEqual(UserDefaults.standard.experimentalBasalInsulin, .custom(night))
+        CustomInsulinStore.delete(id: night.id)
+        XCTAssertEqual(UserDefaults.standard.experimentalBasalInsulin, .glargineU100)
+
+        XCTAssertEqual(ExperimentalChartInputs.insulinLookBack(basal: .glargineU100), 2 * 86_400)
+        CustomInsulinStore.save(insulin("Weekly", basal: true, onset: 720, peak: 2880, duration: 10 * 24 * 60))
+        XCTAssertEqual(ExperimentalChartInputs.insulinLookBack(basal: .glargineU100), 10 * 86_400)
+    }
+}
