@@ -27,6 +27,16 @@ enum ExperimentalGlucoseChartStyle: Int, CaseIterable {
     case line = 1
 }
 
+extension GlucoseChartExperimentalPlots {
+    /// The chosen chart style alone, for app charts with no forecast or insulin layers: the Home
+    /// mini chart, the Statistics day chart and the alarm screen.
+    static func styleOnly(_ style: ExperimentalGlucoseChartStyle) -> GlucoseChartExperimentalPlots {
+        var plots = GlucoseChartExperimentalPlots()
+        plots.drawsGlucoseAsLine = style == .line
+        return plots
+    }
+}
+
 /// When power saving applies: never, always (except while charging), or automatically while iOS Low
 /// Power Mode is on or the battery is low.
 enum ExperimentalPowerSavingMode: Int, CaseIterable {

@@ -2624,6 +2624,7 @@ private struct StatisticsDayChart: View {
     @State private var loadedDay: Date?
     @AppStorage(UserDefaults.Key.renderBasalDownwards.rawValue) private var renderBasalDownwards = true
     @AppStorage(UserDefaults.Key.targetMarkValue.rawValue) private var targetValueInMgDl: Double = 0.0
+    @AppStorage("experimentalGlucoseChartStyle") private var glucoseChartStyle = ExperimentalGlucoseChartStyle.points
 
     init(day: Date, source: StatisticsChartSource) {
         self.day = day
@@ -2653,6 +2654,7 @@ private struct StatisticsDayChart: View {
                 chartState: chartStateManager.state
             )
             .mainChartYAxisContext(renderBasalDownwards: renderBasalDownwards)
+            .experimentalPlots(.styleOnly(glucoseChartStyle))
         }
         .frame(height: 240)
         .overlay {

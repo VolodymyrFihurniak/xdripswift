@@ -319,7 +319,8 @@ struct GlucoseChartView: View {
         return view
     }
 
-    /// Experimental prediction, insulin activity and line style. The mini overview chart sets only the line style.
+    /// Experimental prediction, insulin activity and line style. The mini overview chart, the Statistics day chart
+    /// and the alarm screen set only the line style.
     func experimentalPlots(_ plots: GlucoseChartExperimentalPlots) -> Self {
         var view = self
         view.experimentalPlotData = plots
@@ -1217,8 +1218,8 @@ struct GlucoseChartView: View {
                 uncertaintyMarks(domain: domain)
             }
 
-            // Main glucose points, or the experimental connected line (main and mini overview
-            // charts, widgets, Live Activity and watch).
+            // Main glucose points, or the experimental connected line (main, mini overview,
+            // Statistics day and alarm screen charts, widgets, Live Activity and watch).
             if experimentalPlotData.drawsGlucoseAsLine {
                 glucoseLineMarks()
             } else {

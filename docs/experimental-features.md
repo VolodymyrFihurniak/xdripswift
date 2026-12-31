@@ -90,10 +90,10 @@ Verified against JugglucoNG's Kotlin run on the JVM (see `ExperimentalFeaturesTe
 colour, as JugglucoNG does. The line breaks where two readings are more than 17 minutes apart
 (JugglucoNG `GlucoseChartGap`), so missing data still looks missing.
 
-The choice also applies to the small overview chart under the main chart, the home screen and
-lock screen widgets, the Live Activity (Dynamic Island, Smart Stack and CarPlay included), the
-watch app and the rotated day-comparison chart (landscape, and the iPad AGP view). Companions
-pick it up with the next reading.
+The choice also applies to the small overview chart under the main chart, the day chart in
+Statistics, the alarm screen, the home screen and lock screen widgets, the Live Activity (Dynamic
+Island, Smart Stack and CarPlay included), the watch app and the rotated day-comparison chart
+(landscape, and the iPad AGP view). Companions pick it up with the next reading.
 
 **Likely range around readings** (on by default, as in JugglucoNG) draws a faint band around the
 readings of a Sibionics sensor on the Adaptive V2 glucose model: the estimator's 90 % interval for
