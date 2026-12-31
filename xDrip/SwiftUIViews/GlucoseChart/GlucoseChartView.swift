@@ -113,6 +113,8 @@ struct GlucoseChartView: View {
     private var cursorSelection: GlucoseChartCursor?
     private var cursorGeometry: GlucoseChartCursorGeometry?
     private var showsExtremes = false
+    private var nowMarkerDate: Date?
+    private var nowMarkerContent: ((GlucoseChartNowMarker.Geometry) -> AnyView)?
 
     // MARK: - Input Data
 
@@ -344,6 +346,15 @@ struct GlucoseChartView: View {
     func extremeValues(_ isShown: Bool) -> Self {
         var view = self
         view.showsExtremes = isShown
+        return view
+    }
+
+    /// The line at "now" with what the app draws beside it: the chart gives the plot, the curves' height on the line
+    /// and what must stay visible. A nil date draws nothing. Only the app's main chart sets it.
+    func nowMarker<Content: View>(at date: Date?, @ViewBuilder content: @escaping (GlucoseChartNowMarker.Geometry) -> Content) -> Self {
+        var view = self
+        view.nowMarkerDate = date
+        view.nowMarkerContent = { AnyView(content($0)) }
         return view
     }
 
@@ -706,11 +717,16 @@ struct GlucoseChartView: View {
         }
     }
 
-    @ChartContentBuilder
-    private func insulinActivityMarks(layers: [GlucoseChartExperimentalPlots.InsulinLayer], baseline: Double) -> some ChartContent {
+    /// Where an insulin activity rate, in U/h, is drawn in mg/dL.
+    private func insulinActivityY(layers: [GlucoseChartExperimentalPlots.InsulinLayer], baseline: Double) -> (Double) -> Double {
         let maximumRate = max(layers.flatMap { $0.points.map(\.top) }.max() ?? 0, ConstantsGlucoseChartSwiftUI.experimentalInsulinMinimumScaleUnitsPerHour)
         let height = (ConstantsGlucoseChartSwiftUI.therapyPlotReferenceHeightInMgDl - baseline) * ConstantsGlucoseChartSwiftUI.therapyPlotHeightMultiplier
-        let y: (Double) -> Double = { baseline + height * $0 / (maximumRate * ConstantsGlucoseChartSwiftUI.experimentalInsulinScaleHeadroom) }
+        return { baseline + height * $0 / (maximumRate * ConstantsGlucoseChartSwiftUI.experimentalInsulinScaleHeadroom) }
+    }
+
+    @ChartContentBuilder
+    private func insulinActivityMarks(layers: [GlucoseChartExperimentalPlots.InsulinLayer], baseline: Double) -> some ChartContent {
+        let y = insulinActivityY(layers: layers, baseline: baseline)
         ForEach(layers) { layer in
             ForEach(layer.points) { point in
                 AreaMark(x: .value("Time", point.date),
@@ -1007,6 +1023,9 @@ struct GlucoseChartView: View {
         let chartAspectRatio = chartType.aspectRatio()
         let chartPadding = chartType.padding()
         let yAxisLineSize = chartType.yAxisLineSize()
+        let nowMarkerData = NowMarkerData(insulinLayers: visibleInsulinLayers, baseline: therapyBaseline, therapy: visibleTherapy,
+                                          scale: therapyScale, treatments: visibleTreatmentPoints, calibrations: visibleCalibrationPoints,
+                                          bloodPressure: visibleBloodPressure, bloodPressureY: bloodPressureY)
 
         // Swift Charts renders marks in declaration order: guides first, basal and treatments below
         // glucose, then calibration and overlay marks above the plot.
@@ -1426,6 +1445,7 @@ struct GlucoseChartView: View {
                     if showsExtremes {
                         extremeMarkers(plotRect: plotRect, overlaySize: geometryProxy.size, xDomain: xScaleDomain, yDomain: domain)
                     }
+                    nowMarkerOverlay(plotRect: plotRect, xDomain: xScaleDomain, yDomain: domain, data: nowMarkerData)
                 }
             }
         }
@@ -1485,6 +1505,83 @@ struct GlucoseChartView: View {
         var target = GlucoseChartYAxisRetentionState()
         target.reset(to: maximumInMgDl)
         yAxisState.schedule(target, after: ConstantsHomeView.mainChartYAxisAutoResetDelay)
+    }
+
+    /// What the line at "now" and the capsules beside it are placed by.
+    private struct NowMarkerData {
+        let insulinLayers: [GlucoseChartExperimentalPlots.InsulinLayer]
+        let baseline: Double
+        let therapy: TherapyChartSeries
+        let scale: TherapyChartScale
+        let treatments: GlucoseChartTreatmentPoints
+        let calibrations: [GlucoseChartPoint]
+        let bloodPressure: [GlucoseChartExperimentalPlots.BloodPressurePoint]
+        let bloodPressureY: Double
+    }
+
+    @ViewBuilder private func nowMarkerOverlay(plotRect: CGRect, xDomain: ClosedRange<Date>, yDomain: ClosedRange<Double>,
+                                               data: NowMarkerData) -> some View {
+        if let nowMarkerDate, let nowMarkerContent {
+            nowMarkerContent(nowMarkerGeometry(at: nowMarkerDate, plotRect: plotRect, xDomain: xDomain, yDomain: yDomain, data: data))
+        }
+    }
+
+    /// xDrip's IOB or COB curve at `date`.
+    private func curveValue(at date: Date, on points: [TherapyChartPoint]) -> Double? {
+        GlucoseChartNowMarker.value(at: date, on: points.map {
+            GlucoseChartNowMarker.CurvePoint(date: $0.date, value: $0.amount, segment: $0.segment)
+        })
+    }
+
+    private func nowMarkerGeometry(at date: Date, plotRect: CGRect, xDomain: ClosedRange<Date>, yDomain: ClosedRange<Double>,
+                                   data: NowMarkerData) -> GlucoseChartNowMarker.Geometry {
+        let mapping = GlucoseChartCursorGeometry()
+        mapping.update(plotRect: plotRect, xDomain: xDomain, yDomain: yDomain)
+        func point(_ date: Date, _ mgDl: Double) -> CGPoint? {
+            guard let x = mapping.x(for: date), let y = mapping.y(forMgDl: mgDl) else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+
+        // Where the curves cross the line.
+        var insulinY: CGFloat?
+        if !data.insulinLayers.isEmpty {
+            // The layers are stacked, so the highest top is the whole activity.
+            let rates: [Double] = data.insulinLayers.compactMap { layer in
+                let curve = layer.points.map { GlucoseChartNowMarker.CurvePoint(date: $0.date, value: $0.top) }
+                return GlucoseChartNowMarker.value(at: date, on: curve)
+            }
+            if let rate = rates.max() {
+                insulinY = mapping.y(forMgDl: insulinActivityY(layers: data.insulinLayers, baseline: data.baseline)(rate))
+            }
+        } else if let units = curveValue(at: date, on: data.therapy.iob) {
+            insulinY = mapping.y(forMgDl: data.scale.glucoseValue(amount: units, isIOB: true))
+        }
+        var carbsY: CGFloat?
+        if let grams = curveValue(at: date, on: data.therapy.cob), grams > 0.05 {
+            carbsY = mapping.y(forMgDl: data.scale.glucoseValue(amount: grams, isIOB: false))
+        }
+
+        // What the capsules must not cover: the readings, the forecast and the markers with their labels.
+        var obstacles: [CGRect] = []
+        func keep(_ point: CGPoint?, _ left: CGFloat, _ top: CGFloat, _ width: CGFloat, _ height: CGFloat) {
+            guard let point else { return }
+            obstacles.append(CGRect(x: point.x - left, y: point.y - top, width: width, height: height))
+        }
+        for (date, mgDl) in zip(bgReadingDates, bgReadingValues) { keep(point(date, mgDl), 4, 4, 8, 8) }
+        if showsPrediction {
+            for forecast in experimentalPlotData.predictionPoints(until: xDomain.upperBound) { keep(point(forecast.date, forecast.mgDl), 3, 3, 6, 6) }
+        }
+        for carbs in data.treatments.carbs { keep(point(carbs.date, carbs.yValue), 16, 32, 32, 48) }
+        for bolus in data.treatments.boluses { keep(point(bolus.date, bolus.yValue), 16, 16, 32, 48) }
+        for injection in data.treatments.basalInjections { keep(point(injection.date, injection.yValue), 15, 15, 30, 30) }
+        for check in data.treatments.bgChecks { keep(point(check.date, check.yValue), 11, 11, 22, 22) }
+        for note in data.treatments.notes { keep(point(note.date, note.yValue), 10, 100, 20, 110) }
+        for calibration in data.calibrations { keep(point(calibration.date, calibration.value), 10, 10, 20, 20) }
+        for measurement in data.bloodPressure { keep(point(measurement.date, data.bloodPressureY), 24, 12, 48, 24) }
+
+        return GlucoseChartNowMarker.Geometry(plot: plotRect, anchorX: mapping.x(for: date) ?? plotRect.maxX, insulinY: insulinY,
+                                              carbsY: carbsY, obstacles: obstacles,
+                                              minimumX: plotRect.minX + (showsExtremes ? GlucoseChartExtremes.columnWidth : GlucoseChartNowMarker.gap))
     }
 
     /// The highest and lowest reading of the window, drawn over the plot: each value at the left edge, with a dashed
@@ -2147,8 +2244,8 @@ struct GlucoseChartExperimentalPlots {
     }
 
     var uncoveredInsulin: UncoveredInsulin?
-    /// Every insulin still on board now, largest first, whatever window the chart shows.
-    var onBoardNow: [OnBoard] = []
+    /// Every insulin still on board now, largest first, whatever window the chart shows; nil until worked out.
+    var onBoardNow: [OnBoard]?
     var drawsGlucoseAsLine = false
     /// The forecast is JugglucoNG's adaptive one: drawn dotted, as its forecast comparison does.
     var predictionIsAdaptive = false
@@ -2384,6 +2481,145 @@ enum GlucoseChartExtremes {
             label.origin.x = anchor.point.x + clearance
         }
         return label
+    }
+}
+
+// MARK: - Now marker
+
+/// The line at "now" on the Home chart, with a dot on the insulin and on the carb curve and the IOB and COB capsules
+/// beside it. Only the rules and the geometry are here, so they can be tested.
+enum GlucoseChartNowMarker {
+
+    // MARK: Layout
+
+    static let capsuleHeight: CGFloat = 22
+    static let spacing: CGFloat = 3
+    /// Between the line and the capsules.
+    static let gap: CGFloat = 6
+    static let bottomInset: CGFloat = 3
+    /// Kept clear around whatever the capsules must leave visible.
+    static let margin: CGFloat = 2
+    /// How far the line reaches above the capsules and the dots.
+    static let lineOverhang: CGFloat = 4
+    /// The capsules do not climb above this share of the plot from its top: the warning and dose hint cards are there.
+    static let highestShare: CGFloat = 0.35
+
+    /// The chart at one moment, in the overlay's coordinates.
+    struct Geometry: Equatable {
+        var plot: CGRect
+        /// Where the line stands.
+        var anchorX: CGFloat
+        /// Where the insulin and carb curves cross the line; nil where a curve is not drawn.
+        var insulinY: CGFloat?
+        var carbsY: CGFloat?
+        /// Readings, treatments and the forecast, which the capsules must not cover.
+        var obstacles: [CGRect]
+        /// The leftmost the capsules may go: the highest and lowest values have the left edge.
+        var minimumX: CGFloat
+    }
+
+    struct Placement: Equatable {
+        /// The capsules' frames, in the order of their sizes.
+        var capsules: [CGRect]
+        var line: ClosedRange<CGFloat>
+    }
+
+    /// The capsules stacked left of the line at the bottom of the plot, or right of it where the left has no room.
+    /// They move up past whatever they would cover, as far as `highestShare` allows; with no free place they stay at
+    /// the bottom.
+    static func placement(_ geometry: Geometry, sizes: [CGSize]) -> Placement {
+        let plot = geometry.plot
+        let height = sizes.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(sizes.count - 1, 0))
+        let width = sizes.map(\.width).max() ?? 0
+        let anchor = min(max(geometry.anchorX, plot.minX), plot.maxX)
+        let isLeft = anchor - gap - width >= geometry.minimumX || anchor + gap + width > plot.maxX
+        func frames(top: CGFloat) -> [CGRect] {
+            var y = top
+            var result: [CGRect] = []
+            for size in sizes {
+                let x = isLeft ? max(anchor - gap - size.width, geometry.minimumX) : anchor + gap
+                result.append(CGRect(x: x, y: y, width: size.width, height: size.height))
+                y += size.height + spacing
+            }
+            return result
+        }
+        // Only what lies in the capsules' column can be covered, and a day of one-minute readings is many points.
+        let column = frames(top: 0).reduce(CGRect.null) { $0.union($1) }
+        let keptClear = geometry.obstacles.map { $0.insetBy(dx: -margin, dy: -margin) }
+            .filter { $0.minX < column.maxX && $0.maxX > column.minX }
+        let lowest = plot.maxY - bottomInset - height
+        let highest = plot.minY + plot.height * highestShare
+        // The bottom first, then just above each thing in the way.
+        var candidates = [lowest]
+        var offset: CGFloat = 0
+        for size in sizes {
+            candidates += keptClear.map { $0.minY - size.height - offset }
+            offset += size.height + spacing
+        }
+        let free = candidates.filter { $0 >= highest && $0 <= lowest }.sorted(by: >).first { top in
+            !frames(top: top).contains { frame in keptClear.contains { overlaps(frame, $0) } }
+        }
+        let capsules = sizes.isEmpty ? [] : frames(top: free ?? max(lowest, plot.minY))
+        let ys = capsules.map(\.minY) + [geometry.insulinY, geometry.carbsY].compactMap { $0 }
+        let lineTop = min(ys.min() ?? lowest, plot.maxY) - lineOverhang
+        return Placement(capsules: capsules, line: max(lineTop, plot.minY)...plot.maxY)
+    }
+
+    /// Strictly overlapping: rects that only touch do not cover each other.
+    private static func overlaps(_ first: CGRect, _ second: CGRect) -> Bool {
+        let tolerance: CGFloat = 0.01
+        return first.minX < second.maxX - tolerance && second.minX < first.maxX - tolerance
+            && first.minY < second.maxY - tolerance && second.minY < first.maxY - tolerance
+    }
+
+    // MARK: Values
+
+    /// How old the newest reading may be for the line to stand at it.
+    static let maximumReadingAge: TimeInterval = 10 * 60
+    /// How far from a curve's end its value still counts.
+    static let maximumCurveGap: TimeInterval = 5 * 60
+
+    /// Where the line stands on a chart that ends at the present: the newest reading while it is fresh, else now.
+    static func anchorDate(latestReading: Date?, now: Date) -> Date {
+        guard let latestReading, now.timeIntervalSince(latestReading) <= maximumReadingAge else { return now }
+        return min(latestReading, now)
+    }
+
+    /// What a capsule shows: nothing, a dash, or an amount.
+    enum Amount: Equatable {
+        case hidden, unavailable, value(Double)
+    }
+
+    /// The IOB capsule. With the experimental insulins on and no pump, AID system or main phone owning insulin on
+    /// board, it is the insulin left on its own curves (`curveUnits`, nil until worked out), as the old active-insulin
+    /// card counted it: the owner picked that over the general model. `hasDoses` keeps it for a basal insulin alone,
+    /// whose list it opens. Otherwise it is the value the old IOB panel showed. `showsMetric` is false with the Therapy
+    /// Summary off.
+    static func iob(curves: Bool, isLocal: Bool, curveUnits: Double?, hasDoses: Bool, showsMetric: Bool,
+                    metric: Double?) -> Amount {
+        if curves && isLocal {
+            guard let curveUnits, hasDoses || showsMetric else { return .hidden }
+            return .value(curveUnits)
+        }
+        guard showsMetric else { return .hidden }
+        return metric.map(Amount.value) ?? .unavailable
+    }
+
+    /// One point of a drawn curve; points of different segments are not joined.
+    struct CurvePoint: Equatable {
+        let date: Date
+        let value: Double
+        var segment = 0
+    }
+
+    /// The curve's value at `date`, between two joined points or at a point at most `maximumCurveGap` away.
+    static func value(at date: Date, on curve: [CurvePoint]) -> Double? {
+        for (left, right) in zip(curve, curve.dropFirst()) where left.segment == right.segment && left.date <= date && date <= right.date {
+            let span = right.date.timeIntervalSince(left.date)
+            return left.value + (right.value - left.value) * (span > 0 ? date.timeIntervalSince(left.date) / span : 0)
+        }
+        return curve.filter { abs($0.date.timeIntervalSince(date)) <= maximumCurveGap }
+            .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.value
     }
 }
 

@@ -2296,3 +2296,8 @@
 "alarms.vibrateFirst" = "Спочатку вібрація";
 "alarms.vibrateFirst.off" = "Вимкнено";
 "alarms.vibrateFirst.seconds" = "%d секунд";
+"experimental.chartNow.units" = "од";
+"experimental.chartNow.grams" = "г";
+"experimental.chartNow.basal" = "Базальний";
+"experimental.chartNow.insulinTitle" = "Активний інсулін";
+"experimental.chartNow.curveNote" = "Скільки одиниць ще подіє. Кольорова площа показує, як швидко вони діють.";

@@ -1824,3 +1824,8 @@
 "alarms.vibrateFirst" = "Vibrate first";
 "alarms.vibrateFirst.off" = "Off";
 "alarms.vibrateFirst.seconds" = "%d seconds";
+"experimental.chartNow.units" = "U";
+"experimental.chartNow.grams" = "g";
+"experimental.chartNow.basal" = "Basal";
+"experimental.chartNow.insulinTitle" = "Insulin on board";
+"experimental.chartNow.curveNote" = "Units still to act. The coloured area shows how fast they act.";

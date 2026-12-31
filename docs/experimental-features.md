@@ -110,8 +110,9 @@ reading that had it. They follow panning and zooming. Forecasts, original readin
 count. A flat window where both read the same shows one value.
 
 A value moves off its line, above the highest reading or below the lowest, when the reading would be hidden under it,
-and two values of nearly equal lines move apart. The cards at the top left of the chart (insulin on board, legends, dose
-hint) start to the right of the values. Widgets, Live Activity, the watch and the landscape view do not show them.
+and two values of nearly equal lines move apart. The cards at the top left of the chart (warnings, dose hint, Apple Health
+legend) and the IOB and COB capsules start to the right of the values. Widgets, Live Activity, the watch and the landscape
+view do not show them.
 
 ## Workout, sensor start and site change marks
 
@@ -324,13 +325,13 @@ per kilogram use the study's reference dose (see Body weight under Glucose predi
   hour, as coloured layers stacked along the bottom (JugglucoNG `InsulinActivityStack`). One
   dose's layer adds up to the dose. Steady-state curves (Toujeo, Tresiba) are reduced to one
   daily dose as `S(t) − S(t + 24 h)`. A curve ends where its source stopped measuring.
-- A legend at the top left of the main chart names the colour of each insulin in view.
 - **Insulin on board** (JugglucoNG `JournalIobMath`): each dose's remaining units are the share
   of its action curve still to come, all of it at the injection and none once the curve ends.
-  The shapes are the chart band's, so what is left matches the area still to be drawn. The card
-  at the top left of the main chart shows IOB of the rapid insulins (the ones that count toward
-  the forecast) and the basal insulin still on board now; a tap lists each insulin with its
-  units and when its last dose stops acting. The chart cursor shows the same at any moment.
+  The shapes are the chart band's, so what is left matches the area still to be drawn. The blue
+  [IOB capsule](user-guide/features.md#iob-and-cob-on-home) on the main chart shows IOB of the rapid
+  insulins (the ones that count toward the forecast); a tap lists each insulin with its colour, units
+  and when its last dose stops acting, with eIOB and the basal insulin still on board. The chart
+  cursor shows the same at any moment.
 - On the chart, a basal injection sits on the bolus row and is moved sideways when a bolus
   marker would cover it. The treatment editor and the Treatments filters list basal right
   after bolus.
@@ -390,7 +391,7 @@ own IOB curve is not drawn (it covered them in the same colour); COB stays.
 - **Alarms** screen: *No High alarm while falling* (High stays quiet while glucose falls by
   0.5 mg/dL a minute or more; Very High always alarms) and *Notify when signal is restored* (one
   silent notification when readings return after a gap as long as the Missed Reading delay, or 30 min).
-- **eIOB** on the active insulin card: IOB weighted by how hard each dose is acting now.
+- **eIOB** in the IOB capsule's list: IOB weighted by how hard each dose is acting now.
 - **Nightscout**: the forecast devicestatus also carries `openaps.iob.iob` and `suggested.COB`
   from the logged treatments. IOB, eIOB and COB can also be exchanged on their own, see
   [IOB and COB through Nightscout](#iob-and-cob-through-nightscout).
@@ -636,7 +637,7 @@ each other's numbers. Both are code in `ExperimentalTherapy.swift` (`Experimenta
   read as insulin still on board. eIOB (what is acting now, never more than IOB) and COB go in the
   separate `jugglucong` object, which Nightscout stores and serves back unchanged. There is no
   `activity` or `basaliob`: the model computes neither. Values have two decimals, in units and grams.
-- The numbers are the Home active insulin card's: the rapid insulins only (`countsTowardPrediction`;
+- The numbers are the Home IOB capsule's: the rapid insulins only (`countsTowardPrediction`;
   basal injections are not part of IOB), from the model's curves (`InsulinActivityStack.onBoard`), and
   COB from `PredictedLowEvidence.carbsOnBoard`. They need a logged dose of a rapid insulin in the last 24
   hours, otherwise nothing is uploaded (a finished dose still uploads zeros, as JugglucoNG does). COB is
@@ -659,7 +660,7 @@ one that has a `jugglucong` object with a plausible `iob` (0 to 500 U; eIOB the 
 documents of loops, battery and the forecast have no such object and are ignored). Its time is
 `openaps.iob.timestamp`, else `created_at`, else `mills`.
 
-- **Where it shows.** On the Home IOB / COB row only, as **Remote IOB** and **Remote COB**; tapping opens
+- **Where it shows.** On the Home IOB and COB capsules only, marked with an antenna icon; tapping one opens
   the details with the source, the time of the upload and eIOB. The watch, widgets, Live Activity and the
   chart curves never get remote values (`snapshot(includesRemoteIob:)` is Home only).
 - **When.** Only for a phone that reads glucose from Nightscout (not a master), is not following an AID's

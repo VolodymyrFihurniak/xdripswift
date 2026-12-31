@@ -9,12 +9,26 @@
 import SwiftUI
 import Charts
 
+/// IOB and COB for the capsules at "now" on the main chart, which took the place of the panel above it.
+struct RootHomeNowTherapy {
+    /// The therapy state of the moment shown.
+    let loop: RootHomeLoopState
+    /// That moment while the chart is scrolled back; nil while it ends at the present.
+    let referenceDate: Date?
+    /// The Therapy Summary setting, which showed the panel.
+    let showsSummary: Bool
+    /// Opens the pump or AID system's status, where its IOB and COB come from.
+    let showAIDStatus: () -> Void
+}
+
 /// Main interactive chart with loading state and the reading shown at the panned end date.
 struct RootHomeMainChartView: View {
     @AppStorage(UserDefaults.Key.targetMarkValue.rawValue) private var targetValueInMgDl = 0.0
     @Binding var selectedRange: RootHomeChartRange
     let showsTreatments: Bool
     var allowsTherapyCharts = true
+    /// nil where the chart shows no treatments: no line at "now" and no capsules.
+    var nowTherapy: RootHomeNowTherapy? = nil
     let chartState: GlucoseChartState
     let isLoading: Bool
     let scrollCoordinator: GlucoseChartScrollCoordinator
@@ -32,13 +46,15 @@ struct RootHomeMainChartView: View {
     @State private var experimentalPlots = GlucoseChartExperimentalPlots()
     @State private var experimentalRevision = 0
     @State private var experimentalSettingsSignature = ExperimentalChartInputs.settingsSignature()
-    // JugglucoNG's chart cursor and active insulin card (Settings > Experimental).
+    // JugglucoNG's chart cursor (Settings > Experimental).
     @AppStorage("experimentalChartCursorEnabled") private var cursorEnabled = true
     @State private var cursor: GlucoseChartCursor?
     @State private var cursorGeometry = GlucoseChartCursorGeometry()
     @State private var touchMode: ChartTouchMode?
     @State private var cursorHold: DispatchWorkItem?
-    @State private var isActiveInsulinExpanded = false
+    @AppStorage("experimentalInsulinsEnabled") private var insulinsEnabled = false
+    /// What a tap on a capsule opened.
+    @State private var nowDetails: ChartNowDetails?
     // Glucy's lowest and highest value of the window (Settings > Experimental > Chart and Home).
     @AppStorage("experimentalChartExtremesEnabled") private var extremesEnabled = true
 
@@ -77,7 +93,8 @@ struct RootHomeMainChartView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
+        let capsules = nowCapsules
+        return GeometryReader { geometry in
             ZStack(alignment: .top) {
                 GlucoseChartView(
                     glucoseChartType: .widgetSystemLarge,
@@ -105,6 +122,11 @@ struct RootHomeMainChartView: View {
                 .experimentalPlots(experimentalPlots)
                 .cursor(cursorEnabled ? cursor : nil, geometry: cursorGeometry)
                 .extremeValues(extremesEnabled)
+                .nowMarker(at: capsules?.date) { marker in
+                    if let capsules {
+                        ChartNowMarker(geometry: marker, capsules: capsules.items, isHistorical: capsules.isHistorical) { showDetails($0, capsules) }
+                    }
+                }
                 .transaction { transaction in
                     transaction.animation = nil
                 }
@@ -149,13 +171,9 @@ struct RootHomeMainChartView: View {
                 )
                 .clipped()
 
-                // Experimental: the insulin still on board now (JugglucoNG's active insulin card) and
-                // which colour is which insulin, for the layers in this window. Hidden under the cursor.
-                let legendLayers = experimentalPlots.insulinLayers(from: chartState.startDate, to: chartState.endDate)
-                let onBoardNow = experimentalPlots.onBoardNow
+                // Experimental: warnings and hints, and the Apple Health legend. Hidden under the cursor.
                 if showsTreatments && allowsTherapyCharts && cursor == nil
-                    && (!legendLayers.isEmpty || !onBoardNow.isEmpty || experimentalPlots.doseHint != nil
-                        || experimentalPlots.uncoveredInsulin != nil || experimentalPlots.showsActivity) {
+                    && (experimentalPlots.doseHint != nil || experimentalPlots.uncoveredInsulin != nil || experimentalPlots.showsActivity) {
                     VStack(alignment: .leading, spacing: 4) {
                         if let warning = experimentalPlots.uncoveredInsulin {
                             UncoveredInsulinChip(units: warning.units, isVeryLow: warning.isVeryLow)
@@ -163,13 +181,6 @@ struct RootHomeMainChartView: View {
                         }
                         if let hint = experimentalPlots.doseHint {
                             DoseHintChip(hint: hint)
-                                .allowsHitTesting(false)
-                        }
-                        if !onBoardNow.isEmpty {
-                            ActiveInsulinCard(onBoard: onBoardNow, isExpanded: $isActiveInsulinExpanded)
-                        }
-                        if !legendLayers.isEmpty {
-                            InsulinActivityLegend(layers: legendLayers)
                                 .allowsHitTesting(false)
                         }
                         if experimentalPlots.showsActivity {
@@ -226,6 +237,17 @@ struct RootHomeMainChartView: View {
         .onChange(of: cursorEnabled) { _, isEnabled in
             if !isEnabled { cursor = nil }
         }
+        .sheet(item: $nowDetails) { details in
+            NavigationStack {
+                switch details {
+                case let .insulin(onBoard, isHistorical):
+                    InsulinOnBoardDetails(onBoard: onBoard, isHistorical: isHistorical)
+                case let .metric(metric, isIOB):
+                    TherapyMetricDetailsView(metric: metric, isIOB: isIOB)
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .task(id: seriesKey) {
             guard scenePhase == .active else { return }
             guard showsTreatments && allowsTherapyCharts && showIOBCOB else {
@@ -241,9 +263,10 @@ struct RootHomeMainChartView: View {
         }
         .task(id: experimentalKey) {
             guard scenePhase == .active else { return }
+            // The IOB capsule reads what is left of each insulin even where the curves are hidden (a locked screen).
             let plots = await ExperimentalChartInputs.plots(
                 chartState: chartState, dataStart: therapyStart, dataEnd: therapyEnd,
-                showsInsulin: showsTreatments && allowsTherapyCharts)
+                showsInsulin: showsTreatments && allowsTherapyCharts, computesOnBoard: showsTreatments)
             guard !Task.isCancelled else { return }
             experimentalPlots = plots
         }
@@ -280,6 +303,64 @@ struct RootHomeMainChartView: View {
         cursor = nil
         selectedRange = newRange
         showRangeOverlay()
+    }
+
+    // MARK: - Capsules at "now"
+
+    /// The capsules and the moment the line stands at.
+    private struct NowCapsules {
+        let date: Date
+        let items: [ChartNowCapsule]
+        let isHistorical: Bool
+        /// The insulin behind the IOB capsule when its value comes from the insulin curves.
+        let onBoard: [GlucoseChartExperimentalPlots.OnBoard]?
+        let metrics: TherapyMetricsSnapshot?
+    }
+
+    /// IOB above COB, each where the old panel or the active insulin card showed it. Hidden under the cursor, whose
+    /// card says the same for its moment.
+    private var nowCapsules: NowCapsules? {
+        guard showsTreatments, cursor == nil, let therapy = nowTherapy else { return nil }
+        let date = therapy.referenceDate
+            ?? GlucoseChartNowMarker.anchorDate(latestReading: chartState.bgReadingDates.last, now: Date())
+        let metrics = therapy.loop.therapyMetrics
+        let isHistorical = therapy.referenceDate != nil
+        let usesCurves = insulinsEnabled && metrics?.iob.source == .local
+        var onBoard: [GlucoseChartExperimentalPlots.OnBoard]?
+        if usesCurves, let now = experimentalPlots.onBoardNow {
+            // Scrolled back, the drawn curves say what was left then; hidden curves cannot.
+            onBoard = isHistorical ? (allowsTherapyCharts ? experimentalPlots.onBoard(at: date) : nil) : now
+        }
+        // Summed apart so that the call stays quick to type-check.
+        let curveUnits: Double? = onBoard.map { doses in doses.filter(\.countsTowardIOB).reduce(0.0) { $0 + $1.units } }
+        let metricIOB: Double? = metrics.flatMap { $0.iob.value(at: $0.iob.referenceDate) }
+        let iob = GlucoseChartNowMarker.iob(curves: insulinsEnabled, isLocal: metrics?.iob.source == .local, curveUnits: curveUnits,
+                                            hasDoses: allowsTherapyCharts && onBoard?.isEmpty == false,
+                                            showsMetric: therapy.showsSummary && metrics != nil && therapy.loop.showsIOB,
+                                            metric: metricIOB)
+        var cob = GlucoseChartNowMarker.Amount.hidden
+        if therapy.showsSummary, therapy.loop.showsCOB, let metric = metrics?.cob {
+            cob = metric.value(at: metric.referenceDate).map(GlucoseChartNowMarker.Amount.value) ?? .unavailable
+        }
+        let items = [ChartNowCapsule.iob(iob, metric: metrics?.iob), ChartNowCapsule.cob(cob, metric: metrics?.cob)].compactMap { $0 }
+        guard !items.isEmpty else { return nil }
+        return NowCapsules(date: date, items: items, isHistorical: isHistorical, onBoard: onBoard, metrics: metrics)
+    }
+
+    /// A tap on a capsule: the insulin list for the curves' IOB, the calculation's details for xDrip's own or the
+    /// main phone's numbers, and the pump or AID status for theirs.
+    private func showDetails(_ kind: ChartNowCapsule.Kind, _ capsules: NowCapsules) {
+        if kind == .iob, let onBoard = capsules.onBoard {
+            nowDetails = .insulin(onBoard, isHistorical: capsules.isHistorical)
+            return
+        }
+        let isIOB = kind == .iob
+        guard let metric = isIOB ? capsules.metrics?.iob : capsules.metrics?.cob,
+              metric.source == .local || metric.source == .remote else {
+            nowTherapy?.showAIDStatus()
+            return
+        }
+        nowDetails = .metric(metric, isIOB: isIOB)
     }
 
     // MARK: - Cursor
@@ -565,26 +646,6 @@ struct RootHomeMiniChartView: View {
     }
 }
 
-/// Compact legend for the experimental insulin activity layers: a dot and a short name each.
-struct InsulinActivityLegend: View {
-    let layers: [GlucoseChartExperimentalPlots.InsulinLayer]
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ForEach(layers) { layer in
-                HStack(spacing: 3) {
-                    Circle().fill(layer.color).frame(width: 7, height: 7)
-                    Text(layer.name).font(.caption2).foregroundStyle(ConstantsAppColors.secondaryText).lineLimit(1)
-                }
-            }
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .background(ConstantsAppColors.homePanelBackground.opacity(0.75), in: Capsule())
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// Compact legend for the Apple Health activity along the bottom of the chart: which colour is steps, which heart rate.
 struct HealthActivityLegend: View {
     let showsSteps: Bool
@@ -612,62 +673,216 @@ struct HealthActivityLegend: View {
     }
 }
 
-/// JugglucoNG's active insulin card: IOB of the rapid insulins and the basal insulin still on
-/// board now. A tap lists every insulin with its units and when its last dose stops acting.
-struct ActiveInsulinCard: View {
+/// One capsule at "now": the insulin or the carbs still on board.
+struct ChartNowCapsule: Identifiable {
+    enum Kind { case iob, cob }
+
+    let kind: Kind
+    let number: String
+    let unit: String
+    /// The numbers another phone sent (`ExperimentalRemoteIob`).
+    let isRemote: Bool
+    let accessibilityName: String
+    var id: Kind { kind }
+
+    var symbol: String { kind == .iob ? "drop.fill" : GlucoseChartTreatmentStyle.carbsSymbol }
+    var color: Color { kind == .iob ? GlucoseChartTreatmentStyle.bolusColor : GlucoseChartTreatmentStyle.carbsColor }
+
+    static func iob(_ amount: GlucoseChartNowMarker.Amount, metric: TherapyMetricState?) -> Self? {
+        // One decimal below ten units, as the insulin card had it.
+        make(.iob, amount, metric: metric, unit: ExperimentalTexts.text("chartNow.units", "U")) { $0 < 10 ? 1 : 0 }
+    }
+
+    static func cob(_ amount: GlucoseChartNowMarker.Amount, metric: TherapyMetricState?) -> Self? {
+        make(.cob, amount, metric: metric, unit: ExperimentalTexts.text("chartNow.grams", "g")) { _ in 0 }
+    }
+
+    private static func make(_ kind: Kind, _ amount: GlucoseChartNowMarker.Amount, metric: TherapyMetricState?,
+                             unit: String, decimals: (Double) -> Int) -> Self? {
+        let isIOB = kind == .iob
+        let number: String
+        switch amount {
+        case .hidden: return nil
+        case .unavailable: number = "–"
+        case let .value(value): number = value.formatted(.number.precision(.fractionLength(decimals(value))))
+        }
+        let isRemote = metric?.source == .remote
+        let name = isRemote
+            ? ExperimentalTexts.text(isIOB ? "remoteIobAccessibility" : "remoteCobAccessibility",
+                                     isIOB ? "Insulin on board from the main phone" : "Carbohydrates on board from the main phone")
+            : metric?.accessibilityName(isIOB: isIOB) ?? (isIOB ? "IOB" : "COB")
+        return Self(kind: kind, number: number, unit: unit, isRemote: isRemote, accessibilityName: name)
+    }
+}
+
+/// The line at "now", the dots where the insulin and carb curves cross it, and the capsules beside it.
+struct ChartNowMarker: View {
+    let geometry: GlucoseChartNowMarker.Geometry
+    let capsules: [ChartNowCapsule]
+    let isHistorical: Bool
+    let select: (ChartNowCapsule.Kind) -> Void
+
+    var body: some View {
+        ChartNowMarkerLayout(geometry: geometry) {
+            Rectangle()
+                .fill(ConstantsAppColors.primaryText.opacity(0.35))
+                .allowsHitTesting(false)
+                .layoutValue(key: ChartNowMarkerLayout.PartKey.self, value: .line)
+            if geometry.insulinY != nil {
+                dot(GlucoseChartTreatmentStyle.bolusColor, .insulinDot)
+            }
+            if geometry.carbsY != nil {
+                dot(GlucoseChartTreatmentStyle.carbsColor, .carbsDot)
+            }
+            ForEach(capsules) { capsule in
+                Button {
+                    select(capsule.kind)
+                } label: {
+                    label(capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(capsule.accessibilityName)
+                .accessibilityValue("\(capsule.number) \(capsule.unit)")
+            }
+        }
+    }
+
+    private func dot(_ color: Color, _ part: ChartNowMarkerLayout.Part) -> some View {
+        Circle()
+            .fill(color)
+            .frame(width: 7, height: 7)
+            .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 1))
+            .allowsHitTesting(false)
+            .layoutValue(key: ChartNowMarkerLayout.PartKey.self, value: part)
+    }
+
+    private func label(_ capsule: ChartNowCapsule) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: capsule.symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(capsule.color)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(capsule.number)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(ConstantsAppColors.primaryText)
+                Text(capsule.unit)
+                    .font(.system(size: 12))
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+            if capsule.isRemote {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.system(size: 9))
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+        // A scrolled-back value is dimmed, as the panel dimmed it.
+        .opacity(isHistorical ? 0.7 : 1)
+        .padding(.horizontal, 8)
+        .frame(height: GlucoseChartNowMarker.capsuleHeight)
+        .background(ConstantsAppColors.homePanelBackground.opacity(0.92), in: Capsule())
+        .overlay(Capsule().strokeBorder(capsule.color.opacity(0.75), lineWidth: 1))
+        .contentShape(Capsule())
+    }
+}
+
+/// Places the line, its dots and the capsules where `GlucoseChartNowMarker` puts them, at the capsules' own sizes.
+struct ChartNowMarkerLayout: Layout {
+    enum Part { case capsule, line, insulinDot, carbsDot }
+
+    struct PartKey: LayoutValueKey {
+        static let defaultValue = Part.capsule
+    }
+
+    let geometry: GlucoseChartNowMarker.Geometry
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let capsules = subviews.filter { $0[PartKey.self] == .capsule }
+        let placement = GlucoseChartNowMarker.placement(geometry, sizes: capsules.map { $0.sizeThatFits(.unspecified) })
+        for (capsule, frame) in zip(capsules, placement.capsules) {
+            capsule.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+        let x = bounds.minX + min(max(geometry.anchorX, geometry.plot.minX), geometry.plot.maxX)
+        for subview in subviews {
+            switch subview[PartKey.self] {
+            case .capsule:
+                break
+            case .line:
+                subview.place(at: CGPoint(x: x, y: bounds.minY + placement.line.lowerBound), anchor: .top,
+                              proposal: ProposedViewSize(width: 1, height: placement.line.upperBound - placement.line.lowerBound))
+            case .insulinDot:
+                subview.place(at: CGPoint(x: x, y: bounds.minY + (geometry.insulinY ?? 0)), anchor: .center, proposal: .unspecified)
+            case .carbsDot:
+                subview.place(at: CGPoint(x: x, y: bounds.minY + (geometry.carbsY ?? 0)), anchor: .center, proposal: .unspecified)
+            }
+        }
+    }
+}
+
+/// A capsule's details.
+enum ChartNowDetails: Identifiable {
+    case insulin([GlucoseChartExperimentalPlots.OnBoard], isHistorical: Bool)
+    case metric(TherapyMetricState, isIOB: Bool)
+
+    var id: String {
+        switch self {
+        case .insulin: return "insulin"
+        case let .metric(_, isIOB): return isIOB ? "iob" : "cob"
+        }
+    }
+}
+
+/// The insulin still on board behind the blue capsule: what the active insulin card and the legend showed.
+struct InsulinOnBoardDetails: View {
     let onBoard: [GlucoseChartExperimentalPlots.OnBoard]
-    @Binding var isExpanded: Bool
+    let isHistorical: Bool
 
     private var iob: Double { onBoard.filter(\.countsTowardIOB).reduce(0) { $0 + $1.units } }
     private var basal: Double { onBoard.filter { !$0.countsTowardIOB }.reduce(0) { $0 + $1.units } }
     private var effective: Double { onBoard.filter(\.countsTowardIOB).reduce(0) { $0 + $1.effectiveUnits } }
 
     var body: some View {
-        Button {
-            isExpanded.toggle()
-        } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    if iob > ChartCursorCard.minimumUnits {
-                        Text(String(format: ChartCursorCard.iobFormat, ChartCursorCard.units(iob)))
-                            .fontWeight(.semibold)
-                    }
-                    if iob > ChartCursorCard.minimumUnits {
-                        // How much of it is working right now (JugglucoNG eIOB).
-                        Text(String(format: ChartCursorCard.eiobFormat, ChartCursorCard.units(effective)))
-                            .foregroundStyle(ConstantsAppColors.secondaryText)
-                    }
-                    if basal > ChartCursorCard.minimumUnits {
-                        Text(String(format: ChartCursorCard.basalFormat, ChartCursorCard.units(basal)))
-                            .foregroundStyle(ConstantsAppColors.secondaryText)
-                    }
+        List {
+            Section {
+                LabeledContent("IOB", value: ChartCursorCard.units(iob))
+                // How much of it works right now (JugglucoNG eIOB); only known for the present.
+                if !isHistorical && iob > ChartCursorCard.minimumUnits {
+                    LabeledContent("eIOB", value: ChartCursorCard.units(effective))
                 }
-                if isExpanded {
-                    ForEach(onBoard) { item in
-                        HStack(spacing: 4) {
-                            Circle().fill(item.color).frame(width: 7, height: 7)
-                            Text(item.name)
-                            Text(ChartCursorCard.units(item.units))
-                                .fontWeight(.semibold)
-                            if let activeUntil = item.activeUntil {
-                                Text(String(format: ChartCursorCard.untilFormat, ChartCursorCard.time(activeUntil)))
-                                    .foregroundStyle(ConstantsAppColors.secondaryText)
+                if basal > ChartCursorCard.minimumUnits {
+                    LabeledContent(ExperimentalTexts.text("chartNow.basal", "Basal"), value: ChartCursorCard.units(basal))
+                }
+            } footer: {
+                Text(ExperimentalTexts.text("chartNow.curveNote", "Units still to act. The blue area shows how fast they act."))
+            }
+            Section {
+                ForEach(onBoard) { item in
+                    LabeledContent {
+                        Text(ChartCursorCard.units(item.units))
+                            .monospacedDigit()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Circle().fill(item.color).frame(width: 9, height: 9)
+                            VStack(alignment: .leading) {
+                                Text(item.name)
+                                if let activeUntil = item.activeUntil {
+                                    Text(String(format: ChartCursorCard.untilFormat, ChartCursorCard.time(activeUntil)))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
                 }
             }
-            .font(.caption)
-            .monospacedDigit()
-            .lineLimit(1)
-            .foregroundStyle(ConstantsAppColors.primaryText)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(ConstantsAppColors.homePanelBackground.opacity(0.85),
-                        in: RoundedRectangle(cornerRadius: ConstantsHomeView.standardCornerRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
+        .navigationTitle(ExperimentalTexts.text("chartNow.insulinTitle", "Insulin on board"))
     }
 }
 
