@@ -93,6 +93,9 @@ extension BLEPeripheral {
 
     /// Sibionics GS3 China CGM peripheral.
     @NSManaged public var sibionicsGs3: SibionicsGs3?
+
+    /// Sibionics GS1 Pro CGM peripheral.
+    @NSManaged public var sibionicsGs1Pro: SibionicsGs1Pro?
     
     /// sensorSerialNumber of last sensor that was read
     @NSManaged public var sensorSerialNumber: String?

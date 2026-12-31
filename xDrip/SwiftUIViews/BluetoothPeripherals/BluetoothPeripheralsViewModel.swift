@@ -702,6 +702,7 @@ extension BluetoothPeripheralType {
             .Sibionics1Type,
             .Sibionics2Type,
             .sibionicsGs3ChinaType,
+            .sibionicsGs1ProType,
             .iCanType,
             .aiDexType,
             .anytimeType,

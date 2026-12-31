@@ -227,6 +227,9 @@ enum CGMTransmitterType:String, CaseIterable {
     /// Sibionics GS3 sold in China. Keep this raw value stable because it is persisted in UserDefaults.
     case sibionicsGs3China = "Sibionics GS3 China"
 
+    /// Sibionics GS1 Pro. Keep this raw value stable because it is persisted in UserDefaults.
+    case sibionicsGs1Pro = "Sibionics GS1 Pro"
+
     /// The Medtrum pump already uses its own glucose readings. Libre 2 Gen 2
     /// readings are available in xDrip and are excluded from OS-AID sharing.
     var osAidSharingPolicy: OSAidSharingPolicy {
@@ -278,6 +281,9 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .sibionicsGs3China:
             return .sibionicsGs3China
+
+        case .sibionicsGs1Pro:
+            return .sibionicsGs1Pro
 
         }
         
@@ -347,6 +353,10 @@ enum CGMTransmitterType:String, CaseIterable {
             // the driver announces the start it derives from the record index of the first delivery
             return true
 
+        case .sibionicsGs1Pro:
+            // the driver announces the start from the activation time on the sensor's clock
+            return true
+
         }
     }
     
@@ -405,6 +415,10 @@ enum CGMTransmitterType:String, CaseIterable {
             // the driver activates a factory new sensor itself, there is no manual start
             return false
 
+        case .sibionicsGs1Pro:
+            // the driver activates a factory new sensor itself once its label is scanned, there is no manual start
+            return false
+
         }
     }
         
@@ -456,6 +470,9 @@ enum CGMTransmitterType:String, CaseIterable {
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
 
         case .sibionicsGs3China:
+            return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
+
+        case .sibionicsGs1Pro:
             return ConstantsDefaultAlertLevels.defaultBatteryAlertLevelLibre2
 
         }
@@ -511,6 +528,9 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .sibionicsGs3China:
             return ""
+
+        case .sibionicsGs1Pro:
+            return "%"
 
         }
     }
@@ -596,6 +616,9 @@ enum CGMTransmitterType:String, CaseIterable {
 
         case .sibionicsGs3China:
             return SibionicsGs3Constants.displayName
+
+        case .sibionicsGs1Pro:
+            return SibionicsGs1ProConstants.displayName
         #endif
             
         default:

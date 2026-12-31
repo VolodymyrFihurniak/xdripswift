@@ -71,6 +71,9 @@ enum BluetoothPeripheralType: String, CaseIterable {
     /// Bluetooth peripheral records.
     case sibionicsGs3ChinaType = "Sibionics GS3 China"
 
+    /// Sibionics GS1 Pro, sold in China. Keep this raw value stable because it is persisted with Bluetooth peripheral records.
+    case sibionicsGs1ProType = "Sibionics GS1 Pro"
+
     var isSibionics: Bool { self == .Sibionics1Type || self == .Sibionics2Type }
 
     /// Types whose add screen lists every nearby sensor of that kind and lets the user pick one, instead of
@@ -78,7 +81,7 @@ enum BluetoothPeripheralType: String, CaseIterable {
     var offersDiscoveryList: Bool {
         switch self {
         case .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType,
-             .sibionicsGs3ChinaType:
+             .sibionicsGs3ChinaType, .sibionicsGs1ProType:
             return true
         default:
             return false
@@ -157,6 +160,9 @@ enum BluetoothPeripheralType: String, CaseIterable {
         case .sibionicsGs3ChinaType:
             return SibionicsGs3(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
 
+        case .sibionicsGs1ProType:
+            return SibionicsGs1Pro(address: address, name: name, alias: nil, nsManagedObjectContext: nsManagedObjectContext)
+
         }
 
     }
@@ -170,7 +176,7 @@ enum BluetoothPeripheralType: String, CaseIterable {
             return .M5Stack
             
         case .DexcomType, .BubbleType, .MiaoMiaoType, .Libre2Type, .Libre2Gen2Type, .Libre3Type, .DexcomG7Type, .MedtrumTouchCareNanoType, .Sibionics1Type, .Sibionics2Type, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType, .careSensAirType, .smartGuideType,
-             .sibionicsGs3ChinaType:
+             .sibionicsGs3ChinaType, .sibionicsGs1ProType:
             return .CGM
 
         case .Libre3HeartBeatType, .DexcomG7HeartBeatType, .OmniPodHeartBeatType:

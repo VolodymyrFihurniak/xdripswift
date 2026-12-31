@@ -138,6 +138,9 @@ enum ConstantsLog {
     /// Sibionics GS3 China cgm
     static let categoryCGMSibionicsGs3 =                    "CGMSibionicsGs3               "
 
+    /// Sibionics GS1 Pro cgm
+    static let categoryCGMSibionicsGs1Pro =                 "CGMSibionicsGs1Pro            "
+
     /// alertmanager
     static let categoryAlertManager =                       "AlertManager                  "
     

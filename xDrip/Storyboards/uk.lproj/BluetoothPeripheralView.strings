@@ -763,3 +763,36 @@
 "sibionicsgs3.problemBindRejected" = "Сенсор відмовив у прив’язці";
 "sibionicsgs3.problemNoData" = "Від сенсора надто довго немає даних";
 "sibionicsgs3.problemClockRollback" = "Годинник телефона перевели назад; чекаємо, поки час наздожене";
+
+// Sibionics GS1 Pro
+"sibionicsgs1pro.scanNoticeTitle" = "Підключення Sibionics GS1 Pro";
+"sibionicsgs1pro.scanNoticeMessage" = "Для GS1 Pro, що продається в Китаї. Перед підключенням закрийте застосунок виробника.\n\nУже запущений сенсор читається одразу. Новий сенсор запускається лише після сканування етикетки на його упаковці (на екрані сенсора), і скасувати це не можна.";
+"sibionicsgs1pro.sectionTitle" = "Sibionics GS1 Pro";
+"sibionicsgs1pro.bluetoothName" = "Назва Bluetooth";
+"sibionicsgs1pro.identity" = "Адреса сенсора";
+"sibionicsgs1pro.model" = "Модель";
+"sibionicsgs1pro.label" = "Етикетка упаковки";
+"sibionicsgs1pro.labelScannedFormat" = "Відскановано, код %@";
+"sibionicsgs1pro.labelNotScanned" = "Не відскановано";
+"sibionicsgs1pro.labelRemove" = "Прибрати відскановану етикетку";
+"sibionicsgs1pro.labelScanMessage" = "Сенсор, який ще не запускали, xDrip запустить із кодом з цієї етикетки, щойно підключиться до нього. Запуск сенсора не можна скасувати.";
+"sibionicsgs1pro.labelMismatchFormat" = "Це не етикетка сенсора %@.";
+"sibionicsgs1pro.labelIsOtherSensor" = "Це не етикетка сенсора GS1 Pro";
+"sibionicsgs1pro.sensorStart" = "Початок сесії";
+"sibionicsgs1pro.ratedEnd" = "Номінальне завершення";
+"sibionicsgs1pro.lastReading" = "Останнє показання";
+"sibionicsgs1pro.waitingForReading" = "Очікування показання";
+"sibionicsgs1pro.battery" = "Заряд батареї";
+"sibionicsgs1pro.lastLinkProblem" = "Остання проблема зв’язку";
+"sibionicsgs1pro.noLinkProblem" = "Немає з часу останнього показання";
+"sibionicsgs1pro.problemLinkLost" = "З’єднання втрачено";
+"sibionicsgs1pro.problemTimedOut" = "Сенсор не відповів вчасно";
+"sibionicsgs1pro.problemNotAGs1Pro" = "Пристрій не є сенсором GS1 Pro";
+"sibionicsgs1pro.problemIdentityUnavailable" = "Не вдалося прочитати адресу сенсора";
+"sibionicsgs1pro.problemAuthRejected" = "Сенсор відхилив авторизацію";
+"sibionicsgs1pro.problemNoClock" = "Сенсор не повідомив свій час";
+"sibionicsgs1pro.problemActivationRejected" = "Сенсор відмовився запускатися";
+"sibionicsgs1pro.problemNeedsLabel" = "Новий сенсор: відскануйте етикетку упаковки, щоб запустити його";
+"sibionicsgs1pro.problemLabelMismatch" = "Відсканована етикетка належить іншому сенсору";
+"sibionicsgs1pro.problemNoData" = "Від сенсора надто довго немає даних";
+"sibionicsgs1pro.problemClockRollback" = "Годинник телефона перевели назад; чекаємо, поки час наздожене";

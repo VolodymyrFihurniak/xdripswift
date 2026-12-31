@@ -7,6 +7,7 @@ For Dexcom, Libre and transmitters such as MiaoMiao or Bubble, use the
 | --- | --- | --- |
 | [Sibionics 1, 2, GS3](#sibionics) | Sibionics 1, Sibionics 2, Sibionics GS3 | 1 min |
 | [Sibionics GS3 sold in China](#sibionics-gs3-china) | Sibionics GS3 China | 1 min |
+| [Sibionics GS1 Pro](#sibionics-gs1-pro) | Sibionics GS1 Pro | 1 min |
 | [Sinocare iCan i3, i6](#ican) | iCan | 1 or 3 min |
 | [AiDex X, LinX](#aidex) | AiDex | 1 min |
 | [Anytime (Yuwell)](#anytime) | Anytime | 3 min |
@@ -15,8 +16,8 @@ For Dexcom, Libre and transmitters such as MiaoMiao or Bubble, use the
 | [CareSens Air](#caresens-air) | CareSensAir | 5 min |
 | [Accu-Chek SmartGuide](#smartguide) | SmartGuide | 5 min |
 
-Sibionics is this fork's main target. **All the other sensors above have never been tried on a real
-sensor:** their drivers build and pass their tests, but nobody has confirmed that they work. Check
+Sibionics 1, 2 and GS3 are this fork's main target. **All the other sensors above have never been tried
+on a real sensor:** their drivers build and pass their tests, but nobody has confirmed that they work. Check
 every value against a meter.
 
 ## Add a sensor
@@ -35,7 +36,7 @@ before adding another, disconnect or delete the current one.
 
 Sibionics has its own [calibration methods](../sibionics2-troubleshooting.md#calibration-methods).
 
-For iCan, AiDex, Anytime, Ottai, CareSens Air and Sibionics GS3 China a fingerstick entered with the calibration button
+For iCan, AiDex, Anytime, Ottai, CareSens Air, Sibionics GS3 China and Sibionics GS1 Pro a fingerstick entered with the calibration button
 shifts the sensor's value inside the app; nothing is written to the sensor. MQ and SmartGuide are
 different, see their sections.
 
@@ -79,6 +80,19 @@ has not been confirmed on one.
 - The app counts 15.5 days; 14 days is shown as **Rated end**.
 
 Details: [Sibionics GS3 China](../sibionics-gs3-china.md).
+
+## Sibionics GS1 Pro
+
+For the GS1 Pro sold in mainland China only. **Never tried on a real sensor.**
+
+- Close the manufacturer's app first.
+- A sensor that was already started is read at once.
+- A new sensor is started only after you scan its package label (**Package label** on the sensor screen).
+  Starting a sensor cannot be undone.
+- Glucose is the value the sensor itself reports.
+- The app counts 14 days, shown as **Rated end**.
+
+Details: [Sibionics GS1 Pro](../sibionics-gs1-pro.md).
 
 ## iCan
 

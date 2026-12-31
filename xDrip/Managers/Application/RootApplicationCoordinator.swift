@@ -2304,9 +2304,9 @@ import AppIntents
                 calibrator = Sibionics2XDripCalibrator()
             }
 
-        case .iCan, .aiDex, .anytime, .ottai, .careSensAir, .sibionicsGs3China:
+        case .iCan, .aiDex, .anytime, .ottai, .careSensAir, .sibionicsGs3China, .sibionicsGs1Pro:
             // The driver delivers the sensor's own mg/dL value (iCan, AiDex: factory calibration, Anytime: transmitter value on CT5 or the
-            // vendor models on CT2 and CT4, Ottai: the sensor's expression and coefficients, Sibionics GS3 China: the sensor's own value). Nothing can be written to these sensors, so a
+            // vendor models on CT2 and CT4, Ottai: the sensor's expression and coefficients, Sibionics GS3 China and GS1 Pro: the sensor's own value). Nothing can be written to these sensors, so a
             // fingerstick is applied by xDrip's weighted calibration on top of that value, as for Sibionics 2. `NoCalibrator` stored
             // calibrations with slope 0 and intercept 0 here, which moved no reading (and the second one was dropped).
             calibrator = Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")
@@ -3270,7 +3270,7 @@ import AppIntents
             }
             startDate = sensorStartDate ?? startDate
             switch transmitter?.cgmTransmitterType().sensorType() {
-            case .Libre, .Sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China:
+            case .Libre, .Sibionics2, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China, .sibionicsGs1Pro:
                 duration = transmitter?.sensorWarmupDurationInMinutes() ?? ConstantsMaster.minimumSensorWarmUpRequiredInMinutes
             case .Dexcom:
                 if transmitter?.cgmTransmitterType() == .dexcomG7 {

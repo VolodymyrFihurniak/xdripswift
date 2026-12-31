@@ -662,3 +662,36 @@
 "sibionicsgs3.problemBindRejected" = "The sensor refused to bind";
 "sibionicsgs3.problemNoData" = "No data from the sensor for too long";
 "sibionicsgs3.problemClockRollback" = "The phone clock was set back; waiting until time catches up";
+
+// Sibionics GS1 Pro
+"sibionicsgs1pro.scanNoticeTitle" = "Sibionics GS1 Pro Connection";
+"sibionicsgs1pro.scanNoticeMessage" = "For the GS1 Pro sold in China. Close the manufacturer's app before connecting.\n\nA sensor that was already started is read at once. A new sensor is started only after you scan its package label on the sensor screen, and that cannot be undone.";
+"sibionicsgs1pro.sectionTitle" = "Sibionics GS1 Pro";
+"sibionicsgs1pro.bluetoothName" = "Bluetooth name";
+"sibionicsgs1pro.identity" = "Sensor address";
+"sibionicsgs1pro.model" = "Model";
+"sibionicsgs1pro.label" = "Package label";
+"sibionicsgs1pro.labelScannedFormat" = "Scanned, code %@";
+"sibionicsgs1pro.labelNotScanned" = "Not scanned";
+"sibionicsgs1pro.labelRemove" = "Remove scanned label";
+"sibionicsgs1pro.labelScanMessage" = "xDrip starts a sensor that was never started with the code on this label as soon as it connects. Starting a sensor cannot be undone.";
+"sibionicsgs1pro.labelMismatchFormat" = "This is not the label of the sensor %@.";
+"sibionicsgs1pro.labelIsOtherSensor" = "This is not the label of a GS1 Pro sensor";
+"sibionicsgs1pro.sensorStart" = "Session start";
+"sibionicsgs1pro.ratedEnd" = "Rated end";
+"sibionicsgs1pro.lastReading" = "Last reading";
+"sibionicsgs1pro.waitingForReading" = "Waiting for a reading";
+"sibionicsgs1pro.battery" = "Battery";
+"sibionicsgs1pro.lastLinkProblem" = "Last link problem";
+"sibionicsgs1pro.noLinkProblem" = "None since the last reading";
+"sibionicsgs1pro.problemLinkLost" = "Link lost";
+"sibionicsgs1pro.problemTimedOut" = "The sensor did not answer in time";
+"sibionicsgs1pro.problemNotAGs1Pro" = "The device is not a GS1 Pro sensor";
+"sibionicsgs1pro.problemIdentityUnavailable" = "The sensor address could not be read";
+"sibionicsgs1pro.problemAuthRejected" = "The sensor refused the authentication";
+"sibionicsgs1pro.problemNoClock" = "The sensor did not report its clock";
+"sibionicsgs1pro.problemActivationRejected" = "The sensor refused to start";
+"sibionicsgs1pro.problemNeedsLabel" = "New sensor: scan its package label to start it";
+"sibionicsgs1pro.problemLabelMismatch" = "The scanned label belongs to another sensor";
+"sibionicsgs1pro.problemNoData" = "No data from the sensor for too long";
+"sibionicsgs1pro.problemClockRollback" = "The phone clock was set back; waiting until time catches up";

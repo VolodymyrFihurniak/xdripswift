@@ -128,11 +128,12 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
     case careSensAir
     case smartGuide
     case sibionicsGs3China
+    case sibionicsGs1Pro
 
     /// Whether the topic is a section of the fork's sensor guide on GitHub rather than a Read the Docs page.
     var isForkSensorGuide: Bool {
         switch self {
-        case .sibionics, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China:
+        case .sibionics, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China, .sibionicsGs1Pro:
             return true
         default:
             return false
@@ -230,7 +231,7 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
             return "connect/careLink/"
         case .medtrumEasyViewFollower:
             return "connect/medtrumEasyView/"
-        case .sibionics, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China:
+        case .sibionics, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China, .sibionicsGs1Pro:
             return "docs/user-guide/sensors.md"
         }
     }
@@ -271,6 +272,8 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
             return "smartguide"
         case .sibionicsGs3China:
             return "sibionics-gs3-china"
+        case .sibionicsGs1Pro:
+            return "sibionics-gs1-pro"
         default:
             return nil
         }
@@ -506,6 +509,8 @@ extension BluetoothPeripheralType {
             return .smartGuide
         case .sibionicsGs3ChinaType:
             return .sibionicsGs3China
+        case .sibionicsGs1ProType:
+            return .sibionicsGs1Pro
         }
     }
 }

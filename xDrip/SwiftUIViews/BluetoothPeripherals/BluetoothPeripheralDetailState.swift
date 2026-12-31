@@ -1024,6 +1024,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             return makeSmartGuideSections(bluetoothPeripheral: bluetoothPeripheral)
         case .sibionicsGs3ChinaType:
             return makeSibionicsGs3Sections(bluetoothPeripheral: bluetoothPeripheral)
+        case .sibionicsGs1ProType:
+            return makeSibionicsGs1ProSections(bluetoothPeripheral: bluetoothPeripheral)
         case .M5StackType:
             return makeM5StackSections(bluetoothPeripheral: bluetoothPeripheral, includesSpecificM5StackSection: true)
         case .M5StickCType:
@@ -3121,8 +3123,29 @@ enum BluetoothPeripheralConnectButtonTintColor {
 /// Alert requested by transmitter validation or connection actions.
 struct SibionicsLabelScanRequest: Identifiable {
     let id = UUID()
-    let variant: SibionicsDeviceVariant
-    let onScan: (SibionicsSensorLabel.Code) -> Void
+    /// The Sibionics 1 or 2 sensor whose label is read, nil for a GS1 Pro label.
+    let variant: SibionicsDeviceVariant?
+    let onScan: (SibionicsScannedLabel) -> Void
+
+    init(variant: SibionicsDeviceVariant, onScan: @escaping (SibionicsSensorLabel.Code) -> Void) {
+        self.variant = variant
+        self.onScan = { label in
+            if case .code(let code) = label { onScan(code) }
+        }
+    }
+
+    init(gs1Pro onScan: @escaping (SibionicsGs1ProLabel) -> Void) {
+        variant = nil
+        self.onScan = { label in
+            if case .gs1Pro(let value) = label { onScan(value) }
+        }
+    }
+}
+
+/// What the label camera read.
+enum SibionicsScannedLabel {
+    case code(SibionicsSensorLabel.Code)
+    case gs1Pro(SibionicsGs1ProLabel)
 }
 
 struct BluetoothPeripheralDetailAlert: Identifiable {
@@ -4582,6 +4605,127 @@ private extension BluetoothPeripheralDetailState {
         ]
     }
 
+    /// Status of a Sibionics GS1 Pro sensor, read from the per-address state the transmitter keeps, and the package label
+    /// that starting a new sensor needs.
+    func makeSibionicsGs1ProSections(bluetoothPeripheral: BluetoothPeripheral) -> [BluetoothPeripheralDetailSection] {
+        guard bluetoothPeripheral is SibionicsGs1Pro else { return [] }
+
+        let state = SibionicsGs1ProDeviceStore.load(address: bluetoothPeripheral.blePeripheral.address)
+        let formatter = RelativeDateTimeFormatter()
+        let now = Date()
+
+        var lastReadingDetail = Texts_BluetoothPeripheralView.sibionicsGs1ProWaitingForReading
+        if let date = state.lastReadingDate {
+            lastReadingDetail = formatter.localizedString(for: date, relativeTo: now)
+        }
+
+        var problemDetail = Texts_BluetoothPeripheralView.sibionicsGs1ProNoLinkProblem
+        if let problem = state.problem {
+            problemDetail = Texts_BluetoothPeripheralView.sibionicsGs1ProProblem(problem)
+            if let problemDate = state.problemDate {
+                problemDetail += " \u{00B7} " + formatter.localizedString(for: problemDate, relativeTo: now)
+            }
+        }
+
+        let start = state.sensorStartDate ?? state.activationDate
+        let ratedEnd = start?.addingTimeInterval(.days(Double(SibionicsGs1ProConstants.ratedLifetimeDays)))
+        let labelDetail = state.label.map {
+            String(format: Texts_BluetoothPeripheralView.sibionicsGs1ProLabelScannedFormat, $0.sensitivityCode)
+        } ?? Texts_BluetoothPeripheralView.sibionicsGs1ProLabelNotScanned
+
+        var rows = [
+            row(id: "sibionicsgs1pro-name", title: Texts_BluetoothPeripheralView.sibionicsGs1ProBluetoothName, detail: state.advertisedName),
+            row(id: "sibionicsgs1pro-identity", title: Texts_BluetoothPeripheralView.sibionicsGs1ProIdentity, detail: state.identity.map(SibionicsGs3Identity.format)),
+            row(id: "sibionicsgs1pro-model", title: Texts_BluetoothPeripheralView.sibionicsGs1ProModel, detail: state.model),
+            row(
+                id: "sibionicsgs1pro-label",
+                title: Texts_BluetoothPeripheralView.sibionicsGs1ProLabel,
+                detail: labelDetail,
+                showsDisclosure: true,
+                action: { [weak self] in
+                    self?.requestSibionicsGs1ProLabelScan(for: bluetoothPeripheral)
+                }
+            )
+        ]
+        if state.label != nil {
+            rows.append(row(
+                id: "sibionicsgs1pro-label-remove",
+                title: Texts_BluetoothPeripheralView.sibionicsGs1ProLabelRemove,
+                action: { [weak self] in
+                    self?.saveSibionicsGs1ProLabel(nil, for: bluetoothPeripheral)
+                }
+            ))
+        }
+        rows.append(contentsOf: [
+            row(id: "sibionicsgs1pro-start", title: Texts_BluetoothPeripheralView.sibionicsGs1ProSensorStart, detail: start?.formatted()),
+            row(id: "sibionicsgs1pro-rated-end", title: Texts_BluetoothPeripheralView.sibionicsGs1ProRatedEnd, detail: ratedEnd?.formatted()),
+            row(id: "sibionicsgs1pro-last-reading", title: Texts_BluetoothPeripheralView.sibionicsGs1ProLastReading, detail: lastReadingDetail),
+            row(id: "sibionicsgs1pro-battery", title: Texts_BluetoothPeripheralView.sibionicsGs1ProBattery, detail: state.batteryPercentage.map { "\($0)%" }),
+            row(
+                id: "sibionicsgs1pro-last-link-problem",
+                title: Texts_BluetoothPeripheralView.sibionicsGs1ProLastLinkProblem,
+                detail: problemDetail,
+                detailIndicator: state.problem != nil ? SettingsIndicator(color: Color.orange) : nil,
+                detailLineLimit: 3
+            )
+        ])
+
+        return [
+            BluetoothPeripheralDetailSection(
+                id: "sibionicsgs1pro",
+                title: Texts_BluetoothPeripheralView.sibionicsGs1ProSectionTitle,
+                footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
+                rows: rows
+            )
+        ]
+    }
+
+    /// A scanned label lets xDrip start a sensor that was never started, which cannot be undone, so this is asked first.
+    func requestSibionicsGs1ProLabelScan(for bluetoothPeripheral: BluetoothPeripheral) {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.sibionicsGs1ProLabel,
+            message: Texts_BluetoothPeripheralView.sibionicsGs1ProLabelScanMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.scan,
+            primaryAction: { [weak self] in
+                // let the alert close before the camera opens
+                DispatchQueue.main.async {
+                    self?.sibionicsLabelScan = SibionicsLabelScanRequest(gs1Pro: { label in
+                        self?.saveSibionicsGs1ProLabel(label, for: bluetoothPeripheral)
+                    })
+                }
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
+    }
+
+    /// Stores (or removes) the package label and restarts the link. The label of another sensor is not stored.
+    func saveSibionicsGs1ProLabel(_ label: SibionicsGs1ProLabel?, for bluetoothPeripheral: BluetoothPeripheral) {
+        let address = bluetoothPeripheral.blePeripheral.address
+        if let label {
+            let saved = SibionicsGs1ProDeviceStore.load(address: address)
+            let name = saved.advertisedName ?? bluetoothPeripheral.blePeripheral.name
+            let matches = [saved.advertisedName, bluetoothPeripheral.blePeripheral.name].contains {
+                SibionicsGs1ProPolicy.isIdentityVerified(label: label, advertisedName: $0, serialNumber: saved.serialNumber)
+            }
+            guard matches else {
+                pendingAlert = BluetoothPeripheralDetailAlert(
+                    title: Texts_Common.warning,
+                    message: String(format: Texts_BluetoothPeripheralView.sibionicsGs1ProLabelMismatchFormat, name)
+                )
+                return
+            }
+        }
+        SibionicsGs1ProDeviceStore.update(address: address) { $0.label = label }
+        trace("Sibionics GS1 Pro label %{public}@",
+              log: log, category: ConstantsLog.categoryBluetoothPeripheralViewController,
+              type: .info, label == nil ? "removed" : "scanned")
+        (bluetoothPeripheralManager?.getBluetoothTransmitter(
+            for: bluetoothPeripheral,
+            createANewOneIfNecesssary: false
+        ) as? CGMSibionicsGs1ProTransmitter)?.sensorSetupDidChange()
+        refresh()
+    }
+
     /// Status of an Ottai transmitter, read from the per-address state the transmitter keeps, and the sensor
     /// material (keys and coefficients) that the manufacturer's online service would issue (this app does
     /// not use it, the user imports the material).
@@ -5203,6 +5347,12 @@ private extension BluetoothPeripheralType {
             return BluetoothPeripheralScanPreparationNotice(
                 title: Texts_BluetoothPeripheralView.sibionicsGs3ScanNoticeTitle,
                 message: Texts_BluetoothPeripheralView.sibionicsGs3ScanNoticeMessage
+            )
+
+        case .sibionicsGs1ProType:
+            return BluetoothPeripheralScanPreparationNotice(
+                title: Texts_BluetoothPeripheralView.sibionicsGs1ProScanNoticeTitle,
+                message: Texts_BluetoothPeripheralView.sibionicsGs1ProScanNoticeMessage
             )
 
         default:
