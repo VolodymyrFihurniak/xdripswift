@@ -80,8 +80,8 @@ enum BluetoothPeripheralType: String, CaseIterable {
     /// driver of their own that report their glucose values themselves (docs/next-sensor.md).
     var canBeNextSensor: Bool {
         switch self {
-        case .Sibionics1Type, .Sibionics2Type, .sibionicsGs3ChinaType, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType,
-             .careSensAirType, .smartGuideType:
+        case .Sibionics1Type, .Sibionics2Type, .sibionicsGs3ChinaType, .sibionicsGs1ProType, .iCanType, .aiDexType, .anytimeType,
+             .mqType, .ottaiType, .careSensAirType, .smartGuideType:
             return true
         default:
             return false

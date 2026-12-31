@@ -1,7 +1,7 @@
 # Next sensor
 
 Wear the new sensor before the current one ends, connect it next to it, and switch without a gap.
-It works with Sibionics, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and Accu-Chek SmartGuide in
+It works with Sibionics (GS3 China and GS1 Pro included), iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and Accu-Chek SmartGuide in
 **Master** mode. Libre, Dexcom and the transmitters for them cannot be the next sensor, but they can be
 the current one.
 
