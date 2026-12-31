@@ -28,6 +28,7 @@ struct NotificationView: View {
     var bgValueInMgDl: Double?
     var bgReadingDate: Date?
     var bgValueStringInUserChosenUnit: String?
+    var experimentalGlucoseLine = false
         
     let isSmallScreen = ConstantsAppleWatch.isSmallScreen()
     
@@ -71,6 +72,7 @@ struct NotificationView: View {
                 .padding(.bottom, 2)
                 
             GlucoseChartView(glucoseChartType: .notificationWatch, bgReadingValues: bgReadingValues, bgReadingDates: bgReadingDates, isMgDl: isMgDl ?? true, urgentLowLimitInMgDl: urgentLowLimitInMgDl ?? 60, lowLimitInMgDl: lowLimitInMgDl ?? 70, highLimitInMgDl: highLimitInMgDl ?? 180, urgentHighLimitInMgDl: urgentHighLimitInMgDl ?? 250, liveActivityType: nil, hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: nil, overrideChartWidth: nil, highContrast: nil)
+                .experimentalPlots(.styleOnly(drawsGlucoseAsLine: experimentalGlucoseLine))
         }
         .background(ConstantsAlerts.notificationWatchBackgroundColor)
         .padding(.bottom, -15)

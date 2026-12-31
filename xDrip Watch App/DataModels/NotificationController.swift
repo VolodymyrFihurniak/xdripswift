@@ -24,6 +24,7 @@ class NotificationController: WKUserNotificationHostingController<NotificationVi
     var highLimitInMgDl: Double?
     var urgentHighLimitInMgDl: Double?
     var alertUrgencyType: AlertUrgencyType?
+    var experimentalGlucoseLine = false
     
     var bgUnitString: String?
     var bgValueInMgDl: Double?
@@ -46,7 +47,8 @@ class NotificationController: WKUserNotificationHostingController<NotificationVi
             bgUnitString: bgUnitString,
             bgValueInMgDl: bgValueInMgDl,
             bgReadingDate: bgReadingDate,
-            bgValueStringInUserChosenUnit: bgValueStringInUserChosenUnit
+            bgValueStringInUserChosenUnit: bgValueStringInUserChosenUnit,
+            experimentalGlucoseLine: experimentalGlucoseLine
         )
     }
     
@@ -68,6 +70,7 @@ class NotificationController: WKUserNotificationHostingController<NotificationVi
         lowLimitInMgDl = userInfo["lowLimitInMgDl"] as? Double ?? 0
         highLimitInMgDl = userInfo["highLimitInMgDl"] as? Double ?? 0
         urgentHighLimitInMgDl = userInfo["urgentHighLimitInMgDl"] as? Double ?? 0
+        experimentalGlucoseLine = userInfo["experimentalGlucoseLine"] as? Bool ?? false
         
         let bgReadingDatesFromDictionary: [Double] = userInfo["bgReadingDatesAsDouble"] as? [Double] ?? [0]
         bgReadingDates = bgReadingDatesFromDictionary.map { (bgReadingDateAsDouble) -> Date in

@@ -91,9 +91,11 @@ colour, as JugglucoNG does. The line breaks where two readings are more than 17 
 (JugglucoNG `GlucoseChartGap`), so missing data still looks missing.
 
 The choice also applies to the small overview chart under the main chart, the day chart in
-Statistics, the alarm screen, the home screen and lock screen widgets, the Live Activity (Dynamic
-Island, Smart Stack and CarPlay included), the watch app and the rotated day-comparison chart
-(landscape, and the iPad AGP view). Companions pick it up with the next reading.
+Statistics, the alarm screen, the chart in an alarm notification (iPhone and Apple Watch), the
+chart Siri shows when asked for the glucose level, the home screen and lock screen widgets, the Live
+Activity (Dynamic Island, Smart Stack and CarPlay included), the watch app and the rotated
+day-comparison chart (landscape, and the iPad AGP view). Companions pick it up with the next
+reading, and an alarm notification uses the choice made when it was raised.
 
 **Likely range around readings** (on by default, as in JugglucoNG) draws a faint band around the
 readings of a Sibionics sensor on the Adaptive V2 glucose model: the estimator's 90 % interval for

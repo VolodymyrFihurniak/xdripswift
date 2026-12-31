@@ -319,8 +319,8 @@ struct GlucoseChartView: View {
         return view
     }
 
-    /// Experimental prediction, insulin activity and line style. The mini overview chart, the Statistics day chart
-    /// and the alarm screen set only the line style.
+    /// Experimental prediction, insulin activity and line style. The mini overview chart, the Statistics day chart,
+    /// the alarm screen, the alarm notification charts and Siri's chart set only the line style.
     func experimentalPlots(_ plots: GlucoseChartExperimentalPlots) -> Self {
         var view = self
         view.experimentalPlotData = plots
@@ -1219,7 +1219,7 @@ struct GlucoseChartView: View {
             }
 
             // Main glucose points, or the experimental connected line (main, mini overview,
-            // Statistics day and alarm screen charts, widgets, Live Activity and watch).
+            // Statistics day, alarm screen, notification and Siri charts, widgets, Live Activity and watch).
             if experimentalPlotData.drawsGlucoseAsLine {
                 glucoseLineMarks()
             } else {
@@ -2307,6 +2307,13 @@ struct GlucoseChartExperimentalPlots {
             points.append(PredictionPoint(date: end, mgDl: last.mgDl + (next.mgDl - last.mgDl) * fraction))
         }
         return points
+    }
+
+    /// The chart style alone, for a chart with no forecast or insulin layers.
+    static func styleOnly(drawsGlucoseAsLine: Bool) -> GlucoseChartExperimentalPlots {
+        var plots = GlucoseChartExperimentalPlots()
+        plots.drawsGlucoseAsLine = drawsGlucoseAsLine
+        return plots
     }
 
     /// Splits readings into connected runs of one colour. A run that is followed without a gap by

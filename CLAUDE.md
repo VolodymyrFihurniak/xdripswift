@@ -271,10 +271,12 @@ accuracy recorder (Application Support JSON, 14 days; `PredictionInspector` + `E
 (`openaps.suggested.predBGs.IOB`, only when no AID status is followed), and
 `ExperimentalCompanionForecast` for widgets, Live Activity and watch (optional fields).
 The line style reaches widgets/Live Activity/watch through optional `experimentalGlucoseLine`
-fields, the Home mini chart, the Statistics day chart and the alarm screen through
-`GlucoseChartExperimentalPlots.styleOnly` (line only, no overlays) and the landscape AGP chart
-through `AGPChartView(drawsGlucoseAsLine:)`. A new glucose chart passes the style too; notification charts, Siri and
-the BG adjustment preview still draw points. Chart cursor
+fields, the Home mini chart, the Statistics day chart, the alarm screen, the alarm thumbnail and Siri's
+chart through `GlucoseChartExperimentalPlots.styleOnly` (line only, no overlays), the expanded alarm
+notification on iPhone and Watch through `experimentalGlucoseLine` in its userInfo
+(`AlertNotificationDictionary`), and the landscape AGP chart through
+`AGPChartView(drawsGlucoseAsLine:)`. A new glucose chart passes the style too; only the BG adjustment
+preview still draws points. Chart cursor
 (`GlucoseChartCursor`, `GlucoseChartCursorGeometry` reported from the chart overlay, gesture in
 `RootHomeMainChartView`) and insulin on board (`InsulinActivityStack.remaining/onBoard`,
 `GlucoseChartExperimentalPlots.onBoardNow`) follow JugglucoNG `DashboardChart`/`JournalIobMath`.

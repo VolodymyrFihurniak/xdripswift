@@ -29,11 +29,9 @@ enum ExperimentalGlucoseChartStyle: Int, CaseIterable {
 
 extension GlucoseChartExperimentalPlots {
     /// The chosen chart style alone, for app charts with no forecast or insulin layers: the Home
-    /// mini chart, the Statistics day chart and the alarm screen.
+    /// mini chart, the Statistics day chart, the alarm screen, the alarm thumbnail and Siri's chart.
     static func styleOnly(_ style: ExperimentalGlucoseChartStyle) -> GlucoseChartExperimentalPlots {
-        var plots = GlucoseChartExperimentalPlots()
-        plots.drawsGlucoseAsLine = style == .line
-        return plots
+        styleOnly(drawsGlucoseAsLine: style == .line)
     }
 }
 

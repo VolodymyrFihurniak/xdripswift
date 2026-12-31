@@ -79,6 +79,7 @@ struct GlucoseIntent: AppIntent {
                 overrideChartWidth: nil,
                 highContrast: nil
             )
+            .experimentalPlots(.styleOnly(UserDefaults.standard.experimentalGlucoseChartStyle))
         )
     }
 }
