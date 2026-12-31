@@ -34,7 +34,7 @@ hints, Nightscout uploads, the chart style, quiet window and restricted mode are
 sensor's age on Home as "Day N / T" instead of days and hours (not while Home counts down). T is
 the lifetime rounded to the nearest whole day, so a Libre 2 Plus (15 days + 12 hours) reads 16
 and a Libre 2 (14 days + 12 hours) 15, as in JugglucoNG; the real end is unchanged. A reminder
-before the end already exists: Settings → Alerts → Sensor ending soon (24 hours by default).
+before the end already exists: Settings → Alerts and Notifications → Alerts → Sensor ending soon (24 hours by default).
 
 ## Trend engine
 
@@ -296,7 +296,7 @@ settings' ranges; **Use** writes it into the single value or that period. Nothin
 
 ### Predicted low alert
 
-Settings → Alerts → **Predicted Low** (off by default) warns before a low: it fires when the
+Settings → Alerts and Notifications → Alerts → **Predicted Low** (off by default) warns before a low: it fires when the
 forecast falls below the alarm value within the lead time (15–45 minutes, default 20, set in
 Experimental features → Glucose prediction) while glucose is still above that value. Once glucose
 is below it, the ordinary Low alarm takes over. Sound, schedule and snooze work as for every alarm.
@@ -304,7 +304,7 @@ The alert uses the prediction model even when the forecast is not drawn on the c
 
 ### Predicted high alert
 
-Settings → Alerts → **Predicted High** (`AlertKind.predictedHigh`, raw value 17, off by default;
+Settings → Alerts and Notifications → Alerts → **Predicted High** (`AlertKind.predictedHigh`, raw value 17, off by default;
 JugglucoNG PRE_HIGH) is the mirror image: the forecast rises above the alarm value within its own
 lead time (default 30 minutes) while glucose is still at or below it. A current High or Very High
 wins. **Quiet while insulin covers the rise** (JugglucoNG `ForecastIobCoverage`, factor 1; off by
@@ -456,7 +456,7 @@ moving back out of its zone: it would only announce something that is resolving.
 
 ## Persistent high alert
 
-Settings → Alerts → **Persistent High** (`AlertKind.persistentHigh`, raw value 18, off by default;
+Settings → Alerts and Notifications → Alerts → **Persistent High** (`AlertKind.persistentHigh`, raw value 18, off by default;
 JugglucoNG PERSISTENT_HIGH): "your correction was not enough". It fires when glucose has stayed
 above the alarm value (default 180 mg/dL) for the whole duration set in Experimental features →
 Alarms → *Persistent High: Alarm after* (30, 45, 60, 90, 120 or 180 minutes, default 60). JugglucoNG
@@ -722,8 +722,8 @@ NFC session always starts from a tap), so JugglucoNG's unattended import has no 
 
 Settings → Experimental features → Treatments and devices → **Apple Health activity** reads your **workouts, steps, heart
 rate, blood pressure and resting heart rate** from Apple Health (JugglucoNG's counterpart is the Health Connect journal activity
-sync; blood pressure follows Glucy). It only reads: nothing is written to Apple Health, and the glucose export in Settings → Apple
-Health is a separate feature. Body weight from Apple Health is a separate switch, under Glucose prediction.
+sync; blood pressure follows Glucy). It only reads: nothing is written to Apple Health, and the glucose export in Settings → Sharing and services
+→ Apple Health is a separate feature. Body weight from Apple Health is a separate switch, under Glucose prediction.
 
 > Written without a compiler and never tried on a phone or with an Apple Watch. The first workout is worth comparing with the
 > Fitness app: start time, length and the intensity written to the notes.

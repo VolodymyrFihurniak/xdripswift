@@ -61,7 +61,7 @@ tried with two real sensors.** Details: [Next sensor](../next-sensor.md).
 
 - Open the sensor under **Devices** and read **Last link problem**.
 - Check that Bluetooth is on and the manufacturer's app is closed.
-- **Settings → Troubleshooting → Activity Log** shows what happened, per sensor. Include it when you
+- **Settings → About xDrip4iO5 and Help → Activity Log** shows what happened, per sensor. Include it when you
   report a problem.
 
 ## Sibionics

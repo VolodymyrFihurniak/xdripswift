@@ -19,7 +19,7 @@ One swipe above the main page.
 
 ## Chart marks
 
-The watch chart marks the iPhone's treatments when **Settings → Home Screen → Therapy** is on (the small-dose
+The watch chart marks the iPhone's treatments when **Settings → General → Home Screen → Therapy** is on (the small-dose
 settings apply too). Notes are drawn as symbols without text. Entries still waiting are not drawn.
 
 ## Snooze alarms

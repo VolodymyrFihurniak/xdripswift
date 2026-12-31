@@ -49,7 +49,8 @@ final class TroubleshootingLogTests: XCTestCase {
         UserDefaults.standard.showDeveloperSettings = false
         defer { UserDefaults.standard.showDeveloperSettings = previousAdvancedVisibility }
 
-        let sections = SettingsListFactory.makeRootSections(
+        let sections = SettingsListFactory.makeGroupSections(
+            .aboutAndHelp,
             coreDataManager: nil,
             selectedFollowerActions: .none,
             presenter: SettingsActionPresenter(router: SettingsRouter())

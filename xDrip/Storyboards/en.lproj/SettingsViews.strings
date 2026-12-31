@@ -6,6 +6,16 @@
 "settingsviews_glucoseRangesSectionFooter" = "Glucose Ranges only affect the main chart display colours. They are not related to Alarm values.";
 "settingsviews_alertsAndNotificationsSectionTitle" = "Alerts and Notifications";
 "settingsviews_sharingAndServicesSectionTitle" = "Sharing and Services";
+"settingsviews_rootGeneralSubtitle" = "Screen, ranges, therapy, statistics";
+"settingsviews_rootAlertsSubtitle" = "Alarms, reminders, driving";
+"settingsviews_rootSharingSubtitle" = "Nightscout, Apple Health and more";
+"settingsviews_rootDataManagementSubtitle" = "Backups, import, storage";
+"settingsviews_rootExperimentalSubtitle" = "Prediction, trend, chart line";
+"settingsviews_rootAboutAndHelpSubtitle" = "Log, report, advanced";
+"settingsviews_rootAboutAndHelpTitle" = "About %@ and Help";
+"settingsviews_rootAlertsScreenTitle" = "Alerts";
+"settingsviews_rootExperimentalScreenTitle" = "Experiments";
+"settingsviews_rootHelpScreenTitle" = "Help";
 "settingsviews_osAidLoopShareSectionTitle" = "OS-AID Share";
 "settingsviews_troubleshootingTitle" = "Troubleshooting";
 "settingsviews_activityLogSectionTitle" = "Activity Log";

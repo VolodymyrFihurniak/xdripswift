@@ -277,6 +277,16 @@
 "settingsviews_glucoseRangesSectionTitle" = "Діапазони глюкози";
 "settingsviews_alertsAndNotificationsSectionTitle" = "Оповіщення та сповіщення";
 "settingsviews_sharingAndServicesSectionTitle" = "Обмін і сервіси";
+"settingsviews_rootGeneralSubtitle" = "Екран, межі, терапія, статистика";
+"settingsviews_rootAlertsSubtitle" = "Сигнали, нагадування, водіння";
+"settingsviews_rootSharingSubtitle" = "Nightscout, Apple Health та інші";
+"settingsviews_rootDataManagementSubtitle" = "Копії, імпорт, сховище";
+"settingsviews_rootExperimentalSubtitle" = "Прогноз, тренд, лінія графіка";
+"settingsviews_rootAboutAndHelpSubtitle" = "Журнал, звіт, розширені";
+"settingsviews_rootAboutAndHelpTitle" = "Про %@ і допомога";
+"settingsviews_rootAlertsScreenTitle" = "Оповіщення";
+"settingsviews_rootExperimentalScreenTitle" = "Експерименти";
+"settingsviews_rootHelpScreenTitle" = "Допомога";
 "settingsviews_osAidLoopShareSectionTitle" = "Обмін OS-AID";
 "settingsviews_troubleshootingTitle" = "Усунення несправностей";
 "settingsviews_activityLogSectionTitle" = "Журнал активності";

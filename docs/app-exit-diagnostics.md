@@ -1,7 +1,7 @@
 # Why the app stopped: gaps in readings at night
 
 iOS can stop xDrip4iOS at any moment, for example to free memory, and it does not tell the app. A gap in
-readings then has no explanation. **Settings → Troubleshooting → Activity Log** shows two things about it.
+readings then has no explanation. **Settings → About xDrip4iO5 and Help → Activity Log** shows two things about it.
 
 ## How the previous run ended
 

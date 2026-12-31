@@ -631,8 +631,14 @@ launch (+60 s) or foreground, settings + readings + treatments without accounts 
 Documents/Automatic backups (visible in Files), kept 7 days / 4 ISO weeks / 6 months, notification when
 it shrinks below half of the previous one.
 
+Settings root (`SettingsView.swift`, `docs/user-guide/features.md` "The Settings screen"; **uncompiled, never seen on a phone**): one screen
+of cards (`SettingsRootView`), one row per `SettingsRootGroup` (order in `SettingsRootGroup.cards`), each opening a screen with that group's
+`SettingsRootSection`s (`SettingsListFactory.makeGroupSections`; `makeRootSections` builds only the rows, and `SettingsRow.subtitle` is drawn
+only there). View models are created when a group screen opens, so a check that must run when Settings opens belongs in `makeRootSections`
+(`validateStoredFollowerSource`). A new section goes into a group's `sections`, a new root row into `SettingsRootGroup` and `cards`
+(`SettingsRootTests` checks that every section has exactly one group). Group screen titles are shortened where a large title would be cut off.
 Settings search (`SettingsSearchIndex` in `SettingsView.swift`, JugglucoNG 726ad73a8): `.searchable` on the
-root list; the index walks rows that open a child `SettingsScreen` (depth 4) when a search starts, and a
+root; the index walks rows that open a child `SettingsScreen` (depth 5) when a search starts, and a
 result pushes the screen chain (`SettingsActionPresenter.show(settingsScreens:)`). Rows inside custom
 SwiftUI screens (e.g. `.custom` NavigationLinks) are found only as far as their parent screen.
 
@@ -777,7 +783,7 @@ Tests `AdvancedGlucoseMetricsTests` (end of `GMIStatisticsTests.swift`): numbers
 
 ## Nightscout "Send history again" (xDrip+ NightscoutBackfillActivity)
 
-Settings → Nightscout → Upload options → Send History Again (`docs/nightscout-backfill.md`; **uncompiled, never tried against a real server**).
+Settings → Sharing and services → Nightscout → Upload options → Send History Again (`docs/nightscout-backfill.md`; **uncompiled, never tried against a real server**).
 The person picks a start date (default one day back, at most the 365-day retention) and the stored readings, calibrations (`cal` + `mbg`) and
 this phone's own treatments are sent again. Everything is at the end of `NightscoutSyncManager.swift`: `NightscoutBackfill` (pure helpers:
 spacing `thin`, `chunks`, `treatmentPlan`), `NightscoutBackfillEngine` (`@MainActor`, closure-based `NightscoutBackfillDependencies`, so tests
@@ -852,7 +858,7 @@ Telegram or VK presets.
 
 ## Nightscout API v3 (follower)
 
-Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,
+Settings → Sharing and services → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,
 `NightscoutFollowerV3.isActive`; `docs/nightscout-api-v3.md`; JugglucoNG `NightscoutFollowerV3.kt`; **uncompiled, never tried on a real server**).
 `NightscoutFollowerV3` (end of `Endpoint+Nightscout.swift`) holds the pure parts (query shapes, envelope, server message, bearer token cache, `Authorization`).
 Live glucose (`NightscoutFollowManager.downloadLatestEntriesWithApiV3`), the history import and gap fill (`NightscoutImportService`, `usesApiV3`) and the
