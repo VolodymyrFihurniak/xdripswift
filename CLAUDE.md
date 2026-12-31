@@ -1079,6 +1079,8 @@ literal as a key there (en + uk); a `String` parameter is shown verbatim, so wra
 `String(localized:)` or a `Texts_*` constant. Widgets only bundle `Common`/`HomeView`, the watch
 `Common`/`HomeView`/`WatchApp`. PDF reports translate in code (`GlucoseReportText.ukrainian`);
 speech uses `uk.lproj/SpeakReading.strings`; permission prompts `InfoPlist.strings`.
+A table reaches the app only when a variant group of the Xcode project lists it (upstream ships
+`uk.lproj/RootTab.strings` unlisted, so the tabs stayed English); `check_strings.py` fails on an unlisted one.
 
 ## Not ported (yet)
 
