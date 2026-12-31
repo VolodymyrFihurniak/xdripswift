@@ -2005,6 +2005,14 @@ struct GlucoseChartExperimentalPlots {
     }
 
     var doseHint: DoseHint?
+    /// Insulin acting soon that food does not cover (`ExperimentalIobCobRisk`), when the warning is on.
+    struct UncoveredInsulin: Equatable {
+        let units: Double
+        /// Projected below the urgent low value rather than the low value.
+        let isVeryLow: Bool
+    }
+
+    var uncoveredInsulin: UncoveredInsulin?
     /// Every insulin still on board now, largest first, whatever window the chart shows.
     var onBoardNow: [OnBoard] = []
     var drawsGlucoseAsLine = false

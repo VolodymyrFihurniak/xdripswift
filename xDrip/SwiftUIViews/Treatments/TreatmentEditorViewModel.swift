@@ -23,23 +23,39 @@ import OSLog
 
     // MARK: - @Published properties
 
-    @Published var selectedType: TreatmentType { didSet { refreshAmountAssist() } }
-    @Published var selectedDate: Date
-    @Published var enteredValue: String
+    @Published var selectedType: TreatmentType {
+        didSet {
+            logsSuggestedInsulin = false
+            insulinAmountEdited = false
+            suggestedInsulinAmount = ""
+            refreshAmountAssist()
+            refreshDoseInputs()
+        }
+    }
+    @Published var selectedDate: Date { didSet { updateDoseAdvice() } }
+    @Published var enteredValue: String { didSet { updateDoseAdvice() } }
     @Published var enteredByValue: String
     @Published var enteredNotesValue: String
     @Published var enteredInsulinDescription: String
     /// Experimental: the insulin of a bolus, stored in its notes. Nil uses the default bolus insulin.
     @Published var selectedBolusInsulin: InsulinProfile? { didSet { refreshAmountAssist() } }
     /// Experimental: protein and fat of a carb entry and exercise intensity, stored in the notes.
-    @Published var enteredProtein: String
-    @Published var enteredFat: String
+    @Published var enteredProtein: String { didSet { updateDoseAdvice() } }
+    @Published var enteredFat: String { didSet { updateDoseAdvice() } }
     @Published var selectedIntensity: ExperimentalExerciseIntensity?
     @Published var alertMessage: TreatmentEditorAlertMessage?
     /// JugglucoNG amount assist: the stepper's step and the usual amount, from the person's own entries.
     @Published private(set) var amountHabit: TreatmentAmountAssist.Habit?
     /// Carbs of the last 90 minutes no dose has answered yet, shown while entering a bolus.
     @Published private(set) var uncoveredCarbs: Double?
+    /// Dose calculator under a new carb entry (`ExperimentalDoseCalculator`); nil when it is off.
+    @Published private(set) var doseAdvice: ExperimentalDoseCalculator.Advice?
+    /// Insulin already on board that food does not cover, when that warning is on too.
+    @Published private(set) var doseWarning: ExperimentalIobCobRisk.Warning?
+    /// Logs the insulin next to the carbs on Save.
+    @Published var logsSuggestedInsulin = false
+    /// Follows the suggestion until the person edits it.
+    @Published private(set) var suggestedInsulinAmount = ""
 
     /// Only show the copied-values footer when both fields were prefilled for a new injection.
     let didPrefillBasalInjection: Bool
@@ -47,6 +63,8 @@ import OSLog
     // MARK: - private properties
 
     private let coreDataManager: CoreDataManager?
+    private var insulinAmountEdited = false
+    private var doseInputs: DoseInputs?
     // Keep the main-context object for the lifetime of this editor. Its objectID may change
     // from temporary to permanent while the parent context saves a newly added treatment.
     private let originalTreatment: TreatmentEntry?
@@ -104,6 +122,107 @@ import OSLog
             self.enteredValue = ""
         }
         refreshAmountAssist()
+        refreshDoseInputs()
+    }
+
+    // MARK: - dose calculator
+
+    /// What the calculator reads once from the database, refreshed when the editor opens or comes back.
+    private struct DoseInputs {
+        /// Nil when the treatments could not be read.
+        let treatments: [ExperimentalTreatment]?
+        let stepUnits: Double
+    }
+
+    var showsDoseCalculator: Bool {
+        isAddMode && selectedType == .Carbs && UserDefaults.standard.experimentalDoseCalculatorEnabled
+    }
+
+    func refreshDoseInputs() {
+        guard showsDoseCalculator, let coreDataManager else {
+            doseInputs = nil
+            doseAdvice = nil
+            doseWarning = nil
+            return
+        }
+        let now = Date()
+        var treatments: [ExperimentalTreatment]?
+        coreDataManager.mainManagedObjectContext.performAndWait {
+            treatments = ExperimentalTreatment.fetch(from: now.addingTimeInterval(-ExperimentalPredictionModel.lookBack), to: now,
+                                                     in: coreDataManager.mainManagedObjectContext,
+                                                     policy: UserDefaults.standard.dataFlowPolicy)
+        }
+        let step = TreatmentAmountAssist.insulinHabit(typedEntries(.Insulin, matchingInsulin: false), at: now).step
+        doseInputs = DoseInputs(treatments: treatments, stepUnits: step)
+        updateDoseAdvice()
+    }
+
+    /// Read again for every change, so a suggestion never rests on a reading that has been replaced.
+    private func latestDoseReading(at now: Date) -> ExperimentalDoseCalculator.Reading? {
+        guard let coreDataManager else { return nil }
+        return BgReadingsAccessor(coreDataManager: coreDataManager)
+            .getLatestBgReadings(limit: 1, fromDate: now.addingTimeInterval(-DoseHintCalculator.maximumReadingAge), forSensor: nil,
+                                 ignoreRawData: true, ignoreCalculatedValue: false)
+            .first.map { ExperimentalDoseCalculator.Reading(date: $0.timeStamp, mgDl: $0.finalValue) }
+    }
+
+    /// The typed number, nil for anything else.
+    private func typedNumber(_ text: String) -> Double? {
+        guard let value = text.toDouble(), value.isFinite, value >= 0 else { return nil }
+        return value
+    }
+
+    private func updateDoseAdvice() {
+        guard showsDoseCalculator, let inputs = doseInputs else {
+            doseAdvice = nil
+            doseWarning = nil
+            return
+        }
+        let defaults = UserDefaults.standard
+        let now = Date()
+        let model = ExperimentalPredictionModel(defaults: defaults)
+        let parameters = model.parameters(at: selectedDate)
+        let marks = defaults.experimentalDoseMarksMgDl
+        let externalInsulin = defaults.dataFlowPolicy.externalIOBSource != nil
+        let onBoard = inputs.treatments.map { ExperimentalDoseCalculator.insulinOnBoard(treatments: $0, model: model, at: now) }
+        let reading = latestDoseReading(at: now)
+        let request = ExperimentalDoseCalculator.Request(
+            carbs: typedNumber(enteredValue), protein: ExperimentalSettingsViewModel.parse(enteredProtein),
+            fat: ExperimentalSettingsViewModel.parse(enteredFat), macrosEnabled: defaults.experimentalPredictionMacrosEnabled,
+            mealDate: selectedDate, reading: reading, insulinOnBoard: onBoard, carbRatio: parameters.carbRatio,
+            sensitivityMgDl: parameters.insulinSensitivityMgDl, targetMgDl: defaults.experimentalDoseTargetMgDl, lowMgDl: marks.low,
+            stepUnits: inputs.stepUnits, hasOwnValues: defaults.experimentalHasOwnDoseValues, externalInsulin: externalInsulin)
+        let advice = ExperimentalDoseCalculator.advice(request, now: now)
+        doseAdvice = advice
+
+        if defaults.experimentalUncoveredInsulinWarning, !externalInsulin, let treatments = inputs.treatments, let reading {
+            doseWarning = ExperimentalIobCobRisk.warning(treatments: treatments, model: model, glucoseMgDl: reading.mgDl, lowMgDl: marks.low,
+                                                         veryLowMgDl: marks.urgentLow,
+                                                         includesNoCarbs: defaults.experimentalUncoveredInsulinWithoutCarbs, at: now)
+        } else {
+            doseWarning = nil
+        }
+
+        // A dose that is no longer suggested is withdrawn, so Save never logs a stale one.
+        if !insulinAmountEdited {
+            if case .suggestion(let suggestion) = advice {
+                suggestedInsulinAmount = ((suggestion.totalUnits * 100).rounded() / 100).stringWithoutTrailingZeroes
+            } else {
+                suggestedInsulinAmount = ""
+            }
+        }
+    }
+
+    func editSuggestedInsulinAmount(_ text: String) {
+        guard text != suggestedInsulinAmount else { return }
+        insulinAmountEdited = true
+        suggestedInsulinAmount = text
+    }
+
+    /// The units to log with the carbs, nil for anything that is not a sensible amount.
+    private var suggestedInsulinUnits: Double? {
+        guard let units = typedNumber(suggestedInsulinAmount), units > 0, units <= ExperimentalDoseCalculator.maximumUnits else { return nil }
+        return units
     }
 
     // MARK: - amount assist
@@ -249,7 +368,7 @@ import OSLog
     }
 
     var canSaveTreatment: Bool {
-        guard currentInputIsValid else {
+        guard currentInputIsValid, !(logsSuggestedInsulin && showsDoseCalculator && suggestedInsulinUnits == nil) else {
             return false
         }
 
@@ -389,6 +508,20 @@ import OSLog
                 nsManagedObjectContext: coreDataManager.mainManagedObjectContext
             )
 
+            // The insulin of the dose calculator, saved in the same step as the carbs it covers.
+            let pairedInsulin = logsSuggestedInsulin && showsDoseCalculator ? suggestedInsulinUnits : nil
+            if let pairedInsulin {
+                _ = TreatmentEntry(
+                    date: selectedDate,
+                    value: pairedInsulin,
+                    treatmentType: .Insulin,
+                    nightscoutEventType: nil,
+                    enteredBy: normalizedEnteredByValue(),
+                    notes: UserDefaults.standard.experimentalInsulinsEnabled ? selectedBolusInsulin?.shortName : nil,
+                    nsManagedObjectContext: coreDataManager.mainManagedObjectContext
+                )
+            }
+
             guard coreDataManager.saveChanges() else {
                 trace("failed to save a new treatment", log: log, category: ConstantsLog.categoryApplicationDataTreatments, type: .error)
                 return false
@@ -406,6 +539,20 @@ import OSLog
                 selectedType.asString(),
                 selectedDate.description
             )
+            if pairedInsulin != nil {
+                trace(
+                    "added %{public}@ treatment at %{public}@",
+                    log: log,
+                    category: ConstantsLog.categoryApplicationDataTreatments,
+                    type: .info,
+                    troubleshooting: .standard(.treatment(.added(
+                        kind: TroubleshootingTreatmentKind(.Insulin),
+                        treatmentAt: selectedDate
+                    ))),
+                    TreatmentType.Insulin.asString(),
+                    selectedDate.description
+                )
+            }
             setNightscoutSyncRequiredToTrue()
             if selectedType == .BgCheck {
                 JournalCalibration.record(date: selectedDate, mgDl: storedValue)

@@ -65,7 +65,7 @@ extension SettingsViewGroupedSettingsViewModel {
 }
 
 struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
-    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, meterCalibration, glucoMen, journalCalibration, foodPhoto, healthActivity }
+    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, meterCalibration, glucoMen, journalCalibration, foodPhoto, healthActivity, doseCalculator, doseNumbers }
     let group: Group
 
     /// How the Home chart draws glucose, and what Home shows about the sensor.
@@ -95,7 +95,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                            ExperimentalSettingsViewModel(group: .journalCalibration),
                            SettingsViewGroupedSettingsViewModel(title: "Nightscout", rows: [ExperimentalSettingsViewModel.nightscoutIobGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsMeals", "Meals"),
-                                                                rows: [ExperimentalSettingsViewModel.foodPhotoGroupedRow()]),
+                                                                rows: [ExperimentalSettingsViewModel.foodPhotoGroupedRow(), ExperimentalSettingsViewModel.doseCalculatorGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsActivity", "Activity"),
                                                                 rows: [ExperimentalSettingsViewModel.healthActivityGroupedRow()])
                        ] })
@@ -135,6 +135,25 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             detail: { String(GlucoMenStore.meters().count) },
             settingsScreen: { ExperimentalSettingsViewModel.glucoMenScreen }
         )
+    }
+
+    private static func doseCalculatorGroupedRow() -> SettingsGroupedRow {
+        SettingsGroupedRow(
+            id: "experimental.doseCalculator",
+            title: ExperimentalTexts.text("doseCalculator", "Dose calculator"),
+            detail: {
+                UserDefaults.standard.experimentalDoseCalculatorEnabled || UserDefaults.standard.experimentalUncoveredInsulinWarning
+                    ? Texts_Common.on : Texts_Common.off
+            },
+            settingsScreen: { ExperimentalSettingsViewModel.doseCalculatorScreen }
+        )
+    }
+
+    /// Glucy's dose calculator and uncovered insulin warning, with the numbers they use.
+    static var doseCalculatorScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("doseCalculator", "Dose calculator"),
+                       introduction: { ExperimentalTexts.text("doseCalculatorIntroduction", "Experimental. Works out a dose under a new carb entry and warns about insulin that food does not cover. Arithmetic on your own numbers, never medical advice.") },
+                       providers: { [ExperimentalSettingsViewModel(group: .doseCalculator), ExperimentalSettingsViewModel(group: .doseNumbers)] })
     }
 
     private static func foodPhotoGroupedRow() -> SettingsGroupedRow {
@@ -329,6 +348,48 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     func settingsRows(sectionID: Int) -> [SettingsRow] {
         let defaults = UserDefaults.standard
         switch group {
+        case .doseCalculator:
+            return [
+                SettingsRow(id: "experimental.doseCalculator.enabled", title: ExperimentalTexts.text("doseCalculatorToggle", "Calculator under carb entries"),
+                            control: .toggle(isOn: { UserDefaults.standard.experimentalDoseCalculatorEnabled },
+                                             setIsOn: { UserDefaults.standard.experimentalDoseCalculatorEnabled = $0 }),
+                            reloadScope: .all),
+                SettingsRow(id: "experimental.doseCalculator.warning", title: ExperimentalTexts.text("uncoveredInsulinToggle", "Uncovered insulin warning"),
+                            control: .toggle(isOn: { UserDefaults.standard.experimentalUncoveredInsulinWarning },
+                                             setIsOn: { UserDefaults.standard.experimentalUncoveredInsulinWarning = $0 }),
+                            reloadScope: .all),
+                SettingsRow(id: "experimental.doseCalculator.warningNoCarbs", title: ExperimentalTexts.text("uncoveredInsulinNoCarbs", "Also without logged carbs"),
+                            control: .toggle(isOn: { UserDefaults.standard.experimentalUncoveredInsulinWithoutCarbs },
+                                             setIsOn: { UserDefaults.standard.experimentalUncoveredInsulinWithoutCarbs = $0 }),
+                            isEnabled: defaults.experimentalUncoveredInsulinWarning)
+            ]
+        case .doseNumbers:
+            let isMgDl = defaults.bloodGlucoseUnitIsMgDl
+            let unit = isMgDl ? Texts_Common.mgdl : Texts_Common.mmol
+            let target = DoseHintCalculator.targetRange
+            let sensitivityRange = ExperimentalPredictionModel.insulinSensitivityRange
+            return [
+                numberRow(id: "experimental.doseCalculator.carbRatio", title: ExperimentalTexts.text("predictionCarbRatio", "Carb ratio (grams per unit)"),
+                          value: defaults.experimentalPredictionCarbRatio, unit: "g", fractionDigits: 1,
+                          range: ExperimentalPredictionModel.carbRatioRange, isEnabled: true) { value in
+                    UserDefaults.standard.experimentalPredictionCarbRatio = value
+                },
+                numberRow(id: "experimental.doseCalculator.sensitivity", title: ExperimentalTexts.text("predictionSensitivity", "Insulin sensitivity (per unit)"),
+                          value: defaults.experimentalPredictionInsulinSensitivityMgDl.mgDlToMmol(mgDl: isMgDl),
+                          unit: unit, fractionDigits: isMgDl ? 0 : 1,
+                          range: sensitivityRange.lowerBound.mgDlToMmol(mgDl: isMgDl)...sensitivityRange.upperBound.mgDlToMmol(mgDl: isMgDl),
+                          isEnabled: true) { value in
+                    UserDefaults.standard.experimentalPredictionInsulinSensitivityMgDl = isMgDl ? value : value / ConstantsBloodGlucose.mgDlToMmoll
+                },
+                numberRow(id: "experimental.doseCalculator.target", title: ExperimentalTexts.text("doseTarget", "Dose target"),
+                          value: defaults.experimentalDoseTargetMgDl.mgDlToMmol(mgDl: isMgDl),
+                          unit: unit, fractionDigits: isMgDl ? 0 : 1,
+                          range: target.lowerBound.mgDlToMmol(mgDl: isMgDl)...target.upperBound.mgDlToMmol(mgDl: isMgDl),
+                          isEnabled: true) { value in
+                    UserDefaults.standard.experimentalDoseTargetMgDl = isMgDl ? value : value / ConstantsBloodGlucose.mgDlToMmoll
+                },
+                Self.periodsRow(id: "experimental.doseCalculator.periods")
+            ]
         case .chartMain:
             return [Self.chartStyleRow(), Self.chartCursorRow()]
         case .chartRibbon:
@@ -414,17 +475,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                           range: ExperimentalPredictionModel.carbAbsorptionRange, isEnabled: defaults.experimentalPredictionEnabled) { value in
                     UserDefaults.standard.experimentalPredictionCarbAbsorption = value
                 },
-                SettingsRow(id: "experimental.prediction.periods", title: ExperimentalTexts.text("predictionPeriods", "Time-of-day periods"),
-                            control: .custom(content: {
-                                AnyView(NavigationLink {
-                                    ExperimentalPredictionPeriodsView()
-                                } label: {
-                                    LabeledContent(ExperimentalTexts.text("predictionPeriods", "Time-of-day periods"),
-                                                   value: UserDefaults.standard.experimentalPredictionPeriods.isEmpty
-                                                    ? ExperimentalTexts.text("predictionPeriodsNone", "All day the same")
-                                                    : "\(UserDefaults.standard.experimentalPredictionPeriods.count + 1)")
-                                })
-                            })),
+                Self.periodsRow(id: "experimental.prediction.periods"),
                 bodyWeightRow(),
                 bodyWeightFromHealthRow(),
                 SettingsRow(id: "experimental.prediction.macros", title: ExperimentalTexts.text("predictionMacros", "Protein and fat"),
@@ -805,6 +856,21 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                     }))
     }
 
+    /// Opens the time-of-day periods of the carb ratio and sensitivity.
+    private static func periodsRow(id: String) -> SettingsRow {
+        SettingsRow(id: id, title: ExperimentalTexts.text("predictionPeriods", "Time-of-day periods"),
+                    control: .custom(content: {
+                        AnyView(NavigationLink {
+                            ExperimentalPredictionPeriodsView()
+                        } label: {
+                            LabeledContent(ExperimentalTexts.text("predictionPeriods", "Time-of-day periods"),
+                                           value: UserDefaults.standard.experimentalPredictionPeriods.isEmpty
+                                            ? ExperimentalTexts.text("predictionPeriodsNone", "All day the same")
+                                            : "\(UserDefaults.standard.experimentalPredictionPeriods.count + 1)")
+                        })
+                    }))
+    }
+
     private func numberRow(id: String, title: String, value: Double, unit: String, fractionDigits: Int, range: ClosedRange<Double>,
                            isEnabled: Bool, save: @escaping (Double) -> Void) -> SettingsRow {
         let text = Self.numberText(value, fractionDigits: fractionDigits)
@@ -891,6 +957,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         case .homeSensor: return ExperimentalTexts.text("sensorSection", "Sensor")
         case .quietWindow: return ExperimentalTexts.text("quietWindow", "Quiet window")
         case .doseHints: return ExperimentalTexts.text("doseHintsTitle", "Dose hints")
+        case .doseCalculator: return nil
+        case .doseNumbers: return ExperimentalTexts.text("doseNumbersTitle", "Your numbers")
         case .predictionAdaptive: return ExperimentalTexts.text("predictionAdaptive", "Adaptive prediction")
         case .predictionModel: return ExperimentalTexts.text("predictionModel", "Model")
         case .predictionAlert: return ExperimentalTexts.text("predictedAlertsTitle", "Predicted alerts")
@@ -938,6 +1006,10 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             return ExperimentalTexts.text("healthActivity.footer", "Workouts as exercise reads the finished workouts of the last 14 days when the app opens and about every five minutes while glucose readings arrive, and logs each new one as an exercise treatment starting when the workout started. Its intensity comes from the workout's average METs when it has them (light under 3, vigorous from 6), otherwise from the kind of activity. A workout is skipped when an exercise entry already covers its time, and one you delete or edit is never imported again. Imported workouts are treatments like any other and go to Nightscout with the others. Steps and heart rate are only drawn, never stored or used for the forecast. Blood pressure shows the measurements in Apple Health, with the pulse the same app recorded within a minute, and resting heart rate shows one value a day; both are only shown. Apple Health cannot be read while the phone is locked, and it never tells an app whether reading was allowed: if nothing appears, open Settings > Health > Data Access & Devices > xDrip and allow Workouts, Steps, Heart Rate, Blood Pressure and Resting Heart Rate. iOS 26.5 can leave Blood Pressure out of the permission sheet; turn it on there.")
         case .quietWindow:
             return ExperimentalTexts.text("quietFooter", "For the cinema or a lecture: alarms are still raised and shown, only their sound (and, with Notification only, vibration) is held back. The window always ends, after 24 hours at the most. An alarm that stays raised for the break-through time sounds anyway: a low always, the other alarms as chosen above. Snoozes and thresholds work as usual.")
+        case .doseCalculator:
+            return ExperimentalTexts.text("doseCalculatorSettingsFooter", "The calculator never uses the preset ratio and sensitivity: set yours below.")
+        case .doseNumbers:
+            return ExperimentalTexts.text("doseNumbersFooter", "The forecast and the dose hints use the same numbers.")
         case .doseHints:
             return ExperimentalTexts.text("doseHintsFooter", "NOT MEDICAL ADVICE. A line on the Home chart with arithmetic from your logged treatments and the model above: carbs when glucose is falling with insulin on board and would pass below the dose target within 45 minutes (rounded up, at least 5 g), or a correction when glucose is above the range and not coming down (the gap to the target divided by sensitivity, minus all insulin on board, rounded down to 0.5 U). Nothing is hinted within 20 mg/dL (1.1 mmol/L) of the target. It knows nothing about unlogged food, illness or exercise, and a wrong sensitivity or carb ratio makes it wrong. Decide doses with your own rules and your care team's.")
         case .alerts:

@@ -151,8 +151,13 @@ struct RootHomeMainChartView: View {
                 let legendLayers = experimentalPlots.insulinLayers(from: chartState.startDate, to: chartState.endDate)
                 let onBoardNow = experimentalPlots.onBoardNow
                 if showsTreatments && allowsTherapyCharts && cursor == nil
-                    && (!legendLayers.isEmpty || !onBoardNow.isEmpty || experimentalPlots.doseHint != nil || experimentalPlots.showsActivity) {
+                    && (!legendLayers.isEmpty || !onBoardNow.isEmpty || experimentalPlots.doseHint != nil
+                        || experimentalPlots.uncoveredInsulin != nil || experimentalPlots.showsActivity) {
                     VStack(alignment: .leading, spacing: 4) {
+                        if let warning = experimentalPlots.uncoveredInsulin {
+                            UncoveredInsulinChip(units: warning.units, isVeryLow: warning.isVeryLow)
+                                .allowsHitTesting(false)
+                        }
                         if let hint = experimentalPlots.doseHint {
                             DoseHintChip(hint: hint)
                                 .allowsHitTesting(false)
@@ -808,6 +813,32 @@ struct ChartCursorCardLayout: Layout {
         let trailing = max(bounds.maxX - size.width - inset, leading)
         let x = min(max(bounds.minX + centerX - size.width / 2, leading), trailing)
         card.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(size))
+    }
+}
+
+/// Insulin acting soon that food does not cover (`ExperimentalIobCobRisk`).
+struct UncoveredInsulinChip: View {
+    let units: Double
+    let isVeryLow: Bool
+
+    var body: some View {
+        Label(Self.text(units: units, isVeryLow: isVeryLow), systemImage: "exclamationmark.triangle.fill")
+            .font(.caption)
+            .monospacedDigit()
+            .lineLimit(2)
+            .foregroundStyle(isVeryLow ? Color(.systemRed) : Color(.systemOrange))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(ConstantsAppColors.homePanelBackground.opacity(0.85),
+                        in: RoundedRectangle(cornerRadius: ConstantsHomeView.standardCornerRadius, style: .continuous))
+            .accessibilityElement(children: .combine)
+    }
+
+    static func text(units: Double, isVeryLow: Bool) -> String {
+        let amount = String(format: ExperimentalTexts.text("unitsValue", "%@ U"), units.formatted(.number.precision(.fractionLength(1))))
+        return String(format: isVeryLow
+            ? ExperimentalTexts.text("uncoveredInsulinVeryLow", "%@ not covered by food: glucose may go very low")
+            : ExperimentalTexts.text("uncoveredInsulinLow", "%@ not covered by food: glucose may go low"), amount)
     }
 }
 

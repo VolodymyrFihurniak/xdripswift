@@ -1085,8 +1085,12 @@ final class ExperimentalFeaturesTests: XCTestCase {
                        ["experimental.trendEngine", "experimental.trendEngineCausalFilter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.treatmentsScreen),
                        ["experimental.insulins", "experimental.pens", "experimental.meters", "experimental.glucoMen", "experimental.nightscoutIob", "experimental.foodPhoto",
-                        "experimental.healthActivity"])
+                        "experimental.doseCalculator", "experimental.healthActivity"])
         XCTAssertTrue(rowIDs(ExperimentalSettingsViewModel.predictionScreen).contains("experimental.prediction.bodyWeightHealth"))
+        XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.doseCalculatorScreen),
+                       ["experimental.doseCalculator.enabled", "experimental.doseCalculator.warning", "experimental.doseCalculator.warningNoCarbs",
+                        "experimental.doseCalculator.carbRatio", "experimental.doseCalculator.sensitivity", "experimental.doseCalculator.target",
+                        "experimental.doseCalculator.periods"])
     }
 }
 
@@ -4595,5 +4599,181 @@ final class JournalCalibrationTests: XCTestCase {
 
         JournalCalibration.clear(defaults: defaults)
         XCTAssertNil(JournalCalibration.pending(defaults: defaults))
+    }
+}
+
+// MARK: - Dose calculator and uncovered insulin (Glucy JournalDoseCalculator, IobCobRisk)
+
+/// Glucy's parts and risk levels come from its unchanged code and tests (tools/dose_calculator_reference/run.py),
+/// which also checks the Python port (port.py) that gave the fork's own gates and rounding.
+final class ExperimentalDoseCalculatorTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func units(_ doseCarbs: Double, glucose: Double?, ratio: Double = 10, sensitivity: Double = 50,
+                       target: Double = 120, onBoard: Double = 0) -> (food: Double, correction: Double, credit: Double)? {
+        ExperimentalDoseCalculator.units(doseCarbs: doseCarbs, glucoseMgDl: glucose, carbRatio: ratio, sensitivityMgDl: sensitivity,
+                                         targetMgDl: target, insulinOnBoard: onBoard)
+    }
+
+    /// A 45 g meal at 10 g and 54 mg/dL per unit, target 90, glucose 180 three minutes old, 0.5 U on board.
+    private func meal(carbs: Double? = 45, reading: (age: TimeInterval, mgDl: Double)? = (180, 180), onBoard: Double? = 0.5,
+                      mealDate: Date? = nil, ratio: Double = 10, step: Double = 0.5, hasOwnValues: Bool = true,
+                      externalInsulin: Bool = false, macros: (Double, Double)? = nil) -> ExperimentalDoseCalculator.Request {
+        ExperimentalDoseCalculator.Request(
+            carbs: carbs, protein: macros?.0, fat: macros?.1, macrosEnabled: macros != nil, mealDate: mealDate ?? now,
+            reading: reading.map { ExperimentalDoseCalculator.Reading(date: now.addingTimeInterval(-$0.age), mgDl: $0.mgDl) },
+            insulinOnBoard: onBoard, carbRatio: ratio, sensitivityMgDl: 54, targetMgDl: 90, lowMgDl: 70, stepUnits: step,
+            hasOwnValues: hasOwnValues, externalInsulin: externalInsulin)
+    }
+
+    private func suggestion(_ request: ExperimentalDoseCalculator.Request) throws -> ExperimentalDoseCalculator.Suggestion {
+        let advice = ExperimentalDoseCalculator.advice(request, now: now)
+        var found: ExperimentalDoseCalculator.Suggestion?
+        if case .suggestion(let suggestion) = advice { found = suggestion }
+        return try XCTUnwrap(found, "no suggestion: \(advice)")
+    }
+
+    func testFoodCorrectionAndInsulinOnBoardMatchGlucy() throws {
+        let plain = try XCTUnwrap(units(43, glucose: nil))
+        XCTAssertEqual(plain.food, 4.3, accuracy: 1e-9)
+        XCTAssertEqual(plain.correction, 0)
+        let credit = try XCTUnwrap(units(40, glucose: 220, onBoard: 1.25))
+        XCTAssertEqual(credit.food, 4, accuracy: 1e-9)
+        XCTAssertEqual(credit.correction, 0.75, accuracy: 1e-9)
+        XCTAssertEqual(credit.credit, 1.25, accuracy: 1e-9)
+        // Insulin on board never reduces the food part, and there is no negative correction.
+        let plenty = try XCTUnwrap(units(30, glucose: 200, ratio: 12, target: 100, onBoard: 5))
+        XCTAssertEqual(plenty.food, 2.5, accuracy: 1e-9)
+        XCTAssertEqual(plenty.correction, 0)
+        XCTAssertEqual(plenty.credit, 2, accuracy: 1e-9)
+        let belowTarget = try XCTUnwrap(units(30, glucose: 75, sensitivity: 54, target: 90, onBoard: 2))
+        XCTAssertEqual(belowTarget.food, 3, accuracy: 1e-9)
+        XCTAssertEqual(belowTarget.correction, 0)
+        XCTAssertNil(units(30, glucose: nil, ratio: 0))
+        XCTAssertNil(units(30, glucose: .nan))
+    }
+
+    func testTheDoseIsRoundedDownToThePenStep() {
+        // Glucy rounds 4.75 U to 5 and 0.2 U up to 0.5 U; here both go down.
+        XCTAssertEqual(ExperimentalDoseCalculator.roundedDown(4.75, step: 0.5), 4.5, accuracy: 1e-9)
+        XCTAssertEqual(ExperimentalDoseCalculator.roundedDown(4.75, step: 1), 4, accuracy: 1e-9)
+        XCTAssertEqual(ExperimentalDoseCalculator.roundedDown(4.75, step: 0.25), 4.75, accuracy: 1e-9)
+        XCTAssertEqual(ExperimentalDoseCalculator.roundedDown(4.3, step: 0.1), 4.3, accuracy: 1e-9)
+        XCTAssertEqual(ExperimentalDoseCalculator.roundedDown(0.2, step: 0.5), 0)
+        XCTAssertEqual(ExperimentalDoseCalculator.roundedDown(4.75, step: 0), 4.5, accuracy: 1e-9)
+    }
+
+    func testASuggestionForAMeal() throws {
+        let full = try suggestion(meal())
+        XCTAssertEqual(full.foodUnits, 4.5, accuracy: 1e-9)
+        XCTAssertEqual(full.correctionUnits, 7.0 / 6, accuracy: 1e-9)
+        XCTAssertEqual(full.creditUnits, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(full.totalUnits, 5.5, accuracy: 1e-9)
+        XCTAssertEqual(full.glucoseMgDl, 180)
+        XCTAssertEqual(full.insulinOnBoard, 0.5)
+        XCTAssertEqual(try suggestion(meal(step: 1)).totalUnits, 5, accuracy: 1e-9)
+        // Protein 30 g and fat 20 g add Glucy's carb-equivalent tail when macros are logged.
+        let macros = try suggestion(meal(carbs: 40, reading: (60, 140), onBoard: 0, macros: (30, 20)))
+        XCTAssertEqual(macros.foodUnits, 5.65, accuracy: 1e-9)
+        XCTAssertEqual(macros.totalUnits, 6.5, accuracy: 1e-9)
+        XCTAssertEqual(try suggestion(meal(carbs: 40, reading: (60, 140), onBoard: 0)).totalUnits, 4.5, accuracy: 1e-9)
+        // A meal 15 minutes from now still counts as now.
+        XCTAssertEqual(try suggestion(meal(mealDate: now.addingTimeInterval(15 * 60))).totalUnits, 5.5, accuracy: 1e-9)
+    }
+
+    func testWithoutARecentReadingOnlyTheFoodIsCounted() throws {
+        for request in [meal(reading: nil), meal(reading: (16 * 60, 180))] {
+            let food = try suggestion(request)
+            XCTAssertNil(food.glucoseMgDl)
+            XCTAssertEqual(food.correctionUnits, 0)
+            XCTAssertEqual(food.creditUnits, 0)
+            XCTAssertEqual(food.totalUnits, 4.5, accuracy: 1e-9)
+        }
+    }
+
+    func testNoDoseWhenItShouldNotBeGiven() {
+        func advice(_ request: ExperimentalDoseCalculator.Request) -> ExperimentalDoseCalculator.Advice {
+            ExperimentalDoseCalculator.advice(request, now: now)
+        }
+        XCTAssertEqual(advice(meal(externalInsulin: true)), .externalInsulin)
+        XCTAssertEqual(advice(meal(hasOwnValues: false)), .needsOwnValues)
+        XCTAssertEqual(advice(meal(mealDate: now.addingTimeInterval(-16 * 60))), .notNow)
+        XCTAssertEqual(advice(meal(onBoard: nil)), .noTreatments)
+        // A low is treated first, with or without carbs.
+        XCTAssertEqual(advice(meal(reading: (60, 65))), .low(mgDl: 65))
+        XCTAssertEqual(advice(meal(carbs: nil, reading: (60, 65))), .low(mgDl: 65))
+        XCTAssertEqual(advice(meal(carbs: nil)), .noCarbs)
+        XCTAssertEqual(advice(meal(carbs: 300, ratio: 3)), .tooMuch)
+        // At the low value itself it is not below it.
+        XCTAssertNotEqual(advice(meal(reading: (60, 70))), .low(mgDl: 70))
+    }
+
+    func testOwnDoseValuesMeansBothWereSet() throws {
+        let name = "ExperimentalDoseCalculatorTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertFalse(defaults.experimentalDoseCalculatorEnabled)
+        XCTAssertFalse(defaults.experimentalUncoveredInsulinWarning)
+        XCTAssertFalse(defaults.experimentalHasOwnDoseValues)
+        defaults.experimentalPredictionCarbRatio = 10
+        XCTAssertFalse(defaults.experimentalHasOwnDoseValues)
+        defaults.experimentalPredictionInsulinSensitivityMgDl = 54
+        XCTAssertTrue(defaults.experimentalHasOwnDoseValues)
+    }
+
+    func testRiskLevelsMatchGlucy() {
+        func classify(_ iob: Double, _ cob: Double, _ glucose: Double, ratio: Double = 10, sensitivity: Double = 50,
+                      low: Double = 80, veryLow: Double = 54) -> ExperimentalIobCobRisk.Level {
+            ExperimentalIobCobRisk.classify(iobUnits: iob, cobGrams: cob, carbRatio: ratio, sensitivityMgDl: sensitivity,
+                                            glucoseMgDl: glucose, lowMgDl: low, veryLowMgDl: veryLow)
+        }
+        // IobCobRiskTests.kt.
+        XCTAssertEqual(classify(2, 30, 110), .none)
+        XCTAssertEqual(classify(3, 0, 250), .none)
+        XCTAssertEqual(classify(1.6, 0, 150), .borderline)
+        XCTAssertEqual(classify(2, 0, 120), .veryLow)
+        XCTAssertEqual(classify(3, 20, 130), .none)
+        XCTAssertEqual(classify(3.5, 20, 130), .borderline)
+        XCTAssertEqual(classify(1, 80, 90), .none)
+        XCTAssertEqual(classify(.nan, 0, 120), .none)
+        XCTAssertEqual(classify(0, 0, 120), .none)
+        XCTAssertEqual(classify(2, 0, .nan), .none)
+        XCTAssertEqual(classify(2, 0, 0), .none)
+        XCTAssertEqual(classify(2, .nan, 120), .veryLow)
+        XCTAssertEqual(classify(1, 0, 100, sensitivity: 0, veryLow: 0), .veryLow)
+        XCTAssertEqual(classify(3, 30, 100, ratio: 0), .none)
+    }
+
+    func testTheWarningComparesTheNextHalfHour() throws {
+        let model = ExperimentalPredictionModel()
+        func warning(_ treatments: [ExperimentalTreatment], glucose: Double, noCarbs: Bool) -> ExperimentalIobCobRisk.Warning? {
+            ExperimentalIobCobRisk.warning(treatments: treatments, model: model, glucoseMgDl: glucose, lowMgDl: 70,
+                                           veryLowMgDl: 54, includesNoCarbs: noCarbs, at: now)
+        }
+        let bolus = ExperimentalTreatment(date: now.addingTimeInterval(-30 * 60), amount: 10, kind: .bolus, notes: nil)
+        // Without carbs on board it warns only when asked to.
+        XCTAssertNil(warning([bolus], glucose: 120, noCarbs: false))
+        let alone = try XCTUnwrap(warning([bolus], glucose: 120, noCarbs: true))
+        XCTAssertEqual(alone.level, .veryLow)
+        let next30 = PredictedLowEvidence.insulin(treatments: [bolus], model: model, at: now).next30
+        XCTAssertEqual(alone.uncoveredUnits, next30, accuracy: 1e-9)
+        // Carbs that absorb in the next half hour are counted against it: 35 g/h covers 1.75 U.
+        let carbs = ExperimentalTreatment(date: now, amount: 210, kind: .carbs, notes: nil)
+        XCTAssertEqual(PredictedLowEvidence.carbsOnBoard(treatments: [carbs], model: model, at: now.addingTimeInterval(30 * 60)),
+                       192.5, accuracy: 1e-9)
+        let covered = warning([bolus, carbs], glucose: 120, noCarbs: false)
+        XCTAssertEqual(covered?.uncoveredUnits ?? 0, max(next30 - 1.75, 0), accuracy: 1e-9)
+        // Carbs logged for later do not cover insulin now.
+        let later = ExperimentalTreatment(date: now.addingTimeInterval(20 * 60), amount: 210, kind: .carbs, notes: nil)
+        XCTAssertEqual(try XCTUnwrap(warning([bolus, later], glucose: 120, noCarbs: true)).uncoveredUnits, next30, accuracy: 1e-9)
+    }
+
+    func testInsulinOnBoardCountsTheForecastInsulins() {
+        let model = ExperimentalPredictionModel()
+        let treatments = [ExperimentalTreatment(date: now.addingTimeInterval(-3600), amount: 6, kind: .bolus, notes: nil),
+                          ExperimentalTreatment(date: now.addingTimeInterval(-3600), amount: 20, kind: .basalInjection, notes: nil)]
+        // Aspart after an hour has 4.5093 U left (testInsulinAndCarbsOnBoardForTheEvidence); basal does not count.
+        XCTAssertEqual(ExperimentalDoseCalculator.insulinOnBoard(treatments: treatments, model: model, at: now), 4.5093, accuracy: 0.05)
     }
 }
