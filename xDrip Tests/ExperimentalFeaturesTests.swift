@@ -1086,6 +1086,7 @@ final class ExperimentalFeaturesTests: XCTestCase {
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.treatmentsScreen),
                        ["experimental.insulins", "experimental.pens", "experimental.meters", "experimental.glucoMen", "experimental.nightscoutIob", "experimental.foodPhoto",
                         "experimental.healthActivity"])
+        XCTAssertTrue(rowIDs(ExperimentalSettingsViewModel.predictionScreen).contains("experimental.prediction.bodyWeightHealth"))
     }
 }
 

@@ -610,7 +610,7 @@
 "experimental.predictionIntroduction" = "Experimental. A forecast of the next hours, drawn as a dashed line to the right of the main chart. It continues the recent trend and adds the effect of the carbs, boluses and exercise you log. It is an estimate only: never dose insulin from it.";
 "experimental.predictionMainFooter" = "Follow the trend continues the recent rise or fall that your treatments do not explain, fading over about an hour. The forecast starts only from a reading at most 15 minutes old.";
 "experimental.predictionModel" = "Model";
-"experimental.predictionModelFooter" = "Insulin sensitivity: how far one unit lowers glucose. Carb ratio: grams covered by one unit. Absorption sets how long carbs take to act. Periods change these by time of day; each treatment uses the values in force when it was logged. Body weight sharpens curves measured per kilogram (Fiasp, Levemir, regular insulin). Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.";
+"experimental.predictionModelFooter" = "Insulin sensitivity: how far one unit lowers glucose. Carb ratio: grams covered by one unit. Absorption sets how long carbs take to act. Periods change these by time of day; each treatment uses the values in force when it was logged. Body weight sharpens the curves of Fiasp and Levemir, which are measured per kilogram. Weight from Apple Health replaces it with each new weigh-in of the last 30 days; if nothing appears, allow Weight for xDrip in Settings > Health > Data Access & Devices. Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.";
 "experimental.predictionMomentum" = "Follow the trend";
 "experimental.predictionSensitivity" = "Insulin sensitivity (per unit)";
 "experimental.predictionShow" = "Show prediction";
@@ -628,6 +628,8 @@
 "experimental.bodyWeight" = "Body weight";
 "experimental.notSet" = "Not set";
 "experimental.bodyWeightMessage" = "Leave empty to use the study's reference dose.";
+"experimental.bodyWeightHealth" = "Weight from Apple Health";
+"experimental.bodyWeightHealthNote" = "A newer weigh-in in Apple Health replaces what you enter.";
 "experimental.predictionMacros" = "Protein and fat";
 "experimental.predictionPeriodsFooter" = "From each start time until the next one these values replace the single ones. Before the first period, and when there are none, the single values apply.";
 "experimental.periodStart" = "Starts at";
@@ -1315,7 +1317,7 @@
 "experimental.foodPhoto.provider.chatGPT" = "ChatGPT plan (Plus or Pro)";
 "experimental.treatmentsActivity" = "Activity";
 "experimental.healthActivity.title" = "Apple Health activity";
-"experimental.healthActivity.introduction" = "Experimental and not yet tried on a real phone. Reads your workouts, steps and heart rate from Apple Health. Finished workouts become exercise treatments, with an intensity, that the forecast takes into account. Steps and heart rate are drawn along the bottom of the Home chart. Nothing is written to Apple Health.";
+"experimental.healthActivity.introduction" = "Experimental and not yet tried on a real phone. Reads your workouts, steps, heart rate and blood pressure from Apple Health. Finished workouts become exercise treatments, with an intensity, that the forecast takes into account. Steps, heart rate and blood pressure are drawn along the bottom of the Home chart, blood pressure also in the Treatments list, and resting heart rate in Statistics. Nothing is written to Apple Health.";
 "experimental.healthActivity.never" = "Not yet";
 "experimental.healthActivity.workouts" = "Workouts as exercise";
 "experimental.healthActivity.showSteps" = "Steps on the chart";
@@ -1325,13 +1327,24 @@
 "experimental.healthActivity.imported" = "Workouts imported";
 "experimental.healthActivity.problem" = "Problem";
 "experimental.healthActivity.importNow" = "Read workouts now";
-"experimental.healthActivity.footer" = "Workouts as exercise reads the finished workouts of the last 14 days when the app opens and about every five minutes while glucose readings arrive, and logs each new one as an exercise treatment starting when the workout started. Its intensity comes from the workout's average METs when it has them (light under 3, vigorous from 6), otherwise from the kind of activity. A workout is skipped when an exercise entry already covers its time, and one you delete or edit is never imported again. Imported workouts are treatments like any other and go to Nightscout with the others. Steps and heart rate are only drawn, never stored or used for the forecast. Apple Health cannot be read while the phone is locked, and it never tells an app whether reading was allowed: if nothing appears, open Settings > Health > Data Access & Devices > xDrip and allow Workouts, Steps and Heart Rate.";
+"experimental.healthActivity.footer" = "Workouts as exercise reads the finished workouts of the last 14 days when the app opens and about every five minutes while glucose readings arrive, and logs each new one as an exercise treatment starting when the workout started. Its intensity comes from the workout's average METs when it has them (light under 3, vigorous from 6), otherwise from the kind of activity. A workout is skipped when an exercise entry already covers its time, and one you delete or edit is never imported again. Imported workouts are treatments like any other and go to Nightscout with the others. Steps and heart rate are only drawn, never stored or used for the forecast. Blood pressure shows the measurements in Apple Health, with the pulse the same app recorded within a minute, and resting heart rate shows one value a day; both are only shown. Apple Health cannot be read while the phone is locked, and it never tells an app whether reading was allowed: if nothing appears, open Settings > Health > Data Access & Devices > xDrip and allow Workouts, Steps, Heart Rate, Blood Pressure and Resting Heart Rate. iOS 26.5 can leave Blood Pressure out of the permission sheet; turn it on there.";
 "experimental.healthActivity.problemRead" = "Apple Health could not be read. It cannot be read while the phone is locked.";
 "experimental.healthActivity.problemSave" = "The workouts could not be saved.";
 "experimental.healthActivity.steps" = "Steps";
 "experimental.healthActivity.heartRate" = "Heart rate";
 "experimental.healthActivity.heartRateValue" = "%@ bpm";
 "experimental.healthActivity.stepsValue" = "%@ steps/min";
+"experimental.healthActivity.showBloodPressure" = "Blood pressure in list and chart";
+"experimental.healthActivity.showRestingHeartRate" = "Resting heart rate in Statistics";
+"experimental.healthActivity.bloodPressure" = "Blood pressure";
+"experimental.healthActivity.bloodPressureValue" = "%@ mmHg";
+"experimental.healthActivity.mmHg" = "mmHg";
+"experimental.healthActivity.restingHeartRate" = "Resting heart rate";
+"experimental.healthActivity.restingHeartRate.days" = "Days with a value";
+"experimental.healthActivity.restingHeartRate.same" = "Same as the %d days before";
+"experimental.healthActivity.restingHeartRate.change" = "%@ vs. the %d days before";
+"experimental.healthActivity.restingHeartRate.footer" = "Resting heart rate from Apple Health, mostly recorded by an Apple Watch. A day with several values counts as their average.";
+"experimental.healthActivity.restingHeartRate.empty" = "Apple Health has no resting heart rate for this period. If you expect some, allow Resting Heart Rate for xDrip in Settings > Health > Data Access & Devices.";
 "experimental.smartAlerting" = "Smart alarms";
 "experimental.alertsSmartFooter" = "Smart alarms (xDrip+ smart alerting): a Low or High alarm is not raised while glucose is already moving back out of its zone. A Low is skipped when glucose has risen by more than 4 mg/dL (0.2 mmol/L) in the last 5 minutes or by more than 10 mg/dL (0.6 mmol/L) in the last 10; a High when it has fallen by more than 1 mg/dL (0.06 mmol/L) in 5 minutes or by more than 2 mg/dL (0.1 mmol/L) in 10. The change is measured over 5 and 10 minutes whatever the sensor's interval, so a sensor that reads every minute and one that reads every 5 minutes mean the same. Nothing is snoozed: the next reading decides again, so the alarm comes as usual when glucose stops recovering. Very Low and Very High always alarm, and so does a Low or High when there are not enough recent readings to see the trend. The High limits are small: a High alarm is skipped as soon as glucose falls at all.";
 

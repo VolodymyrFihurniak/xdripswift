@@ -2872,7 +2872,8 @@ enum ExperimentalChartInputs {
                 defaults.experimentalPredictionAdaptive.description, defaults.experimentalDoseHintsEnabled.description,
                 defaults.experimentalDoseTargetMgDl.description, defaults.experimentalDoseHintCorrectInRange.description,
                 defaults.experimentalPredictionBlend.description, defaults.experimentalPredictionRange.description,
-                defaults.healthActivityShowsSteps.description, defaults.healthActivityShowsHeartRate.description].joined(separator: "|")
+                defaults.healthActivityShowsSteps.description, defaults.healthActivityShowsHeartRate.description,
+                defaults.healthActivityShowsBloodPressure.description].joined(separator: "|")
     }
 
     /// How far back insulin can still be acting: two days, or eight for a once-weekly basal.
@@ -2940,6 +2941,12 @@ enum ExperimentalChartInputs {
                                                            wantsHeartRate: defaults.healthActivityShowsHeartRate, now: now)
             plots.steps = activity.steps
             plots.heartRate = activity.heartRate
+        }
+        if showsInsulin, defaults.healthActivityShowsBloodPressure {
+            plots.bloodPressure = await HealthBloodPressure.load(from: dataStart, to: dataEnd).map {
+                GlucoseChartExperimentalPlots.BloodPressurePoint(id: $0.id, date: $0.date, systolic: $0.systolic,
+                                                                 diastolic: $0.diastolic, pulse: $0.pulse)
+            }
         }
         let model = ExperimentalPredictionModel(defaults: defaults)
         let atPresent = chartState.endDate.timeIntervalSince(now) > -ConstantsGlucoseChartSwiftUI.experimentalPredictionPresentTolerance

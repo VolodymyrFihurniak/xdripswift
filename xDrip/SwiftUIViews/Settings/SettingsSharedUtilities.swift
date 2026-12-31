@@ -983,6 +983,12 @@ struct SettingsListView: View {
             },
             refresh: { listModel.reload(.all) }
         ))
+        .modifier(ExperimentalBodyWeightSettingsRefresh(
+            isRelevant: listModel.sections.contains { section in
+                section.section().rows.contains { $0.id == "experimental.prediction.bodyWeight" }
+            },
+            refresh: { listModel.reload(.all) }
+        ))
     }
 }
 

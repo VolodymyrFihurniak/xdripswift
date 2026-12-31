@@ -2,10 +2,13 @@
 //  HealthKitActivity.swift
 //  xdrip
 //
-//  Apple Health activity. Finished workouts become Exercise treatments (with an intensity), and
-//  steps and heart rate are drawn on the Home chart. Counterpart of JugglucoNG's Health Connect
-//  journal activity sync (`HealthConnectActivityImporter`). Read only: nothing is written to
-//  Apple Health, and the glucose export in `HealthKitManager` is untouched.
+//  Apple Health activity. Finished workouts become Exercise treatments (with an intensity), steps
+//  and heart rate are drawn on the Home chart, and the newest weigh-in becomes the body weight of the
+//  insulin curves. Blood pressure is shown in the Treatments list and on the chart, resting heart rate
+//  in Statistics. Counterpart of JugglucoNG's Health Connect journal activity sync and, for the weight,
+//  blood pressure and resting heart rate, Glucy's (`HealthConnectActivityImporter`,
+//  `HealthConnectBloodPressure`, `HealthConnectHeartRate`). Read only: nothing is written to Apple
+//  Health, and the glucose export in `HealthKitManager` is untouched.
 //
 //  Never compiled outside the CI, never tried on a phone or with an Apple Watch.
 //
@@ -27,6 +30,15 @@ enum HealthActivityKey {
     static let lastSync = "healthActivityLastSync"
     static let importedCount = "healthActivityImportedCount"
     static let lastProblem = "healthActivityLastProblem"
+    /// The body weight switch, and the weigh-in it applied last: its date and weight.
+    static let weight = "healthActivityWeightEnabled"
+    static let weightSampleDate = "healthActivityWeightSampleDate"
+    static let weightSampleKg = "healthActivityWeightSampleKg"
+    /// Blood pressure in the Treatments list and on the Home chart, and its filter in the list.
+    static let bloodPressure = "healthActivityShowBloodPressure"
+    static let bloodPressureInList = "healthActivityBloodPressureInList"
+    /// Resting heart rate in Statistics.
+    static let restingHeartRate = "healthActivityShowRestingHeartRate"
 }
 
 extension UserDefaults {
@@ -44,6 +56,30 @@ extension UserDefaults {
     var healthActivityShowsHeartRate: Bool {
         get { bool(forKey: HealthActivityKey.heartRate) }
         set { set(newValue, forKey: HealthActivityKey.heartRate) }
+    }
+
+    /// Settings > Experimental features > Glucose prediction > Weight from Apple Health. Off by default.
+    var healthActivityWeightEnabled: Bool {
+        get { bool(forKey: HealthActivityKey.weight) }
+        set { set(newValue, forKey: HealthActivityKey.weight) }
+    }
+
+    /// Settings > Experimental features > Treatments and devices > Apple Health activity. Off by default.
+    var healthActivityShowsBloodPressure: Bool {
+        get { bool(forKey: HealthActivityKey.bloodPressure) }
+        set { set(newValue, forKey: HealthActivityKey.bloodPressure) }
+    }
+
+    /// The blood pressure filter of the Treatments list; on until it is switched off there.
+    var healthActivityShowsBloodPressureInList: Bool {
+        get { object(forKey: HealthActivityKey.bloodPressureInList) as? Bool ?? true }
+        set { set(newValue, forKey: HealthActivityKey.bloodPressureInList) }
+    }
+
+    /// Settings > Experimental features > Treatments and devices > Apple Health activity. Off by default.
+    var healthActivityShowsRestingHeartRate: Bool {
+        get { bool(forKey: HealthActivityKey.restingHeartRate) }
+        set { set(newValue, forKey: HealthActivityKey.restingHeartRate) }
     }
 }
 
@@ -178,6 +214,43 @@ enum HealthActivityLedger {
     }
 }
 
+// MARK: - Body weight
+
+/// The newest weigh-in in Apple Health replaces the body weight of the insulin curves, as Glucy's
+/// `HealthConnectActivityImporter.syncLatestWeight` does with Health Connect. A weigh-in is applied
+/// once, so a weight typed afterwards stays until the next, newer weigh-in.
+enum HealthWeightImport {
+    /// Glucy `WEIGHT_IMPORT_MAX_AGE_DAYS`: an older weigh-in does not replace what is entered.
+    static let maximumAgeSeconds: TimeInterval = 30 * 24 * 60 * 60
+
+    /// The weight to store, or nil when `kg` is implausible, older than 30 days or not newer than
+    /// the weigh-in applied last.
+    static func weightToApply(kg: Double, date: Date, lastApplied: Date?, now: Date) -> Double? {
+        guard kg.isFinite, ExperimentalPredictionModel.bodyWeightRange.contains(kg),
+              date > (lastApplied ?? .distantPast),
+              date >= now.addingTimeInterval(-maximumAgeSeconds) else { return nil }
+        return kg
+    }
+
+    /// Stores the weigh-in as the body weight when `weightToApply` allows it, and remembers it.
+    @discardableResult
+    static func apply(kg: Double, date: Date, defaults: UserDefaults = .standard, now: Date = Date()) -> Bool {
+        let lastApplied = defaults.object(forKey: HealthActivityKey.weightSampleDate) as? Date
+        guard let weight = weightToApply(kg: kg, date: date, lastApplied: lastApplied, now: now) else { return false }
+        defaults.experimentalBodyWeightKg = weight
+        defaults.set(date, forKey: HealthActivityKey.weightSampleDate)
+        defaults.set(weight, forKey: HealthActivityKey.weightSampleKg)
+        return true
+    }
+
+    /// Whether the stored body weight is the one Apple Health gave.
+    static func storedWeightIsFromHealth(defaults: UserDefaults = .standard) -> Bool {
+        guard let stored = defaults.experimentalBodyWeightKg,
+              let imported = (defaults.object(forKey: HealthActivityKey.weightSampleKg) as? NSNumber)?.doubleValue else { return false }
+        return stored == imported
+    }
+}
+
 /// Why the last import failed; the settings screen names it.
 enum HealthActivityProblem: String {
     case read
@@ -248,14 +321,35 @@ enum HealthActivityAccess {
         return types
     }
 
+    /// Asked for on its own, only when the weight switch is turned on.
+    static func weightReadTypes() -> Set<HKObjectType> {
+        guard let bodyMass = HKObjectType.quantityType(forIdentifier: .bodyMass) else { return [] }
+        return [bodyMass]
+    }
+
+    /// Asked for on its own, only when the blood pressure switch is turned on; the heart rates give the
+    /// pulse a cuff records with a measurement. Apple Health wants the two quantities, never the pair.
+    static func bloodPressureReadTypes() -> Set<HKObjectType> {
+        let identifiers: [HKQuantityTypeIdentifier] = [.bloodPressureSystolic, .bloodPressureDiastolic,
+                                                       .heartRate, .restingHeartRate]
+        let types: [HKObjectType] = identifiers.compactMap { HKObjectType.quantityType(forIdentifier: $0) }
+        return Set(types)
+    }
+
+    /// Asked for on its own, only when the resting heart rate switch is turned on.
+    static func restingHeartRateReadTypes() -> Set<HKObjectType> {
+        guard let resting = HKObjectType.quantityType(forIdentifier: .restingHeartRate) else { return [] }
+        return [resting]
+    }
+
     /// Shows Apple Health's permission sheet once; later calls only report. iOS never says whether a read
     /// was allowed, so the answer means "the request went through", not "access granted".
-    static func requestReadAccess(completion: @escaping (Bool) -> Void) {
-        guard isAvailable else {
+    static func requestReadAccess(_ types: Set<HKObjectType> = HealthActivityAccess.readTypes(), completion: @escaping (Bool) -> Void) {
+        guard isAvailable, !types.isEmpty else {
             completion(false)
             return
         }
-        HKHealthStore().requestAuthorization(toShare: nil, read: readTypes()) { success, _ in
+        HKHealthStore().requestAuthorization(toShare: nil, read: types) { success, _ in
             DispatchQueue.main.async { completion(success) }
         }
     }
@@ -265,6 +359,19 @@ enum HealthActivityAccess {
         requestReadAccess { _ in
             NotificationCenter.default.post(name: .healthActivityImportRequested, object: nil)
         }
+    }
+
+    /// The person turned the weight switch on: ask for access to the weight, then read.
+    static func weightSettingTurnedOn() {
+        requestReadAccess(weightReadTypes()) { _ in
+            NotificationCenter.default.post(name: .healthActivityImportRequested, object: nil)
+        }
+    }
+
+    /// The person turned a blood pressure or resting heart rate switch on. Those are read when the list,
+    /// the chart or Statistics show them, so there is nothing to read here.
+    static func displaySettingTurnedOn(_ types: Set<HKObjectType>) {
+        requestReadAccess(types) { _ in }
     }
 
     /// What the activity type alone suggests about the effort.
@@ -295,9 +402,10 @@ enum HealthActivityAccess {
 
 // MARK: - Importer
 
-/// Reads the finished workouts of the last 14 days when the app becomes active, when a new glucose
-/// reading arrives (at most every five minutes) and when the settings screen asks, and turns the new ones
-/// into Exercise treatments. HealthKit cannot be read while the phone is locked, so a pass then does nothing.
+/// Reads the finished workouts of the last 14 days and the newest weigh-in when the app becomes active,
+/// when a new glucose reading arrives (at most every five minutes) and when a setting asks, turns the new
+/// workouts into Exercise treatments and a new weigh-in into the body weight. HealthKit cannot be read
+/// while the phone is locked, so a pass then does nothing.
 final class HealthKitActivityManager: NSObject {
     private let coreDataManager: CoreDataManager
     private lazy var healthStore = HKHealthStore()
@@ -305,6 +413,7 @@ final class HealthKitActivityManager: NSObject {
     /// Main thread only.
     private var isReading = false
     private var lastAttempt: Date?
+    private var lastWeightAttempt: Date?
 
     init(coreDataManager: CoreDataManager) {
         self.coreDataManager = coreDataManager
@@ -322,12 +431,18 @@ final class HealthKitActivityManager: NSObject {
     @objc private func syncWhenDue() { sync(force: false) }
     @objc private func syncNow() { sync(force: true) }
 
-    /// Reads the workouts and imports the new ones; does nothing while the setting is off.
+    /// Reads what the switches ask for: the workouts and the newest weigh-in.
     func sync(force: Bool, now: Date = Date()) {
         if !Thread.isMainThread {
             DispatchQueue.main.async { [weak self] in self?.sync(force: force, now: now) }
             return
         }
+        syncWorkouts(force: force, now: now)
+        syncWeight(force: force, now: now)
+    }
+
+    /// Reads the workouts and imports the new ones; does nothing while the setting is off.
+    private func syncWorkouts(force: Bool, now: Date) {
         // A read that never answered must not block every later pass.
         if isReading, let last = lastAttempt, now.timeIntervalSince(last) > 120 { isReading = false }
         guard UserDefaults.standard.healthActivityWorkoutsEnabled, HealthActivityAccess.isAvailable, !isReading,
@@ -341,6 +456,30 @@ final class HealthKitActivityManager: NSObject {
                                   sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]) { [weak self] _, samples, error in
             let workouts = error == nil ? (samples as? [HKWorkout])?.map { HealthActivityAccess.sample(from: $0) } : nil
             DispatchQueue.main.async { self?.finishReading(workouts, now: now) }
+        }
+        healthStore.execute(query)
+    }
+
+    /// Reads the newest weigh-in; does nothing while the switch is off. A repeated pass is harmless,
+    /// `HealthWeightImport` applies a weigh-in only once.
+    private func syncWeight(force: Bool, now: Date) {
+        guard UserDefaults.standard.healthActivityWeightEnabled, HealthActivityAccess.isAvailable,
+              UIApplication.shared.isProtectedDataAvailable,
+              let type = HKObjectType.quantityType(forIdentifier: .bodyMass) else { return }
+        if !force, let last = lastWeightAttempt, now.timeIntervalSince(last) < HealthActivityRules.minimumSyncInterval { return }
+        lastWeightAttempt = now
+        // Glucy `TimeRangeFilter.before(now)`: a weigh-in dated ahead is not the newest one.
+        let predicate = HKQuery.predicateForSamples(withStart: nil, end: now, options: .strictEndDate)
+        let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: 1,
+                                  sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]) { [weak self] _, samples, _ in
+            guard let sample = samples?.first as? HKQuantitySample else { return }
+            let kg = sample.quantity.doubleValue(for: HKUnit.gramUnit(with: .kilo))
+            let date = sample.endDate
+            DispatchQueue.main.async {
+                guard let self, UserDefaults.standard.healthActivityWeightEnabled,
+                      HealthWeightImport.apply(kg: kg, date: date, now: now) else { return }
+                trace("body weight taken from Apple Health", log: self.log, category: ConstantsLog.categoryHealthKitActivity, type: .info)
+            }
         }
         healthStore.execute(query)
     }
@@ -449,5 +588,238 @@ enum HealthActivitySeries {
             }
             store.execute(query)
         }
+    }
+}
+
+// MARK: - Blood pressure
+
+/// One blood pressure measurement from Apple Health, with the pulse its device recorded with it.
+/// Read only, as in Glucy: a correction or deletion in the source app shows on the next read.
+struct HealthBloodPressureReading: Identifiable, Hashable {
+    /// The Apple Health sample's UUID.
+    let id: String
+    let date: Date
+    let systolic: Int
+    let diastolic: Int
+    /// The app or device that recorded it, as Apple Health names it.
+    let sourceName: String
+    /// Its bundle identifier: only a pulse of the same source belongs to the measurement.
+    let sourceID: String
+    var pulse: Int?
+
+    var valueText: String { "\(systolic)/\(diastolic)" }
+}
+
+/// A heart rate that may be the pulse of a measurement.
+struct HealthPulseSample: Equatable {
+    let id: String
+    let date: Date
+    let bpm: Int
+    let sourceID: String
+}
+
+enum HealthBloodPressureRules {
+    /// Glucy `HealthConnectBloodPressure`: values outside these, or a diastolic at or above the systolic,
+    /// are not a measurement.
+    static let systolicRange = 40...300
+    static let diastolicRange = 20...200
+    /// Glucy `pairRestingPulsesToBloodPressure`.
+    static let pulseRange = 25...250
+    static let pulseWindowSeconds: TimeInterval = 60
+
+    /// Rounded half up, as Glucy does; nil outside `range`.
+    static func whole(_ value: Double, in range: ClosedRange<Int>) -> Int? {
+        guard value.isFinite, value > -1, value < 1000 else { return nil }
+        let rounded = Int(value.rounded())
+        return range.contains(rounded) ? rounded : nil
+    }
+
+    /// A measurement from the values Apple Health stores, in mmHg; nil when it is not plausible.
+    static func reading(id: String, date: Date, systolic: Double, diastolic: Double, sourceName: String,
+                        sourceID: String) -> HealthBloodPressureReading? {
+        guard let high = whole(systolic, in: systolicRange), let low = whole(diastolic, in: diastolicRange),
+              low < high else { return nil }
+        return HealthBloodPressureReading(id: id, date: date, systolic: high, diastolic: low, sourceName: sourceName,
+                                          sourceID: sourceID)
+    }
+
+    /// Each measurement gets the pulse its own source recorded within a minute of it. The closest pairs are
+    /// matched first and a pulse is used once, so one pulse never counts for two measurements.
+    static func pairing(_ readings: [HealthBloodPressureReading], with pulses: [HealthPulseSample]) -> [HealthBloodPressureReading] {
+        var result = readings
+        for index in result.indices { result[index].pulse = nil }
+        let candidates = pulses.filter { pulseRange.contains($0.bpm) && !$0.sourceID.isEmpty }
+        var pairs: [(delta: TimeInterval, reading: Int, pulse: Int)] = []
+        for (readingIndex, reading) in result.enumerated() where !reading.sourceID.isEmpty {
+            for (pulseIndex, pulse) in candidates.enumerated() where pulse.sourceID == reading.sourceID {
+                let delta = abs(pulse.date.timeIntervalSince(reading.date))
+                if delta <= pulseWindowSeconds { pairs.append((delta, readingIndex, pulseIndex)) }
+            }
+        }
+        pairs.sort { first, second in
+            if first.delta != second.delta { return first.delta < second.delta }
+            let one = result[first.reading], other = result[second.reading]
+            if one.date != other.date { return one.date < other.date }
+            let onePulse = candidates[first.pulse], otherPulse = candidates[second.pulse]
+            if onePulse.date != otherPulse.date { return onePulse.date < otherPulse.date }
+            if one.id != other.id { return one.id < other.id }
+            return onePulse.id < otherPulse.id
+        }
+        var used = Set<Int>()
+        for pair in pairs where result[pair.reading].pulse == nil && !used.contains(pair.pulse) {
+            result[pair.reading].pulse = candidates[pair.pulse].bpm
+            used.insert(pair.pulse)
+        }
+        return result
+    }
+}
+
+/// Reads the measurements for the Treatments list and the chart.
+enum HealthBloodPressure {
+    private static let store = HKHealthStore()
+
+    /// The measurements of `start...end`, oldest first, each with its pulse. Empty when Apple Health is
+    /// unavailable, the phone is locked or read access was not given (iOS answers a refused read like an
+    /// empty store).
+    static func load(from start: Date, to end: Date) async -> [HealthBloodPressureReading] {
+        guard HKHealthStore.isHealthDataAvailable(), end > start,
+              let pressure = HKObjectType.correlationType(forIdentifier: .bloodPressure),
+              let systolic = HKObjectType.quantityType(forIdentifier: .bloodPressureSystolic),
+              let diastolic = HKObjectType.quantityType(forIdentifier: .bloodPressureDiastolic) else { return [] }
+        let unit = HKUnit.millimeterOfMercury()
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        let readings = await samples(pressure, matching: predicate).compactMap { sample -> HealthBloodPressureReading? in
+            guard let correlation = sample as? HKCorrelation,
+                  let high = correlation.objects(for: systolic).first as? HKQuantitySample,
+                  let low = correlation.objects(for: diastolic).first as? HKQuantitySample else { return nil }
+            let source = correlation.sourceRevision.source
+            return HealthBloodPressureRules.reading(id: correlation.uuid.uuidString, date: correlation.startDate,
+                                                    systolic: high.quantity.doubleValue(for: unit),
+                                                    diastolic: low.quantity.doubleValue(for: unit),
+                                                    sourceName: source.name, sourceID: source.bundleIdentifier)
+        }
+        guard !readings.isEmpty else { return [] }
+        let near = await pulses(around: readings)
+        return HealthBloodPressureRules.pairing(readings, with: near)
+    }
+
+    /// The heart rates recorded within a minute of a measurement. A cuff's app may save its pulse as a
+    /// heart rate or, as Glucy expects it, as a resting heart rate, so both are read.
+    private static func pulses(around readings: [HealthBloodPressureReading]) async -> [HealthPulseSample] {
+        let window = HealthBloodPressureRules.pulseWindowSeconds
+        let around = readings.map {
+            HKQuery.predicateForSamples(withStart: $0.date.addingTimeInterval(-window), end: $0.date.addingTimeInterval(window),
+                                        options: [])
+        }
+        let perMinute = HKUnit.count().unitDivided(by: HKUnit.minute())
+        let predicate = NSCompoundPredicate(orPredicateWithSubpredicates: around)
+        var result: [HealthPulseSample] = []
+        for identifier in [HKQuantityTypeIdentifier.heartRate, .restingHeartRate] {
+            guard let type = HKObjectType.quantityType(forIdentifier: identifier) else { continue }
+            let found = await samples(type, matching: predicate)
+            result += found.compactMap { sample -> HealthPulseSample? in
+                guard let quantity = (sample as? HKQuantitySample)?.quantity,
+                      let bpm = HealthBloodPressureRules.whole(quantity.doubleValue(for: perMinute),
+                                                               in: HealthBloodPressureRules.pulseRange) else { return nil }
+                return HealthPulseSample(id: sample.uuid.uuidString, date: sample.startDate, bpm: bpm,
+                                         sourceID: sample.sourceRevision.source.bundleIdentifier)
+            }
+        }
+        return result
+    }
+
+    private static func samples(_ type: HKSampleType, matching predicate: NSPredicate) async -> [HKSample] {
+        await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit,
+                                      sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)]) { _, samples, _ in
+                continuation.resume(returning: samples ?? [])
+            }
+            store.execute(query)
+        }
+    }
+}
+
+// MARK: - Resting heart rate
+
+/// One day's resting heart rate: the average of the values Apple Health has for it.
+struct HealthRestingHeartRateDay: Equatable, Identifiable {
+    /// The day's midnight.
+    let day: Date
+    let bpm: Double
+    var id: Date { day }
+}
+
+struct HealthRestingHeartRateSummary: Equatable {
+    /// The days of the period with a value, oldest first.
+    let days: [HealthRestingHeartRateDay]
+    let average: Double
+    let lowest: Double
+    let highest: Double
+    /// The average of the period before, when both have enough days to compare.
+    let previousAverage: Double?
+}
+
+enum HealthRestingHeartRate {
+    static let plausible = 25.0...250.0
+    /// A comparison needs this many days in each period, and the one before at least 60 % as many as this one.
+    static let minimumComparisonDays = 3
+
+    struct Window: Equatable {
+        /// The midnight the period before starts at, and this period's.
+        let previousStart: Date
+        let start: Date
+        /// The midnight after the last day.
+        let end: Date
+    }
+
+    private static let store = HKHealthStore()
+
+    /// Whole calendar days: as many as the statistics period has, ending with its last one.
+    static func window(periodStart: Date, periodEnd: Date, calendar: Calendar) -> Window? {
+        let days = max(1, Int((periodEnd.timeIntervalSince(periodStart) / 86_400).rounded()))
+        let last = calendar.startOfDay(for: periodEnd.addingTimeInterval(-1))
+        guard let start = calendar.date(byAdding: .day, value: 1 - days, to: last),
+              let previousStart = calendar.date(byAdding: .day, value: -days, to: start),
+              let end = calendar.date(byAdding: .day, value: 1, to: last) else { return nil }
+        return Window(previousStart: previousStart, start: start, end: end)
+    }
+
+    /// nil when this period has no value.
+    static func summary(of days: [HealthRestingHeartRateDay], in window: Window) -> HealthRestingHeartRateSummary? {
+        let usable = days.filter { plausible.contains($0.bpm) }
+        let current = usable.filter { $0.day >= window.start && $0.day < window.end }.sorted { $0.day < $1.day }
+        let previous = usable.filter { $0.day >= window.previousStart && $0.day < window.start }
+        let values = current.map(\.bpm)
+        guard let lowest = values.min(), let highest = values.max() else { return nil }
+        let comparable = current.count >= minimumComparisonDays && previous.count >= minimumComparisonDays
+            && previous.count * 10 >= current.count * 6
+        return HealthRestingHeartRateSummary(days: current, average: mean(values), lowest: lowest, highest: highest,
+                                             previousAverage: comparable ? mean(previous.map(\.bpm)) : nil)
+    }
+
+    private static func mean(_ values: [Double]) -> Double {
+        values.reduce(0, +) / Double(values.count)
+    }
+
+    /// The summary of the period and of the one before it; nil when the period has no value, or Apple
+    /// Health cannot be read.
+    static func load(periodStart: Date, periodEnd: Date, calendar: Calendar = .current) async -> HealthRestingHeartRateSummary? {
+        guard HKHealthStore.isHealthDataAvailable(),
+              let type = HKObjectType.quantityType(forIdentifier: .restingHeartRate),
+              let period = window(periodStart: periodStart, periodEnd: periodEnd, calendar: calendar) else { return nil }
+        let predicate = HKQuery.predicateForSamples(withStart: period.previousStart, end: period.end, options: .strictStartDate)
+        let perMinute = HKUnit.count().unitDivided(by: HKUnit.minute())
+        let days: [HealthRestingHeartRateDay] = await withCheckedContinuation { continuation in
+            let query = HKStatisticsCollectionQuery(quantityType: type, quantitySamplePredicate: predicate, options: .discreteAverage,
+                                                    anchorDate: period.start, intervalComponents: DateComponents(day: 1))
+            query.initialResultsHandler = { _, collection, _ in
+                let buckets = collection?.statistics() ?? []
+                continuation.resume(returning: buckets.compactMap { bucket in
+                    bucket.averageQuantity().map { HealthRestingHeartRateDay(day: bucket.startDate, bpm: $0.doubleValue(for: perMinute)) }
+                })
+            }
+            store.execute(query)
+        }
+        return summary(of: days, in: period)
     }
 }

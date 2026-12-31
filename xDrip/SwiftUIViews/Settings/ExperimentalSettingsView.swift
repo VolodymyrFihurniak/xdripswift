@@ -152,6 +152,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             detail: {
                 let defaults = UserDefaults.standard
                 return defaults.healthActivityWorkoutsEnabled || defaults.healthActivityShowsSteps || defaults.healthActivityShowsHeartRate
+                    || defaults.healthActivityShowsBloodPressure || defaults.healthActivityShowsRestingHeartRate
                     ? Texts_Common.on : Texts_Common.off
             },
             settingsScreen: { ExperimentalSettingsViewModel.healthActivityScreen }
@@ -209,7 +210,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
 
     static var healthActivityScreen: SettingsScreen {
         SettingsScreen(title: ExperimentalTexts.text("healthActivity.title", "Apple Health activity"),
-                       introduction: { ExperimentalTexts.text("healthActivity.introduction", "Experimental and not yet tried on a real phone. Reads your workouts, steps and heart rate from Apple Health. Finished workouts become exercise treatments, with an intensity, that the forecast takes into account. Steps and heart rate are drawn along the bottom of the Home chart. Nothing is written to Apple Health.") },
+                       introduction: { ExperimentalTexts.text("healthActivity.introduction", "Experimental and not yet tried on a real phone. Reads your workouts, steps, heart rate and blood pressure from Apple Health. Finished workouts become exercise treatments, with an intensity, that the forecast takes into account. Steps, heart rate and blood pressure are drawn along the bottom of the Home chart, blood pressure also in the Treatments list, and resting heart rate in Statistics. Nothing is written to Apple Health.") },
                        providers: { [ExperimentalSettingsViewModel(group: .healthActivity)] })
     }
 
@@ -424,6 +425,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                 })
                             })),
                 bodyWeightRow(),
+                bodyWeightFromHealthRow(),
                 SettingsRow(id: "experimental.prediction.macros", title: ExperimentalTexts.text("predictionMacros", "Protein and fat"),
                             control: .toggle(isOn: { UserDefaults.standard.experimentalPredictionMacrosEnabled },
                                              setIsOn: { UserDefaults.standard.experimentalPredictionMacrosEnabled = $0 })),
@@ -552,6 +554,20 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                              setIsOn: { isOn in
                                                  UserDefaults.standard.healthActivityShowsHeartRate = isOn
                                                  if isOn { HealthActivityAccess.settingTurnedOn() }
+                                             }),
+                            isEnabled: available),
+                SettingsRow(id: "experimental.healthActivity.bloodPressure", title: ExperimentalTexts.text("healthActivity.showBloodPressure", "Blood pressure in list and chart"),
+                            control: .toggle(isOn: { UserDefaults.standard.healthActivityShowsBloodPressure },
+                                             setIsOn: { isOn in
+                                                 UserDefaults.standard.healthActivityShowsBloodPressure = isOn
+                                                 if isOn { HealthActivityAccess.displaySettingTurnedOn(HealthActivityAccess.bloodPressureReadTypes()) }
+                                             }),
+                            isEnabled: available),
+                SettingsRow(id: "experimental.healthActivity.restingHeartRate", title: ExperimentalTexts.text("healthActivity.showRestingHeartRate", "Resting heart rate in Statistics"),
+                            control: .toggle(isOn: { UserDefaults.standard.healthActivityShowsRestingHeartRate },
+                                             setIsOn: { isOn in
+                                                 UserDefaults.standard.healthActivityShowsRestingHeartRate = isOn
+                                                 if isOn { HealthActivityAccess.displaySettingTurnedOn(HealthActivityAccess.restingHeartRateReadTypes()) }
                                              }),
                             isEnabled: available)
             ]
@@ -728,13 +744,18 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         let current = UserDefaults.standard.experimentalBodyWeightKg
         let rangeText = String(format: ExperimentalTexts.text("numberRange", "From %@ to %@ %@."),
                                Self.numberText(range.lowerBound, fractionDigits: 0), Self.numberText(range.upperBound, fractionDigits: 0), "kg")
+        let source = HealthWeightImport.storedWeightIsFromHealth() ? ", " + HealthActivityRules.enteredBy : ""
+        var message = rangeText + " " + ExperimentalTexts.text("bodyWeightMessage", "Leave empty to use the study's reference dose.")
+        if UserDefaults.standard.healthActivityWeightEnabled {
+            message += " " + ExperimentalTexts.text("bodyWeightHealthNote", "A newer weigh-in in Apple Health replaces what you enter.")
+        }
         return SettingsRow(id: "experimental.prediction.bodyWeight", title: ExperimentalTexts.text("bodyWeight", "Body weight"),
-                           detail: current.map { "\(Self.numberText($0, fractionDigits: 1)) kg" } ?? ExperimentalTexts.text("notSet", "Not set"),
+                           detail: current.map { "\(Self.numberText($0, fractionDigits: 1)) kg" + source } ?? ExperimentalTexts.text("notSet", "Not set"),
                            accessory: .disclosure, reloadScope: .all,
                            action: .textEntry {
                                SettingsTextEntryContent(
                                    title: ExperimentalTexts.text("bodyWeight", "Body weight"),
-                                   message: rangeText + " " + ExperimentalTexts.text("bodyWeightMessage", "Leave empty to use the study's reference dose."),
+                                   message: message,
                                    keyboardType: .decimalPad, text: current.map { Self.numberText($0, fractionDigits: 1) }, placeholder: nil,
                                    fieldTitle: nil, unitText: "kg", actionTitle: Texts_Common.Ok, cancelTitle: Texts_Common.Cancel,
                                    action: { entered in
@@ -749,6 +770,17 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                        return nil
                                    })
                            })
+    }
+
+    /// Keeps the body weight up to date from Apple Health, as Glucy does from Health Connect.
+    private func bodyWeightFromHealthRow() -> SettingsRow {
+        SettingsRow(id: "experimental.prediction.bodyWeightHealth", title: ExperimentalTexts.text("bodyWeightHealth", "Weight from Apple Health"),
+                    control: .toggle(isOn: { UserDefaults.standard.healthActivityWeightEnabled },
+                                     setIsOn: { isOn in
+                                         UserDefaults.standard.healthActivityWeightEnabled = isOn
+                                         if isOn { HealthActivityAccess.weightSettingTurnedOn() }
+                                     }),
+                    isEnabled: HealthActivityAccess.isAvailable, reloadScope: .all)
     }
 
     private func insulinRow(id: String, title: String, choices: [InsulinProfile], selected: @escaping () -> InsulinProfile,
@@ -874,7 +906,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             return ExperimentalTexts.text("predictionAdaptiveFooter", "Draws a forecast learned from your own readings instead of the standard one, dotted, up to two hours. It learns from the last four weeks, relearns once a day and needs two days of readings; it reads logged insulin and carbs only when that makes it more accurate on your own last two days. Until it is ready, after a gap or a new sensor's first hour, or while it is not better than no change, the standard forecast without the trend is drawn. The predicted low alert and Nightscout keep using the standard forecast.")
                 + "\n\n" + ExperimentalTexts.text("predictionBlendFooter", "Combine by accuracy mixes the adaptive and the standard forecast, horizon by horizon, giving more weight to the one whose recorded error has been smaller. It needs Record accuracy and at least 36 compared forecasts of each at 15, 30, 60 and 120 minutes; until then the adaptive forecast alone is drawn.")
         case .predictionModel:
-            return ExperimentalTexts.text("predictionModelFooter", "Insulin sensitivity: how far one unit lowers glucose. Carb ratio: grams covered by one unit. Absorption sets how long carbs take to act. Periods change these by time of day; each treatment uses the values in force when it was logged. Body weight sharpens curves measured per kilogram (Fiasp, Levemir, regular insulin). Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.")
+            return ExperimentalTexts.text("predictionModelFooter", "Insulin sensitivity: how far one unit lowers glucose. Carb ratio: grams covered by one unit. Absorption sets how long carbs take to act. Periods change these by time of day; each treatment uses the values in force when it was logged. Body weight sharpens the curves of Fiasp and Levemir, which are measured per kilogram. Weight from Apple Health replaces it with each new weigh-in of the last 30 days; if nothing appears, allow Weight for xDrip in Settings > Health > Data Access & Devices. Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.")
         case .predictionAlert:
             return ExperimentalTexts.text("predictedLowFooter", "Warns when the forecast falls below the alarm value within this time while glucose is still above it. Turn it on and set the value, sound and snooze in Settings > Alerts > Predicted Low. It uses the model above even when the prediction is not drawn.")
                 + "\n\n" + ExperimentalTexts.text("predictedHighFooter", "Predicted High warns when the forecast rises above its value within its own time while glucose is still below it; set it in Settings > Alerts > Predicted High. Quiet while insulin covers the rise keeps it silent while the insulin still to act (all of it, including a bolus that has not started working) times the sensitivity is at least the rise above the value: what it would announce is already treated. This never applies to Predicted Low, where insulin makes a low more likely.")
@@ -891,7 +923,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         case .meterCalibration:
             return ExperimentalTexts.text("meterCalibration.footer", "Ask me: when a meter read brings a new reading, the calibration prompt opens with its value filled in. Automatic: the reading calibrates the sensor by itself, between 5 and 15 minutes after the measurement (the sensor follows the blood a little late), once the trend of the last half hour is steady and the sensor not noisy. Both use the reading as a fingerstick made now, so only a reading that is read soon after the measurement is used: at most 20 minutes for Ask me, and for Automatic within 15 minutes. A reading is not used when it is not newer than the last calibration, is outside 40 to 400 mg/dL (2.2 to 22.2 mmol/L), or, for Automatic, when the sensor has no calibration yet or the last calibration is under an hour old. Works for Sibionics, iCan, AiDex, Anytime, Ottai and CareSens Air in master mode. The meter is read when the app opens, at most every 30 minutes, or with Read now. The result of the last reading is shown on the meter screen.")
         case .healthActivity:
-            return ExperimentalTexts.text("healthActivity.footer", "Workouts as exercise reads the finished workouts of the last 14 days when the app opens and about every five minutes while glucose readings arrive, and logs each new one as an exercise treatment starting when the workout started. Its intensity comes from the workout's average METs when it has them (light under 3, vigorous from 6), otherwise from the kind of activity. A workout is skipped when an exercise entry already covers its time, and one you delete or edit is never imported again. Imported workouts are treatments like any other and go to Nightscout with the others. Steps and heart rate are only drawn, never stored or used for the forecast. Apple Health cannot be read while the phone is locked, and it never tells an app whether reading was allowed: if nothing appears, open Settings > Health > Data Access & Devices > xDrip and allow Workouts, Steps and Heart Rate.")
+            return ExperimentalTexts.text("healthActivity.footer", "Workouts as exercise reads the finished workouts of the last 14 days when the app opens and about every five minutes while glucose readings arrive, and logs each new one as an exercise treatment starting when the workout started. Its intensity comes from the workout's average METs when it has them (light under 3, vigorous from 6), otherwise from the kind of activity. A workout is skipped when an exercise entry already covers its time, and one you delete or edit is never imported again. Imported workouts are treatments like any other and go to Nightscout with the others. Steps and heart rate are only drawn, never stored or used for the forecast. Blood pressure shows the measurements in Apple Health, with the pulse the same app recorded within a minute, and resting heart rate shows one value a day; both are only shown. Apple Health cannot be read while the phone is locked, and it never tells an app whether reading was allowed: if nothing appears, open Settings > Health > Data Access & Devices > xDrip and allow Workouts, Steps, Heart Rate, Blood Pressure and Resting Heart Rate. iOS 26.5 can leave Blood Pressure out of the permission sheet; turn it on there.")
         case .quietWindow:
             return ExperimentalTexts.text("quietFooter", "For the cinema or a lecture: alarms are still raised and shown, only their sound (and, with Notification only, vibration) is held back. The window always ends, after 24 hours at the most. An alarm that stays raised for the break-through time sounds anyway: a low always, the other alarms as chosen above. Snoozes and thresholds work as usual.")
         case .doseHints:
@@ -1112,6 +1144,20 @@ struct ExperimentalPredictionAccuracyView: View {
         let blend = forecasts.filter(\.isBlend)
         blendReport = blend.isEmpty ? [] : PredictionAccuracy.report(forecasts: blend, readings: readings)
         isLoading = false
+    }
+}
+
+/// A weigh-in from Apple Health arrives after the switch was tapped (the permission sheet and the read
+/// are asynchronous), so the rows are built again when the body weight changes.
+struct ExperimentalBodyWeightSettingsRefresh: ViewModifier {
+    let isRelevant: Bool
+    let refresh: () -> Void
+    @AppStorage("experimentalBodyWeightKg") private var bodyWeightKg = 0.0
+
+    func body(content: Content) -> some View {
+        content.onChange(of: bodyWeightKg) { _ in
+            if isRelevant { refresh() }
+        }
     }
 }
 

@@ -328,6 +328,19 @@ forecast. Steps and heart rate: `HealthActivitySeries.load` (`HKStatisticsCollec
 > 3 buckets), legend `HealthActivityLegend`, cursor card line; display only, shown with treatments, main chart only. iOS never says whether read access was
 granted (a refusal looks like empty data); no background delivery (needs an entitlement the app lacks). `NSHealthShareUsageDescription` now says reads.
 Test numbers: `tools/health_activity_reference.py`.
+Body weight from Apple Health (Glucose prediction → under Body weight, key `healthActivityWeightEnabled`, off; Glucy `syncLatestWeight`; **uncompiled, never
+tried on a phone**): `HealthWeightImport` in the same file writes the newest weigh-in (10-400 kg, ≤ 30 days old, newer than the one applied last, stored in
+`healthActivityWeightSampleDate`/`Kg`, excluded from backups) into `experimentalBodyWeightKg`, so a typed weight stays until the next weigh-in. Read by
+`HealthKitActivityManager.syncWeight` with the workouts' triggers; its own permission request (`weightReadTypes`); `ExperimentalBodyWeightSettingsRefresh`
+(one modifier in `SettingsListView`) rebuilds the rows when the value arrives. Only Fiasp and Levemir curves depend on the weight.
+
+Blood pressure and resting heart rate (same doc section and file, `// MARK: - Blood pressure`; keys `healthActivityShowBloodPressure` /
+`healthActivityShowRestingHeartRate`, both off, each asks for its own types; **uncompiled, never tried on a phone**): Glucy
+`HealthConnectBloodPressure` + `pairRestingPulsesToBloodPressure` (same source, ≤ 60 s, one pulse per measurement; ranges 40...300 / 20...200 /
+25...250; pulse from `.heartRate` or `.restingHeartRate`). Read live, never stored: rows in the Treatments list (`TreatmentListItem`, read only,
+filter chip `healthActivityBloodPressureInList`), marks at 14 % of the chart's domain (`GlucoseChartExperimentalPlots.bloodPressure`, grouped
+under 44 pt, main chart, with treatments), cursor card ±5 min. Statistics → CGM data card `StatisticsRestingHeartRateCard` (fork addition:
+`HealthRestingHeartRate` window of whole days, comparison needs ≥ 3 days in each period and the earlier ≥ 60 % of the current).
 
 Food library (`xDrip/SwiftUIViews/Treatments/FoodLibrary.swift`, button in the carbs treatment
 editor, no setting): JugglucoNG staples embedded as a `key|carbs|protein|fat|portions|en|uk` table,

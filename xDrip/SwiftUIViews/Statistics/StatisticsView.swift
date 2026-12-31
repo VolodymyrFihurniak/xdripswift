@@ -15,6 +15,7 @@ struct StatisticsView: View {
     @StateObject private var viewModel: StatisticsViewModel
     @State private var isShowingReportGenerator = false
     @State private var selectedPage: StatisticsPage = .cgmData
+    @AppStorage(HealthActivityKey.restingHeartRate) private var showsRestingHeartRate = false
     private let statisticsManager: StatisticsManager
     private let refreshRevision: Int
 
@@ -134,6 +135,12 @@ struct StatisticsView: View {
                     if let metrics = analytics.advancedMetrics, metrics.readingCount > 0 {
                         StatisticsAdvancedMetricsView(analytics: analytics, metrics: metrics, columnCount: width >= 980 ? 4 : 2)
                     }
+
+                    if showsRestingHeartRate {
+                        StatisticsSection(title: ExperimentalTexts.text("healthActivity.restingHeartRate", "Resting heart rate")) {
+                            StatisticsRestingHeartRateCard(periodStart: analytics.periodStart, periodEnd: analytics.periodEnd)
+                        }
+                    }
                 } else {
                     StatisticsAGPCard(analytics: analytics)
 
@@ -238,6 +245,7 @@ private struct StatisticsPageScrollView<Content: View>: View {
 
 private struct StatisticsCGMDataPage: View {
     let analytics: GlucoseReportAnalytics
+    @AppStorage(HealthActivityKey.restingHeartRate) private var showsRestingHeartRate = false
 
     var body: some View {
         StatisticsSection(title: Texts_Common.statisticsTimeInRange, detail: "TIR") {
@@ -271,6 +279,11 @@ private struct StatisticsCGMDataPage: View {
         StatisticsSummaryView(analytics: analytics)
         if let metrics = analytics.advancedMetrics, metrics.readingCount > 0 {
             StatisticsAdvancedMetricsView(analytics: analytics, metrics: metrics)
+        }
+        if showsRestingHeartRate {
+            StatisticsSection(title: ExperimentalTexts.text("healthActivity.restingHeartRate", "Resting heart rate")) {
+                StatisticsRestingHeartRateCard(periodStart: analytics.periodStart, periodEnd: analytics.periodEnd)
+            }
         }
     }
 }
@@ -349,6 +362,129 @@ private struct StatisticsSkinTemperatureCard: View {
                 .font(.caption)
                 .foregroundStyle(Color(.colorSecondary))
             Text(SibionicsSkinTemperatureStore.text(celsius))
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(Color(.colorPrimary))
+                .monospacedDigit()
+        }
+    }
+}
+
+/// Apple Health resting heart rate over the period (Settings > Experimental > Apple Health activity):
+/// one value a day, their average and range, and the change against the period before. Display only.
+private struct StatisticsRestingHeartRateCard: View {
+    let periodStart: Date
+    let periodEnd: Date
+    @State private var summary: HealthRestingHeartRateSummary?
+    @State private var isLoading = true
+
+    private var periodDays: Int {
+        Int((periodEnd.timeIntervalSince(periodStart) / 86_400).rounded())
+    }
+
+    var body: some View {
+        StatisticsCard {
+            if let summary {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(Self.bpm(summary.average))
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(Color(.colorPrimary))
+                        .monospacedDigit()
+                    Spacer()
+                    if let previous = summary.previousAverage {
+                        Text(changeText(summary.average - previous))
+                            .font(.caption)
+                            .foregroundStyle(Color(.colorSecondary))
+                    }
+                }
+
+                chart(summary)
+
+                HStack {
+                    valueColumn(title: Texts_Common.statisticsMinimum, value: Self.bpm(summary.lowest))
+                    Spacer()
+                    valueColumn(title: ExperimentalTexts.text("healthActivity.restingHeartRate.days", "Days with a value"),
+                                value: summary.days.count.formatted())
+                    Spacer()
+                    valueColumn(title: Texts_Common.statisticsMaximum, value: Self.bpm(summary.highest))
+                }
+
+                Text(ExperimentalTexts.text("healthActivity.restingHeartRate.footer", "Resting heart rate from Apple Health, mostly recorded by an Apple Watch. A day with several values counts as their average."))
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorSecondary))
+            } else if isLoading {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+            } else {
+                Text(ExperimentalTexts.text("healthActivity.restingHeartRate.empty", "Apple Health has no resting heart rate for this period. If you expect some, allow Resting Heart Rate for xDrip in Settings > Health > Data Access & Devices."))
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorSecondary))
+            }
+        }
+        .task(id: periodStart) {
+            let loaded = await HealthRestingHeartRate.load(periodStart: periodStart, periodEnd: periodEnd)
+            guard !Task.isCancelled else { return }
+            summary = loaded
+            isLoading = false
+        }
+    }
+
+    private func chart(_ summary: HealthRestingHeartRateSummary) -> some View {
+        Chart(summary.days) { day in
+            LineMark(x: .value("Day", day.day, unit: .day), y: .value("Heart rate", day.bpm))
+                .foregroundStyle(ConstantsGlucoseChartSwiftUI.experimentalActivityHeartRateColor)
+            // Points would crowd the line over a long period.
+            if summary.days.count <= 60 {
+                PointMark(x: .value("Day", day.day, unit: .day), y: .value("Heart rate", day.bpm))
+                    .foregroundStyle(ConstantsGlucoseChartSwiftUI.experimentalActivityHeartRateColor)
+                    .symbolSize(18)
+            }
+        }
+        .chartLegend(.hidden)
+        .chartYScale(domain: (summary.lowest - 3)...(summary.highest + 3))
+        .chartYAxis {
+            AxisMarks(position: .trailing) { value in
+                AxisGridLine()
+                    .foregroundStyle(Color(.colorSecondary).opacity(0.55))
+                AxisValueLabel {
+                    if let bpm = value.as(Double.self) {
+                        Text(bpm.formatted(.number.precision(.fractionLength(0))))
+                            .font(.caption2)
+                            .foregroundStyle(Color(.colorSecondary))
+                            .monospacedDigit()
+                    }
+                }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                AxisGridLine()
+                    .foregroundStyle(Color(.colorSecondary).opacity(0.55))
+                AxisValueLabel(format: .dateTime.day().month(.abbreviated), centered: false)
+            }
+        }
+        .frame(height: 120)
+    }
+
+    private func changeText(_ change: Double) -> String {
+        let beats = Int(change.rounded())
+        guard beats != 0 else {
+            return String(format: ExperimentalTexts.text("healthActivity.restingHeartRate.same", "Same as the %d days before"), periodDays)
+        }
+        return String(format: ExperimentalTexts.text("healthActivity.restingHeartRate.change", "%@ vs. the %d days before"),
+                      beats.formatted(.number.sign(strategy: .always(includingZero: false))), periodDays)
+    }
+
+    private static func bpm(_ value: Double) -> String {
+        String(format: ExperimentalTexts.text("healthActivity.heartRateValue", "%@ bpm"),
+               value.formatted(.number.precision(.fractionLength(0))))
+    }
+
+    private func valueColumn(title: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(Color(.colorSecondary))
+            Text(value)
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(Color(.colorPrimary))
                 .monospacedDigit()

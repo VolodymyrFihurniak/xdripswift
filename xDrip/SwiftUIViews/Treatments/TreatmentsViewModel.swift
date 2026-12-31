@@ -32,6 +32,11 @@ import OSLog
     @Published private(set) var showBasalInjectionTreatments = UserDefaults.standard.showBasalInjectionTreatmentsInList
     @Published private(set) var showNoteTreatments = UserDefaults.standard.showNoteTreatmentsInList
     @Published private(set) var selectedDate = Calendar.current.startOfDay(for: Date())
+    /// Apple Health blood pressure of the selected day, newest first, and its filter
+    /// (Settings > Experimental > Apple Health activity).
+    @Published private(set) var bloodPressure: [HealthBloodPressureReading] = []
+    @Published private(set) var showBloodPressureFilter = UserDefaults.standard.healthActivityShowsBloodPressure
+    @Published private(set) var showBloodPressure = UserDefaults.standard.healthActivityShowsBloodPressureInList
 
     // MARK: - private properties
 
@@ -43,6 +48,8 @@ import OSLog
     private var lastViewedDay = Calendar.current.startOfDay(for: Date())
     private var treatmentsUpdateCounter = UserDefaults.standard.nightscoutTreatmentsUpdateCounter
     private(set) var reloadTask: Task<Void, Never>?
+    private var bloodPressureTask: Task<Void, Never>?
+    private var listsBloodPressure: Bool { showBloodPressureFilter && showBloodPressure }
 
     // MARK: - initialization
 
@@ -51,6 +58,11 @@ import OSLog
         self.treatmentEntryAccessor = TreatmentEntryAccessor(coreDataManager: coreDataManager)
 
         updateDayName()
+    }
+
+    /// The day's rows, newest first.
+    var listItems: [TreatmentListItem] {
+        TreatmentListItem.merged(treatments: filteredTreatments, bloodPressure: listsBloodPressure ? bloodPressure : [])
     }
 
     // MARK: - public functions
@@ -72,6 +84,7 @@ import OSLog
     /// Loads only the selected day's snapshots without making the main thread wait for SQLite.
     func reloadTreatments() {
         syncFilterSettingsFromUserDefaults()
+        reloadBloodPressure()
         treatmentsUpdateCounter = UserDefaults.standard.nightscoutTreatmentsUpdateCounter
         reloadTask?.cancel()
 
@@ -145,8 +158,26 @@ import OSLog
         if treatmentsUpdateCounter != UserDefaults.standard.nightscoutTreatmentsUpdateCounter {
             reloadTreatments()
         } else {
+            let listedBloodPressure = listsBloodPressure
             syncFilterSettingsFromUserDefaults()
             applyFilters()
+            if listsBloodPressure != listedBloodPressure { reloadBloodPressure() }
+        }
+    }
+
+    /// Reads the selected day's measurements from Apple Health; none while the setting or its filter is off.
+    func reloadBloodPressure() {
+        bloodPressureTask?.cancel()
+        let fromDate = Calendar.current.startOfDay(for: selectedDate)
+        guard listsBloodPressure, let toDate = Calendar.current.date(byAdding: .day, value: 1, to: fromDate) else {
+            bloodPressure = []
+            return
+        }
+        bloodPressureTask = Task { @MainActor [weak self] in
+            let readings = await HealthBloodPressure.load(from: fromDate, to: toDate)
+            guard !Task.isCancelled, let self else { return }
+            // Newest first, as the treatments; one taken at the next midnight belongs to the next day.
+            self.bloodPressure = readings.reversed().filter { $0.date < toDate }
         }
     }
 
@@ -155,6 +186,7 @@ import OSLog
         updateDayName()
         // Do not leave the previous day's rows visible while the selected day's query is pending.
         allTreatments = []
+        bloodPressure = []
         applyFilters()
         reloadTreatments()
         datePickerReset = UUID()
@@ -212,6 +244,12 @@ import OSLog
         applyFilters()
     }
 
+    func toggleBloodPressureFilter() {
+        UserDefaults.standard.healthActivityShowsBloodPressureInList.toggle()
+        showBloodPressure = UserDefaults.standard.healthActivityShowsBloodPressureInList
+        reloadBloodPressure()
+    }
+
     func deleteTreatment(_ treatment: TreatmentSnapshot) {
         guard let treatmentEntry = treatmentEntryAccessor.getTreatment(objectID: treatment.objectID) else {
             return
@@ -255,6 +293,8 @@ import OSLog
         showBasalInjectionTreatments = UserDefaults.standard.showBasalInjectionTreatmentsInList
         showNoteTreatments = UserDefaults.standard.showNoteTreatmentsInList
         showBasalFilter = UserDefaults.standard.dataFlowPolicy.showsPumpData
+        showBloodPressureFilter = UserDefaults.standard.healthActivityShowsBloodPressure
+        showBloodPressure = UserDefaults.standard.healthActivityShowsBloodPressureInList
     }
 
     private func applyFilters() {
@@ -328,6 +368,33 @@ enum TreatmentEditorState: Identifiable {
         case .edit(let treatment):
             return treatment.objectID.uriRepresentation().absoluteString
         }
+    }
+}
+
+/// A row of the treatments list: a treatment, or a blood pressure measurement read from Apple Health.
+enum TreatmentListItem: Identifiable {
+    case treatment(TreatmentSnapshot)
+    case bloodPressure(HealthBloodPressureReading)
+
+    var id: AnyHashable {
+        switch self {
+        case .treatment(let treatment): return treatment.objectID
+        case .bloodPressure(let reading): return reading.id
+        }
+    }
+
+    var date: Date {
+        switch self {
+        case .treatment(let treatment): return treatment.date
+        case .bloodPressure(let reading): return reading.date
+        }
+    }
+
+    /// `treatments` and `bloodPressure`, each newest first, as one list newest first.
+    static func merged(treatments: [TreatmentSnapshot], bloodPressure: [HealthBloodPressureReading]) -> [TreatmentListItem] {
+        let items = treatments.map { TreatmentListItem.treatment($0) }
+        guard !bloodPressure.isEmpty else { return items }
+        return (items + bloodPressure.map { TreatmentListItem.bloodPressure($0) }).sorted { $0.date > $1.date }
     }
 }
 
