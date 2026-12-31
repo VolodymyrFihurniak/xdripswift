@@ -44,6 +44,7 @@ Under **Settings → Sharing and Services**.
 | Estimate carbs from a photo | **Settings → Experimental features → Treatments and devices → Food photo** | [Food photo](../food-photo.md) |
 | Usual amounts and step buttons | the treatment editor, no setting | [Amount assist](../experimental-features.md#amount-assist) |
 | A dose under a new carb entry, and a warning about insulin food does not cover (arithmetic, not medical advice) | **Settings → Experimental features → Treatments and devices → Dose calculator** | [Dose calculator](../experimental-features.md#dose-calculator) |
+| Undo a deleted treatment | **Treatments**, **Undo** within 5 seconds of deleting | |
 
 ## Meters, pens and Apple Health
 
@@ -70,6 +71,12 @@ that only show or check more, without touching alarms or uploads.
 | --- | --- | --- |
 | Line instead of dots, chart cursor, likely range, sensor day counter | **Chart and Home** | [Experimental features](../experimental-features.md) |
 | Smoother trend arrow | **Trend** | [Trend engine](../experimental-features.md#trend-engine) |
+| Line instead of dots, chart cursor, lowest and highest values on the chart, likely range, sensor day counter | **Chart and Home** | [Experimental features](../experimental-features.md) |
+| Workouts, sensor starts and infusion site changes marked on the chart | **Chart and Home** | [Chart marks](../experimental-features.md#workout-sensor-start-and-site-change-marks) |
+| Own glucose colours (also a colour-blind palette) and dot size | **Chart and Home → Colours and dot size** | [Colours](../experimental-features.md#glucose-colours-and-dot-size) |
+| Go to a date from the Home chart (calendar button) | **Chart and Home** | [Jump to a date](../experimental-features.md#jump-to-a-date) |
+| Log a treatment from the Home chart (**+** button) | **Chart and Home** | [Quick log](../experimental-features.md#quick-log-button) |
+| Smoother trend arrow for Sibionics | **Trend (Sibionics)** | [Trend engine](../experimental-features.md#trend-engine-sibionics) |
 | Glucose prediction, insulin curves and dose hints | **Glucose prediction** | [Prediction](../experimental-features.md#glucose-prediction) |
 | PIN lock for Devices and Settings | **Restricted mode** | [Restricted mode](../experimental-features.md#restricted-mode) |
 | Fewer updates to save battery | **Power saving** | [Power saving](../experimental-features.md#power-saving) |

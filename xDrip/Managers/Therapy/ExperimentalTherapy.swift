@@ -160,6 +160,11 @@ extension UserDefaults {
     private enum ExperimentalKey {
         static let chartStyle = "experimentalGlucoseChartStyle"
         static let chartCursor = "experimentalChartCursorEnabled"
+        static let chartExtremes = "experimentalChartExtremesEnabled"
+        static let chartEventMarks = "experimentalChartEventMarksEnabled"
+        static let glucoseDotScale = "experimentalGlucoseDotScale"
+        static let chartDateJump = "experimentalChartDateJumpEnabled"
+        static let homeQuickLog = "experimentalHomeQuickLogEnabled"
         static let uncertaintyRibbon = "experimentalUncertaintyRibbonEnabled"
         static let predictionEnabled = "experimentalPredictionEnabled"
         static let predictionHorizon = "experimentalPredictionHorizonMinutes"
@@ -200,6 +205,38 @@ extension UserDefaults {
     var experimentalChartCursorEnabled: Bool {
         get { object(forKey: ExperimentalKey.chartCursor) as? Bool ?? true }
         set { set(newValue, forKey: ExperimentalKey.chartCursor) }
+    }
+
+    /// Glucy's lowest and highest value of the chart's window. On by default, as in Glucy: it only reads the chart.
+    var experimentalChartExtremesEnabled: Bool {
+        get { object(forKey: ExperimentalKey.chartExtremes) as? Bool ?? true }
+        set { set(newValue, forKey: ExperimentalKey.chartExtremes) }
+    }
+
+    /// Glucy's marks of workouts, sensor starts and site changes on the chart. On by default, as in Glucy: they only
+    /// draw what is already logged. `GlucoseChartView` reads the same key.
+    var experimentalChartEventMarksEnabled: Bool {
+        get { object(forKey: ExperimentalKey.chartEventMarks) as? Bool ?? true }
+        set { set(newValue, forKey: ExperimentalKey.chartEventMarks) }
+    }
+
+    /// Glucy's button on the chart that jumps to a day. `RootHomeView` reads the same key.
+    var experimentalChartDateJumpEnabled: Bool {
+        get { object(forKey: ExperimentalKey.chartDateJump) as? Bool ?? true }
+        set { set(newValue, forKey: ExperimentalKey.chartDateJump) }
+    }
+
+    /// Glucy's quick log button over the chart. `RootHomeView` reads the same key.
+    var experimentalHomeQuickLogEnabled: Bool {
+        get { object(forKey: ExperimentalKey.homeQuickLog) as? Bool ?? true }
+        set { set(newValue, forKey: ExperimentalKey.homeQuickLog) }
+    }
+
+    /// Glucy's size of the glucose dots on the main chart, a factor of their diameter. `GlucoseChartView` reads the
+    /// same key.
+    var experimentalGlucoseDotScale: Double {
+        get { GlucoseDotScale.clamped(object(forKey: ExperimentalKey.glucoseDotScale) as? Double) }
+        set { set(GlucoseDotScale.clamped(newValue), forKey: ExperimentalKey.glucoseDotScale) }
     }
 
     /// JugglucoNG's uncertainty ribbon (`glucose_uncertainty_ribbon`, on by default there too): only
@@ -3332,7 +3369,7 @@ enum ExperimentalChartInputs {
     /// Changes whenever a setting that alters the overlays changes.
     static func settingsSignature(defaults: UserDefaults = .standard) -> String {
         let model = ExperimentalPredictionModel(defaults: defaults)
-        return [defaults.experimentalGlucoseChartStyle.rawValue.description, defaults.experimentalPredictionEnabled.description,
+        let values: [String] = [defaults.experimentalGlucoseChartStyle.rawValue.description, defaults.experimentalPredictionEnabled.description,
                 defaults.experimentalUncertaintyRibbonEnabled.description,
                 defaults.experimentalInsulinsEnabled.description, model.horizonMinutes.description, model.trendMomentum.description,
                 model.carbRatio.description, model.insulinSensitivityMgDl.description, model.carbAbsorption.description,
@@ -3346,7 +3383,9 @@ enum ExperimentalChartInputs {
                 defaults.urgentLowMarkValue.description,
                 defaults.healthActivityShowsSteps.description, defaults.healthActivityShowsHeartRate.description,
                 defaults.healthActivityShowsBloodPressure.description,
-                CustomInsulinStore.signature(defaults: defaults)].joined(separator: "|")
+                CustomInsulinStore.signature(defaults: defaults),
+                defaults.string(forKey: GlucoseRangePalette.storageKey) ?? "", defaults.experimentalGlucoseDotScale.description]
+        return values.joined(separator: "|")
     }
 
     /// How far back insulin can still be acting: two days, eight for a once-weekly basal, longer for a
@@ -5290,3 +5329,23 @@ enum ExperimentalTrendEngine {
         }
     }
 }
+
+// MARK: - Glucose colours in the app
+
+extension Notification.Name {
+    /// The glucose colours changed in Settings.
+    static let glucoseColoursDidChange = Notification.Name("experimentalGlucoseColoursDidChange")
+}
+
+extension GlucoseRangePalette {
+    /// The colour of a reading in mg/dL against the app's limits, compared in the user's unit as
+    /// `bgRangeDescription` does, or the given one where the palette leaves the band alone.
+    func color(mgDl: Double, standard: Color, defaults: UserDefaults = .standard) -> Color {
+        guard !isStandard else { return standard }
+        let band = GlucoseRangeBand.of(value: mgDl.mgDlToMmol(mgDl: defaults.bloodGlucoseUnitIsMgDl),
+                                       urgentLow: defaults.urgentLowMarkValueInUserChosenUnit, low: defaults.lowMarkValueInUserChosenUnit,
+                                       high: defaults.highMarkValueInUserChosenUnit, urgentHigh: defaults.urgentHighMarkValueInUserChosenUnit)
+        return color(band, standard: standard)
+    }
+}
+

@@ -46,6 +46,8 @@ struct WatchStatus: WatchPayload, Equatable {
     var experimentalForecast: ExperimentalCompanionForecast?
     /// Experimental line style for glucose on the watch chart.
     var experimentalGlucoseLine: Bool?
+    /// The glucose band colours, as `GlucoseRangePalette.storageString`.
+    var glucosePalette: String?
 
     var aidStatus: AIDStatus?
     var therapyMetrics: TherapyMetricsSnapshot? = nil

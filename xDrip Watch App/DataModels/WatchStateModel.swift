@@ -344,13 +344,8 @@ private struct WatchAGPProfilePoint {
     /// - Returns: a Color object either red, yellow or green
     func bgTextColor() -> Color {
         if let bgReadingDate = bgReadingDate(), bgReadingDate > Date().addingTimeInterval(-60 * 7), let bgValueInMgDl = bgValueInMgDl() {
-            if bgValueInMgDl >= urgentHighLimitInMgDl || bgValueInMgDl <= urgentLowLimitInMgDl {
-                return .red
-            } else if bgValueInMgDl >= highLimitInMgDl || bgValueInMgDl <= lowLimitInMgDl {
-                return .yellow
-            } else {
-                return .green
-            }
+            return GlucoseRangePalette.current().color(value: bgValueInMgDl, urgentLow: urgentLowLimitInMgDl, low: lowLimitInMgDl,
+                                                       high: highLimitInMgDl, urgentHigh: urgentHighLimitInMgDl)
         } else {
             return .gray
         }
@@ -567,14 +562,10 @@ private struct WatchAGPProfilePoint {
         let reducedGranularity = (maxValueRoundedUp - minValueRoundedDown) > 200
 
         // step through the range and append the colors as necessary
+        let palette = GlucoseRangePalette.current()
         for currentValue in stride(from: minValueRoundedDown, through: maxValueRoundedUp, by: reducedGranularity ? 20 : 10) {
-            if currentValue > urgentHighLimitInMgDl || currentValue <= urgentLowLimitInMgDl {
-                colorArray.append(.red)
-            } else if currentValue > highLimitInMgDl || currentValue <= lowLimitInMgDl {
-                colorArray.append(.yellow)
-            } else {
-                colorArray.append(.green)
-            }
+            colorArray.append(palette.gaugeColor(step: currentValue, urgentLow: urgentLowLimitInMgDl, low: lowLimitInMgDl,
+                                                 high: highLimitInMgDl, urgentHigh: urgentHighLimitInMgDl))
         }
 
         return (minValue, maxValue, nilValue, Gradient(colors: colorArray))
@@ -1000,6 +991,10 @@ private struct WatchAGPProfilePoint {
         sensorNoiseStateRawValue = dictionary["sensorNoiseStateRawValue"] as? Int
         experimentalForecast = ExperimentalCompanionForecast(dictionary: dictionary["experimentalForecast"])
         experimentalGlucoseLine = dictionary["experimentalGlucoseLine"] as? Bool ?? false
+        // The phone's colours, kept for the app and the complication.
+        if let storage = dictionary["glucosePalette"] as? String, GlucoseRangePalette(storageString: storage).save() {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
         isMaster = dictionary["isMaster"] as? Bool ?? true
         followerDataSourceType = FollowerDataSourceType(rawValue: dictionary["followerDataSourceTypeRawValue"] as? Int ?? 0) ?? .nightscout
         followerBackgroundKeepAliveType = FollowerBackgroundKeepAliveType(rawValue: dictionary["followerBackgroundKeepAliveTypeRawValue"] as? Int ?? 0) ?? .normal

@@ -2279,7 +2279,8 @@ public class NightscoutSyncManager: NSObject, ObservableObject {
                 uploadDataAndGetResponse(dataToUpload: treatmentToUpdateAsDictionary, httpMethod: "PUT", path: nightscoutTreatmentPath) { (_: Data?, nightscoutResult: NightscoutResult) in
                     self.coreDataManager.mainManagedObjectContext.performAndWait {
                         if nightscoutResult.successFull() {
-                            treatmentToDelete.uploaded = true
+                            // Undone while the request ran: send it again.
+                            treatmentToDelete.uploaded = treatmentToDelete.treatmentdeleted
                             self.coreDataManager.saveChanges()
                         }
                     }
@@ -2300,7 +2301,8 @@ public class NightscoutSyncManager: NSObject, ObservableObject {
         performHTTPRequest(path: nightscoutTreatmentPath + "/" + treatmentToDelete.id.split(separator: "-")[0], queries: [], httpMethod: "DELETE", completionHandler: { (_: Data?, nightscoutResult: NightscoutResult) in
             self.coreDataManager.mainManagedObjectContext.performAndWait {
                 if nightscoutResult.successFull() {
-                    treatmentToDelete.uploaded = true
+                    // Undone while the request ran: send it again.
+                    treatmentToDelete.uploaded = treatmentToDelete.treatmentdeleted
                     self.coreDataManager.saveChanges()
                 }
             }

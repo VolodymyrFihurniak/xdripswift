@@ -1,7 +1,7 @@
 # Experimental features
 
-Settings → **Experimental features**. Everything here is off by default except the chart cursor,
-and mostly changes the main chart on the Home screen; where a feature reaches widgets, the
+Settings → **Experimental features**. Everything here is off by default except the chart cursor, the
+lowest and highest values and the likely range around readings, and mostly changes the main chart on the Home screen; where a feature reaches widgets, the
 watch, alerts or Nightscout, its section says so. AID sharing never gets a different glucose value
 (the Trend engine below changes only the trend direction that goes with it). The models are
 ported from JugglucoNG (see `THIRD_PARTY_NOTICES.md`).
@@ -12,6 +12,9 @@ section and a footer that explains it in full:
 - **Recommended set** (a button, see below);
 - **Chart and Home**: Glucose on the chart, Chart cursor, Likely range around readings, Sensor day counter;
 - **Trend**: Trend engine and its causal filter;
+- **Chart and Home**: Glucose on the chart, Chart cursor, Lowest and highest values, Likely range around readings,
+  Sensor day counter;
+- **Trend (Sibionics)**: Trend engine and its causal filter;
 - **Glucose prediction** (with Dose hints);
 - **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
   through Nightscout, Food photo, Dose calculator, Apple Health activity;
@@ -100,6 +103,48 @@ each minute. It is the model's own probability, not a measured accuracy. The ban
 and follows the reading drawn (so a calibration moves it with the line), breaks where a reading has
 no interval or at a 17-minute gap, and is kept for 36 hours. Stock readings and other sensors have
 no band. Main chart only; readings, alarms and uploads are unchanged.
+
+## Lowest and highest values
+
+Glucy's min and max indicators (`DashboardChart` `drawIndicator`), on by default. The main chart shows the highest and
+the lowest reading of the time range on screen: each value at the left edge of the plot, with a dashed line to the first
+reading that had it. They follow panning and zooming. Forecasts, original readings, calibrations and fingersticks do not
+count. A flat window where both read the same shows one value.
+
+A value moves off its line, above the highest reading or below the lowest, when the reading would be hidden under it,
+and two values of nearly equal lines move apart. The cards at the top left of the chart (insulin on board, legends, dose
+hint) start to the right of the values. Widgets, Live Activity, the watch and the landscape view do not show them.
+
+## Workout, sensor start and site change marks
+
+Glucy's activity ribbon and event lines, on by default. Charts that show treatments also show:
+
+- an exercise entry of a minute or more, as a bar near the top from its start to its end. A higher intensity makes a
+  thicker, stronger bar, and a long enough bar has its minutes written under it;
+- a new sensor, as a dashed line with an icon: the app's own sensor start or a "Sensor Start" treatment (two reports
+  within 30 minutes count as one);
+- an infusion site change, as a dashed line with its own icon.
+
+## Glucose colours and dot size
+
+Glucy's glucose colours, under **Chart and Home → Colours and dot size**. Choose a palette (Standard, Muted, Vibrant,
+Aurora, GDH, or a colour-blind friendly one built from Okabe and Ito's colours), or change any of the five bands (urgent
+low, low, in range, high, urgent high). Choosing a palette drops your own colours. Which value falls into which band
+does not change.
+
+The colours reach the chart, the current value on Home, the readings list, the contact image, the widgets, the Live
+Activity, the notification charts, the watch app and its complication. The **dot size** (50 to 200 %) changes the main
+chart only.
+
+## Jump to a date
+
+A calendar button on the main chart, on by default. Pick a day between the first reading and today and the chart shows
+the middle of that day. **Now** returns to the current reading.
+
+## Quick log button
+
+A **+** button on the main chart that opens a new treatment, the same entry as on the Treatments tab. On by default
+(Glucy has it off by default).
 
 ## Chart cursor
 

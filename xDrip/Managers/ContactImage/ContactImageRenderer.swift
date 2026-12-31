@@ -31,14 +31,16 @@ struct ContactImageRenderer: View {
         
         // if the user isn't requesting a high contrast image, then return the correct bg color
         if !useHighContrastContactImage {
+            let standardColor: Color
             switch bgRangeDescription {
             case .inRange:
-                return ConstantsContactImage.inRangeColor
+                standardColor = ConstantsContactImage.inRangeColor
             case .notUrgent:
-                return ConstantsContactImage.notUrgentColor
+                standardColor = ConstantsContactImage.notUrgentColor
             case .urgent:
-                return ConstantsContactImage.urgentColor
+                standardColor = ConstantsContactImage.urgentColor
             }
+            return GlucoseRangePalette.current().color(mgDl: bgValue, standard: standardColor)
         } else {
             // return white as this will render nicely on watchfaces
             // with a color tint applied

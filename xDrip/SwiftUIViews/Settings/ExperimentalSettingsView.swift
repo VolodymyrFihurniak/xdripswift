@@ -9,6 +9,7 @@
 
 import Charts
 import SwiftUI
+import UIKit
 import UserNotifications
 
 extension SettingsViewGroupedSettingsViewModel {
@@ -331,6 +332,41 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                      setIsOn: { UserDefaults.standard.experimentalChartCursorEnabled = $0 }))
     }
 
+    /// Glucy's lowest and highest value of the chart's window, each with a dashed line to its reading.
+    static func chartExtremesRow() -> SettingsRow {
+        SettingsRow(id: "experimental.chartExtremes", title: ExperimentalTexts.text("chartExtremes", "Lowest and highest values"),
+                    control: .toggle(isOn: { UserDefaults.standard.experimentalChartExtremesEnabled },
+                                     setIsOn: { UserDefaults.standard.experimentalChartExtremesEnabled = $0 }))
+    }
+
+    /// Glucy's workout bars and the lines of sensor starts and site changes.
+    static func chartEventMarksRow() -> SettingsRow {
+        SettingsRow(id: "experimental.chartEvents", title: ExperimentalTexts.text("chartEvents", "Sensor, site and workout marks"),
+                    control: .toggle(isOn: { UserDefaults.standard.experimentalChartEventMarksEnabled },
+                                     setIsOn: { UserDefaults.standard.experimentalChartEventMarksEnabled = $0 }))
+    }
+
+    /// Glucy's calendar button on the chart.
+    static func chartDateJumpRow() -> SettingsRow {
+        SettingsRow(id: "experimental.chartDateJump", title: ExperimentalTexts.text("chartDateJump", "Jump to a date button"),
+                    control: .toggle(isOn: { UserDefaults.standard.experimentalChartDateJumpEnabled },
+                                     setIsOn: { UserDefaults.standard.experimentalChartDateJumpEnabled = $0 }))
+    }
+
+    /// Glucy's quick log button on the chart.
+    static func homeQuickLogRow() -> SettingsRow {
+        SettingsRow(id: "experimental.homeQuickLog", title: ExperimentalTexts.text("homeQuickLog", "Quick log button"),
+                    control: .toggle(isOn: { UserDefaults.standard.experimentalHomeQuickLogEnabled },
+                                     setIsOn: { UserDefaults.standard.experimentalHomeQuickLogEnabled = $0 }))
+    }
+
+    /// Glucy's colours of the glucose bands and size of the glucose dots.
+    static func glucoseColoursRow() -> SettingsRow {
+        let title = ExperimentalTexts.text("colours.open", "Colours and dot size")
+        return SettingsRow(id: "experimental.colours", title: title,
+                           control: .custom(content: { AnyView(NavigationLink(title) { ExperimentalGlucoseColoursView() }) }))
+    }
+
     /// JugglucoNG's uncertainty ribbon around readings of Sibionics Adaptive V2.
     static func uncertaintyRibbonRow() -> SettingsRow {
         SettingsRow(id: "experimental.uncertaintyRibbon", title: ExperimentalTexts.text("uncertaintyRibbon", "Likely range around readings"),
@@ -391,7 +427,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                 Self.periodsRow(id: "experimental.doseCalculator.periods")
             ]
         case .chartMain:
-            return [Self.chartStyleRow(), Self.chartCursorRow()]
+            return [Self.chartStyleRow(), Self.chartCursorRow(), Self.chartExtremesRow(), Self.chartEventMarksRow(), Self.chartDateJumpRow(),
+                    Self.homeQuickLogRow(), Self.glucoseColoursRow()]
         case .chartRibbon:
             return [Self.uncertaintyRibbonRow()]
         case .homeSensor:
@@ -979,7 +1016,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     func sectionFooter() -> String? {
         switch group {
         case .chartMain:
-            return ExperimentalTexts.text("chartSectionFooter", "Glucose on the chart draws each reading as a dot or joins the readings into a line; the choice also reaches the widgets, the Live Activity and the watch. Chart cursor: touch the glucose line, or hold a finger still on the chart, then slide to read the time, the glucose and the insulin on board at that moment.")
+            return ExperimentalTexts.text("chartSectionFooter", "Glucose on the chart draws each reading as a dot or joins the readings into a line; the choice also reaches the widgets, the Live Activity and the watch. Chart cursor: touch the glucose line, or hold a finger still on the chart, then slide to read the time, the glucose and the insulin on board at that moment. Lowest and highest values: the lowest and highest reading in the time range on screen, each with a dashed line to the reading.")
         case .chartRibbon:
             return ExperimentalTexts.text("ribbonFooter", "Draws a faint band around the readings: the model's own 90 % interval for each minute. Only readings of a Sibionics sensor on the Adaptive V2 glucose model have one. Readings, alarms and uploads are unchanged.")
         case .homeSensor:
@@ -1275,6 +1312,87 @@ struct ExperimentalRecommendedSetButton: View {
             Button(Texts_Common.Cancel, role: .cancel) {}
         } message: {
             Text(ExperimentalTexts.text("recommendedConfirmMessage", "Turns on the glucose prediction with the adaptive forecast, accuracy recording, combining by accuracy and the likely range; the insulin activity on the chart; the chart cursor; the likely range around Sibionics Adaptive V2 readings; Consider IOB and recent glucose for the predicted low alert; and automatic power saving. Alarms, dose hints, Nightscout uploads and the chart style stay as they are. Each can be switched off again below."))
+        }
+    }
+}
+
+/// Glucy's "Glucose colors": a palette, own colours for the bands, and the size of the dots on the main chart.
+struct ExperimentalGlucoseColoursView: View {
+    @State private var palette = GlucoseRangePalette.current()
+    @State private var dotScale = UserDefaults.standard.experimentalGlucoseDotScale
+    /// What the widgets and the watch last got.
+    @State private var published = GlucoseRangePalette.current()
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(ExperimentalTexts.text("colours.preset", "Palette"), selection: Binding(
+                    get: { palette.preset },
+                    set: { preset in update { $0.choose(preset) } })) {
+                    ForEach(GlucoseRangePalette.Preset.allCases) { Text(Self.title($0)).tag($0) }
+                }
+                ForEach(GlucoseRangeBand.allCases) { band in
+                    ColorPicker(Self.title(band), selection: colour(band), supportsOpacity: false)
+                }
+                if !palette.custom.isEmpty {
+                    Button(ExperimentalTexts.text("colours.reset", "Reset colours")) { update { $0.choose($0.preset) } }
+                }
+            }
+            Section(ExperimentalTexts.text("colours.dotSize", "Dot size")) {
+                HStack {
+                    Slider(value: $dotScale, in: GlucoseDotScale.range, step: GlucoseDotScale.step)
+                    Text(dotScale, format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit()
+                }
+            }
+        }
+        .navigationTitle(ExperimentalTexts.text("colours.open", "Colours and dot size"))
+        .onChange(of: dotScale) { _, scale in UserDefaults.standard.experimentalGlucoseDotScale = scale }
+        .onDisappear {
+            guard palette != published else { return }
+            published = palette
+            NotificationCenter.default.post(name: .glucoseColoursDidChange, object: nil)
+        }
+    }
+
+    private func update(_ change: (inout GlucoseRangePalette) -> Void) {
+        change(&palette)
+        palette.save()
+    }
+
+    private func colour(_ band: GlucoseRangeBand) -> Binding<Color> {
+        Binding(get: { palette.color(band) }, set: { colour in
+            let rgb = Self.rgb(colour)
+            // The picker also writes back the colour it shows.
+            guard rgb != Self.rgb(palette.color(band)) else { return }
+            update { $0.custom[band] = rgb }
+        })
+    }
+
+    private static func rgb(_ colour: Color) -> UInt32 {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(colour).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return GlucoseRangePalette.packed(red: Double(red), green: Double(green), blue: Double(blue))
+    }
+
+    static func title(_ preset: GlucoseRangePalette.Preset) -> String {
+        switch preset {
+        case .standard: return ExperimentalTexts.text("colours.preset.standard", "Standard")
+        case .muted: return ExperimentalTexts.text("colours.preset.muted", "Muted")
+        case .vibrant: return ExperimentalTexts.text("colours.preset.vibrant", "Vibrant")
+        case .aurora: return ExperimentalTexts.text("colours.preset.aurora", "Aurora")
+        case .gdh: return ExperimentalTexts.text("colours.preset.gdh", "GDH")
+        case .colorBlind: return ExperimentalTexts.text("colours.preset.colorBlind", "Colour-blind friendly")
+        }
+    }
+
+    static func title(_ band: GlucoseRangeBand) -> String {
+        switch band {
+        case .urgentLow: return ExperimentalTexts.text("colours.band.urgentLow", "Urgent low")
+        case .low: return ExperimentalTexts.text("colours.band.low", "Low")
+        case .inRange: return ExperimentalTexts.text("colours.band.inRange", "In range")
+        case .high: return ExperimentalTexts.text("colours.band.high", "High")
+        case .urgentHigh: return ExperimentalTexts.text("colours.band.urgentHigh", "Urgent high")
         }
     }
 }

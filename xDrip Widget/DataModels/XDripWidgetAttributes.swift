@@ -219,13 +219,8 @@ struct XDripWidgetAttributes: ActivityAttributes {
         func bgTextColor() -> Color {
             if let bgReadingDate = bgReadingDate, let bgValueInMgDl = bgValueInMgDl {
                 if bgReadingDate > Date().addingTimeInterval(-ConstantsWidgetExtension.bgReadingDateStaleInMinutes) {
-                    if bgValueInMgDl >= urgentHighLimitInMgDl || bgValueInMgDl <= urgentLowLimitInMgDl {
-                        return .red
-                    } else if bgValueInMgDl >= highLimitInMgDl || bgValueInMgDl <= lowLimitInMgDl {
-                        return .yellow
-                    } else {
-                        return .green
-                    }
+                    return GlucoseRangePalette.current().color(value: bgValueInMgDl, urgentLow: urgentLowLimitInMgDl, low: lowLimitInMgDl,
+                                                               high: highLimitInMgDl, urgentHigh: urgentHighLimitInMgDl)
                 } else {
                     return Color(white: colorTertiaryWhiteValue)
                 }

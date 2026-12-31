@@ -1080,7 +1080,10 @@ final class ExperimentalFeaturesTests: XCTestCase {
             screen.makeSections(presenter).flatMap { $0.section().rows.map(\.id) }
         }
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.chartAndHomeScreen),
-                       ["experimental.chartStyle", "experimental.chartCursor", "experimental.uncertaintyRibbon", "experimental.sensorDayCounter"])
+                       ["experimental.chartStyle", "experimental.chartCursor", "experimental.chartExtremes", "experimental.chartEvents",
+                        "experimental.chartDateJump", "experimental.homeQuickLog", "experimental.colours",
+                        "experimental.uncertaintyRibbon",
+                        "experimental.sensorDayCounter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.trendScreen),
                        ["experimental.trendEngine", "experimental.trendEngineCausalFilter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.treatmentsScreen),
@@ -4967,5 +4970,308 @@ final class CustomInsulinTests: XCTestCase {
         XCTAssertEqual(ExperimentalChartInputs.insulinLookBack(basal: .glargineU100), 2 * 86_400)
         CustomInsulinStore.save(insulin("Weekly", basal: true, onset: 720, peak: 2880, duration: 10 * 24 * 60))
         XCTAssertEqual(ExperimentalChartInputs.insulinLookBack(basal: .glargineU100), 10 * 86_400)
+    }
+}
+
+// MARK: - Chart extremes and range colours
+
+/// Glucy's lowest and highest reading labels. Layout numbers from `tools/chart_extremes_reference.py`, a Python port
+/// of the same rules.
+final class GlucoseChartExtremesTests: XCTestCase {
+
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let plot = CGRect(x: 0, y: 0, width: 300, height: 200)
+
+    private func date(_ index: Int) -> Date { start.addingTimeInterval(TimeInterval(index * 300)) }
+
+    private func marks(_ values: [Double]) -> [GlucoseChartExtremes.Mark] {
+        GlucoseChartExtremes.marks(values: values, dates: values.indices.map(date)) { String(Int($0.rounded())) }
+    }
+
+    private func anchor(_ kind: GlucoseChartExtremes.Kind, x: CGFloat, y: CGFloat) -> GlucoseChartExtremes.Anchor {
+        GlucoseChartExtremes.Anchor(kind: kind, point: CGPoint(x: x, y: y), labelWidth: 31.2)
+    }
+
+    /// The value's left and top edge, and where its line runs.
+    private func assertPlacement(_ placement: GlucoseChartExtremes.Placement, x: CGFloat, y: CGFloat,
+                                 line: (from: CGFloat, to: CGFloat)?, file: StaticString = #filePath, testLine: UInt = #line) {
+        XCTAssertEqual(placement.label.minX, x, accuracy: 0.001, file: file, line: testLine)
+        XCTAssertEqual(placement.label.minY, y, accuracy: 0.001, file: file, line: testLine)
+        XCTAssertEqual(placement.line == nil, line == nil, file: file, line: testLine)
+        if let drawn = placement.line, let line {
+            XCTAssertEqual(drawn.lowerBound, line.from, accuracy: 0.001, file: file, line: testLine)
+            XCTAssertEqual(drawn.upperBound, line.to, accuracy: 0.001, file: file, line: testLine)
+        }
+    }
+
+    func testTheHighestAndTheFirstLowestReadingAreMarked() {
+        XCTAssertEqual(marks([120, 180, 180, 90, 90, 150]),
+                       [GlucoseChartExtremes.Mark(kind: .highest, date: date(1), mgDl: 180),
+                        GlucoseChartExtremes.Mark(kind: .lowest, date: date(3), mgDl: 90)])
+    }
+
+    func testReadingsWithoutGlucoseAreSkippedAndAnEmptyWindowHasNoMarks() {
+        XCTAssertEqual(marks([0, .nan, 100, -5]), [GlucoseChartExtremes.Mark(kind: .highest, date: date(2), mgDl: 100)])
+        XCTAssertEqual(marks([]), [])
+    }
+
+    func testOneValueIsShownWhenBothReadTheSame() {
+        XCTAssertEqual(marks([100.2, 100.4]).map(\.mgDl), [100.4])
+    }
+
+    func testValueWidthFollowsItsDigits() {
+        XCTAssertEqual(GlucoseChartExtremes.labelWidth(of: "12.4"), 35.4, accuracy: 0.001)
+        XCTAssertEqual(GlucoseChartExtremes.labelWidth(of: "100"), 31.2, accuracy: 0.001)
+    }
+
+    func testValuesSitAtTheLeftEdgeLevelWithTheirReadings() {
+        let placed = GlucoseChartExtremes.placements([anchor(.highest, x: 150, y: 40), anchor(.lowest, x: 250, y: 160)], plot: plot)
+        XCTAssertEqual(placed.map(\.lineY), [40, 160])
+        assertPlacement(placed[0], x: 6, y: 32, line: (41.2, 150))
+        assertPlacement(placed[1], x: 6, y: 152, line: (41.2, 250))
+    }
+
+    func testAValueLeavesTheReadingUnderItVisible() {
+        let placed = GlucoseChartExtremes.placements([anchor(.highest, x: 10, y: 40), anchor(.lowest, x: 8, y: 160)], plot: plot)
+        assertPlacement(placed[0], x: 6, y: 18, line: (6, 10))
+        assertPlacement(placed[1], x: 6, y: 166, line: (6, 8))
+        // No room above the reading: the value goes beside it.
+        let top = GlucoseChartExtremes.placements([anchor(.highest, x: 10, y: 5)], plot: plot)
+        assertPlacement(top[0], x: 16, y: 0, line: nil)
+    }
+
+    func testValuesOfCloseLinesMoveApart() {
+        let close = GlucoseChartExtremes.placements([anchor(.highest, x: 200, y: 100), anchor(.lowest, x: 250, y: 104)], plot: plot)
+        assertPlacement(close[0], x: 6, y: 85.5, line: (41.2, 200))
+        assertPlacement(close[1], x: 6, y: 102.5, line: (41.2, 250))
+        let top = GlucoseChartExtremes.placements([anchor(.highest, x: 200, y: 4), anchor(.lowest, x: 250, y: 6)], plot: plot)
+        assertPlacement(top[0], x: 6, y: 0, line: (41.2, 200))
+        assertPlacement(top[1], x: 6, y: 17, line: (6, 250))
+    }
+}
+
+/// Workout bars and sensor start / site change lines (`GlucoseChartEventMarks`).
+final class GlucoseChartEventMarksTests: XCTestCase {
+
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func at(_ minutes: Double) -> Date { start.addingTimeInterval(minutes * 60) }
+
+    private func entry(_ minutes: Double, duration: Double, notes: String? = nil) -> (date: Date, minutes: Double, notes: String?) {
+        (date: at(minutes), minutes: duration, notes: notes)
+    }
+
+    func testAWorkoutBarRunsFromItsStartForItsMinutes() {
+        let marks = GlucoseChartEventMarks.workouts([entry(60, duration: 45), entry(0, duration: 30, notes: "intensity:moderate")])
+        XCTAssertEqual(marks.map(\.startDate), [at(0), at(60)])
+        XCTAssertEqual(marks.map(\.endDate), [at(30), at(105)])
+        XCTAssertEqual(marks.map(\.minutes), [30, 45])
+        XCTAssertEqual(marks.map(\.intensity), [2, 0])
+    }
+
+    func testWorkoutsWithoutADurationAreLeftOutAndAbsurdOnesAreCapped() {
+        let marks = GlucoseChartEventMarks.workouts([entry(0, duration: 0), entry(1, duration: -5), entry(2, duration: .nan),
+                                                     entry(3, duration: 0.4), entry(4, duration: 5000)])
+        XCTAssertEqual(marks.map(\.minutes), [1440])
+    }
+
+    func testTheIntensityComesFromTheNotes() {
+        XCTAssertEqual(GlucoseChartEventMarks.intensity(inNotes: "Run P:1 Intensity:Light"), 1)
+        XCTAssertEqual(GlucoseChartEventMarks.intensity(inNotes: "intensity:intense"), 3)
+        XCTAssertEqual(GlucoseChartEventMarks.intensity(inNotes: "a hard run"), 0)
+        XCTAssertEqual(GlucoseChartEventMarks.intensity(inNotes: nil), 0)
+    }
+
+    func testASensorStartReportedTwiceIsOneMark() {
+        let marks = GlucoseChartEventMarks.events(sensorStarts: [at(0)], sensorStartTreatments: [at(20), at(-29)], siteChanges: [])
+        XCTAssertEqual(marks.map(\.date), [at(0)])
+        XCTAssertEqual(marks.map(\.kind), [.sensorStart])
+        let apart = GlucoseChartEventMarks.events(sensorStarts: [at(0)], sensorStartTreatments: [at(31)], siteChanges: [])
+        XCTAssertEqual(apart.map(\.date), [at(0), at(31)])
+        // A follower has no sensor rows: the treatments alone give the marks, once each.
+        let follower = GlucoseChartEventMarks.events(sensorStarts: [], sensorStartTreatments: [at(5), at(5), at(0)], siteChanges: [])
+        XCTAssertEqual(follower.map(\.date), [at(0)])
+    }
+
+    func testSensorStartsAndSiteChangesComeOutInTimeOrder() {
+        let marks = GlucoseChartEventMarks.events(sensorStarts: [at(120)], sensorStartTreatments: [], siteChanges: [at(60), at(180)])
+        XCTAssertEqual(marks.map(\.kind), [.siteChange, .sensorStart, .siteChange])
+        XCTAssertEqual(marks.map(\.date), [at(60), at(120), at(180)])
+        XCTAssertEqual(Set(marks.map(\.id)).count, 3)
+    }
+
+    func testAWorkoutStaysWhileAnyPartOfItIsInTheWindow() {
+        let marks = GlucoseChartEventMarks.workouts([entry(-60, duration: 30), entry(-20, duration: 30),
+                                                     entry(50, duration: 30), entry(130, duration: 30)])
+        let visible = GlucoseChartEventMarks.visible(marks, from: at(0), to: at(120))
+        XCTAssertEqual(visible.map(\.startDate), [at(-20), at(50)])
+    }
+}
+
+/// The chart state gathers the marks from Core Data (runs with the app, in CI).
+final class GlucoseChartEventMarksStateTests: XCTestCase {
+
+    @MainActor func testTheChartStateMergesItsSensorsWithTheTreatments() async throws {
+        let coreDataManager = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let context = coreDataManager.mainManagedObjectContext
+        let sensorStart = Date().addingTimeInterval(-3600)
+        _ = Sensor(startDate: sensorStart, nsManagedObjectContext: context)
+        _ = TreatmentEntry(date: sensorStart.addingTimeInterval(120), value: 0, treatmentType: .SensorStart, nightscoutEventType: "Sensor Start", enteredBy: "Test", nsManagedObjectContext: context)
+        _ = TreatmentEntry(date: sensorStart.addingTimeInterval(600), value: 30, treatmentType: .Exercise, nightscoutEventType: nil, enteredBy: "Test", notes: "intensity:intense", nsManagedObjectContext: context)
+        _ = TreatmentEntry(date: sensorStart.addingTimeInterval(900), value: 0, treatmentType: .SiteChange, nightscoutEventType: "Site Change", enteredBy: "Test", nsManagedObjectContext: context)
+        XCTAssertTrue(coreDataManager.saveChanges())
+        let chart = GlucoseChartStateManager(coreDataManager: coreDataManager,
+                                             nightscoutSyncManager: NightscoutSyncManager(coreDataManager: coreDataManager, messageHandler: nil))
+        let state: GlucoseChartState = await withCheckedContinuation { continuation in
+            chart.updateState(endDate: Date(), startDate: Date().addingTimeInterval(-3 * 3600), forceReset: true, showTreatments: true) {
+                continuation.resume(returning: $0)
+            }
+        }
+        XCTAssertEqual(state.treatmentPoints.events.map(\.kind), [.sensorStart, .siteChange])
+        XCTAssertEqual(try XCTUnwrap(state.treatmentPoints.events.first).date.timeIntervalSince(sensorStart), 0, accuracy: 0.001)
+        XCTAssertEqual(state.treatmentPoints.workouts.map(\.minutes), [30])
+        XCTAssertEqual(state.treatmentPoints.workouts.first?.intensity, 3)
+    }
+}
+
+/// The glucose band colours and the dot size (`GlucoseRangePalette`, `GlucoseDotScale`). Preset values are Glucy's
+/// `GlucoseRangeColors` (dark variants).
+final class GlucoseRangePaletteTests: XCTestCase {
+
+    func testAPickedColourIsClampedAndRounded() {
+        XCTAssertEqual(GlucoseRangePalette.packed(red: 1.2, green: -0.1, blue: 0.5), 0xFF0080)
+        XCTAssertEqual(GlucoseRangePalette.packed(red: 0, green: 1, blue: 0), 0x00FF00)
+    }
+
+    func testAGaugeStepOnAHighLimitStillCountsBelowIt() {
+        func band(_ value: Double) -> GlucoseRangeBand {
+            GlucoseRangeBand.gaugeStep(value: value, urgentLow: 54, low: 70, high: 180, urgentHigh: 250)
+        }
+        XCTAssertEqual(band(50), .urgentLow)
+        XCTAssertEqual(band(54), .urgentLow)
+        XCTAssertEqual(band(60), .low)
+        XCTAssertEqual(band(70), .low)
+        XCTAssertEqual(band(80), .inRange)
+        XCTAssertEqual(band(180), .inRange)
+        XCTAssertEqual(band(190), .high)
+        XCTAssertEqual(band(250), .high)
+        XCTAssertEqual(band(260), .urgentHigh)
+    }
+
+    private func band(_ value: Double) -> GlucoseRangeBand {
+        GlucoseRangeBand.of(value: value, urgentLow: 55, low: 70, high: 180, urgentHigh: 250)
+    }
+
+    func testAValueOnALimitBelongsToTheBandBeyondIt() {
+        XCTAssertEqual([54, 55, 56, 70, 71].map { band($0) }, [.urgentLow, .urgentLow, .low, .low, .inRange])
+        XCTAssertEqual([179, 180, 249, 250].map { band($0) }, [.inRange, .high, .high, .urgentHigh])
+    }
+
+    func testTheStandardPaletteKeepsTheAppColours() {
+        let palette = GlucoseRangePalette()
+        XCTAssertTrue(palette.isStandard)
+        XCTAssertEqual(GlucoseRangeBand.allCases.map { palette.rgb($0) }, [nil, nil, nil, nil, nil])
+        XCTAssertEqual(palette.storageString, "standard")
+        XCTAssertEqual(GlucoseRangePalette(storageString: nil), palette)
+        XCTAssertEqual(GlucoseRangePalette(storageString: "nonsense"), palette)
+    }
+
+    func testThePresetsCarryGlucysColours() {
+        XCTAssertEqual(GlucoseRangePalette.Preset.muted.colors, [0xC7655C, 0xC97970, 0x4E8A55, 0xD0A23A, 0xC56F33])
+        XCTAssertEqual(GlucoseRangePalette.Preset.vibrant.colors, [0xEF5350, 0xE57373, 0x81C784, 0xFFCA28, 0xFFA726])
+        XCTAssertEqual(GlucoseRangePalette.Preset.aurora.colors, [0xF06292, 0xFF8A80, 0x4DB6AC, 0xFFD54F, 0xFF8A65])
+        XCTAssertEqual(GlucoseRangePalette.Preset.gdh.colors, [0xFF0000, 0xFFDC00, 0x00FF00, 0xFFDC00, 0xFF0000])
+        XCTAssertEqual(GlucoseRangePalette.Preset.colorBlind.colors?.count, 5)
+        XCTAssertNil(GlucoseRangePalette.Preset.standard.colors)
+    }
+
+    func testOwnColoursReplaceTheirBandsOnlyAndRoundTrip() {
+        let palette = GlucoseRangePalette(preset: .vibrant, custom: [.urgentLow: 0xD55E00, .inRange: 0x0056B4])
+        XCTAssertEqual(palette.storageString, "vibrant;urgentLow=D55E00;inRange=0056B4")
+        XCTAssertEqual(GlucoseRangePalette(storageString: palette.storageString), palette)
+        XCTAssertEqual(GlucoseRangeBand.allCases.map { palette.rgb($0) }, [0xD55E00, 0xE57373, 0x0056B4, 0xFFCA28, 0xFFA726])
+        XCTAssertFalse(palette.isStandard)
+    }
+
+    func testBrokenPartsOfAStoredStringAreIgnored() {
+        let palette = GlucoseRangePalette(storageString: "gdh;high=zzz;low=12;medium=112233;inRange=00ff7f;=")
+        XCTAssertEqual(palette, GlucoseRangePalette(preset: .gdh, custom: [.inRange: 0x00FF7F]))
+    }
+
+    func testChoosingAPresetDropsTheOwnColours() {
+        var palette = GlucoseRangePalette(preset: .muted, custom: [.high: 0x123456])
+        palette.choose(.aurora)
+        XCTAssertEqual(palette, GlucoseRangePalette(preset: .aurora))
+    }
+
+    func testTheDotSizeStaysWithinGlucysLimits() {
+        XCTAssertEqual(GlucoseDotScale.clamped(nil), 1)
+        XCTAssertEqual(GlucoseDotScale.clamped(.nan), 1)
+        XCTAssertEqual(GlucoseDotScale.clamped(0.1), 0.5)
+        XCTAssertEqual(GlucoseDotScale.clamped(1.3), 1.3)
+        XCTAssertEqual(GlucoseDotScale.clamped(9), 2)
+    }
+}
+
+final class GlucoseChartDateJumpTests: XCTestCase {
+
+    func testAChosenDayIsCentredOnItsNoonAndNeverPastNow() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Kyiv")!
+        let now = Date(timeIntervalSince1970: 1798621200)
+        func end(_ day: TimeInterval, hours: Double) -> TimeInterval {
+            GlucoseChartScrollCoordinator.endDate(centredOn: Date(timeIntervalSince1970: day), visibleTimeInterval: hours * 3600,
+                                                  now: now, calendar: calendar).timeIntervalSince1970
+        }
+        // 29 March 2026 starts summer time and 25 October ends it; the last day is today, before noon.
+        XCTAssertEqual(end(1774737000, hours: 5), 1774783800)
+        XCTAssertEqual(end(1792962000, hours: 24), 1792965600)
+        XCTAssertEqual(end(1798581600, hours: 3), 1798621200)
+    }
+}
+
+final class TreatmentDeletionTests: XCTestCase {
+
+    func testAnUndoneDeletionIsSentAgainWhereNightscoutAlreadyRemovedIt() {
+        // The deletion was not sent yet: the entry is as it was.
+        XCTAssertTrue(TreatmentDeletion.uploadedAfterUndo(uploadedNow: false, wasUploaded: true))
+        XCTAssertFalse(TreatmentDeletion.uploadedAfterUndo(uploadedNow: false, wasUploaded: false))
+        // Nightscout already removed it: send it again.
+        XCTAssertFalse(TreatmentDeletion.uploadedAfterUndo(uploadedNow: true, wasUploaded: true))
+        XCTAssertFalse(TreatmentDeletion.uploadedAfterUndo(uploadedNow: true, wasUploaded: false))
+    }
+}
+
+final class TreatmentUndoStateTests: XCTestCase {
+
+    @MainActor func testASwipedAwayTreatmentCanBePutBack() async {
+        let coreDataManager = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let entry = TreatmentEntry(date: Date(), value: 3, treatmentType: .Insulin, nightscoutEventType: nil, enteredBy: "Test",
+                                   nsManagedObjectContext: coreDataManager.mainManagedObjectContext)
+        entry.uploaded = true
+        XCTAssertTrue(coreDataManager.saveChangesSynchronously())
+        let model = TreatmentsViewModel(coreDataManager: coreDataManager)
+
+        model.deleteTreatment(TreatmentSnapshot(treatmentEntry: entry))
+        XCTAssertTrue(entry.treatmentdeleted)
+        XCTAssertEqual(model.undoableDeletion?.wasUploaded, true)
+        model.undoDeletion()
+
+        XCTAssertFalse(entry.treatmentdeleted)
+        XCTAssertTrue(entry.uploaded)
+        XCTAssertNil(model.undoableDeletion)
+        await model.reloadTask?.value
+    }
+
+    @MainActor func testTheEditorRemembersWhatItDeleted() {
+        let coreDataManager = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let entry = TreatmentEntry(date: Date(), value: 20, treatmentType: .Carbs, nightscoutEventType: nil, enteredBy: "Test",
+                                   nsManagedObjectContext: coreDataManager.mainManagedObjectContext)
+        XCTAssertTrue(coreDataManager.saveChangesSynchronously())
+        let editor = TreatmentEditorViewModel(coreDataManager: coreDataManager, treatmentToEdit: entry)
+
+        XCTAssertTrue(editor.deleteTreatment())
+
+        XCTAssertEqual(editor.deletion, TreatmentDeletion(objectID: entry.objectID, wasUploaded: false))
     }
 }

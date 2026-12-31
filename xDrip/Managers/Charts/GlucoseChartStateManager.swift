@@ -52,6 +52,9 @@ final class GlucoseChartStateManager: ObservableObject, @unchecked Sendable {
     private var cachedCalibrations = [CachedCalibration]()
     private var cachedTreatments = [CachedTreatment]()
 
+    /// Start dates of this phone's own sensors, for the chart's sensor start lines.
+    private var cachedSensorStarts = [Date]()
+
     /// Sensor noise snapshots are cached with the same wider date range as glucose.
     ///
     /// This keeps chart scrolling smooth because the background bands can be rebuilt from memory
@@ -195,6 +198,7 @@ final class GlucoseChartStateManager: ObservableObject, @unchecked Sendable {
         cachedOriginalReadings.removeAll()
         cachedCalibrations.removeAll()
         cachedTreatments.removeAll()
+        cachedSensorStarts.removeAll()
         cachedNoiseSamples.removeAll()
         cachedTreatmentPoints = GlucoseChartTreatmentPoints()
         cacheStartDate = nil
@@ -286,6 +290,27 @@ final class GlucoseChartStateManager: ObservableObject, @unchecked Sendable {
                 on: managedObjectContext
             )
         )
+
+        cachedSensorStarts = Set(cachedSensorStarts).union(loadSensorStarts(from: startDate, to: endDate, on: managedObjectContext)).sorted()
+    }
+
+    private func loadSensorStarts(from startDate: Date, to endDate: Date, on managedObjectContext: NSManagedObjectContext) -> [Date] {
+        var starts = [Date]()
+
+        managedObjectContext.performAndWait {
+            let request: NSFetchRequest<Sensor> = Sensor.fetchRequest()
+            request.predicate = NSPredicate(format: "%K >= %@ AND %K <= %@",
+                                            #keyPath(Sensor.startDate), startDate as NSDate,
+                                            #keyPath(Sensor.startDate), endDate as NSDate)
+
+            do {
+                starts = try managedObjectContext.fetch(request).map { $0.startDate }
+            } catch {
+                os_log("Failed to fetch sensor starts for chart range: %{public}@", log: log, type: .error, error.localizedDescription)
+            }
+        }
+
+        return starts
     }
 
     /// Reloads a small overlapping tail without discarding the wider scrolling cache.
@@ -305,6 +330,7 @@ final class GlucoseChartStateManager: ObservableObject, @unchecked Sendable {
         cachedOriginalReadings.removeAll { $0.date >= refreshStartDate && $0.date <= refreshEndDate }
         cachedCalibrations.removeAll { $0.date >= refreshStartDate && $0.date <= refreshEndDate }
         cachedTreatments.removeAll { $0.date >= refreshStartDate && $0.date <= refreshEndDate }
+        cachedSensorStarts.removeAll { $0 >= refreshStartDate && $0 <= refreshEndDate }
         cachedNoiseSamples.removeAll { $0.date >= refreshStartDate && $0.date <= refreshEndDate }
 
         loadRange(startDate: refreshStartDate, endDate: refreshEndDate)
@@ -332,6 +358,7 @@ final class GlucoseChartStateManager: ObservableObject, @unchecked Sendable {
         cachedOriginalReadings.removeAll { $0.date < keepStartDate || $0.date > keepEndDate }
         cachedCalibrations.removeAll { $0.date < keepStartDate || $0.date > keepEndDate }
         cachedTreatments.removeAll { $0.date < keepStartDate || $0.date > keepEndDate }
+        cachedSensorStarts.removeAll { $0 < keepStartDate || $0 > keepEndDate }
         cachedNoiseSamples.removeAll { $0.date < keepStartDate || $0.date > keepEndDate }
         cachedTreatmentPoints.trim(from: keepStartDate, to: keepEndDate)
 
@@ -626,6 +653,12 @@ final class GlucoseChartStateManager: ObservableObject, @unchecked Sendable {
             endDate: treatmentPointsEndDate ?? endDate,
             minimumChartValue: minimumChartValue
         )
+
+        updateEventMarks(
+            in: &cachedTreatmentPoints,
+            startDate: treatmentPointsStartDate ?? startDate,
+            endDate: treatmentPointsEndDate ?? endDate
+        )
     }
 
     private func makeTreatmentPoints(startDate: Date, endDate: Date, bgReadings: [CachedBgReading], minimumChartValue: Double) -> GlucoseChartTreatmentPoints {
@@ -693,8 +726,22 @@ final class GlucoseChartStateManager: ObservableObject, @unchecked Sendable {
         }
 
         updateBasalPoints(in: &treatmentPoints, startDate: startDate, endDate: endDate, minimumChartValue: minimumChartValue)
+        updateEventMarks(in: &treatmentPoints, startDate: startDate, endDate: endDate)
 
         return treatmentPoints
+    }
+
+    /// Workout bars and sensor start / site change lines. Rebuilt for the whole range like the basal series, so that a
+    /// sensor start and the treatment that repeats it are always merged, however the range was loaded.
+    private func updateEventMarks(in treatmentPoints: inout GlucoseChartTreatmentPoints, startDate: Date, endDate: Date) {
+        let treatments = cachedTreatments.filter { !$0.isDeleted && $0.date >= startDate && $0.date <= endDate }
+
+        treatmentPoints.workouts = GlucoseChartEventMarks.workouts(
+            treatments.filter { $0.type == .Exercise }.map { (date: $0.date, minutes: $0.value, notes: $0.notes) })
+        treatmentPoints.events = GlucoseChartEventMarks.events(
+            sensorStarts: cachedSensorStarts.filter { $0 >= startDate && $0 <= endDate },
+            sensorStartTreatments: treatments.filter { $0.type == .SensorStart }.map { $0.date },
+            siteChanges: treatments.filter { $0.type == .SiteChange }.map { $0.date })
     }
 
     private func updateBasalPoints(in treatmentPoints: inout GlucoseChartTreatmentPoints, startDate: Date, endDate: Date, minimumChartValue: Double) {
@@ -1189,6 +1236,8 @@ private extension GlucoseChartTreatmentPoints {
         basalRates.removeAll { $0.date < startDate || $0.date > endDate }
         basalRateFill.removeAll { $0.date < startDate || $0.date > endDate }
         automaticBasalPulses.removeAll { $0.endDate < startDate || $0.startDate > endDate }
+        workouts.removeAll { $0.endDate < startDate || $0.startDate > endDate }
+        events.removeAll { $0.date < startDate || $0.date > endDate }
     }
 
 }

@@ -62,6 +62,9 @@ import OSLog
     /// Only show the copied-values footer when both fields were prefilled for a new injection.
     let didPrefillBasalInjection: Bool
 
+    /// What `deleteTreatment` removed, for the list to offer undo.
+    private(set) var deletion: TreatmentDeletion?
+
     // MARK: - private properties
 
     private let coreDataManager: CoreDataManager?
@@ -596,6 +599,7 @@ import OSLog
             return false
         }
 
+        let wasUploaded = treatmentToEdit.uploaded
         treatmentToEdit.treatmentdeleted = true
         treatmentToEdit.uploaded = false
 
@@ -617,6 +621,7 @@ import OSLog
             treatmentToEdit.date.description
         )
         setNightscoutSyncRequiredToTrue()
+        deletion = TreatmentDeletion(objectID: treatmentToEdit.objectID, wasUploaded: wasUploaded)
 
         return true
     }

@@ -275,6 +275,18 @@ fields and the landscape AGP chart through `AGPChartView(drawsGlucoseAsLine:)`. 
 (`GlucoseChartCursor`, `GlucoseChartCursorGeometry` reported from the chart overlay, gesture in
 `RootHomeMainChartView`) and insulin on board (`InsulinActivityStack.remaining/onBoard`,
 `GlucoseChartExperimentalPlots.onBoardNow`) follow JugglucoNG `DashboardChart`/`JournalIobMath`.
+Lowest and highest values (`GlucoseChartExtremes` in `GlucoseChartView.swift`, Glucy `DashboardChart.drawIndicator`, key
+`experimentalChartExtremesEnabled`, **on by default**, main chart only; uncompiled, never seen on a phone): drawn in the chart overlay over the readings
+of the visible window only (Glucy also scans half a window on each side and then drops an off-screen extreme), values at the
+left edge with a dashed line, moved off their line only to keep the reading or the other value visible. The cards at the top
+left start after `columnWidth`. Numbers from `tools/chart_extremes_reference.py`.
+More from Glucy for the Home chart and the treatments list (**uncompiled, never seen on a phone**, user text in `docs/experimental-features.md`):
+workout bars and sensor start / site change lines (`GlucoseChartEventMarks` in `GlucoseChartState.swift`, `experimentalChartEventMarksEnabled`);
+range colours and dot size (`GlucoseRangeBand` / `GlucoseRangePalette` / `GlucoseDotScale` at the end of `ConstantsGlucoseChartSwiftUI.swift`,
+which every target compiles; `experimentalGlucosePalette` is mirrored to the app group and sent to the watch in `WatchStatus.glucosePalette`,
+a change posts `.glucoseColoursDidChange`; **a new place that colours a reading must ask the palette**); date jump
+(`GlucoseChartScrollCoordinator.jump(to:)`) and a quick log button on the Home chart; undo after deleting a treatment (`TreatmentDeletion` in
+`TreatmentsViewModel.swift`; a new deletion path should report one). All on by default.
 Adaptive prediction (`xDrip/Managers/Therapy/AdaptiveGlucoseForecast.swift`): JugglucoNG
 `AdaptiveGlucoseForecast` + `AdaptivePredictionStore`; model JSON in UserDefaults
 (`experimentalAdaptiveForecastModel`), daily refit on a private-queue context over 29 days of

@@ -50,6 +50,8 @@ import OSLog
     private(set) var reloadTask: Task<Void, Never>?
     private var bloodPressureTask: Task<Void, Never>?
     private var listsBloodPressure: Bool { showBloodPressureFilter && showBloodPressure }
+    /// The last deletion, while it can still be undone.
+    @Published private(set) var undoableDeletion: TreatmentDeletion?
 
     // MARK: - initialization
 
@@ -255,6 +257,7 @@ import OSLog
             return
         }
 
+        let wasUploaded = treatmentEntry.uploaded
         treatmentEntry.treatmentdeleted = true
         treatmentEntry.uploaded = false
 
@@ -271,6 +274,49 @@ import OSLog
             category: ConstantsLog.categoryApplicationDataTreatments,
             type: .info,
             troubleshooting: .standard(.treatment(.deleted(
+                kind: TroubleshootingTreatmentKind(treatmentEntry.treatmentType),
+                treatmentAt: treatmentEntry.date
+            ))),
+            treatmentEntry.treatmentType.asString(),
+            treatmentEntry.date.description
+        )
+        if treatmentEntry.canSyncWithNightscout { setNightscoutSyncRequiredToTrue() }
+        reloadTreatments()
+        offerUndo(TreatmentDeletion(objectID: treatmentEntry.objectID, wasUploaded: wasUploaded))
+    }
+
+    /// Offers to undo a deletion, also one made in the editor.
+    func offerUndo(_ deletion: TreatmentDeletion) {
+        undoableDeletion = deletion
+    }
+
+    /// Takes the offer back after a few seconds, unless a newer deletion replaced it.
+    func expireUndo(_ deletion: TreatmentDeletion) {
+        if undoableDeletion == deletion { undoableDeletion = nil }
+    }
+
+    /// Puts the last deleted treatment back.
+    func undoDeletion() {
+        guard let deletion = undoableDeletion else { return }
+        undoableDeletion = nil
+        guard let treatmentEntry = treatmentEntryAccessor.getTreatment(objectID: deletion.objectID),
+              treatmentEntry.treatmentdeleted else { return }
+
+        treatmentEntry.treatmentdeleted = false
+        treatmentEntry.uploaded = TreatmentDeletion.uploadedAfterUndo(uploadedNow: treatmentEntry.uploaded,
+                                                                      wasUploaded: deletion.wasUploaded)
+
+        guard coreDataManager.saveChanges() else {
+            trace("failed to save a restored treatment", log: log, category: ConstantsLog.categoryApplicationDataTreatments, type: .error)
+            return
+        }
+
+        trace(
+            "restored deleted treatment %{public}@ at %{public}@",
+            log: log,
+            category: ConstantsLog.categoryApplicationDataTreatments,
+            type: .info,
+            troubleshooting: .standard(.treatment(.added(
                 kind: TroubleshootingTreatmentKind(treatmentEntry.treatmentType),
                 treatmentAt: treatmentEntry.date
             ))),
@@ -354,6 +400,19 @@ import OSLog
             UserDefaults.standard.timeStampLatestNightscoutSyncRequest = .now
             UserDefaults.standard.nightscoutSyncRequired = true
         }
+    }
+}
+
+/// A deleted treatment, kept for a few seconds so that the deletion can be undone.
+struct TreatmentDeletion: Equatable {
+    let objectID: NSManagedObjectID
+    /// Whether the entry was in step with Nightscout before it was deleted.
+    let wasUploaded: Bool
+
+    /// What `uploaded` becomes when the deletion is undone. A deleted entry only reads as uploaded once Nightscout
+    /// removed it, so it has to be sent again.
+    static func uploadedAfterUndo(uploadedNow: Bool, wasUploaded: Bool) -> Bool {
+        !uploadedNow && wasUploaded
     }
 }
 
