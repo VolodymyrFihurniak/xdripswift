@@ -12,7 +12,7 @@ right sensor, and all of them show while **Settings → Advanced Settings → Sh
 | Setting | Shown |
 | --- | --- |
 | **Sharing and Services → Dexcom Share** | in master mode with a Dexcom sensor, or once the upload is on or has a receiver serial number |
-| **Experimental features → Trend (Sibionics)** | in master mode with Sibionics 1 or 2, or while the trend engine is on |
+| **Experimental features → Trend** | in master mode, or while the trend engine is on |
 | **Experimental features → Chart and Home → Likely range around readings** | in master mode with Sibionics 1 or 2 |
 | **Calibrate from meter readings** | in master mode with Sibionics, GS3 China, iCan, AiDex, Anytime, Ottai or CareSens Air, or while it is on |
 | **Show the main phone's IOB and COB** | when following Nightscout, or while it is on |
@@ -124,14 +124,12 @@ that only show or check more, without touching alarms or uploads.
 
 | Feature | Where | More |
 | --- | --- | --- |
-| Line instead of dots, chart cursor, likely range, sensor day counter | **Chart and Home** | [Experimental features](../experimental-features.md) |
-| Smoother trend arrow | **Trend** | [Trend engine](../experimental-features.md#trend-engine) |
 | Line instead of dots, chart cursor, lowest and highest values on the chart, likely range, sensor day counter | **Chart and Home** | [Experimental features](../experimental-features.md) |
+| Smoother trend arrow | **Trend** | [Trend engine](../experimental-features.md#trend-engine) |
 | Workouts, sensor starts and infusion site changes marked on the chart | **Chart and Home** | [Chart marks](../experimental-features.md#workout-sensor-start-and-site-change-marks) |
 | Own glucose colours (also a colour-blind palette) and dot size | **Chart and Home → Colours and dot size** | [Colours](../experimental-features.md#glucose-colours-and-dot-size) |
 | Go to a date from the Home chart (calendar button) | **Chart and Home** | [Jump to a date](../experimental-features.md#jump-to-a-date) |
 | Log a treatment from the Home chart (**+** button) | **Chart and Home** | [Quick log](../experimental-features.md#quick-log-button) |
-| Smoother trend arrow for Sibionics | **Trend (Sibionics)** | [Trend engine](../experimental-features.md#trend-engine-sibionics) |
 | Glucose prediction, insulin curves and dose hints | **Glucose prediction** | [Prediction](../experimental-features.md#glucose-prediction) |
 | PIN lock for Devices and Settings | **Restricted mode** | [Restricted mode](../experimental-features.md#restricted-mode) |
 | Fewer updates to save battery | **Power saving** | [Power saving](../experimental-features.md#power-saving) |
@@ -164,6 +162,7 @@ Under **Settings → Troubleshooting**.
 | Feature | Where | More |
 | --- | --- | --- |
 | How the app ended when nobody closed it (phone restart, update, stopped by iOS), and iOS's own counts of exits and freezes | **Activity Log** | [Why the app stopped](../app-exit-diagnostics.md) |
+
 ## Apple Watch
 
 | Feature | Where | More |
@@ -178,8 +177,7 @@ Under **Settings → Troubleshooting**.
 
 | Feature | Where | More |
 | --- | --- | --- |
-| Time in ranges by time of day, recurring lows and very highs, average rise after meals, skin temperature (Sibionics, AiDex, iCan, Anytime, Ottai) | **Statistics → Summary** | |
-| Time in ranges by time of day, Sibionics skin temperature | **Statistics → Summary** | |
+| Time in ranges by time of day, skin temperature (Sibionics, AiDex, iCan, Anytime, Ottai) | **Statistics → Summary** | |
 | Low and high episodes of 15 minutes or more (how many, how long, when most start, and the list), and the days of the week side by side | **Statistics → Summary** | |
 | Conclusions in words (**Insights**): gaps in the data, very lows, long highs, a part of the day that stands out, high nights, the change on the period before, uneven days, variability, and recurring lows, very highs and rises after meals | **Statistics → Summary → Insights** | |
 | Choose which cards show and in what order | **Statistics → Arrange cards**, under the last card | |
@@ -191,4 +189,3 @@ Under **Settings → Troubleshooting**.
 | A PDF report; choose its pages: the last 7 days, daily summary and trends, patterns and episodes, a chart of every day (the latest 90), data tables (by hour, past each limit, day by day), closed loop data | **Statistics → Generate Report → Sections** | |
 | Export readings (with raw and calibrated values), calibrations and treatments as CSV files | **Statistics → Generate Report → Export to CSV** | [Export to CSV](../csv-export.md) |
 | Control Center, Lock Screen and Action button controls (iOS 18 or later): log carbs, snooze all, quiet window, speak readings | **Control Center → Add a Control** | [Control Center](../control-center.md) |
-| Export readings and treatments as CSV files | **Statistics → Generate Report → Export to CSV** | [Export to CSV](../csv-export.md) |

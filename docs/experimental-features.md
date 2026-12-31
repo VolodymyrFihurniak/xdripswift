@@ -1,8 +1,8 @@
 # Experimental features
 
 Settings → **Experimental features**. Everything here is off by default except the chart cursor, the
-lowest and highest values and the likely range around readings, and mostly changes the main chart on the Home screen; where a feature reaches widgets, the
-watch, alerts or Nightscout, its section says so. AID sharing never gets a different glucose value
+lowest and highest values and the likely range around readings, and mostly changes the main chart on
+the Home screen; where a feature reaches widgets, the watch, alerts or Nightscout, its section says so. AID sharing never gets a different glucose value
 (the Trend engine below changes only the trend direction that goes with it). The models are
 ported from JugglucoNG (see `THIRD_PARTY_NOTICES.md`).
 
@@ -10,11 +10,9 @@ The list is grouped by theme, one row each, and a row opens a screen where every
 section and a footer that explains it in full:
 
 - **Recommended set** (a button, see below);
-- **Chart and Home**: Glucose on the chart, Chart cursor, Likely range around readings, Sensor day counter;
-- **Trend**: Trend engine and its causal filter;
 - **Chart and Home**: Glucose on the chart, Chart cursor, Lowest and highest values, Likely range around readings,
   Sensor day counter;
-- **Trend (Sibionics)**: Trend engine and its causal filter;
+- **Trend**: Trend engine and its causal filter;
 - **Glucose prediction** (with Dose hints);
 - **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
   through Nightscout, Food photo, Dose calculator, Apple Health activity;

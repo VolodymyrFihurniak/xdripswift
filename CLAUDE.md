@@ -251,7 +251,7 @@ fingerstick themselves (`calibrate(calibration:)`), and so does an Anytime CT5 s
 
 Settings → Experimental features (`SettingsRootSection.experimental`,
 `xDrip/SwiftUIViews/Settings/ExperimentalSettingsView.swift`). The list is one row per theme: Recommended set (button),
-Chart and Home, Trend (Sibionics), Glucose prediction, Treatments and devices (insulins, pens, meters, IOB/COB through Nightscout),
+Chart and Home, Trend, Glucose prediction, Treatments and devices (insulins, pens, meters, IOB/COB through Nightscout),
 Alarms, Restricted mode, Power saving; each opens a screen with a titled section and a footer per setting. A row's `detail` is one
 truncated line (beside a toggle it cuts after a few words), so explanations go in `ExperimentalSettingsViewModel.sectionFooter()`,
 never in `detail`. Models in

@@ -4957,7 +4957,7 @@ extension GlucoseMeterLink: CBPeripheralDelegate {
 // MARK: - Trend engine (JugglucoNG logic/TrendEngine.kt, CausalGlucoseFilter.kt, TrendWindows.kt)
 
 extension UserDefaults {
-    /// JugglucoNG's trend engine for the slope and arrow of Sibionics 1 and 2 readings. Off by default.
+    /// JugglucoNG's trend engine for the slope and arrow of the readings of the sensor this phone reads. Off by default.
     /// It changes only `calculatedValueSlope` and `hideSlope`, never a glucose value.
     var experimentalTrendEngine: Bool {
         get { bool(forKey: "experimentalTrendEngine") }
