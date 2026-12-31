@@ -147,3 +147,14 @@ struct GlucoseClinicalRangeSummary: Equatable {
 
     static let empty = GlucoseClinicalRangeSummary(valuesMgDl: [])
 }
+
+extension AdaptiveDaySummary {
+    /// Nil without a usable reading. Readings are filtered and rounded as Statistics does, so the
+    /// Adaptive Status widget shows the same share as Home for the same readings.
+    init?(valuesMgDl: [Double], lowLimit: Double, highLimit: Double) {
+        let values = valuesMgDl.filter { $0 >= ConstantsGlucoseChart.absoluteMinimumChartValueInMgdl && $0 <= 450 }
+        guard !values.isEmpty else { return nil }
+        self.init(inRangePercent: GlucoseRangeDistribution(values: values, lowLimit: lowLimit, highLimit: highLimit).wholePercentages[1],
+                  averageMgDl: (values.reduce(0, +) / Double(values.count)).rounded())
+    }
+}

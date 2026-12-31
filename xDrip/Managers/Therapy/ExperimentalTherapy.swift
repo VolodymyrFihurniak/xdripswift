@@ -1393,6 +1393,23 @@ extension TherapyMetricsManager {
     }
 }
 
+// MARK: - Adaptive Status widget
+
+extension AdaptiveActiveInsulin {
+    /// Insulin on board from each insulin's own curve, the number the chart's active insulin card shows
+    /// (rapid insulins only). Nil hides the tile: nothing is on board and no such dose was logged in the
+    /// last day.
+    init?(curveTreatments treatments: [ExperimentalTreatment], model: ExperimentalPredictionModel, at date: Date) {
+        let onBoard = ExperimentalDoseCalculator.insulinOnBoard(treatments: treatments, model: model, at: date)
+        let hasRecentDose = treatments.contains {
+            $0.date <= date && date.timeIntervalSince($0.date) <= TherapyModelSettings.visibilityInterval && $0.amount > 0
+                && $0.insulin(bolusDefault: model.bolusInsulin, basalDefault: model.basalInsulin)?.countsTowardPrediction == true
+        }
+        guard onBoard > 0 || hasRecentDose else { return nil }
+        units = Self.shown(onBoard)
+    }
+}
+
 // MARK: - Predicted low alert
 
 /// The experimental alert that warns before the forecast reaches the low value.

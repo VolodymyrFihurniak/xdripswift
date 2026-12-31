@@ -186,7 +186,7 @@ Under **Settings → Troubleshooting**.
 | A calendar of days coloured by time in range; tap a day to see its chart | **Statistics → Trends → Day by day** | |
 | Sensor accuracy against fingersticks | **Statistics → Summary** | [Sensor accuracy](../sensor-accuracy.md) |
 | GRI, MAGE, MODD and other metrics, comparison with the period before | **Statistics → Summary** | [Advanced metrics](../advanced-glucose-metrics.md) |
-| A widget that changes with the glucose status | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |
+| A widget with the state in words, a three-hour graph, time in range and average over 24 hours and insulin on board | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |
 | A PDF report; choose its pages: the last 7 days, daily summary and trends, patterns and episodes, a chart of every day (the latest 90), data tables (by hour, past each limit, day by day), closed loop data | **Statistics → Generate Report → Sections** | |
 | Export readings (with raw and calibrated values), calibrations and treatments as CSV files | **Statistics → Generate Report → Export to CSV** | [Export to CSV](../csv-export.md) |
 | Control Center, Lock Screen and Action button controls (iOS 18 or later): log carbs, snooze all, quiet window, speak readings | **Control Center → Add a Control** | [Control Center](../control-center.md) |

@@ -43,6 +43,9 @@ extension XDripWidget.Entry {
         var therapyMetrics: TherapyMetricsSnapshot? = nil
         var experimentalForecast: ExperimentalCompanionForecast? = nil
         var experimentalGlucoseLine = false
+        /// Adaptive Status widget only: the last 24 hours and insulin on board.
+        var adaptiveDaySummary: AdaptiveDaySummary? = nil
+        var adaptiveActiveInsulin: AdaptiveActiveInsulin? = nil
 
         /// The forecast and the glucose line style for the widget chart.
         var experimentalPlots: GlucoseChartExperimentalPlots {
@@ -194,9 +197,10 @@ extension XDripWidget.Entry {
         }
         
         /// convert the optional delta change int (in mg/dL) to a formatted change value in the user chosen unit making sure all zero values are shown as a positive change to follow Nightscout convention
+        /// - Parameter date: the moment the value is shown at, a timeline entry's date
         /// - Returns: a string holding the formatted delta change value (i.e. +0.4 or -6)
-        func deltaChangeStringInUserChosenUnit() -> String {
-            if let deltaValueInUserUnit = deltaValueInUserUnit, let bgReadingDate = bgReadingDate, bgReadingDate > Date().addingTimeInterval(-ConstantsWidgetExtension.bgReadingDateVeryStaleInMinutes) {
+        func deltaChangeStringInUserChosenUnit(at date: Date = Date()) -> String {
+            if let deltaValueInUserUnit = deltaValueInUserUnit, let bgReadingDate = bgReadingDate, bgReadingDate > date.addingTimeInterval(-ConstantsWidgetExtension.bgReadingDateVeryStaleInMinutes) {
                 let deltaSign: String = deltaValueInUserUnit > 0 ? "+" : ""
                 let deltaValueAsString = isMgDl ? deltaValueInUserUnit.mgDlToMmolAndToString(mgDl: isMgDl) : deltaValueInUserUnit.mmolToString()
                 
@@ -210,9 +214,10 @@ extension XDripWidget.Entry {
         
         
         ///  returns a string holding the trend arrow
+        /// - Parameter date: the moment the arrow is shown at, a timeline entry's date
         /// - Returns: trend arrow string (i.e.  "↑")
-        func trendArrow() -> String {
-            if let bgReadingDate = bgReadingDate, bgReadingDate > Date().addingTimeInterval(-ConstantsWidgetExtension.bgReadingDateVeryStaleInMinutes) {
+        func trendArrow(at date: Date = Date()) -> String {
+            if let bgReadingDate = bgReadingDate, bgReadingDate > date.addingTimeInterval(-ConstantsWidgetExtension.bgReadingDateVeryStaleInMinutes) {
                 switch slopeOrdinal {
                 case 7:
                     return "\u{2193}\u{2193}" // ↓↓

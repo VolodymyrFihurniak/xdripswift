@@ -1049,6 +1049,15 @@ root sheet (`RootTabStateModel.quickTreatmentEntry`). Strings: `controlCenter.*`
 and HomeView). Tests: `ControlCenterStateTests` (pure) and `ControlCenterControllerTests` (app), both at the end of
 `LiveActivityWarmupTests.swift`.
 
+## Adaptive Status widget
+
+`docs/adaptive-status-widget.md` (mock-up 5, the owner's choice; **uncompiled by Xcode, never seen on a phone**; the view type-checks on Linux
+against stand-in SwiftUI and WidgetKit). View in `xDrip Widget/AdaptiveStatusWidget.swift`, pure parts in `Managers/Widgets/AdaptiveGlucoseStatus.swift`
+(states, 3-hour graph, `AdaptiveDaySummary`, `AdaptiveActiveInsulin`). The app adds to the widget snapshot the last 24 h (Statistics TIR limits, whole
+mg/dL) and insulin on board without calculation dates (so the payload changes only when a shown number does): the Home chart's number, i.e.
+`ExperimentalDoseCalculator.insulinOnBoard` (rapid insulins) with the experimental insulins unless a pump or AID owns IOB, else `TherapyMetricsManager`.
+So therapy changes now republish widgets even with Live Activity IOB/COB off. Tests `AdaptiveGlucoseStatusTests`.
+
 ## Localisation
 
 Ukrainian and English are complete; other languages are left as upstream has them. Every new
