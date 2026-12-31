@@ -1,3 +1,6 @@
+"nextSensor.rowFormat" = "%@ · next sensor";
+"nextSensor.addFooter" = "A sensor is already connected, so a new one waits next to it and takes over later.";
+
 "screenTitle" = "Devices";
 "selectCategory" = "Select Type";
 "selectType" = "Select Transmitter Type";

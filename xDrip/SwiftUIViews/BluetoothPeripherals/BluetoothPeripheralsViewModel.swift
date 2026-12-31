@@ -238,7 +238,8 @@ struct DexcomManualSensorCodeEntry {
                             title: bluetoothPeripheral.blePeripheral.alias ?? bluetoothPeripheral.blePeripheral.name,
                             shouldConnect: bluetoothPeripheral.blePeripheral.shouldconnect,
                             connectionStatus: connectionStatus,
-                            directWatchStatus: watchStatus
+                            directWatchStatus: watchStatus,
+                            isNextSensor: bluetoothPeripheral.blePeripheral.address == NextSensorStore.shared.state?.address
                         )
                     )
                 }
@@ -278,9 +279,16 @@ struct DexcomManualSensorCodeEntry {
         statusRefreshTimer = nil
     }
 
+    /// A sensor added now would wait next to the current one (docs/next-sensor.md).
+    var addsNextSensor: Bool {
+        guard let bluetoothPeripheralManager else { return false }
+        return BluetoothPeripheralType.allCases.contains { bluetoothPeripheralManager.canUseAsNextSensor($0) }
+    }
+
     func bluetoothPeripheralTypes(for category: BluetoothPeripheralCategory) -> [BluetoothPeripheralType] {
+        let onlyNextSensors = category == .CGM && addsNextSensor
         let categoryTypes = BluetoothPeripheralType.allCases.filter {
-            $0.category() == category && $0 != .Libre2Gen2Type
+            $0.category() == category && $0 != .Libre2Gen2Type && (!onlyNextSensors || $0.canBeNextSensor)
         }
 
         guard let preferredOrder = BluetoothPeripheralType.preferredSelectionOrder[category] else {
@@ -314,7 +322,7 @@ struct DexcomManualSensorCodeEntry {
             $0.bluetoothPeripheralType().category() == .CGM && $0.blePeripheral.shouldconnect
         }
 
-        if alreadyHasActiveCGM {
+        if alreadyHasActiveCGM && !addsNextSensor {
             pendingAlert = BluetoothPeripheralsAlert(
                 title: Texts_Common.warning,
                 message: Texts_BluetoothPeripheralsView.noMultipleActiveCGMsAllowed
@@ -406,6 +414,7 @@ struct BluetoothPeripheralListRow: Identifiable {
     let shouldConnect: Bool
     let connectionStatus: BluetoothPeripheralDisplayStatus
     let directWatchStatus: DirectWatchReadingStatus?
+    var isNextSensor = false
 
     // Capture Watch state in each refreshed row so SwiftUI also notices colour-only changes.
     @MainActor static func watchStatus(
@@ -423,12 +432,13 @@ struct BluetoothPeripheralListRow: Identifiable {
         bluetoothPeripheral.blePeripheral.address
     }
 
-    var isEnabled: Bool { shouldConnect || directWatchStatus != nil }
+    var isEnabled: Bool { shouldConnect || directWatchStatus != nil || isNextSensor }
 
     // The selected transmitter belongs at the top even when Bluetooth is between
-    // scanning and connected phases. The remaining rows keep the manager order.
+    // scanning and connected phases. The next sensor follows it, the remaining rows keep the manager order.
     var sortPriority: Int {
-        isEnabled ? 0 : connectionStatus.sortPriority
+        if shouldConnect || directWatchStatus != nil { return 0 }
+        return isNextSensor ? 1 : connectionStatus.sortPriority + 1
     }
 
     var typeTitle: String {
@@ -509,10 +519,14 @@ enum BluetoothPeripheralDisplayStatus: Equatable {
         bluetoothPeripheral: BluetoothPeripheral?,
         isDiscoveringNewPeripheral: Bool = false
     ) {
+        // the next sensor is kept connected without being the active one (docs/next-sensor.md)
+        let nextSensor = NextSensorStore.shared.state
+        let isNextSensor = bluetoothPeripheral != nil && bluetoothPeripheral?.blePeripheral.address == nextSensor?.address
         self.init(
             isConnected: bluetoothTransmitter?.getConnectionStatus() == .connected,
-            isEnabled: bluetoothPeripheral?.blePeripheral.shouldconnect == true,
-            hasConnectedSinceActivation: bluetoothPeripheral?.blePeripheral.hasConnectedSinceActivation == true,
+            isEnabled: bluetoothPeripheral?.blePeripheral.shouldconnect == true || isNextSensor,
+            hasConnectedSinceActivation: bluetoothPeripheral?.blePeripheral.hasConnectedSinceActivation == true
+                || (isNextSensor && nextSensor?.latest != nil),
             usesIntermittentConnection: bluetoothPeripheral?.bluetoothPeripheralType().usesIntermittentConnection == true,
             isDiscoveringNewPeripheral: isDiscoveringNewPeripheral
         )

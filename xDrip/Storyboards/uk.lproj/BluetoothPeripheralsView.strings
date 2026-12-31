@@ -3,6 +3,9 @@
 /////   Translation needed - remove this header after translation                       /////
 /////////////////////////////////////////////////////////////////////////////////////////////
 
+"nextSensor.rowFormat" = "%@ · наступний сенсор";
+"nextSensor.addFooter" = "Сенсор уже підключено, тож новий чекатиме поруч і замінить його пізніше.";
+
 /// title of the cell where transmitter battery level is shown in detailed screen
 "batteryLevel" = "Рівень заряду";
 "noBluetoothPeripheralsConfigured" = "Немає налаштованих Bluetooth-пристроїв";

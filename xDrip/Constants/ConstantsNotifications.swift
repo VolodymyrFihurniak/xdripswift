@@ -65,6 +65,11 @@ enum ConstantsNotifications {
         static let sensorNotDetected = "sensorNotDetected"
     }
     
+    enum NotificationIdentifierForNextSensor {
+        /// the automatic switch to the next sensor happened
+        static let switched = "nextSensorSwitched"
+    }
+    
     enum NotificationIdentifierForTransmitterNeedsPairing {
         /// transmitter needs pairing
         static let transmitterNeedsPairing = "transmitterNeedsPairing"

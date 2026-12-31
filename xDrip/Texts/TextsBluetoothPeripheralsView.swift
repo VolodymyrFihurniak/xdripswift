@@ -3,6 +3,10 @@ import Foundation
 class Texts_BluetoothPeripheralsView {
     
     static private let filename = "BluetoothPeripheralsView"
+
+    // next sensor (docs/next-sensor.md)
+    static let nextSensorRowFormat = NSLocalizedString("nextSensor.rowFormat", tableName: filename, bundle: .main, value: "%@ · next sensor", comment: "Device list subtitle of the next sensor, the argument is the sensor type")
+    static let nextSensorAddFooter = NSLocalizedString("nextSensor.addFooter", tableName: filename, bundle: .main, value: "A sensor is already connected, so a new one waits next to it and takes over later.", comment: "Footer of the CGM types while a next sensor can be added")
     
     static let screenTitle: String = {
         return NSLocalizedString("screenTitle", tableName: filename, bundle: Bundle.main, value: "Devices", comment: "when the devices list is shown, title of the view")

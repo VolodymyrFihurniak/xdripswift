@@ -143,6 +143,7 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
     private var sibionicsReadingAgeTimer: Timer?
     private var sibionicsReadingAgeTimerTimestamp: Date?
     private var sibionicsLastReadingTimestamp: Date?
+    private var nextSensorRefreshTimer: Timer?
     private var signalStrengthTimer: Timer?
     private var signalStrengthVisible = false
     private var didAddObservers = false
@@ -386,6 +387,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         sibionicsReadingAgeTimer?.invalidate()
         sibionicsReadingAgeTimer = nil
         sibionicsReadingAgeTimerTimestamp = nil
+        nextSensorRefreshTimer?.invalidate()
+        nextSensorRefreshTimer = nil
         setSignalStrengthVisible(false)
         stopTransmitterReadSuccessTimer()
         removeObserversIfNeeded()
@@ -418,6 +421,7 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         canDeletePeripheral = bluetoothPeripheral != nil
         sections = makeSections()
         scheduleSibionicsReadingAgeRefresh()
+        scheduleNextSensorRefresh()
     }
 
     private func scheduleSibionicsReadingAgeRefresh() {
@@ -495,6 +499,10 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             rows: makeBluetoothRows()
         ))
 
+        if let nextSensorSection = makeNextSensorSection() {
+            sections.append(nextSensorSection)
+        }
+
         if shouldShowDiscoveryList {
             sections.append(makeDiscoverySection())
         }
@@ -537,6 +545,105 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         sections.append(contentsOf: makePeripheralSpecificSections())
 
         return sections
+    }
+
+    // MARK: - Next sensor (docs/next-sensor.md)
+
+    /// This screen's sensor waits next to the current one.
+    private var isNextSensor: Bool {
+        bluetoothPeripheral.map { isNextSensorEntry($0) } ?? false
+    }
+
+    private func isNextSensorEntry(_ peripheral: BluetoothPeripheral) -> Bool {
+        bluetoothPeripheralManager?.getNextSensor()?.blePeripheral.address == peripheral.blePeripheral.address
+    }
+
+    /// Connecting this screen's sensor now would make it the next one, not the current one.
+    private var canBecomeNextSensor: Bool {
+        bluetoothPeripheral?.blePeripheral.shouldconnect != true
+            && bluetoothPeripheralManager?.canUseAsNextSensor(expectedBluetoothPeripheralType) == true
+    }
+
+    /// The next sensor's readings do not reach this screen by themselves, so it looks again every few seconds.
+    private func scheduleNextSensorRefresh() {
+        nextSensorRefreshTimer?.invalidate()
+        nextSensorRefreshTimer = nil
+        guard didStart, isNextSensor else { return }
+        let timer = Timer(timeInterval: 15, repeats: false) { [weak self] _ in
+            self?.refresh()
+        }
+        nextSensorRefreshTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func makeNextSensorSection() -> BluetoothPeripheralDetailSection? {
+        guard isNextSensor, let manager = bluetoothPeripheralManager else { return nil }
+        let latest = NextSensorStore.shared.state?.latest
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+        let unit = isMgDl ? Texts_Common.mgdl : Texts_Common.mmol
+        let latestText = latest.map { reading -> String in
+            "\(reading.mgDl.mgDlToMmolAndToString(mgDl: isMgDl)) \(unit), \(SibionicsReadingAge.detail(since: reading.timeStamp, now: Date()))"
+        } ?? Texts_BluetoothPeripheralView.nextSensorWaiting
+        var rows = [row(id: "next-sensor-reading", title: Texts_BluetoothPeripheralView.nextSensorLatestReading, detail: latestText)]
+        if let difference = nextSensorDifference(latest) {
+            let value = isMgDl ? String(format: "%+.0f", difference) : String(format: "%+.1f", difference.mgDlToMmol())
+            rows.append(row(id: "next-sensor-difference", title: Texts_BluetoothPeripheralView.nextSensorDifference,
+                            detail: "\(value) \(unit)"))
+        }
+        rows.append(toggleRow(id: "next-sensor-auto", title: Texts_BluetoothPeripheralView.nextSensorSwitchAutomatically,
+                              isOn: manager.switchesToNextSensorAutomatically) { [weak self] isOn in
+            self?.bluetoothPeripheralManager?.setSwitchesToNextSensorAutomatically(isOn)
+            self?.refresh()
+        })
+        rows.append(row(id: "next-sensor-switch", title: Texts_BluetoothPeripheralView.nextSensorSwitchNow, showsDisclosure: true,
+                        action: { [weak self] in
+            self?.confirmSwitchToNextSensor()
+        }))
+        return BluetoothPeripheralDetailSection(id: "next-sensor", title: Texts_BluetoothPeripheralView.nextSensorSectionTitle,
+                                                footer: Texts_BluetoothPeripheralView.nextSensorFooter, rows: rows)
+    }
+
+    /// The next sensor's value minus the current sensor's, in mg/dL, while both are recent.
+    private func nextSensorDifference(_ latest: NextSensorReading?) -> Double? {
+        guard let latest, Date().timeIntervalSince(latest.timeStamp) <= NextSensorPolicy.recentReading,
+              let current = bgReadingsAccessor.last(forSensor: nil), current.finalValue > 0,
+              abs(current.timeStamp.timeIntervalSince(latest.timeStamp)) <= 5 * 60 else { return nil }
+        return latest.mgDl - current.finalValue
+    }
+
+    private func connectAsNextSensor(_ peripheral: BluetoothPeripheral) {
+        explicitlyStartedScanAt = Date()
+        bluetoothPeripheralManager?.useAsNextSensor(peripheral)
+        if let transmitter = bluetoothPeripheralManager?.getBluetoothTransmitter(for: peripheral, createANewOneIfNecesssary: false) {
+            transmitter.bluetoothTransmitterDelegate = self
+            configureSpecificDelegate(for: transmitter)
+        }
+    }
+
+    private func confirmStopNextSensor() {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.confirmDisconnectTitle,
+            message: Texts_BluetoothPeripheralView.nextSensorConfirmDisconnect,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.disconnect,
+            primaryAction: { [weak self] in
+                guard let self, let peripheral = self.bluetoothPeripheral else { return }
+                self.disconnect(bluetoothPeripheral: peripheral, userInitiated: true)
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
+    }
+
+    private func confirmSwitchToNextSensor() {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.nextSensorSwitchNow,
+            message: Texts_BluetoothPeripheralView.nextSensorSwitchConfirm,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.nextSensorSwitchButton,
+            primaryAction: { [weak self] in
+                self?.bluetoothPeripheralManager?.switchToNextSensorNow()
+                self?.refresh()
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
     }
 
     // MARK: - Libre sensor activation
@@ -1054,7 +1161,9 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         let activeAddress = activeTransmitter.flatMap {
             bluetoothPeripheralManager?.getBluetoothPeripheral(for: $0)?.blePeripheral.address
         }
-        if SibionicsReadingAge.matchesActivePeripheral(
+        if isNextSensor {
+            sibionicsLastReadingTimestamp = NextSensorStore.shared.state?.latest?.timeStamp
+        } else if SibionicsReadingAge.matchesActivePeripheral(
             viewedAddress: bluetoothPeripheral.blePeripheral.address, activeAddress: activeAddress
         ), let activeSensor = sensorProvider?.activeSensor {
             sibionicsLastReadingTimestamp = bgReadingsAccessor.lastSensorReadingTimestamp(for: activeSensor)
@@ -1462,6 +1571,14 @@ private extension BluetoothPeripheralDetailState {
         }
 
         if let bluetoothPeripheral = bluetoothPeripheral {
+            if isNextSensor {
+                return BluetoothPeripheralConnectButtonState(title: Texts_BluetoothPeripheralView.donotconnect, isEnabled: true, isStopAction: true, tintColor: .red)
+            }
+
+            if canBecomeNextSensor {
+                return BluetoothPeripheralConnectButtonState(title: Texts_BluetoothPeripheralView.nextSensorConnect, isEnabled: true)
+            }
+
             if bluetoothPeripheral.blePeripheral.shouldconnect {
                 // Keep this as a stop action while the device is active.
                 // Dexcom can rapidly move between scanning and connected during each reading cycle.
@@ -1547,7 +1664,7 @@ private extension BluetoothPeripheralDetailState {
     // Used by the disabled button state. The alert text is not needed here
     // because the detail footer explains the reason before the user taps.
     func activationIsBlockedForCurrentPeripheral() -> Bool {
-        guard expectedBluetoothPeripheralType.category() == .CGM else { return false }
+        guard expectedBluetoothPeripheralType.category() == .CGM, !isNextSensor, !canBecomeNextSensor else { return false }
 
         return DirectWatchSettings.requiresLibreReturnBeforePhoneConnection
             || otherCGMTransmitterHasShouldConnectTrue() || !UserDefaults.standard.isMaster
@@ -1556,7 +1673,7 @@ private extension BluetoothPeripheralDetailState {
     // Keep the footer short so the Status section remains readable.
     // The full alert text is still used by canActivateCurrentPeripheral().
     func activationBlockedFooterMessageForCurrentPeripheral() -> String? {
-        guard expectedBluetoothPeripheralType.category() == .CGM else { return nil }
+        guard expectedBluetoothPeripheralType.category() == .CGM, !isNextSensor, !canBecomeNextSensor else { return nil }
 
         if DirectWatchSettings.requiresLibreReturnBeforePhoneConnection { return TextsDirectWatch.switchBackBeforeConnecting }
 
@@ -1576,6 +1693,10 @@ private extension BluetoothPeripheralDetailState {
     func makeStatusFooterText(activationBlockedMessage: String?) -> String? {
         if let activationBlockedMessage = activationBlockedMessage {
             return "⚠️ " + activationBlockedMessage
+        }
+
+        if canBecomeNextSensor {
+            return Texts_BluetoothPeripheralView.nextSensorConnectFooter
         }
 
         if let useOtherApp = dexcomUseOtherAppForStatusFooter() {
@@ -1703,7 +1824,11 @@ private extension BluetoothPeripheralDetailState {
         checkIfNFCScanIsNeeded()
 
         if let bluetoothPeripheral = bluetoothPeripheral {
-            if bluetoothPeripheral.blePeripheral.shouldconnect {
+            if isNextSensor {
+                confirmStopNextSensor()
+            } else if canBecomeNextSensor {
+                connectAsNextSensor(bluetoothPeripheral)
+            } else if bluetoothPeripheral.blePeripheral.shouldconnect {
                 setShouldConnectToFalse(for: bluetoothPeripheral, askUser: true)
             } else {
                 guard canActivateCurrentPeripheral() else { return }
@@ -1767,7 +1892,7 @@ private extension BluetoothPeripheralDetailState {
     }
 
     func canActivateCurrentPeripheral() -> Bool {
-        guard expectedBluetoothPeripheralType.category() == .CGM else { return true }
+        guard expectedBluetoothPeripheralType.category() == .CGM, !isNextSensor, !canBecomeNextSensor else { return true }
 
         if DirectWatchSettings.requiresLibreReturnBeforePhoneConnection {
             pendingAlert = BluetoothPeripheralDetailAlert(
@@ -1856,7 +1981,10 @@ private extension BluetoothPeripheralDetailState {
             )
         }
 
-        if let bluetoothTransmitter = bluetoothPeripheralManager.getBluetoothTransmitter(for: bluetoothPeripheral, createANewOneIfNecesssary: false), bluetoothTransmitter is CGMTransmitter {
+        if isNextSensorEntry(bluetoothPeripheral) {
+            // the current sensor stays as it is
+            bluetoothPeripheralManager.stopUsingNextSensor()
+        } else if let bluetoothTransmitter = bluetoothPeripheralManager.getBluetoothTransmitter(for: bluetoothPeripheral, createANewOneIfNecesssary: false), bluetoothTransmitter is CGMTransmitter {
             UserDefaults.standard.libre1DerivedAlgorithmParameters = nil
             UserDefaults.standard.stopActiveSensor = true
         }
@@ -1873,7 +2001,8 @@ private extension BluetoothPeripheralDetailState {
         )
         let namedDevice = TroubleshootingBluetoothDeviceName(bluetoothPeripheral.blePeripheral.name)
 
-        if let bluetoothTransmitter = bluetoothPeripheralManager.getBluetoothTransmitter(for: bluetoothPeripheral, createANewOneIfNecesssary: false), bluetoothTransmitter is CGMTransmitter {
+        if !isNextSensorEntry(bluetoothPeripheral),
+           let bluetoothTransmitter = bluetoothPeripheralManager.getBluetoothTransmitter(for: bluetoothPeripheral, createANewOneIfNecesssary: false), bluetoothTransmitter is CGMTransmitter {
             UserDefaults.standard.libre1DerivedAlgorithmParameters = nil
             UserDefaults.standard.stopActiveSensor = true
         }

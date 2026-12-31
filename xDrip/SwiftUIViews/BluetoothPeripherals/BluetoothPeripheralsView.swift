@@ -576,7 +576,8 @@ struct BluetoothPeripheralTypeSelectionView: View {
 
     var body: some View {
         List {
-            ForEach(viewModel.bluetoothPeripheralTypeSections(for: category), id: \.self) { types in
+            let typeSections = viewModel.bluetoothPeripheralTypeSections(for: category)
+            ForEach(typeSections, id: \.self) { types in
                 Section {
                     ForEach(types, id: \.rawValue) { type in
                         // The international GS3 has no type of its own (it is a Sibionics 1 with the GS3 switch on), so it
@@ -608,7 +609,10 @@ struct BluetoothPeripheralTypeSelectionView: View {
                         .contentShape(Rectangle())
                     }
                 } footer: {
-                    footerView
+                    // the next sensor note belongs under the whole list of CGM types
+                    if category != .CGM || types == typeSections.last {
+                        footerView
+                    }
                 }
             }
         }
@@ -649,7 +653,9 @@ struct BluetoothPeripheralTypeSelectionView: View {
                 }
             }
         case .CGM:
-            EmptyView()
+            if viewModel.addsNextSensor {
+                footerText(Texts_BluetoothPeripheralsView.nextSensorAddFooter)
+            }
         }
     }
 
@@ -942,7 +948,7 @@ private struct BluetoothPeripheralListRowView: View {
                         .accessibilityLabel(watchStatus.title)
                 }
 
-                Text(row.typeTitle)
+                Text(row.isNextSensor ? String(format: Texts_BluetoothPeripheralsView.nextSensorRowFormat, row.typeTitle) : row.typeTitle)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }

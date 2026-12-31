@@ -71,6 +71,7 @@ that only show or check more, without touching alarms or uploads.
 
 | Feature | Where | More |
 | --- | --- | --- |
+| Connect the next sensor early and switch without a gap (not Libre or Dexcom) | **Devices**, **+** while a sensor is connected | [Next sensor](../next-sensor.md) |
 | Record where each sensor was worn | **Home**, sensor button, **Sensor site** | [Sensor site log](../sensor-site-log.md) |
 | Earlier sensors: how long each lasted, accuracy, wear site | **Home**, sensor button, **Sensor history** | [Sensor history](../sensor-history.md) |
 | Delete wrong calibrations | **Home**, sensor button, **Calibration History** | [Sensors](sensors.md#calibration) |

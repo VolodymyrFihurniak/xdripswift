@@ -31,12 +31,13 @@ final class BatteryHistoryTests: XCTestCase {
                     "m5StackWiFiPassword2", "m5StackWiFiPassword3", "careLinkPassword",
                     "directWatch.configuration.v1", "g6Watch.configuration.v1", "directWatch.blockPhoneImport",
                     "directWatchLogData", "dexcomShareDirectWatchBackfillReceipts",
-                    "sensorExpiryReminderState", "enableGlucoseAdjustment", "enableCurveAdjustment"] {
+                    "sensorExpiryReminderState", "enableGlucoseAdjustment", "enableCurveAdjustment",
+                    "nextSensorTakeover"] {
             XCTAssertFalse(BackupService.isPortableSetting(key), key)
         }
         for key in ["speakReadingsScheduleEnabled", "localInsulinPeak", "showIOBCOB", "carPlayLiveActivityType",
                     "liveActivitiesEnabled", "useSmallDoseTreatmentScale", "statisticsUseHbA1c", "novoPenRegistrations",
-                    "calendarFollowCalendarId"] {
+                    "calendarFollowCalendarId", "nextSensorAutoSwitch"] {
             XCTAssertTrue(BackupService.isPortableSetting(key), key)
         }
     }

@@ -76,6 +76,18 @@ enum BluetoothPeripheralType: String, CaseIterable {
 
     var isSibionics: Bool { self == .Sibionics1Type || self == .Sibionics2Type }
 
+    /// Types that can be connected next to the current sensor and take over later without a gap: the sensors with a
+    /// driver of their own that report their glucose values themselves (docs/next-sensor.md).
+    var canBeNextSensor: Bool {
+        switch self {
+        case .Sibionics1Type, .Sibionics2Type, .sibionicsGs3ChinaType, .iCanType, .aiDexType, .anytimeType, .mqType, .ottaiType,
+             .careSensAirType, .smartGuideType:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Types whose add screen lists every nearby sensor of that kind and lets the user pick one, instead of
     /// connecting to the first one found (see `BluetoothTransmitter.offerDiscoveredPeripheral`).
     var offersDiscoveryList: Bool {

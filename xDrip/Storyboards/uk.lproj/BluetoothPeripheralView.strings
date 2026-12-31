@@ -3,6 +3,21 @@
 /////   Translation needed - remove this header after translation                       /////
 /////////////////////////////////////////////////////////////////////////////////////////////
 
+"nextSensor.sectionTitle" = "Наступний сенсор";
+"nextSensor.latestReading" = "Останній показник";
+"nextSensor.waiting" = "Очікування показників";
+"nextSensor.difference" = "Різниця з поточним";
+"nextSensor.switchAutomatically" = "Перейти, коли поточний закінчиться";
+"nextSensor.switchNow" = "Перейти на цей сенсор";
+"nextSensor.switchButton" = "Перейти";
+"nextSensor.switchConfirm" = "Сесію поточного сенсора буде завершено, і цей сенсор замінить його разом зі своїми показниками після останнього.";
+"nextSensor.footer" = "Його показники зберігаються окремо й після переходу заповнять паузу.";
+"nextSensor.connect" = "Підключити як наступний";
+"nextSensor.connectFooter" = "Підключається поруч із поточним сенсором і замінить його пізніше.";
+"nextSensor.confirmDisconnect" = "Відключити наступний сенсор? Збережені з нього показники буде видалено.";
+"nextSensor.switchedTitle" = "Перехід на наступний сенсор";
+"nextSensor.switchedMessage" = "Тепер ваш сенсор: %@.";
+
 /// text in status row, if ready to start scanning
 "readyToScan" = "Готовий до пошуку";
 

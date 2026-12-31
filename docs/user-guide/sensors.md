@@ -29,8 +29,9 @@ every value against a meter.
 5. Tap your sensor in the list of nearby sensors. With several in range, hold the phone close to
    yours and pick the strongest signal.
 
-Keep the app open while it scans and connects for the first time. Only one CGM can be connected:
-before adding another, disconnect or delete the current one.
+Keep the app open while it scans and connects for the first time. Only one CGM is in use: to change to
+another one, disconnect or delete the current one, or add the new one as the
+[next sensor](#next-sensor).
 
 ## Calibration
 
@@ -44,6 +45,16 @@ different, see their sections.
 To calibrate, press and hold the sensor button at the top of **Home**. To remove a calibration, tap
 the sensor button, open the entry under **Calibration History** and swipe the calibration away
 (all Sibionics sensors, iCan, AiDex, Anytime, Ottai and CareSens Air).
+
+## Next sensor
+
+Put the new sensor on before the current one ends and add it while the current one stays connected. It
+waits next to it: no alarms, no uploads, nothing on the chart. On its screen, tap **Switch to this
+sensor now** or turn on **Switch when the current one ends**. At the switch its readings fill the time
+after the current sensor's last one, so there is no gap.
+
+Sibionics, iCan, AiDex, Anytime, MQ, Ottai, CareSens Air and SmartGuide can wait like this. **Never
+tried with two real sensors.** Details: [Next sensor](../next-sensor.md).
 
 ## When there are no readings
 
