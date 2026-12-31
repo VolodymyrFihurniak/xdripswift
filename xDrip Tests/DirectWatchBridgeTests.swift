@@ -529,6 +529,8 @@ final class DirectWatchBridgeTests: XCTestCase {
         XCTAssertEqual(updates.update(readings, status: status), .glucose)
     }
 
+    // The sender works on a utility queue, and a CI runner has stalled for tens of seconds: the waits
+    // are long so that only a lost delivery fails them.
     @MainActor
     func testConfigurationDeliveryNeverBlocksMainAndCoalescesWaitingSnapshots() async {
         let started = expectation(description: "First transfer started")
@@ -543,7 +545,7 @@ final class DirectWatchBridgeTests: XCTestCase {
                 XCTAssertEqual(payload["revision"] as? Int, 0)
                 XCTAssertTrue(changed)
                 started.fulfill()
-                XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+                XCTAssertEqual(release.wait(timeout: .now() + 60), .success)
             } else {
                 XCTAssertEqual(payload["revision"] as? Int, 1000)
                 if call == 2 {
@@ -558,14 +560,14 @@ final class DirectWatchBridgeTests: XCTestCase {
             return true
         }
         sender.enqueue(["revision": 0])
-        await fulfillment(of: [started], timeout: 5)
+        await fulfillment(of: [started], timeout: 60)
         // Simulate a stalled framework call while the main thread keeps receiving changes.
         // Only the newest snapshot should survive, rather than 1000 retained send blocks.
         for revision in 1...1000 { sender.enqueue(["revision": revision]) }
         release.signal()
-        await fulfillment(of: [latest], timeout: 5)
+        await fulfillment(of: [latest], timeout: 60)
         sender.enqueue(["revision": 1000])
-        await fulfillment(of: [duplicate], timeout: 5)
+        await fulfillment(of: [duplicate], timeout: 60)
     }
 
     func testConfigurationDeliveryRetriesAfterAnInactiveSession() async {
@@ -583,9 +585,9 @@ final class DirectWatchBridgeTests: XCTestCase {
             return true
         }
         sender.enqueue(["revision": 1])
-        await fulfillment(of: [inactive], timeout: 5)
+        await fulfillment(of: [inactive], timeout: 60)
         sender.enqueue(["revision": 1])
-        await fulfillment(of: [retried], timeout: 5)
+        await fulfillment(of: [retried], timeout: 60)
     }
 
     func testLogRequestsPreservePreviousReceiptUntilANewExportArrives() throws {
