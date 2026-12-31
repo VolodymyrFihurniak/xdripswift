@@ -46,6 +46,9 @@ struct WidgetSharedUserDefaultsModel: Codable, Equatable {
     var experimentalForecast: ExperimentalCompanionForecast? = nil
     /// Experimental line style for glucose (Settings > Experimental); optional for the same reason.
     var experimentalGlucoseLine: Bool? = nil
+    /// Adaptive Status widget: the last 24 hours and insulin on board; optional for the same reason.
+    var adaptiveDaySummary: AdaptiveDaySummary? = nil
+    var adaptiveActiveInsulin: AdaptiveActiveInsulin? = nil
 }
 
 /// Remember completed publications, not requests which may still be queued or replaced.

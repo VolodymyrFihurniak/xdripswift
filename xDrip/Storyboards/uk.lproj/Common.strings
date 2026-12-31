@@ -181,12 +181,22 @@
 "common_sensorWaitingForReading" = "Очікування першого показника…";
 
 // Adaptive Status widget
-"adaptive_normal" = "Норма";
-"adaptive_warning" = "Тенденція / поза нормою";
-"adaptive_critical" = "Критично";
+"adaptive_very_low" = "Дуже низький";
+"adaptive_low" = "Низький";
+"adaptive_going_low" = "Скоро низький";
+"adaptive_in_range" = "У нормі";
+"adaptive_going_high" = "Скоро високий";
+"adaptive_high" = "Високий";
+"adaptive_very_high" = "Дуже високий";
 "adaptive_stale" = "Застарілі дані";
 "adaptive_unavailable" = "Немає даних";
-"adaptive_description" = "Глюкоза, тенденція та вік показника з адаптивним скляним оформленням.";
+"adaptive_ago" = "тому";
+"adaptive_collecting" = "Збираю дані. Стрілка й графік з'являться після кількох показів.";
+"adaptive_tile_in_range" = "у цілі";
+"adaptive_tile_average" = "середня";
+"adaptive_tile_active" = "активний";
+"adaptive_insulin_unit" = "од";
+"adaptive_description" = "Глюкоза, тенденція, графік за 3 години й підсумок за добу.";
 
 "common_statistics_a1c" = "HbA1c";
 
