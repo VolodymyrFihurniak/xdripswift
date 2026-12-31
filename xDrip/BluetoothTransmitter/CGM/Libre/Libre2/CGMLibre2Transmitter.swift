@@ -91,6 +91,8 @@ class CGMLibre2Transmitter: BluetoothTransmitter, CGMTransmitter {
 
     var detectedSensor: Libre2SensorIdentification? { runOnCentralQueueSync { identification } }
     var usesGen2: Bool { runOnCentralQueueSync { identification?.usesGen2 ?? savedUsesGen2 ?? false } }
+    /// the serial of the sensor in use, for the LibreView upload
+    var activeSensorSerial: String? { runOnCentralQueueSync { sensorSerialNumber } }
 
     #if os(iOS)
     // The Bluetooth queue owns the pairing and all state for the current connection.

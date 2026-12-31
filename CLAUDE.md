@@ -559,6 +559,15 @@ counted. State in UserDefaults `nocturneState` / `nocturneTreatmentLedger` / `no
 Unverified: the `/bulk` routes of calibrations, BG checks, notes, carbs and device events, `device-status/uploader` with an array, the BG-check answer's `id`, `Origin` being honoured by `URLSession`, local-network `http`.
 Skipped on purpose: heart rate, steps, motion, the Android connect activity/deep link, the add/delete event queue.
 
+LibreView upload (LibreLinkUp, `docs/libreview-upload.md`; Juggluco/Glucy `net/libreview` at 966b652; Settings → Sharing and services → LibreView, off until signed in and switched on;
+**uncompiled by Xcode, never tried against LibreView or a phone**; owner's scope: Libre 2 and Libre 3 only, never another sensor's data):
+`xDrip/Managers/LibreView/LibreViewUpload.swift` (pure Foundation: record numbers, history planners, request and body builders, reply parsing, `@MainActor LibreViewEngine`;
+its 35 tests run with Swift on Linux) and `LibreViewManager.swift` (Keychain sign-in, state in UserDefaults `libreViewState`/`libreViewCountry` excluded from backups,
+redirect-refusing transport, hook after Nocturne in `RootApplicationCoordinator.processNewGlucoseData`). Only a connected `CGMLibre2Transmitter` / `CGMLibre3Transmitter`
+in master mode, and only the active `Sensor`'s readings (that filter is what keeps other sensors' data out). The sensor start is pinned at the first upload (Libre 2's age is whole minutes).
+History starts when switched on. `wrongDeviceForUser` takes the account over (`SetDevice`). **Never send anything to the real server while working on it.**
+Vectors: `tools/libreview_reference/run.py <Glucy clone> [ref]` (Glucy's C++ unchanged with g++).
+
 Libre sensor activation (`docs/libre-activation.md`): `LibreSensorActivation` (plan) and
 `LibreSensorActivator` (CoreNFC) at the end of `Libre/Utilities/LibreNFC.swift`, row on the Libre 2,
 MiaoMiao and Bubble device screens (also while adding). DiaBLE commands: Libre 1 `A0 C2AD7521`,

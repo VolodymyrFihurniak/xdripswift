@@ -1078,6 +1078,16 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                     }
                 ),
                 SettingsGroupedRow(
+                    id: "sharingServices.libreView",
+                    title: LibreViewTexts.text("title", "LibreView"),
+                    detail: {
+                        LibreViewSettingsProvider.summary()
+                    },
+                    settingsScreen: {
+                        LibreViewSettingsProvider.screen
+                    }
+                ),
+                SettingsGroupedRow(
                     id: "sharingServices.m5Stack",
                     title: "M5Stack",
                     settingsScreen: {

@@ -107,6 +107,9 @@ final class CGMLibre3Transmitter: BluetoothTransmitter, CGMTransmitter, @uncheck
     private var authenticatedSnapshot = false
     private var statusSnapshot = "Waiting for sensor"
 
+    /// when the sensor was started, for the LibreView upload
+    var sensorStartDate: Date? { runOnCentralQueueSync { record.startedAt } }
+
     var isAuthenticated: Bool {
         snapshotLock.lock()
         defer { snapshotLock.unlock() }

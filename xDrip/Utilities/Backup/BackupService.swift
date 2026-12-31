@@ -28,6 +28,8 @@ final class BackupService: @unchecked Sendable {
         "tidepoolState", "tidepoolDeviceId", "tidepoolLastEmail",
         // Nocturne: the cursors, the treatment ledger and the issued client id belong to this phone; the sign-in is in the Keychain.
         "nocturneState", "nocturneTreatmentLedger", "nocturneRegistration",
+        // LibreView: what was sent and the chosen region belong to this phone; the sign-in is in the Keychain.
+        "libreViewState", "libreViewCountry",
         // Sign in with ChatGPT (food photo): the host id and the issued client belong to this phone; the tokens are in the Keychain.
         "foodPhotoChatGPTHostID", "foodPhotoChatGPTAccounts", "foodPhotoChatGPTWelcomeShown",
         // GlucoMen NFC meters: which meters this phone read, when, and how many results it took from each.
