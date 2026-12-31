@@ -399,12 +399,17 @@ final class ControlCenterStateTests: XCTestCase {
         ControlCenterState.load(from: shared, bundleIdentifier: "test")
     }
 
+    // A first call in a fresh CI simulator has taken over 30 seconds, so an end is compared with the
+    // time of the call, not with the time of the check.
     func testSnoozeAllFromAControlIsTheSnoozeScreensSnooze() throws {
         try withController { controller, defaults, shared in
+            let before = Date()
             controller.setSnoozeAll(true, minutes: 60)
+            let after = Date()
             let until = try XCTUnwrap(defaults.snoozeAllAlertsUntilDate)
             XCTAssertNotNil(defaults.snoozeAllAlertsFromDate)
-            XCTAssertEqual(until.timeIntervalSinceNow, 3600, accuracy: 30)
+            XCTAssertGreaterThanOrEqual(until, before.addingTimeInterval(3600))
+            XCTAssertLessThanOrEqual(until, after.addingTimeInterval(3600))
             XCTAssertEqual(published(shared).snoozeAllUntil, until)
 
             controller.setSnoozeAll(false, minutes: 60)
@@ -430,9 +435,12 @@ final class ControlCenterStateTests: XCTestCase {
 
     func testQuietWindowRunsAsLongAsTheControlSays() throws {
         try withController { controller, defaults, shared in
+            let before = Date()
             controller.setQuietWindow(true, minutes: 30)
+            let after = Date()
             let until = try XCTUnwrap(ExperimentalQuietWindow.until(defaults: defaults))
-            XCTAssertEqual(until.timeIntervalSinceNow, 1800, accuracy: 30)
+            XCTAssertGreaterThanOrEqual(until, before.addingTimeInterval(1800))
+            XCTAssertLessThanOrEqual(until, after.addingTimeInterval(1800))
             XCTAssertEqual(published(shared).quietWindowUntil, until)
         }
     }
