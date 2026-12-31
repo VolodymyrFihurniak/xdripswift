@@ -172,6 +172,9 @@ enum ConstantsLog {
     /// Nocturne upload (new .NET Nightscout)
     static let categoryNocturne =                           "Nocturne                      "
 
+    /// LibreView upload (LibreLinkUp)
+    static let categoryLibreView =                          "LibreView                     "
+
     /// for use in the food photo flow (which engine named what, never the photo)
     static let categoryFoodPhoto =                          "FoodPhoto                     "
     

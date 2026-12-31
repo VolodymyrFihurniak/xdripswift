@@ -55,6 +55,7 @@ Under **Settings → Sharing and Services**.
 | Telegram bot, JSON webhook, InfluxDB | **Outbound API** | [Outbound API](../outbound-api.md) |
 | Upload to Tidepool | **Tidepool** | [Tidepool](../tidepool.md) |
 | Upload to Nocturne | **Nocturne** | [Nocturne](../nocturne.md) |
+| Send Libre 2 and Libre 3 readings to your LibreView account, for your LibreLinkUp followers (unofficial) | **LibreView** | [LibreView upload](../libreview-upload.md) |
 
 ## JSON address follower
 

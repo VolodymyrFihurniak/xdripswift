@@ -959,6 +959,8 @@ import AppIntents
         TidepoolManager.shared.configure(coreDataManager: coreDataManager, bgReadingsAccessor: bgReadingsAccessor)
         // Nocturne reads readings, calibrations and treatments from the same store
         NocturneManager.shared.configure(coreDataManager: coreDataManager, bgReadingsAccessor: bgReadingsAccessor)
+        // LibreView reads the running sensor's readings
+        LibreViewManager.shared.configure(bgReadingsAccessor: bgReadingsAccessor)
         
         // setup dexcomShareUploadManager
         dexcomShareUploadManager = DexcomShareUploadManager(bgReadingsAccessor: bgReadingsAccessor, state: dexcomShareUploadState, messageHandler: { (title:String, message:String) in
@@ -1753,6 +1755,11 @@ import AppIntents
                 
                 // Nocturne (new .NET Nightscout): uploads readings and treatments, at most once a minute, once the user has signed in
                 NocturneManager.shared.processNewData()
+                
+                // LibreView (LibreLinkUp): readings of a connected Libre 2 or 3, once the person has switched it on.
+                // The connected transmitter also when the Watch collected this reading.
+                LibreViewManager.shared.processNewReading(transmitter: bluetoothPeripheralManager?.getCGMTransmitter(),
+                                                          activeSensor: activeSensor, sensorAge: sensorAge)
                 
                 bluetoothPeripheralManager?.sendLatestReading()
 
