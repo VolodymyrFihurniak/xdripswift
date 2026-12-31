@@ -257,10 +257,12 @@ final class GMIStatisticsTests: XCTestCase {
                 // Changes after capture must not affect the generated report.
                 UserDefaults.standard.useIFCCA1C = !usesIFCC
                 let analytics = await manager.reportAnalytics(for: configuration)
+                // The standard sections need no day charts or hourly figures, as on the report screen.
                 let url = try await GlucoseReportPDFGenerator().generatePDF(configuration: configuration,
-                    analytics: analytics, generatedAt: end)
+                    analytics: analytics, detail: GlucoseReportDetail(), generatedAt: end)
                 let pdf = try XCTUnwrap(PDFDocument(url: url))
-                XCTAssertEqual(pdf.pageCount, 3)
+                // Summary, last seven days, daily summary and patterns (`GlucoseReportPage.plan`).
+                XCTAssertEqual(pdf.pageCount, 4)
                 XCTAssertEqual(analytics.gmiPercentage, GlucoseReportClinicalMath.gmiPercentage(forAverageMgDl: analytics.averageMgDl), accuracy: 0.000001)
                 XCTAssertEqual(try XCTUnwrap(pdf.page(at: 0)).bounds(for: .mediaBox).size, paperSize.pageSize)
                 // Keep the rendered report in the test results for visual review.

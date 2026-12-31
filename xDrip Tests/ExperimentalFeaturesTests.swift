@@ -1087,7 +1087,8 @@ final class ExperimentalFeaturesTests: XCTestCase {
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.trendScreen),
                        ["experimental.trendEngine", "experimental.trendEngineCausalFilter"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.treatmentsScreen),
-                       ["experimental.insulins", "experimental.pens", "experimental.meters", "experimental.glucoMen", "experimental.nightscoutIob", "experimental.foodPhoto",
+                       ["experimental.insulins", "experimental.pens", "experimental.meters", "experimental.glucoMen",
+                        "experimental.journalCalibration", "experimental.nightscoutIob", "experimental.foodPhoto",
                         "experimental.doseCalculator", "experimental.healthActivity"])
         XCTAssertTrue(rowIDs(ExperimentalSettingsViewModel.predictionScreen).contains("experimental.prediction.bodyWeightHealth"))
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.doseCalculatorScreen),

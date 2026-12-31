@@ -190,8 +190,13 @@ public enum FollowerDataSourceType: Int, CaseIterable {
         case .careLink:
             return 20 * 60
         case .jsonURL:
+            #if os(iOS)
             // two missed requests, never sooner than the Nightscout warning
             return max(ConstantsFollower.secondsUntilFollowerDisconnectWarningNightscout, 2 * UserDefaults.standard.jsonFollowerPollSeconds + 10)
+            #else
+            // The watch has no follower settings of its own: the phone sends it the interval.
+            return ConstantsFollower.secondsUntilFollowerDisconnectWarningNightscout
+            #endif
         }
     }
 

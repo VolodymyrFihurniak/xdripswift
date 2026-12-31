@@ -3410,7 +3410,7 @@ import AppIntents
     }
 
     /// The sensor screen's steadiness and noise checks.
-    private func calibrationReadiness(for activeSensor: Sensor) -> CalibrationReadinessEvaluation {
+    private func calibrationReadiness(for activeSensor: Sensor) -> CalibrationReadiness {
         let now = Date()
         let recentReadings = bgReadingsAccessor?.getLatestBgReadingSnapshots(
             limit: nil,

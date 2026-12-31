@@ -134,6 +134,92 @@ struct RootHomeView: View {
     // MARK: - Body
 
     var body: some View {
+        observedContent
+        .onChange(of: selectedRange) { newRange in
+            // Clock Mode temporarily uses its presentation range without replacing the user's
+            // stored range.
+            if !state.usesScreenLockNightLayout {
+                chartWidthInHours = newRange.rawValue
+            }
+            scrollCoordinator.setVisibleTimeInterval(newRange.timeInterval)
+            requestChartState(forceReset: true)
+            prepareHistoricalDataIfNeeded(at: endDate)
+        }
+        .onChange(of: chartWidthInHours) { _ in
+            guard !state.usesScreenLockNightLayout else { return }
+
+            refreshChartRangeFromStoredSettings()
+        }
+        .onChange(of: state.usesScreenLockNightLayout) { isEnabled in
+            applyClockModeState(isEnabled: isEnabled)
+        }
+        .onChange(of: miniChartHoursToShow) { _ in
+            requestMiniChartState(forceReset: true)
+        }
+        .onChange(of: chartSeriesSettings) { _ in
+            requestChartState(forceReset: false)
+        }
+        .onChange(of: state.chartRevision) { _ in
+            guard !chartsPaused else { return }
+            refreshChartsForDataChange()
+        }
+        .onChange(of: state.meterImportRevision) { _ in
+            // Meter history can contain readings older than the chart's recent refresh window.
+            _ = scrollCoordinator.refreshCurrentTimeRangeIfNeeded()
+            requestChartState(forceReset: true, showsLoading: false, refreshCachedData: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .historicalGlucoseDataDeleted)) { _ in
+            // A deletion can be anywhere in the cache, outside the live refresh window.
+            requestChartState(forceReset: true, showsLoading: false)
+            requestMiniChartState(forceReset: true)
+        }
+        .onChange(of: state.chartResetToNowRevision) { _ in
+            guard !chartsPaused else { return }
+            resetChartsToNow()
+        }
+        .onChange(of: scenePhase) { newPhase in
+            if newPhase == .background { chartsPaused = true }
+            guard newPhase == .active else { return }
+
+            // Resume before requesting either chart as the view can still hold the previous scene phase.
+            // Backfill and deletions can affect readings outside the usual six-hour refresh.
+            let forceReset = chartsPaused
+            chartsPaused = false
+            resetChartsToNow(forceReset: forceReset)
+            if state.visibility.showsClock { stateModel.updateClock() }
+        }
+        .sheet(isPresented: $isChoosingChartDate) {
+            let now = Date()
+            let range = min(oldestReadingDate, now)...now
+            ChartDateJumpSheet(
+                range: range,
+                date: min(max(startDate.addingTimeInterval(endDate.timeIntervalSince(startDate) / 2), range.lowerBound), now),
+                show: jumpChart(to:),
+                showNow: { resetChartsToNow(forceReset: true) }
+            )
+        }
+        .sheet(isPresented: $isAddingTreatment) {
+            TreatmentEditorContainerView(
+                coreDataManager: coreDataManager,
+                editorState: .add,
+                onSave: {
+                    isAddingTreatment = false
+                    historicalDataCache.reset()
+                    requestChartState(forceReset: true, showsLoading: false, refreshCachedData: true)
+                },
+                onCancel: {
+                    isAddingTreatment = false
+                }
+            )
+        }
+        .fullScreenCover(isPresented: $showsExpandedIPadChart) {
+            expandedIPadChart
+        }
+    }
+
+    /// The Home content with its data subscriptions. `body` adds the setting observers and the screens it presents,
+    /// because one chain with all of them is more than the Swift type checker solves in reasonable time.
+    private var observedContent: some View {
         ZStack {
             ConstantsAppColors.background
                 .ignoresSafeArea()
@@ -234,86 +320,6 @@ struct RootHomeView: View {
             guard date != nil, UserDefaults.standard.dataFlowPolicy.importsTherapyFromCareLink else { return }
             historicalDataCache.reset()
             prepareHistoricalDataIfNeeded(at: endDate)
-        }
-        .onChange(of: selectedRange) { newRange in
-            // Clock Mode temporarily uses its presentation range without replacing the user's
-            // stored range.
-            if !state.usesScreenLockNightLayout {
-                chartWidthInHours = newRange.rawValue
-            }
-            scrollCoordinator.setVisibleTimeInterval(newRange.timeInterval)
-            requestChartState(forceReset: true)
-            prepareHistoricalDataIfNeeded(at: endDate)
-        }
-        .onChange(of: chartWidthInHours) { _ in
-            guard !state.usesScreenLockNightLayout else { return }
-
-            refreshChartRangeFromStoredSettings()
-        }
-        .onChange(of: state.usesScreenLockNightLayout) { isEnabled in
-            applyClockModeState(isEnabled: isEnabled)
-        }
-        .onChange(of: miniChartHoursToShow) { _ in
-            requestMiniChartState(forceReset: true)
-        }
-        .onChange(of: chartSeriesSettings) { _ in
-            requestChartState(forceReset: false)
-        }
-        .onChange(of: state.chartRevision) { _ in
-            guard !chartsPaused else { return }
-            refreshChartsForDataChange()
-        }
-        .onChange(of: state.meterImportRevision) { _ in
-            // Meter history can contain readings older than the chart's recent refresh window.
-            _ = scrollCoordinator.refreshCurrentTimeRangeIfNeeded()
-            requestChartState(forceReset: true, showsLoading: false, refreshCachedData: true)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .historicalGlucoseDataDeleted)) { _ in
-            // A deletion can be anywhere in the cache, outside the live refresh window.
-            requestChartState(forceReset: true, showsLoading: false)
-            requestMiniChartState(forceReset: true)
-        }
-        .onChange(of: state.chartResetToNowRevision) { _ in
-            guard !chartsPaused else { return }
-            resetChartsToNow()
-        }
-        .onChange(of: scenePhase) { newPhase in
-            if newPhase == .background { chartsPaused = true }
-            guard newPhase == .active else { return }
-
-            // Resume before requesting either chart as the view can still hold the previous scene phase.
-            // Backfill and deletions can affect readings outside the usual six-hour refresh.
-            let forceReset = chartsPaused
-            chartsPaused = false
-            resetChartsToNow(forceReset: forceReset)
-            if state.visibility.showsClock { stateModel.updateClock() }
-        }
-        .sheet(isPresented: $isChoosingChartDate) {
-            let now = Date()
-            let range = min(oldestReadingDate, now)...now
-            ChartDateJumpSheet(
-                range: range,
-                date: min(max(startDate.addingTimeInterval(endDate.timeIntervalSince(startDate) / 2), range.lowerBound), now),
-                show: jumpChart(to:),
-                showNow: { resetChartsToNow(forceReset: true) }
-            )
-        }
-        .sheet(isPresented: $isAddingTreatment) {
-            TreatmentEditorContainerView(
-                coreDataManager: coreDataManager,
-                editorState: .add,
-                onSave: {
-                    isAddingTreatment = false
-                    historicalDataCache.reset()
-                    requestChartState(forceReset: true, showsLoading: false, refreshCachedData: true)
-                },
-                onCancel: {
-                    isAddingTreatment = false
-                }
-            )
-        }
-        .fullScreenCover(isPresented: $showsExpandedIPadChart) {
-            expandedIPadChart
         }
     }
 
