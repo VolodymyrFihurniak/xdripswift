@@ -97,7 +97,7 @@ struct RootHomeSensorLifetimeView: View {
             .frame(height: 5)
             .frame(maxHeight: .infinity, alignment: .center)
             .frame(height: Layout.height)
-            .onChange(of: targetProgress) { newProgress in
+            .onChange(of: targetProgress) { _, newProgress in
                 guard newProgress != displayedProgress else { return }
 
                 withAnimation(.easeOut(duration: ConstantsHomeView.sensorProgressChangeAnimationDuration)) {

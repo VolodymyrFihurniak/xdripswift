@@ -979,8 +979,9 @@ final class AlarmReliabilityViewModel: ObservableObject {
     @MainActor func perform(_ action: AlarmReliabilityAction) {
         switch action {
         case .requestNotificationPermission:
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
-                Task { @MainActor in await self.refresh() }
+            Task { @MainActor in
+                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+                await self.refresh()
             }
         case .requestSystemAlarmPermission:
             Task { @MainActor in

@@ -190,7 +190,7 @@ struct SensorSiteView: View {
 
                 if entry?.site == .other {
                     TextField(SensorSiteTexts.text("otherPlaceholder", "Where?"), text: $otherText)
-                        .onChange(of: otherText) { _ in saveOtherText() }
+                        .onChange(of: otherText) { saveOtherText() }
                 }
 
                 if entry != nil {
@@ -402,7 +402,7 @@ enum SensorHistoryBuilder {
 }
 
 /// The kept records of the listed sensors, one JSON file in Application Support.
-final class SensorHistoryStore {
+final class SensorHistoryStore: Sendable {
     static let shared = SensorHistoryStore()
 
     static var defaultURL: URL {

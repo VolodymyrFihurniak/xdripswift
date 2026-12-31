@@ -355,6 +355,15 @@ struct GlucoseChartView: View {
         cursorGeometry.update(plotRect: plotRect.offsetBy(dx: origin.x, dy: origin.y), xDomain: xDomain, yDomain: yDomain)
     }
 
+    /// The plot area in the overlay's own coordinates. `plotFrame` needs iOS 17, and the availability check stays
+    /// out of the view builder: the iOS 27 SDK warns that a builder holding one may crash on older systems.
+    private func plotArea(of chartProxy: ChartProxy, in geometryProxy: GeometryProxy) -> CGRect? {
+        if #available(iOS 17.0, watchOS 10.0, *) {
+            return chartProxy.plotFrame.map { geometryProxy[$0] }
+        }
+        return geometryProxy[chartProxy.plotAreaFrame]
+    }
+
     /// The forecast is shown only while the chart ends at the present.
     private var showsPrediction: Bool {
         (usesMainChartYAxisContext || experimentalPlotData.showsInCompactCharts) && !experimentalPlotData.prediction.isEmpty
@@ -1411,21 +1420,11 @@ struct GlucoseChartView: View {
         .chartYScale(domain: domain)
         .chartOverlay { chartProxy in
             GeometryReader { geometryProxy in
-                if usesMainChartYAxisContext {
-                    if #available(iOS 17.0, watchOS 10.0, *) {
-                        if let plotFrame = chartProxy.plotFrame {
-                            let _ = reportCursorGeometry(plotRect: geometryProxy[plotFrame], in: geometryProxy, xDomain: xScaleDomain, yDomain: domain)
-                            mainChartPlotBorder(plotRect: geometryProxy[plotFrame], overlaySize: geometryProxy.size)
-                            if showsExtremes {
-                                extremeMarkers(plotRect: geometryProxy[plotFrame], overlaySize: geometryProxy.size, xDomain: xScaleDomain, yDomain: domain)
-                            }
-                        }
-                    } else {
-                        let _ = reportCursorGeometry(plotRect: geometryProxy[chartProxy.plotAreaFrame], in: geometryProxy, xDomain: xScaleDomain, yDomain: domain)
-                        mainChartPlotBorder(plotRect: geometryProxy[chartProxy.plotAreaFrame], overlaySize: geometryProxy.size)
-                        if showsExtremes {
-                            extremeMarkers(plotRect: geometryProxy[chartProxy.plotAreaFrame], overlaySize: geometryProxy.size, xDomain: xScaleDomain, yDomain: domain)
-                        }
+                if usesMainChartYAxisContext, let plotRect = plotArea(of: chartProxy, in: geometryProxy) {
+                    let _ = reportCursorGeometry(plotRect: plotRect, in: geometryProxy, xDomain: xScaleDomain, yDomain: domain)
+                    mainChartPlotBorder(plotRect: plotRect, overlaySize: geometryProxy.size)
+                    if showsExtremes {
+                        extremeMarkers(plotRect: plotRect, overlaySize: geometryProxy.size, xDomain: xScaleDomain, yDomain: domain)
                     }
                 }
             }

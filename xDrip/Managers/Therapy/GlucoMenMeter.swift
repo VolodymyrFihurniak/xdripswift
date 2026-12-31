@@ -639,7 +639,7 @@ final class GlucoMenScanner: NSObject, NFCTagReaderSessionDelegate {
             var reader = GlucoMenReader(device: device)
             reader.includeKetones = self.includeKetones
             reader.existing = self.existing
-            reader.log = { [weak self] message in self?.trace(message) }
+            reader.log = { message in self.trace(message) }
             let result = await reader.run(source: TagSource(tag: tag))
             self.reading = false
             switch result {

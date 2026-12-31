@@ -451,7 +451,7 @@ struct FoodPhotoFlowView: View {
         }
         .onAppear { camera.start() }
         .onDisappear { camera.stop() }
-        .onChange(of: pickedPhoto) { item in
+        .onChange(of: pickedPhoto) { _, item in
             guard let item = item else { return }
             pickedPhoto = nil
             Task {
@@ -1238,7 +1238,7 @@ struct FoodPhotoSettingsView: View {
                     .autocorrectionDisabled()
                     .padding(10)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-                    .onChange(of: customModel) { value in
+                    .onChange(of: customModel) { _, value in
                         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !trimmed.isEmpty { choose(trimmed, keepsCustomText: true) }
                     }
@@ -1396,7 +1396,7 @@ private struct FoodPhotoCloudSettingsSections: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                        .onChange(of: customBase) { value in
+                        .onChange(of: customBase) { _, value in
                             UserDefaults.standard.experimentalFoodPhotoCustomBase = value
                         }
                     Text(ExperimentalTexts.text("foodPhoto.cloud.base.note", "The address of an OpenAI-compatible service, up to /v1. Only https addresses are accepted."))
@@ -1461,7 +1461,7 @@ private struct FoodPhotoCloudSettingsSections: View {
             TextField(provider.defaultModel.isEmpty ? ExperimentalTexts.text("foodPhoto.cloud.model", "Model name") : provider.defaultModel, text: $model)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .onChange(of: model) { value in
+                .onChange(of: model) { _, value in
                     // The provider's default is not stored, so that a better default of a later version still reaches the person.
                     UserDefaults.standard.setFoodPhotoModel(value == provider.defaultModel ? "" : value, for: provider)
                 }

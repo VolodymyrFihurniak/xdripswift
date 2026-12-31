@@ -223,7 +223,7 @@ struct RootHomeMainChartView: View {
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
             .coordinateSpace(name: GlucoseChartCursorGeometry.coordinateSpace)
         }
-        .onChange(of: cursorEnabled) { isEnabled in
+        .onChange(of: cursorEnabled) { _, isEnabled in
             if !isEnabled { cursor = nil }
         }
         .task(id: seriesKey) {

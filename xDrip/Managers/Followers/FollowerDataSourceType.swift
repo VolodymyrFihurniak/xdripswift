@@ -48,7 +48,7 @@ private func parseIgnoredFollowerTypes() -> Set<FollowerDataSourceType> {
 }
 
 /// Note: Use FollowerDataSourceType.allEnabledCases to respect disabled sources when presenting choices in the picker list.
-public enum FollowerDataSourceType: Int, CaseIterable {
+public enum FollowerDataSourceType: Int, CaseIterable, Sendable {
     
     // when adding followerDataSourceTypes, add new cases at the end (ie 3, ...)
     // if this is done in the middle then a database migration would be required, because the rawvalue is stored as Int16 in the coredata

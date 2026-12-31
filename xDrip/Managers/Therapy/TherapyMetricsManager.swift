@@ -24,7 +24,8 @@ struct TherapyTreatment: Sendable {
 
 /// Core Data is read only on its owning queue. Caches contain detached value types.
 /// Reads happen outside the cache lock so a Core Data save notification cannot deadlock a fetch.
-final class TherapyMetricsManager {
+/// It is shared with its own worker queues: the caches are guarded by `lock`.
+final class TherapyMetricsManager: @unchecked Sendable {
     static let shared = TherapyMetricsManager()
     static let changed = Notification.Name("TherapyMetricsChanged")
     // Configured during app setup. Snapshot/status providers are read by main-thread consumers.

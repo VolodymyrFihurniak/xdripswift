@@ -414,7 +414,7 @@ struct TreatmentEditorView: View {
             viewModel.validateSelectedDateIfNeeded()
             viewModel.refreshDoseInputs()
         }
-        .onChange(of: scenePhase) { phase in
+        .onChange(of: scenePhase) { _, phase in
             // Glucose and insulin on board age while the app is in the background.
             if phase == .active { viewModel.refreshDoseInputs() }
         }
