@@ -297,6 +297,44 @@ enum AnytimeHistoryPolicy {
         return elapsed >= 0 && elapsed < windowMs
     }
 
+    // MARK: CT2 / CT-14 gap pulls
+
+    /// What to do with a CT2 `0x47 id=0xFFFF` answer (JugglucoNG `Ct2EndOfHistoryAction`).
+    enum Ct2EndOfHistoryAction: Equatable {
+        /// Advance past the requested id and continue the gap pass.
+        case advance
+        /// Stop the pass until the next link: a timed-out pull made it unknown which request was answered.
+        case pauseAmbiguous
+        /// A sentinel arriving after a timeout already released the pull slot.
+        case ignoreLate
+        /// The ordinary end of a pull: the transmitter has nothing more.
+        case fallThroughEmpty
+    }
+
+    /// The sentinel does not echo the requested id, so once a pull timed out on this link a later sentinel
+    /// cannot be attributed to the id asked for now. One missing slot must not abort the ids after it:
+    /// `isGapPass` is true for a pass over ids known to lie behind a received live push, and only such a
+    /// pass goes on past a sentinel. JugglucoNG's other pulls are open ended and keep stopping on it; this
+    /// port caps its forward passes, which are not gap passes and stop on it too.
+    static func ct2EndOfHistoryAction(isCt2: Bool, push: Bool, backfillActive: Bool, pullInFlight: Bool, pullStartId: Int, isGapPass: Bool, answerIsAmbiguous: Bool) -> Ct2EndOfHistoryAction {
+        if push || !backfillActive || !isCt2 { return .fallThroughEmpty }
+        if !pullInFlight { return .ignoreLate }
+        if pullStartId < 0 || !isGapPass { return .fallThroughEmpty }
+        return answerIsAmbiguous ? .pauseAmbiguous : .advance
+    }
+
+    /// Whether a record answering a CT2 pull belongs to the request in flight. A late duplicate for an
+    /// earlier id may still be stored, but it must not release the pull slot or move the cursor.
+    static func isCt2PullRecordForActiveRequest(isCt2: Bool, backfillActive: Bool, pullInFlight: Bool, pullStartId: Int, recordId: Int) -> Bool {
+        if !isCt2 || !backfillActive { return true }
+        return pullInFlight && pullStartId >= 0 && recordId == pullStartId
+    }
+
+    /// True when an outstanding CT2 or CT4 gap may be pulled on this link.
+    static func shouldStartGapRepair(isCt5: Bool, streaming: Bool, pausedForSession: Bool, fromId: Int, stopBeforeId: Int) -> Bool {
+        return !isCt5 && streaming && !pausedForSession && fromId >= 0 && stopBeforeId > fromId
+    }
+
     // MARK: write tags, response matching, priorities
 
     /// Tag carried by history write frames. Built and matched through these helpers on purpose: the tag once
@@ -709,5 +747,159 @@ enum AnytimeTrendEstimator {
         }
         let noise = (sse / Double(points.count)).squareRoot()
         return Estimate(slopeMmolPerMin: Float(slope), noiseMmol: Float(noise))
+    }
+}
+
+// MARK: - Calibration written into a CT5
+
+/// A fingerstick written into a CT5 transmitter, which computes the glucose itself and takes the value
+/// (JugglucoNG `pushReferenceBg`). CT2 and CT4 are computed on the phone, where xDrip's own calibration does
+/// the job and a value written into the transmitter would move nothing.
+enum AnytimeSensorCalibration {
+    /// The limits of JugglucoNG's calibration entry, mg/dL.
+    static let valueRange = 20...600
+    static let trendWindowMs: Int64 = 20 * 60_000
+    /// How long an answer stays on the sensor management screen.
+    static let statusLifetime: TimeInterval = 60 * 60
+
+    struct Reading: Equatable {
+        let timestampMs: Int64
+        let mgdl: Float
+    }
+
+    enum Outcome: String, Codable {
+        case queued, sent, accepted, unanswered, notSent
+        case outOfRange, noReading, tooEarly, unstableTrend, noisy
+
+        /// The transmitter may hold the value, so xDrip must not calibrate on top of it.
+        var mayBeInTransmitter: Bool {
+            return self == .accepted || self == .unanswered
+        }
+
+        /// What a value left over from before the app stopped means now.
+        var settledAfterARestart: Outcome {
+            switch self {
+            case .queued: return .notSent
+            case .sent: return .unanswered
+            default: return self
+            }
+        }
+    }
+
+    /// Why the value is not written, nil when it may be.
+    static func refusal(glucoseMgDl: Int, lastGlucoseId: Int, sensorAgeHours: Int, trend: AnytimeTrendEstimator.Estimate?, isStreaming: Bool) -> Outcome? {
+        if !valueRange.contains(glucoseMgDl) { return .outOfRange }
+        if lastGlucoseId < 0 { return .noReading }
+        if !AnytimeCalibrationPolicy.canAcceptManualCalibration(sensorAgeHours: sensorAgeHours) { return .tooEarly }
+        // too little history to fit a line does not block, only a trace that is known to move or to be noisy
+        if let trend = trend {
+            if !AnytimeCalibrationPolicy.canAcceptTrendForCalibration(slopeMmolPerMin: trend.slopeMmolPerMin) { return .unstableTrend }
+            if !AnytimeCalibrationPolicy.canAcceptNoiseForCalibration(noiseMmol: trend.noiseMmol) { return .noisy }
+        }
+        return isStreaming ? nil : .notSent
+    }
+
+    /// The trend of the readings of the last 20 minutes.
+    static func trend(of readings: [Reading], nowMs: Int64) -> AnytimeTrendEstimator.Estimate? {
+        let recent = readings.filter { nowMs - $0.timestampMs <= trendWindowMs }.sorted { $0.timestampMs < $1.timestampMs }
+        return AnytimeTrendEstimator.estimate(recent.map { AnytimeTrendEstimator.Point(timestampMs: $0.timestampMs, mmol: $0.mgdl / 18) })
+    }
+}
+
+// MARK: - CT5 restart
+
+/// "Restart sensor" on a CT5: ends the transmitter's session so a new one can be bound (JugglucoNG
+/// `resetSensor` and the answers it handles). The transmitter confirms its identity and gets the unbind frames
+/// in turn. When it does not answer or stays bound its bind flag is read, and when every frame is refused the
+/// temporary id the unbind is authenticated with is registered again.
+struct AnytimeCt5EndCycle {
+    enum Frame: Equatable {
+        case checkId, unbind, unbindSummed, unbindGeneric, bindState, querySsn, setParameters
+    }
+
+    enum Event: Equatable {
+        case checkIdAnswered(ok: Bool)
+        case unbindAcknowledged
+        case genericUnbindAnswered
+        /// nil: the answer did not parse.
+        case bindStateAnswered(isBound: Bool?)
+        case ssnAnswered
+        case parametersAnswered(ok: Bool)
+        case noAnswer
+        case frameDropped
+    }
+
+    enum Step: Equatable {
+        case send(Frame)
+        /// The transmitter is unbound: erase the session and reconnect.
+        case ended
+        /// It stays bound, the session is kept.
+        case refused
+        /// No usable answer, the session is kept.
+        case failed
+        case wait
+    }
+
+    private static let unbindFrames: [Frame] = [.unbind, .unbindSummed, .unbindGeneric]
+
+    /// The frame whose answer is awaited.
+    private(set) var frame = Frame.checkId
+    private var unbindIndex = 0
+    private var reRegistered = false
+    private var askedSsn = false
+
+    /// `hasCipher` and `hasKr` say whether the temporary id can be registered again at this moment.
+    mutating func handle(_ event: Event, hasCipher: Bool, hasKr: Bool) -> Step {
+        switch event {
+        case let .checkIdAnswered(ok):
+            guard frame == .checkId else { return .wait }
+            return ok ? send(.unbind) : .refused
+        case .unbindAcknowledged:
+            return .ended
+        case .genericUnbindAnswered:
+            return send(.bindState)
+        case let .bindStateAnswered(isBound):
+            guard frame == .bindState else { return .wait }
+            guard let isBound = isBound else { return .failed }
+            return isBound ? afterStillBound(hasCipher: hasCipher, hasKr: hasKr) : .ended
+        case .ssnAnswered:
+            guard frame == .querySsn else { return .wait }
+            return reRegister(hasCipher: hasCipher, hasKr: hasKr)
+        case let .parametersAnswered(ok):
+            guard frame == .setParameters else { return .wait }
+            guard ok else { return .failed }
+            unbindIndex = 0
+            return send(.unbind)
+        case .noAnswer:
+            // silence after an unbind says nothing: ask whether it is still bound
+            return Self.unbindFrames.contains(frame) ? send(.bindState) : .failed
+        case .frameDropped:
+            return .failed
+        }
+    }
+
+    private mutating func send(_ next: Frame) -> Step {
+        frame = next
+        return .send(next)
+    }
+
+    private mutating func afterStillBound(hasCipher: Bool, hasKr: Bool) -> Step {
+        // the second pass has only the authenticated frame left to try
+        if reRegistered { return .refused }
+        unbindIndex += 1
+        if unbindIndex < Self.unbindFrames.count { return send(Self.unbindFrames[unbindIndex]) }
+        return reRegister(hasCipher: hasCipher, hasKr: hasKr)
+    }
+
+    private mutating func reRegister(hasCipher: Bool, hasKr: Bool) -> Step {
+        guard hasCipher else { return .refused }
+        guard hasKr else {
+            // without the sensor's K and R the parameters cannot be sent: ask the transmitter once
+            if askedSsn { return .refused }
+            askedSsn = true
+            return send(.querySsn)
+        }
+        reRegistered = true
+        return send(.setParameters)
     }
 }

@@ -162,8 +162,8 @@ struct BluetoothPeripheralDetailView: View {
             }
         }
         .alert(item: $state.pendingAlert, content: makeAlert)
-        .fullScreenCover(item: $state.sibionicsLabelScan) { request in
-            SibionicsLabelScannerView(variant: request.variant, onScan: request.onScan)
+        .fullScreenCover(item: $state.sensorLabelScan) { request in
+            SensorLabelScannerView(request: request)
         }
         .onAppear {
             state.start()

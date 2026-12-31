@@ -214,7 +214,7 @@ curve used by Sibionics 2 in xDrip+ mode; the slope limits hold the slope at 1, 
 is written to the sensor). Before this they used `NoCalibrator`, whose calibration rows have slope 0, intercept 0 and zero confidences
 (`Calibration.isNoCalibratorPlaceholder`): the entered value moved no reading, and `firstCalibrationForActiveSensor` (confidence != 0) never
 found it, so the second and later fingersticks were dropped without a message. MQ and SmartGuide keep `NoCalibrator` because their drivers apply the
-fingerstick themselves (`calibrate(calibration:)`). Rules that came out of that:
+fingerstick themselves (`calibrate(calibration:)`), and so does an Anytime CT5 set to "Calibrate in the transmitter" (see Anytime below). Rules that came out of that:
 - `RootApplicationCoordinator.calibrationsForCurveFitting` hides placeholder rows from a curve-fitting calibrator (old sensors still
   have them); `submitCalibrationValue` falls back to the oldest stored calibration when no calibration has confidence (MQ, Dexcom G7) and
   answers `sensorManagementCalibrationNeedsReadings` instead of "saved" when the calibrator creates nothing.
@@ -560,9 +560,23 @@ Own Core Data entity `ICan` (model `xdrip v39 iCan` = v38 + entity, only a link 
 no service filter, every name that looks like an iCan sensor goes into the add screen's list of nearby sensors (picker, see "Sensor
 discovery list" below). A status read that says idle is no "sensor not started" while the counter runs (`ICanLauncherPolicy`), and a live
 frame's launcher byte corrects the stored state. Skipped on purpose: vendor cloud and
-provisioning, native-library rebuild, finger calibration (CE), battery, original-history RACP phase, direct 16-bit encoding, ENDED
-28-day cap, covered-edge persistence, `0x1A`/`F2`/`F7` writes, history beyond 24 h. JugglucoNG's hyphenated `h6-14/15/7` checks never
+provisioning, native-library rebuild, finger calibration (CE), battery, original-history import (read only for the skin temperature),
+direct 16-bit encoding, ENDED 28-day cap, `0x1A`/`F2`/`F7` writes. JugglucoNG's hyphenated `h6-14/15/7` checks never
 match and are ported as they are.
+iCan history (Glucy `777bbc43a`, 2026-12-30; Linux tests and a simulation only): `ICanHistoryLedger` (in `ICanDeviceState.history`) is the
+account of delivered sequences. The last 24 h come first (readings before `lowest`, holes, the tail after `newest`, `floor`), then the rest of
+the session from its first reading (`older`; Glucy asks all at once). Per-slot backoff `slotRetryDelay`, recent holes first. Never go back to
+"newest sequence only": that lost history behind live frames, on reconnects and on cut transfers. Modern F1 command only at ATT MTU >= 247;
+refusal -> legacy -> one tail retry -> 60 min pause, but a refused request reaching back before the window only makes the older part wait.
+Holes older than the window that an answered request did not bring are forgotten. 4 min idle / 15 min max retires history for that link; a
+reaching-back transfer is delivered in pieces of 240; history times snap to the delivered phase (`onCoveredPhase`, < 90 s), else xDrip drops
+them as duplicates (150 s rule). `RootApplicationCoordinator` skips iCan backfill that repeats an earlier sensor entry's reading (sensor added
+again) and writes the Troubleshooting log only for readings of the last 24 h (every transmitter). Kotlin vectors:
+`tools/ican_history_reference/run.py <Glucy clone> <ref>`, ledger numbers: `ledger.py`.
+iCan skin temperature (`ICanTemperaturePolicy`, Glucy `maybeRequestTemperatureHistory`, display only): the original records of the last
+30 min, asked 10-20 s after a live frame, at most every 15 min, modern command only, never while glucose history runs (and a glucose
+request waits for it); refusal or no answer (8 s) pauses it 6 h, no answer also retires history for that link. Values go to
+`SibionicsSkinTemperatureStore` (`sample(date:celsius:)`, the same as the AiDex branch's).
 
 AiDex X / LinX CGM (`docs/aidex.md`, JugglucoNG `drivers/aidex`; **uncompiled, never tried on a real sensor**):
 `xDrip/BluetoothTransmitter/CGM/AiDex/AiDexProtocol.swift` (pure: serial-derived MD5 secret/IV, AES-128-CFB, CRC-8/MAXIM and CRC-16, F001/F002/F003
@@ -589,13 +603,21 @@ calibration policy, trend estimator), `AnytimeAlgorithm.swift` (CT2 CT-14 model,
 arithmetic kept in `Float`, tests compare bit patterns; vectors in `AnytimeProtocolTests`/`AnytimeSessionTests`/`AnytimeAlgorithmTests` come from the unchanged
 Kotlin run on the JVM) and `CGMAnytimeTransmitter.swift` (connection, one write slot with priorities, CT2/CT4/CT5 handshakes, history engine, CT5 gap repair
 persisted; `AnytimeDeviceStore` per-address state in UserDefaults, `AnytimeCt5SecretStore` the CT5 cipher key in the Keychain, `AnytimeConfiguration`; all cleared
-with the peripheral). Own Core Data entity `Anytime` (model `xdrip v41 Anytime` = v40 AiDex + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.anytimeType`,
+with the peripheral). CT2 gap pulls follow JugglucoNG a6aa5976c / 90b96002b / 06b4d0b8c (`AnytimeHistoryPolicy.ct2EndOfHistoryAction`, `isCt2PullRecordForActiveRequest`,
+`shouldStartGapRepair`): the `0xFFFF` sentinel names no id, so in a gap pass it skips only the asked id; after a timed-out pull on the link it pauses the pass until the next
+connection; the pending CT2/CT4 gap survives reconnects (memory only). Own Core Data entity `Anytime` (model `xdrip v41 Anytime` = v40 AiDex + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.anytimeType`,
 `CGMTransmitterType.anytime` (`FactoryValueXDripCalibrator`, 3-minute readings, warm-up held back by the driver itself, `sensorWarmupDurationInMinutes()` 0). Families by BLE name: CT2
 (`SN04…`, legacy `FFF0`), CT4 (`SN72…SN90`), CT5 (`Anytime…`, encrypted); **CT2.5, every CT3 family and unknown names are refused** with a link problem (their glucose is
 JugglucoNG's `AnytimeNativeAlgorithm`, a decompiled vendor kernel, not ported). The CT5 "estimate from current after the rated life" (JugglucoNG `AnytimeCt5RawScale`) is
 an opt-in toggle, off by default, because the estimates look like ordinary readings (`AnytimeConfiguration.ct5EstimatesFromCurrent`). iOS has no bond-state API: "bound" is
-the transmitter's own answer. CT5 identity frames (`0x30/0x31/0x38/0x3F`) bypass `super.didUpdateValueFor`. Skipped on purpose: fingerstick calibration, typing or
-scanning a sensor code (a CT4 uses `K0` 1.13), reset/unbind/end-cycle commands, CT5 credential export, `tryCt4HandshakeFallback`, the Room import buffer, the older-history
+the transmitter's own answer. CT5 identity frames (`0x30/0x31/0x38/0x3F`) bypass `super.didUpdateValueFor`. The CT4 box code can be typed or scanned
+(`AnytimeQr.checkSensorCode` = JugglucoNG's setup wizard; add screen section, held until a sensor is picked, or device screen; `AnytimeDeviceState.qrEnteredAtMs`; it sets
+MK4 `K0` for later records and the voltage mode of an unbound handshake, is never written to the transmitter, and is dropped on a new session entered before the old
+session's last reading; scanner is the shared `SensorLabelScannerView` + `SensorLabelScanRequest`, also used by Sibionics). CT5 only, second section of the device screen (Glucy
+`pushReferenceBg` / `resetSensor`): "Calibrate in the transmitter" (off by default; `calibratesInSensor` makes `getCalibrator` pick `NoCalibrator` and meter readings are never
+written; gates `AnytimeSensorCalibration.refusal`; status through `transmitterCalibrationStatus()` with `.completed`/`.failed`, the same cases as the AiDex branch; locked once the
+value may be in the transmitter, until a new session) and "Restart sensor" (`AnytimeCt5EndCycle`, then erase the session and CT5 secrets, reconnect after 15 s; handshake
+answers are ignored while it runs). Never tried. Skipped on purpose: CT2/CT4 transmitter calibration and reset/unbind (Glucy offers a restart for CT5 only), CT5 credential export, `tryCt4HandshakeFallback`, the Room import buffer, the older-history
 background pass, the persisted interrupted-backfill record of CT2/CT4, periodic telemetry for CT2/CT5.
 
 MQ / Glutec CGM (`docs/mq.md`, JugglucoNG `drivers/mq`; **uncompiled, never tried on a real sensor**):

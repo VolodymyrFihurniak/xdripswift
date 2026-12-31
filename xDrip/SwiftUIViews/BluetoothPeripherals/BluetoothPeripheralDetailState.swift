@@ -62,7 +62,7 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
     @Published private(set) var canDeletePeripheral = false
     @Published var pendingAlert: BluetoothPeripheralDetailAlert?
     /// Set to present the camera for a Sibionics sensor label.
-    @Published var sibionicsLabelScan: SibionicsLabelScanRequest?
+    @Published var sensorLabelScan: SensorLabelScanRequest?
     @Published var discoverySearchText = "" {
         didSet {
             if discoverySearchText != oldValue {
@@ -124,6 +124,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
     private weak var discoveryTransmitter: BluetoothTransmitter?
     private var discoveredDevices = [String: BluetoothPeripheralScanResult]()
     private var selectedDiscoveredDeviceIdentifier: String?
+    /// The Anytime box code typed or scanned on the add screen, handed to the sensor picked afterwards.
+    private var anytimeAddScreenCode: (calibration: AnytimeQrCalibration, atMs: Int64)?
     // Keep the selected UUID if the user retries this scan from the detail screen.
     private var selectedHeartbeatPeripheralID: UUID?
     private var dexcomG6BluetoothSlot: DexcomG6BluetoothSlot
@@ -507,6 +509,11 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             sections.append(makeOttaiMaterialAddSection())
         }
 
+        // Shown while adding an Anytime sensor too: a CT4's box code is used from the first connection.
+        if bluetoothPeripheral == nil, expectedBluetoothPeripheralType == .anytimeType {
+            sections.append(makeAnytimeCodeAddSection())
+        }
+
         guard bluetoothPeripheral != nil else {
             if let dexcomG6BluetoothSlotSection = makeDexcomG6BluetoothSlotSection() {
                 sections.append(dexcomG6BluetoothSlotSection)
@@ -721,6 +728,8 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
            addsSibionicsGs3 || Sibionics2Configuration.isGS3(for: device.identifier) {
             Sibionics2Configuration.setGS3(addsSibionicsGs3, for: device.identifier)
         }
+        // Handed over before the first connection: the code decides how a CT4 is bound.
+        (transmitter as? CGMAnytimeTransmitter)?.setEnteredSensorCode(anytimeAddScreenCode?.calibration, atMs: anytimeAddScreenCode?.atMs ?? 0)
         transmitter.selectDiscoveredPeripheral(identifier: device.identifier)
         refresh()
     }
@@ -2694,7 +2703,7 @@ private extension BluetoothPeripheralDetailState {
 
     /// Opens the camera for the Sibionics 1 sensor label.
     func requestSibionics1LabelScan(for bluetoothPeripheral: BluetoothPeripheral) {
-        sibionicsLabelScan = SibionicsLabelScanRequest(variant: .sibionics1) { [weak self] code in
+        sensorLabelScan = SensorLabelScanRequest.sibionics(.sibionics1) { [weak self] code in
             guard case .shortCode(let shortCode) = code else { return }
             self?.saveSibionicsLabelShortCode(shortCode, for: bluetoothPeripheral)
         }
@@ -2702,7 +2711,7 @@ private extension BluetoothPeripheralDetailState {
 
     /// Optional alternative to typing the Sibionics 2 probe code: read it from the label.
     func requestSibionics2LabelScan(for bluetoothPeripheral: BluetoothPeripheral) {
-        sibionicsLabelScan = SibionicsLabelScanRequest(variant: .sibionics2) { [weak self] code in
+        sensorLabelScan = SensorLabelScanRequest.sibionics(.sibionics2) { [weak self] code in
             switch code {
             case .probeCode(let probeCode):
                 // The probe code supersedes a short code scanned from an older label.
@@ -3125,33 +3134,6 @@ enum BluetoothPeripheralConnectButtonTintColor {
 }
 
 /// Alert requested by transmitter validation or connection actions.
-struct SibionicsLabelScanRequest: Identifiable {
-    let id = UUID()
-    /// The Sibionics 1 or 2 sensor whose label is read, nil for a GS1 Pro label.
-    let variant: SibionicsDeviceVariant?
-    let onScan: (SibionicsScannedLabel) -> Void
-
-    init(variant: SibionicsDeviceVariant, onScan: @escaping (SibionicsSensorLabel.Code) -> Void) {
-        self.variant = variant
-        self.onScan = { label in
-            if case .code(let code) = label { onScan(code) }
-        }
-    }
-
-    init(gs1Pro onScan: @escaping (SibionicsGs1ProLabel) -> Void) {
-        variant = nil
-        self.onScan = { label in
-            if case .gs1Pro(let value) = label { onScan(value) }
-        }
-    }
-}
-
-/// What the label camera read.
-enum SibionicsScannedLabel {
-    case code(SibionicsSensorLabel.Code)
-    case gs1Pro(SibionicsGs1ProLabel)
-}
-
 struct BluetoothPeripheralDetailAlert: Identifiable {
     let id = UUID()
     let title: String
@@ -4379,7 +4361,7 @@ private extension BluetoothPeripheralDetailState {
             row(id: "anytime-bound", title: Texts_BluetoothPeripheralView.anytimeBound, detail: state.bound ? Texts_Common.yes : Texts_Common.no)
         ]
 
-        if let code = state.qrRaw, !code.isEmpty {
+        if family != .ct4, let code = state.qrRaw, !code.isEmpty {
             rows.append(row(id: "anytime-sensor-code", title: Texts_BluetoothPeripheralView.anytimeSensorCode, detail: code))
         }
 
@@ -4436,15 +4418,219 @@ private extension BluetoothPeripheralDetailState {
             detailIndicator: state.problem != nil ? SettingsIndicator(color: Color.orange) : nil
         ))
 
-        return [
-            BluetoothPeripheralDetailSection(
-                id: "anytime",
-                title: Texts_BluetoothPeripheralView.anytimeSectionTitle,
-                // Only CT5 has the estimate-from-current toggle that the longer text warns about.
-                footer: family == .ct5 ? Texts_BluetoothPeripheralView.anytimeSectionFooter : Texts_BluetoothPeripheralView.untestedSensorFooter,
-                rows: rows
+        var sections = [BluetoothPeripheralDetailSection]()
+        if family == .ct4 {
+            sections.append(BluetoothPeripheralDetailSection(
+                id: "anytime-code",
+                title: Texts_BluetoothPeripheralView.anytimeCodeSectionTitle,
+                footer: Texts_BluetoothPeripheralView.anytimeCodeFooter,
+                rows: makeAnytimeCodeRows(code: state.qrRaw.flatMap { AnytimeQr.parse($0) }, bluetoothPeripheral: bluetoothPeripheral)
+            ))
+        }
+        sections.append(BluetoothPeripheralDetailSection(
+            id: "anytime",
+            title: Texts_BluetoothPeripheralView.anytimeSectionTitle,
+            // Only CT5 has the estimate-from-current toggle that the longer text warns about.
+            footer: family == .ct5 ? Texts_BluetoothPeripheralView.anytimeSectionFooter : Texts_BluetoothPeripheralView.untestedSensorFooter,
+            rows: rows
+        ))
+        // Only a CT5 computes glucose in the transmitter, so only there is a fingerstick or a restart worth sending.
+        if family == .ct5 {
+            sections.append(BluetoothPeripheralDetailSection(
+                id: "anytime-actions",
+                title: nil,
+                rows: [
+                    toggleRow(
+                        id: "anytime-calibrate-in-sensor",
+                        title: Texts_BluetoothPeripheralView.anytimeCalibrateInSensor,
+                        isOn: state.calibratesInSensor == true,
+                        // Once the transmitter may hold a value, xDrip's own calibrations must not be applied on top of it.
+                        isEnabled: state.sensorCalibrationLocked != true && state.calibrationOutcome != .sent,
+                        setValue: { [weak self] isOn in
+                            self?.setAnytimeCalibratesInSensor(isOn, for: bluetoothPeripheral)
+                        }
+                    ),
+                    row(
+                        id: "anytime-restart",
+                        title: Texts_BluetoothPeripheralView.anytimeRestart,
+                        showsDisclosure: true,
+                        action: { [weak self] in
+                            self?.confirmAnytimeRestart(for: bluetoothPeripheral)
+                        }
+                    )
+                ]
+            ))
+        }
+        return sections
+    }
+
+    /// Switching on asks first: what is written into the transmitter cannot be taken back. Switching off is immediate.
+    func setAnytimeCalibratesInSensor(_ isOn: Bool, for bluetoothPeripheral: BluetoothPeripheral) {
+        let address = bluetoothPeripheral.blePeripheral.address
+        let apply = { [weak self] in
+            AnytimeDeviceStore.setCalibratesInSensor(isOn, address: address)
+            // The calibrator depends on this switch.
+            self?.bluetoothPeripheralManager?.cgmConfigurationDidChange(for: bluetoothPeripheral)
+            self?.refresh()
+        }
+
+        guard isOn else {
+            apply()
+            return
+        }
+
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.anytimeCalibrateInSensor,
+            message: Texts_BluetoothPeripheralView.anytimeCalibrateInSensorMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.anytimeCalibrateInSensorTurnOn,
+            primaryAction: apply,
+            secondaryButtonTitle: Texts_Common.Cancel,
+            secondaryAction: { [weak self] in
+                self?.refresh()
+            }
+        )
+    }
+
+    /// Asks before the transmitter session is ended, then says what the transmitter answered.
+    func confirmAnytimeRestart(for bluetoothPeripheral: BluetoothPeripheral) {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.anytimeRestart,
+            message: Texts_BluetoothPeripheralView.anytimeRestartMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.anytimeRestart,
+            primaryAction: { [weak self] in
+                guard let self = self else { return }
+                let show: (AnytimeRestartResult) -> Void = { [weak self] result in
+                    // The alert view clears `pendingAlert` right after the button action, so the result is
+                    // shown on a later turn of the main queue.
+                    DispatchQueue.main.async { [weak self] in
+                        self?.pendingAlert = BluetoothPeripheralDetailAlert(
+                            title: Texts_BluetoothPeripheralView.anytimeRestart,
+                            message: Texts_BluetoothPeripheralView.anytimeRestartResult(result)
+                        )
+                        self?.refresh()
+                    }
+                }
+                let transmitter = self.bluetoothPeripheralManager?.getBluetoothTransmitter(
+                    for: bluetoothPeripheral,
+                    createANewOneIfNecesssary: false
+                ) as? CGMAnytimeTransmitter
+                guard let anytimeTransmitter = transmitter else {
+                    show(.notConnected)
+                    return
+                }
+                anytimeTransmitter.restartSensor(completion: show)
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
+    }
+
+    // MARK: - Anytime CT4 box code
+
+    /// While adding an Anytime sensor: the box code, kept until a sensor is picked.
+    func makeAnytimeCodeAddSection() -> BluetoothPeripheralDetailSection {
+        return BluetoothPeripheralDetailSection(
+            id: "anytime-code",
+            title: Texts_BluetoothPeripheralView.anytimeCodeSectionTitle,
+            footer: Texts_BluetoothPeripheralView.anytimeCodeAddFooter,
+            rows: makeAnytimeCodeRows(code: anytimeAddScreenCode?.calibration, bluetoothPeripheral: nil)
+        )
+    }
+
+    /// The code with its scan, type and remove rows, for a stored sensor or the one being added (nil).
+    func makeAnytimeCodeRows(code: AnytimeQrCalibration?, bluetoothPeripheral: BluetoothPeripheral?) -> [BluetoothPeripheralDetailRow] {
+        var rows = [
+            row(
+                id: "anytime-code-value",
+                title: Texts_BluetoothPeripheralView.anytimeSensorCode,
+                detail: code.map { String(format: Texts_BluetoothPeripheralView.anytimeCodeValueFormat, Double($0.k), Double($0.r)) }
+                    ?? Texts_BluetoothPeripheralView.anytimeCodeNotEntered
+            ),
+            row(
+                id: "anytime-code-scan",
+                title: Texts_BluetoothPeripheralView.anytimeScanCode,
+                showsDisclosure: true,
+                action: { [weak self] in
+                    self?.sensorLabelScan = SensorLabelScanRequest.anytimeSensorCode { calibration in
+                        self?.saveAnytimeSensorCode(calibration, for: bluetoothPeripheral)
+                    }
+                }
+            ),
+            row(
+                id: "anytime-code-type",
+                title: Texts_BluetoothPeripheralView.anytimeEnterCode,
+                showsDisclosure: true,
+                action: { [weak self] in
+                    self?.requestAnytimeSensorCode(current: code?.rawQr, for: bluetoothPeripheral)
+                }
             )
         ]
+        if code != nil {
+            rows.append(row(
+                id: "anytime-code-remove",
+                title: Texts_BluetoothPeripheralView.anytimeRemoveCode,
+                showsDisclosure: true,
+                action: { [weak self] in
+                    self?.confirmAnytimeSensorCodeRemoval(for: bluetoothPeripheral)
+                }
+            ))
+        }
+        return rows
+    }
+
+    func requestAnytimeSensorCode(current: String?, for bluetoothPeripheral: BluetoothPeripheral?) {
+        presentTextEntry(BluetoothPeripheralTextEntry(
+            title: Texts_BluetoothPeripheralView.anytimeSensorCode,
+            message: Texts_BluetoothPeripheralView.anytimeCodeEntryMessage,
+            keyboardType: .asciiCapable,
+            textInputAutocapitalization: .characters,
+            text: current,
+            placeholder: nil,
+            actionTitle: Texts_Common.Ok,
+            cancelTitle: Texts_Common.Cancel,
+            actionHandler: { [weak self] text in
+                guard case .accepted(let calibration) = AnytimeQr.checkSensorCode(text) else { return }
+                self?.saveAnytimeSensorCode(calibration, for: bluetoothPeripheral)
+            },
+            actionIsEnabled: nil,
+            inputValidator: { text in
+                // nothing typed just closes the screen and keeps what there was
+                guard !AnytimeQr.normalizedSensorCode(text).isEmpty else { return nil }
+                switch AnytimeQr.checkSensorCode(text) {
+                case .accepted: return nil
+                case .noCalibration: return Texts_BluetoothPeripheralView.anytimeCodeHasNoCalibration
+                case .unknown: return Texts_BluetoothPeripheralView.anytimeCodeNotRecognised
+                }
+            }
+        ))
+    }
+
+    func confirmAnytimeSensorCodeRemoval(for bluetoothPeripheral: BluetoothPeripheral?) {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.anytimeRemoveCode,
+            message: Texts_BluetoothPeripheralView.anytimeRemoveCodeMessage,
+            primaryButtonTitle: Texts_Common.delete,
+            primaryAction: { [weak self] in
+                self?.saveAnytimeSensorCode(nil, for: bluetoothPeripheral)
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
+    }
+
+    /// Keeps the code for a stored sensor and hands it to its transmitter, or holds it for the one being added (nil).
+    func saveAnytimeSensorCode(_ calibration: AnytimeQrCalibration?, for bluetoothPeripheral: BluetoothPeripheral?) {
+        let nowMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        if let bluetoothPeripheral = bluetoothPeripheral {
+            AnytimeDeviceStore.update(address: bluetoothPeripheral.blePeripheral.address) {
+                $0.setEnteredCode(calibration, atMs: nowMs)
+            }
+            (bluetoothPeripheralManager?.getBluetoothTransmitter(
+                for: bluetoothPeripheral,
+                createANewOneIfNecesssary: false
+            ) as? CGMAnytimeTransmitter)?.setEnteredSensorCode(calibration, atMs: nowMs)
+        } else {
+            anytimeAddScreenCode = calibration.map { (calibration: $0, atMs: nowMs) }
+        }
+        refresh()
     }
 
     /// Status of a CareSens Air transmitter, read from the per-address state the transmitter keeps (no
@@ -4786,9 +4972,9 @@ private extension BluetoothPeripheralDetailState {
             primaryAction: { [weak self] in
                 // let the alert close before the camera opens
                 DispatchQueue.main.async {
-                    self?.sibionicsLabelScan = SibionicsLabelScanRequest(gs1Pro: { label in
+                    self?.sensorLabelScan = SensorLabelScanRequest.sibionicsGs1Pro { label in
                         self?.saveSibionicsGs1ProLabel(label, for: bluetoothPeripheral)
-                    })
+                    }
                 }
             },
             secondaryButtonTitle: Texts_Common.Cancel

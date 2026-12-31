@@ -3,10 +3,11 @@
 xDrip4iOS can read an iCan (Sinocare) i3 or i6 sensor directly over Bluetooth, without the
 manufacturer's app, after the sensor has been started.
 
-**Nothing in this driver has been compiled, tested or tried on a real sensor.** It is a port of
+**This driver has never been tried on a real sensor.** It is a port of
 JugglucoNG's `drivers/icanhealth` package (GPL-3.0, commit `7a224e159d38726ba527b7db3cef6725fbea367a`,
 protocol notes in its `docs/ican-cgm-protocol.md`) written without a Swift compiler and without
-hardware. The unit tests use vectors computed with a Python port of the same maths and
+hardware. The history handling below follows Glucy (JugglucoNG renamed) commit `777bbc43a`; it has
+only run as Linux unit tests and a simulation, not in an Xcode build. The unit tests use vectors computed with a Python port of the same maths and
 JugglucoNG's captured live frames; they prove the arithmetic, not the behaviour of a sensor.
 Expect to find problems; the troubleshooting log (source "iCan") is the first place to look.
 
@@ -37,10 +38,30 @@ session start, rated end (the model's rated life), expected end (start plus the 
 - Live readings arrive on `2AA7` as 19-byte AES-CBC frames. The glucose value is a 12-bit mantissa
   in hundredths of mmol/L, converted at 18.0182 and accepted between 10 and 551 mg/dL. The first
   minutes of a session are hidden by a warm-up XOR table which the driver removes.
-- Missed minutes are fetched from the Record Access Control Point (`2A52`) when the app starts,
-  after a gap and after a reconnect. The request reaches back at most 24 hours. The modern
-  command prefix is tried first, the legacy one after a refusal, then one retry from the live
-  edge.
+- Missed minutes are fetched from the Record Access Control Point (`2A52`). The driver keeps an
+  account of what it has delivered (`ICanHistoryLedger`, per sensor, kept across reconnects and app
+  restarts). It asks first for the last 24 hours (the readings before the first one, every gap
+  between two of them and the readings after the newest, until the sensor answers), then for the
+  rest of the session from its first reading. A gap that began earlier is asked for the last 24
+  hours first. A gap the sensor leaves open is asked again after 1, 2 and 4 minutes and then every 5
+  while it is in the last hour, an older one after 30 minutes doubling up to a day. When the sensor
+  answers with records but leaves out ones older than 24 hours, the driver takes them to be gone.
+  Older readings reach xDrip in pieces of 240.
+- The modern command prefix is used only with a Bluetooth MTU of 247 or more (as in Glucy): it is
+  tried first and the legacy one after a refusal. A refused request for the last 24 hours gets one
+  retry from the live edge, after which nothing is asked for an hour. A refused request that
+  reaches further back only makes the older readings wait. A transfer that stays quiet for 4 minutes
+  (or runs for 15) is finished with what arrived and nothing new is asked on that connection.
+  Records of a transfer cut by a lost link are kept.
+- A sensor that is added again sends its whole session again. Readings already stored for the
+  earlier entry are not stored twice.
+- The skin temperature is in the sensor's original records (display only). At most every 15
+  minutes, 10 to 20 seconds after a live reading and only when no glucose history is being fetched,
+  the driver asks for the last 30 minutes of them. It uses the modern command, so only with a
+  Bluetooth MTU of 247 or more (as in Glucy). A refusal, or no answer within 8 seconds, stops these
+  requests for 6 hours, and no answer also stops history requests on that connection.
+- History readings are put on the minute grid of the readings already delivered when they are within
+  90 s of it, so that xDrip does not take them for duplicates of their neighbours.
 - The sensor's own readings are delivered as they are. A fingerstick entered in xDrip is applied on top of them by xDrip's
   weighted calibration (an offset, nothing is written to the sensor; `FactoryValueXDripCalibrator`, see "Calibration of direct
   sensors" in `CLAUDE.md`). Calibrations can be deleted from the calibration history.
@@ -60,18 +81,20 @@ available.
   (provisioning of a sensor that has no calibration code, the native-library rebuild).
 - **Finger-stick calibration** (the CE algorithm) and writing a calibration code. The calibration
   marker is only displayed (`0xFFFF` means the sensor holds no factory calibration).
-- Battery level, the original-history (raw) RACP phase, the "direct 16-bit glucose" encoding (it is
-  parsed and tested, the transmitter never uses it), the 28-day ENDED cap, the persisted
-  covered-edge bookkeeping, the sensor `0x1A` start command and the `F2` / `F7` writes.
-- History older than 24 hours. JugglucoNG asks for the whole session.
+- Battery level, the original (raw current) records beyond their temperature, the "direct 16-bit
+  glucose" encoding (it is parsed and tested, the transmitter never uses it), the 28-day ENDED cap, the sensor `0x1A` start
+  command and the `F2` / `F7` writes.
+- Glucy compares its history requests with the stored readings; the driver keeps its own account
+  instead, so a reading deleted in xDrip is not fetched again.
+- Glucy asks for the whole session in one request. The driver asks for the last 24 hours first and
+  then for the rest, so that recent readings arrive first and a sensor that refuses far requests
+  still gives them.
 - JugglucoNG's
   broad `^[0-9A-Z]{12,32}$` name rule is deliberately not used (it matches too many devices).
   Entering the serial printed on the box is not supported.
 - JugglucoNG's checks for the models `h6-14`, `h6-15` and `h6-7` use a hyphenated, lower-case
   spelling that can never match its own normalised model string. They are ported literally and so
   never match either (a JugglucoNG test asserts `H6-14` resolves to the default profile).
-- JugglucoNG chooses the modern or legacy history command from the Android MTU. iOS has no such
-  choice, hence the try-modern-then-legacy order above.
 - Scanning is not filtered by service (iOS cannot confirm that these sensors advertise `181F`),
   so the first scan works in the foreground only.
 
@@ -86,8 +109,8 @@ available.
 | Tests | `xDrip Tests/ICanProtocolTests.swift` |
 
 The Core Data entity only links to its `BLEPeripheral`. Everything the driver learns about a sensor
-(model, serial, authentication result, recovered user id, session start, highest delivered sequence,
-last problem) lives in `ICanDeviceState`, a JSON value in UserDefaults keyed by the Bluetooth
+(model, serial, authentication result, recovered user id, session start, delivered sequences and
+gaps, last problem) lives in `ICanDeviceState`, a JSON value in UserDefaults keyed by the Bluetooth
 address and removed when the peripheral is deleted.
 
 ## Adding another driver on top of this branch

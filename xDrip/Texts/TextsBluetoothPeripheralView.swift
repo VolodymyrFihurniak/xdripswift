@@ -739,6 +739,20 @@ extension Texts_BluetoothPeripheralView {
     static let anytimeTransmitterVersion = NSLocalizedString("anytime.transmitterVersion", tableName: filename, bundle: .main, value: "Transmitter version", comment: "Anytime device screen row")
     static let anytimeBound = NSLocalizedString("anytime.bound", tableName: filename, bundle: .main, value: "Bound to this phone", comment: "Anytime device screen row")
     static let anytimeSensorCode = NSLocalizedString("anytime.sensorCode", tableName: filename, bundle: .main, value: "Sensor code", comment: "Anytime device screen row: the factory calibration code")
+    static let anytimeCodeSectionTitle = NSLocalizedString("anytime.codeSectionTitle", tableName: filename, bundle: .main, value: "Sensor code (CT4)", comment: "Section title for the CT4 sensor box code")
+    static let anytimeCodeFooter = NSLocalizedString("anytime.codeFooter", tableName: filename, bundle: .main, value: "Optional. Sets the CT4 calibration slope.", comment: "Footer of the CT4 code section on the device screen")
+    static let anytimeCodeAddFooter = NSLocalizedString("anytime.codeAddFooter", tableName: filename, bundle: .main, value: "Optional, only for CT4.", comment: "Footer of the CT4 code section on the add screen")
+    static let anytimeCodeNotEntered = NSLocalizedString("anytime.codeNotEntered", tableName: filename, bundle: .main, value: "Not entered", comment: "Shown in place of the sensor code when there is none")
+    static let anytimeCodeValueFormat = NSLocalizedString("anytime.codeValueFormat", tableName: filename, bundle: .main, value: "K %.2f · R %.2f", comment: "Calibration slope K and intercept R of the sensor code")
+    static let anytimeScanCode = NSLocalizedString("anytime.scanCode", tableName: filename, bundle: .main, value: "Scan code", comment: "Button that reads the sensor box code with the camera")
+    static let anytimeEnterCode = NSLocalizedString("anytime.enterCode", tableName: filename, bundle: .main, value: "Type code", comment: "Button that opens a text field for the sensor box code")
+    static let anytimeRemoveCode = NSLocalizedString("anytime.removeCode", tableName: filename, bundle: .main, value: "Remove code", comment: "Button and alert title that remove the entered sensor code")
+    static let anytimeRemoveCodeMessage = NSLocalizedString("anytime.removeCodeMessage", tableName: filename, bundle: .main, value: "The CT4 will use the standard calibration slope again.", comment: "Alert message before removing the sensor code")
+    static let anytimeCodeEntryMessage = NSLocalizedString("anytime.codeEntryMessage", tableName: filename, bundle: .main, value: "The calibration code printed on the CT4 sensor box.", comment: "Message of the sensor code text field")
+    static let anytimeCodeScannerTitle = NSLocalizedString("anytime.codeScannerTitle", tableName: filename, bundle: .main, value: "Sensor box code", comment: "Title of the sensor code scanner")
+    static let anytimeCodeScannerGuidance = NSLocalizedString("anytime.codeScannerGuidance", tableName: filename, bundle: .main, value: "Point the camera at the code on the sensor box.", comment: "Guidance in the sensor code scanner")
+    static let anytimeCodeNotRecognised = NSLocalizedString("anytime.codeNotRecognised", tableName: filename, bundle: .main, value: "This is not an Anytime sensor code.", comment: "Error for a code that is not an Anytime sensor code")
+    static let anytimeCodeHasNoCalibration = NSLocalizedString("anytime.codeHasNoCalibration", tableName: filename, bundle: .main, value: "This looks like the product label, not the calibration code.", comment: "Error for a product (UDI) label")
     static let anytimeSessionStart = NSLocalizedString("anytime.sessionStart", tableName: filename, bundle: .main, value: "Session start", comment: "Anytime device screen row")
     static let anytimeExpectedEnd = NSLocalizedString("anytime.expectedEnd", tableName: filename, bundle: .main, value: "Expected end", comment: "Anytime device screen row: session start plus the rated life")
     static let anytimeRecordNumber = NSLocalizedString("anytime.recordNumber", tableName: filename, bundle: .main, value: "Latest record number", comment: "Anytime device screen row: the sensor's glucose record counter")
@@ -772,6 +786,44 @@ extension Texts_BluetoothPeripheralView {
     static let anytimeProblemNoData = NSLocalizedString("anytime.problemNoData", tableName: filename, bundle: .main, value: "No sensor data while connected", comment: "Anytime link problem")
     static let anytimeProblemHistoryFailed = NSLocalizedString("anytime.problemHistoryFailed", tableName: filename, bundle: .main, value: "History download did not finish", comment: "Anytime link problem")
     static let anytimeProblemSensorRestarted = NSLocalizedString("anytime.problemSensorRestarted", tableName: filename, bundle: .main, value: "The sensor's record counter went back: treated as a new session", comment: "Anytime link problem")
+    static let anytimeCalibrateInSensor = NSLocalizedString("anytime.calibrateInSensor", tableName: filename, bundle: .main, value: "Calibrate in the transmitter", comment: "Anytime device screen switch: fingersticks are written into the transmitter")
+    static let anytimeCalibrateInSensorMessage = NSLocalizedString("anytime.calibrateInSensorMessage", tableName: filename, bundle: .main, value: "Each fingerstick you enter is written into the transmitter and cannot be taken back. xDrip's own calibrations stop applying to new readings of this sensor. Once a value is in the transmitter, this stays on until a new session.\n\nNot yet tested on a real sensor.", comment: "Anytime alert before turning on calibration in the transmitter")
+    static let anytimeCalibrateInSensorTurnOn = NSLocalizedString("anytime.calibrateInSensorTurnOn", tableName: filename, bundle: .main, value: "Turn On", comment: "Anytime alert button turning on calibration in the transmitter")
+    static let anytimeRestart = NSLocalizedString("anytime.restart", tableName: filename, bundle: .main, value: "Restart sensor", comment: "Anytime device screen button and alert title")
+    static let anytimeRestartMessage = NSLocalizedString("anytime.restartMessage", tableName: filename, bundle: .main, value: "End the current transmitter session and start a fresh pairing cycle? Existing glucose history will stay in the app.\n\nNot yet tested on a real sensor.", comment: "Anytime alert before the restart")
+    static let anytimeRestartAccepted = NSLocalizedString("anytime.restartAccepted", tableName: filename, bundle: .main, value: "The transmitter ended the session. Keep the app open: it reconnects in about 15 seconds and starts a new one.", comment: "Anytime restart result")
+    static let anytimeRestartRefused = NSLocalizedString("anytime.restartRefused", tableName: filename, bundle: .main, value: "The transmitter refused the restart. Nothing changed.", comment: "Anytime restart result")
+    static let anytimeRestartNotConfirmed = NSLocalizedString("anytime.restartNotConfirmed", tableName: filename, bundle: .main, value: "The transmitter did not confirm the restart. Check the session start after it reconnects.", comment: "Anytime restart result")
+    static let anytimeRestartNotConnected = NSLocalizedString("anytime.restartNotConnected", tableName: filename, bundle: .main, value: "Not sent: the transmitter is not connected.", comment: "Anytime restart result")
+    static let anytimeRestartNoIdentity = NSLocalizedString("anytime.restartNoIdentity", tableName: filename, bundle: .main, value: "Not sent: this phone has no pairing data for this transmitter.", comment: "Anytime restart result")
+    static let anytimeCalibrationNotSent = NSLocalizedString("anytime.calibrationNotSent", tableName: filename, bundle: .main, value: "Not sent: the transmitter was not reachable. Enter the value again.", comment: "Anytime calibration written into the transmitter: it could not be written")
+    static let anytimeCalibrationUnanswered = NSLocalizedString("anytime.calibrationUnanswered", tableName: filename, bundle: .main, value: "The transmitter did not answer. It may still have taken the value.", comment: "Anytime calibration written into the transmitter: no reply")
+    static let anytimeCalibrationNoReading = NSLocalizedString("anytime.calibrationNoReading", tableName: filename, bundle: .main, value: "Not sent: waiting for the first reading.", comment: "Anytime calibration refused before sending")
+    static let anytimeCalibrationTooEarly = NSLocalizedString("anytime.calibrationTooEarly", tableName: filename, bundle: .main, value: "Not sent: calibration is possible 24 hours after the session starts.", comment: "Anytime calibration refused before sending")
+    static let anytimeCalibrationUnstableTrend = NSLocalizedString("anytime.calibrationUnstableTrend", tableName: filename, bundle: .main, value: "Not sent: wait for a stable trend.", comment: "Anytime calibration refused before sending")
+    static let anytimeCalibrationNoisy = NSLocalizedString("anytime.calibrationNoisy", tableName: filename, bundle: .main, value: "Not sent: the signal is too noisy.", comment: "Anytime calibration refused before sending")
+
+    static func anytimeRestartResult(_ result: AnytimeRestartResult) -> String {
+        switch result {
+        case .accepted: return anytimeRestartAccepted
+        case .refused: return anytimeRestartRefused
+        case .notConfirmed: return anytimeRestartNotConfirmed
+        case .notConnected: return anytimeRestartNotConnected
+        case .noIdentity: return anytimeRestartNoIdentity
+        }
+    }
+
+    /// Why a fingerstick entered for the transmitter is not known to be in it.
+    static func anytimeCalibrationFailure(_ outcome: AnytimeSensorCalibration.Outcome) -> String {
+        switch outcome {
+        case .unanswered: return anytimeCalibrationUnanswered
+        case .noReading: return anytimeCalibrationNoReading
+        case .tooEarly: return anytimeCalibrationTooEarly
+        case .unstableTrend: return anytimeCalibrationUnstableTrend
+        case .noisy: return anytimeCalibrationNoisy
+        case .queued, .sent, .accepted, .outOfRange, .notSent: return anytimeCalibrationNotSent
+        }
+    }
 
     static func anytimeProblem(_ problem: AnytimeLinkProblem) -> String {
         switch problem {

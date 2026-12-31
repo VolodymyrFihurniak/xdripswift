@@ -37,11 +37,9 @@ before adding another, disconnect or delete the current one.
 Sibionics has its own [calibration methods](../sibionics2-troubleshooting.md#calibration-methods).
 
 For iCan, AiDex, Anytime, Ottai, CareSens Air, Sibionics GS3 China and Sibionics GS1 Pro a fingerstick entered with the calibration button
-shifts the sensor's value inside the app; nothing is written to the sensor. MQ and SmartGuide are
-different, see their sections.
-For iCan, AiDex, Anytime, Ottai, CareSens Air and Sibionics GS3 China a fingerstick entered with the calibration button
 shifts the sensor's value inside the app; nothing is written to the sensor, unless an AiDex sensor is set to
-[calibrate in the sensor](#aidex). MQ and SmartGuide are different, see their sections.
+[calibrate in the sensor](#aidex) or an Anytime CT5 has **Calibrate in the transmitter** on. MQ and SmartGuide are
+different, see their sections.
 
 To calibrate, press and hold the sensor button at the top of **Home**. To remove a calibration, tap
 the sensor button, open the entry under **Calibration History** and swipe the calibration away
@@ -100,7 +98,8 @@ Details: [Sibionics GS1 Pro](../sibionics-gs1-pro.md).
 ## iCan
 
 - **Start the sensor with the manufacturer's app first.** This app cannot start one.
-- A missed stretch is fetched afterwards, up to 24 hours back.
+- Missed readings are fetched afterwards: the last 24 hours first, then the rest of the session.
+- When the sensor sends its skin temperature, **Statistics** shows it.
 - The app counts 28 days; the model's rated life is shown separately as **Rated end**.
 
 Details: [iCan](../ican.md).
@@ -122,10 +121,16 @@ Details: [AiDex](../aidex.md).
 
 - Supported families: CT2, CT4 and CT5. CT2.5 and every CT3 model are refused.
 - Readings start after a warm-up of 40 to 180 minutes, depending on the family.
-- A CT4 uses a default factory slope, because there is no way to enter the code from the box, so its
-  values can be less accurate.
+- CT4: scan or type the code on the sensor box under **Sensor code (CT4)**, on the add screen before
+  you pick the transmitter or later on its device screen. Without it xDrip uses a standard factory
+  slope, so values can be less accurate. Enter the new code with each new sensor.
 - **Estimate from current after rated life** (CT5, off by default) keeps showing an estimate after the
   sensor has stopped computing glucose. These look like normal readings. Do not dose on them.
+- **Calibrate in the transmitter** (CT5, on its device screen, off by default): a fingerstick is written into
+  the transmitter and cannot be taken back. xDrip applies no calibration of its own while it is on. It is
+  accepted only 24 hours after the session starts and while glucose is stable.
+- **Restart sensor** (CT5, same place) ends the transmitter's session and starts a new one. Readings you
+  already have stay in the app. Neither action has been tried on a real sensor.
 
 Details: [Anytime](../anytime.md).
 

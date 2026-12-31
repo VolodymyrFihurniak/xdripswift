@@ -486,46 +486,12 @@ final class ICanProtocolTests: XCTestCase {
 
     // MARK: History policy
 
-    func testMissedReadingsAndGaps() {
-        XCTAssertEqual(ICanHistoryPolicy.missedReadingsBetween(previousSequence: 30, currentSequence: 45, readingIntervalMinutes: 3), 4)
-        XCTAssertEqual(ICanHistoryPolicy.missedReadingsBetween(previousSequence: 30, currentSequence: 33, readingIntervalMinutes: 3), 0)
-        XCTAssertEqual(ICanHistoryPolicy.missedReadingsBetween(previousSequence: 30, currentSequence: 30, readingIntervalMinutes: 3), 0)
-        XCTAssertEqual(ICanHistoryPolicy.missedReadingsBetween(previousSequence: -1, currentSequence: 30, readingIntervalMinutes: 3), 0)
-        XCTAssertEqual(ICanHistoryPolicy.missedReadingsBetween(previousSequence: 30, currentSequence: 100, readingIntervalMinutes: 0), 0)
-        XCTAssertEqual(ICanHistoryPolicy.missedReadingsBetween(previousSequence: 100, currentSequence: 160, readingIntervalMinutes: 1), 59)
-        let gap = ICanHistoryPolicy.liveGapBetween(previousSequence: 30, currentSequence: 45, readingIntervalMinutes: 3)
-        XCTAssertEqual(gap, ICanSequenceGap(startSequence: 33, endSequenceExclusive: 45, intervalMinutes: 3))
-        XCTAssertEqual(gap?.readingCount, 4)
-        XCTAssertTrue(gap?.contains(36) ?? false)
-        XCTAssertFalse(gap?.contains(37) ?? true)
-        XCTAssertFalse(gap?.contains(45) ?? true)
-        XCTAssertNil(ICanHistoryPolicy.liveGapBetween(previousSequence: 30, currentSequence: 33, readingIntervalMinutes: 3))
-    }
-
-    func testHistoryStartSequence() {
-        let gap = ICanSequenceGap(startSequence: 63, endSequenceExclusive: 78, intervalMinutes: 3)
-        XCTAssertEqual(ICanHistoryPolicy.automaticGlucoseHistoryStartSequence(readingIntervalMinutes: 3, currentSequence: 100, latestKnownSequence: 90, pendingLiveGap: gap), 63)
-        XCTAssertEqual(ICanHistoryPolicy.automaticGlucoseHistoryStartSequence(readingIntervalMinutes: 3, currentSequence: 100, latestKnownSequence: 90, pendingLiveGap: nil), 93)
-        XCTAssertNil(ICanHistoryPolicy.automaticGlucoseHistoryStartSequence(readingIntervalMinutes: 3, currentSequence: 91, latestKnownSequence: 90, pendingLiveGap: nil))
-        XCTAssertEqual(ICanHistoryPolicy.automaticGlucoseHistoryStartSequence(readingIntervalMinutes: 3, currentSequence: 100, latestKnownSequence: -1, pendingLiveGap: nil), 3)
-    }
-
     func testTailRetry() {
         XCTAssertEqual(ICanHistoryPolicy.tailRetryStartSequence(readingIntervalMinutes: 3, currentSequence: 600, requestedSequence: 3), 597)
         XCTAssertEqual(ICanHistoryPolicy.tailRetryStartSequence(readingIntervalMinutes: 3, currentSequence: 600, requestedSequence: 591), 597)
         XCTAssertNil(ICanHistoryPolicy.tailRetryStartSequence(readingIntervalMinutes: 3, currentSequence: 600, requestedSequence: 594))
         XCTAssertNil(ICanHistoryPolicy.tailRetryStartSequence(readingIntervalMinutes: 3, currentSequence: 4, requestedSequence: 1))
         XCTAssertNil(ICanHistoryPolicy.tailRetryStartSequence(readingIntervalMinutes: 0, currentSequence: 600, requestedSequence: 1))
-    }
-
-    func testHistoryOverlap() {
-        let gap = ICanSequenceGap(startSequence: 63, endSequenceExclusive: 78, intervalMinutes: 3)
-        XCTAssertTrue(ICanHistoryPolicy.shouldSkipHistoryOverlap(sequence: 90, sampleTime: nil, coveredSequence: 100, coveredTime: nil, pendingLiveGap: nil))
-        XCTAssertFalse(ICanHistoryPolicy.shouldSkipHistoryOverlap(sequence: 101, sampleTime: nil, coveredSequence: 100, coveredTime: nil, pendingLiveGap: nil))
-        XCTAssertFalse(ICanHistoryPolicy.shouldSkipHistoryOverlap(sequence: 66, sampleTime: nil, coveredSequence: 100, coveredTime: nil, pendingLiveGap: gap))
-        XCTAssertFalse(ICanHistoryPolicy.shouldSkipHistoryOverlap(sequence: 90, sampleTime: nil, coveredSequence: -1, coveredTime: nil, pendingLiveGap: nil))
-        XCTAssertTrue(ICanHistoryPolicy.shouldSkipHistoryOverlap(sequence: 5, sampleTime: now, coveredSequence: -1, coveredTime: now, pendingLiveGap: nil))
-        XCTAssertFalse(ICanHistoryPolicy.shouldSkipHistoryOverlap(sequence: 5, sampleTime: now.addingTimeInterval(1), coveredSequence: -1, coveredTime: now, pendingLiveGap: nil))
     }
 
     // MARK: - registration
@@ -587,5 +553,387 @@ final class ICanProtocolTests: XCTestCase {
 
         ICanDeviceStore.clear(address: address)
         XCTAssertNil(ICanDeviceStore.load(address: address).model)
+    }
+}
+
+/// Glucy's history rules (`ICanHealthHistoryPolicy`); the numbers come from its unchanged Kotlin,
+/// run on the JVM by `tools/ican_history_reference/run.py`.
+final class ICanHistoryReferenceTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1772366400)
+
+    private func delays(sequence: Int, current: Int) -> [TimeInterval] {
+        return (1...8).map { ICanHistoryPolicy.slotRetryDelay(sequence: sequence, currentSequence: current, failures: $0) }
+    }
+
+    func testSlotRetryDelay() {
+        let recent: [TimeInterval] = [60, 120, 240, 300, 300, 300, 300, 300]
+        let old: [TimeInterval] = [1800, 3600, 7200, 14400, 28800, 57600, 86400, 86400]
+        XCTAssertEqual(delays(sequence: 597, current: 600), recent)
+        XCTAssertEqual(delays(sequence: 540, current: 600), recent)
+        XCTAssertEqual(delays(sequence: 539, current: 600), old)
+        XCTAssertEqual(delays(sequence: 3, current: 600), old)
+        XCTAssertEqual(delays(sequence: 5, current: 4), old)
+    }
+
+    func testDueRecoveryStart() {
+        func start(_ candidates: [Int]) -> Int? {
+            return ICanHistoryPolicy.dueRecoveryStart(candidates: candidates, interval: 3, currentSequence: 600)
+        }
+        XCTAssertEqual(start([30, 540, 555]), 540)
+        XCTAssertEqual(start([30, 60]), 30)
+        XCTAssertEqual(start([597, 30]), 597)
+        XCTAssertNil(start([700, 2]))
+        XCTAssertEqual(start([540, 539]), 540)
+    }
+
+    func testReadingsStayOnThePhaseOfTheCoveredEdge() {
+        // the covered edge is sequence 300 at t0, so sequence 303 belongs three minutes later
+        let projected = t0.addingTimeInterval(180)
+        let cases: [(offset: TimeInterval, interval: Int, expected: TimeInterval)] = [
+            (0, 3, 0), (45, 3, 0), (-89.999, 3, 0), (90, 3, 90), (45, 1, 45), (600, 3, 600)
+        ]
+        for item in cases {
+            let date = ICanTimeline.onCoveredPhase(projected.addingTimeInterval(item.offset), sequence: 303, coveredSequence: 300, coveredDate: t0, intervalMinutes: item.interval)
+            XCTAssertEqual(date.timeIntervalSince(projected), item.expected, accuracy: 0.001, "offset \(item.offset), interval \(item.interval)")
+        }
+        XCTAssertEqual(ICanTimeline.onCoveredPhase(t0, sequence: 303, coveredSequence: -1, coveredDate: t0, intervalMinutes: 3), t0)
+        XCTAssertEqual(ICanTimeline.onCoveredPhase(t0, sequence: 303, coveredSequence: 300, coveredDate: nil, intervalMinutes: 3), t0)
+    }
+
+    func testModernHistoryCommandNeedsTheVendorMtu() {
+        XCTAssertFalse(ICanHistoryPolicy.allowsModernHistoryCommand(attMTU: 185))
+        XCTAssertFalse(ICanHistoryPolicy.allowsModernHistoryCommand(attMTU: 246))
+        XCTAssertTrue(ICanHistoryPolicy.allowsModernHistoryCommand(attMTU: 247))
+    }
+}
+
+/// What the driver has delivered of a session and what it asks the sensor for next. The numbers
+/// come from the Python port in `tools/ican_history_reference/ledger.py`.
+final class ICanHistoryLedgerTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1772366400)
+
+    private func at(_ seconds: TimeInterval) -> Date {
+        return t0.addingTimeInterval(seconds)
+    }
+
+    @discardableResult
+    private func record(_ sequence: Int, in ledger: inout ICanHistoryLedger, interval: Int = 3) -> Bool {
+        return ledger.record(sequence, date: at(Double(sequence) * 60), interval: interval)
+    }
+
+    private func filled(_ sequences: Int..., interval: Int = 3) -> ICanHistoryLedger {
+        var ledger = ICanHistoryLedger()
+        for sequence in sequences {
+            record(sequence, in: &ledger, interval: interval)
+        }
+        return ledger
+    }
+
+    /// Everything from the first reading up to `newest` has been answered by the sensor.
+    private func answeredUpTo(_ newest: Int) -> ICanHistoryLedger {
+        var ledger = filled(newest)
+        answer(&ledger, from: 3, through: newest)
+        return ledger
+    }
+
+    /// The sensor answered the request from `start` with `through` as its newest reading.
+    private func answer(_ ledger: inout ICanHistoryLedger, from start: Int, through: Int, floor: Int = 3, received: Bool = true, after seconds: TimeInterval = 0) {
+        ledger.answered(from: start, through: through, floor: floor, interval: 3, counter: through, received: received, now: at(seconds))
+    }
+
+    private func refuse(_ ledger: inout ICanHistoryLedger, from start: Int, through: Int, floor: Int) {
+        ledger.refused(from: start, through: through, floor: floor, interval: 3, counter: through, now: t0)
+    }
+
+    private func cut(_ ledger: inout ICanHistoryLedger, from start: Int, floor: Int, counter: Int, received: Bool) {
+        ledger.interrupted(from: start, floor: floor, interval: 3, counter: counter, received: received, now: t0)
+    }
+
+    private func holes(_ ledger: ICanHistoryLedger) -> [[Int]] {
+        return ledger.holes.map { [$0.first, $0.last] }
+    }
+
+    private func next(_ ledger: ICanHistoryLedger, counter: Int, floor: Int = 3, after seconds: TimeInterval = 0, tailAbove: Int = -1) -> Int? {
+        return ledger.nextRequestStart(interval: 3, counter: counter, floor: floor, now: at(seconds), tailAbove: tailAbove)
+    }
+
+    func testAFirstReadingLeavesEverythingBeforeItToBeAsked() {
+        let ledger = filled(300)
+        XCTAssertEqual(ledger.lowest, 300)
+        XCTAssertEqual(ledger.newest, 300)
+        XCTAssertEqual(ledger.newestDate, at(18000))
+        XCTAssertEqual(ledger.holes, [])
+        XCTAssertEqual(ledger.earlier, ICanHistoryRetry())
+        XCTAssertEqual(ledger.older, ICanHistoryRetry())
+        XCTAssertEqual(next(ledger, counter: 300), 3)
+    }
+
+    func testAJumpOpensAHoleThatLaterReadingsFill() {
+        var ledger = answeredUpTo(297)
+        XCTAssertNil(ledger.earlier)
+        XCTAssertTrue(record(309, in: &ledger))
+        XCTAssertEqual(holes(ledger), [[298, 308]])
+        XCTAssertEqual(next(ledger, counter: 309), 300)
+        XCTAssertEqual([297, 300, 303, 306, 309].filter { ledger.isMissing($0) }, [300, 303, 306])
+        XCTAssertFalse(record(297, in: &ledger))
+        XCTAssertTrue(record(303, in: &ledger))
+        XCTAssertEqual(holes(ledger), [[298, 302], [304, 308]])
+        XCTAssertTrue(record(300, in: &ledger))
+        XCTAssertEqual(holes(ledger), [[304, 308]])
+        XCTAssertTrue(record(306, in: &ledger))
+        XCTAssertEqual(holes(ledger), [])
+        XCTAssertNil(next(ledger, counter: 309))
+    }
+
+    func testAShortStepIsNoHole() {
+        XCTAssertEqual(holes(filled(300, 303)), [])
+        XCTAssertEqual(holes(filled(300, 303, 309)), [[304, 308]])
+        XCTAssertEqual(holes(filled(300, 301, 303, interval: 1)), [[302, 302]])
+    }
+
+    func testAReadingBelowTheLowestLeavesAHoleAbove() {
+        var ledger = filled(300)
+        XCTAssertTrue(record(3, in: &ledger))
+        XCTAssertEqual(ledger.lowest, 3)
+        XCTAssertEqual(ledger.newest, 300)
+        XCTAssertEqual(holes(ledger), [[4, 299]])
+        XCTAssertEqual(next(ledger, counter: 300), 6)
+        XCTAssertEqual([1, 150, 300].filter { ledger.isMissing($0) }, [1, 150])
+    }
+
+    func testACutTransferKeepsTheStartAnsweredOnlyWhenRecordsArrived() {
+        var ledger = ICanHistoryLedger()
+        cut(&ledger, from: 3, floor: 3, counter: 1500, received: false)
+        XCTAssertEqual(ledger.earlier, ICanHistoryRetry())
+        XCTAssertEqual(ledger.older, ICanHistoryRetry())
+        cut(&ledger, from: 3, floor: 3, counter: 1500, received: true)
+        XCTAssertNil(ledger.earlier)
+        XCTAssertNil(ledger.older)
+    }
+
+    func testACutTransferThatReachedBackWithNothingWaits() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        cut(&ledger, from: 3, floor: 561, counter: 1500, received: false)
+        XCTAssertEqual(ledger.older, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
+        cut(&ledger, from: 3, floor: 561, counter: 1500, received: true)
+        XCTAssertNil(ledger.older)
+    }
+
+    func testARefusedRequestWaitsBeforeItIsRepeated() {
+        var ledger = filled(600)
+        ledger.refused(from: 3, through: 600, floor: 3, interval: 3, counter: 600, now: t0)
+        XCTAssertEqual(ledger.earlier, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
+        XCTAssertEqual(ledger.older, ICanHistoryRetry())
+        XCTAssertNil(next(ledger, counter: 600, after: 1799))
+        XCTAssertEqual(next(ledger, counter: 600, after: 1800), 3)
+    }
+
+    func testARefusedRequestReachingBackLeavesTheWindowAlone() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        record(1800, in: &ledger)
+        refuse(&ledger, from: 3, through: 1800, floor: 561)
+        XCTAssertEqual(ledger.older, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
+        XCTAssertEqual(holes(ledger), [[1501, 1799]])
+        XCTAssertEqual(ledger.holes.map { $0.retry }, [ICanHistoryRetry()])
+        XCTAssertEqual(next(ledger, counter: 1800, floor: 561), 1503)
+    }
+
+    func testARefusalAcrossTheWindowKeepsItsPartInTheWindow() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        record(3000, in: &ledger)
+        refuse(&ledger, from: 1503, through: 3000, floor: 2001)
+        XCTAssertEqual(holes(ledger), [[1501, 1998], [1999, 2999]])
+        XCTAssertEqual(ledger.holes.map { $0.retry }, [ICanHistoryRetry(attempts: 1, notBefore: at(1800)), ICanHistoryRetry()])
+        XCTAssertEqual(next(ledger, counter: 3000, floor: 2001), 2001)
+    }
+
+    func testAHoleTheSensorDidNotFillWaitsBeforeItIsAskedAgain() {
+        var ledger = answeredUpTo(297)
+        record(309, in: &ledger)
+        answer(&ledger, from: 300, through: 309, after: 100)
+        XCTAssertEqual(holes(ledger), [[298, 308]])
+        XCTAssertEqual(ledger.holes.first?.retry, ICanHistoryRetry(attempts: 1, notBefore: at(160)))
+        XCTAssertNil(next(ledger, counter: 309, after: 159))
+        XCTAssertEqual(next(ledger, counter: 309, after: 160), 300)
+    }
+
+    func testRecentHolesAreAskedBeforeOlderOnes() {
+        var ledger = answeredUpTo(30)
+        record(39, in: &ledger)
+        record(540, in: &ledger)
+        record(549, in: &ledger)
+        XCTAssertEqual(holes(ledger), [[31, 38], [40, 539], [541, 548]])
+        XCTAssertEqual(next(ledger, counter: 552), 543)
+        answer(&ledger, from: 543, through: 552)
+        XCTAssertEqual(next(ledger, counter: 552), 552)
+        XCTAssertEqual(next(ledger, counter: 552, tailAbove: 552), 33)
+    }
+
+    func testTheReadingsAfterTheNewestAreAskedOnce() {
+        let ledger = answeredUpTo(297)
+        XCTAssertEqual(next(ledger, counter: 303), 300)
+        XCTAssertNil(next(ledger, counter: 299))
+        XCTAssertNil(next(ledger, counter: 303, tailAbove: 303))
+    }
+
+    func testTheRestOfTheSessionFollowsTheWindow() {
+        var ledger = filled(2001)
+        XCTAssertEqual(next(ledger, counter: 2001, floor: 561), 561)
+        for sequence in stride(from: 561, to: 2001, by: 3) {
+            record(sequence, in: &ledger)
+        }
+        answer(&ledger, from: 561, through: 2001, floor: 561)
+        XCTAssertNil(ledger.earlier)
+        XCTAssertEqual(holes(ledger), [])
+        XCTAssertEqual(next(ledger, counter: 2001, floor: 561), 3)
+        answer(&ledger, from: 3, through: 2001, floor: 561)
+        XCTAssertNil(ledger.older)
+        XCTAssertNil(next(ledger, counter: 2001, floor: 561))
+    }
+
+    func testTheRestOfTheSessionIsAskedAfterTheWindowMovedPastTheFirstReading() {
+        var ledger = filled(600)
+        XCTAssertEqual(next(ledger, counter: 1500, floor: 660), 660)
+        for sequence in stride(from: 603, through: 1500, by: 3) {
+            record(sequence, in: &ledger)
+        }
+        XCTAssertEqual(holes(ledger), [])
+        XCTAssertEqual(next(ledger, counter: 1500, floor: 660), 3)
+    }
+
+    func testNothingIsAskedBeforeTheFirstPossibleReading() {
+        XCTAssertNil(next(filled(3), counter: 3))
+    }
+
+    func testAnEmptyAnswerForTheWholeSessionWaits() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        answer(&ledger, from: 3, through: 1500, floor: 561, received: false)
+        XCTAssertEqual(ledger.older, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
+        XCTAssertNil(next(ledger, counter: 1500, floor: 561, after: 1799))
+        XCTAssertEqual(next(ledger, counter: 1500, floor: 561, after: 1800), 3)
+    }
+
+    func testTheWindowComesBeforeOlderHoles() {
+        var ledger = answeredUpTo(30)
+        for sequence in [600, 900, 1800] {
+            record(sequence, in: &ledger)
+        }
+        XCTAssertEqual(holes(ledger), [[31, 599], [601, 899], [901, 1799]])
+        XCTAssertEqual(next(ledger, counter: 1800, floor: 561), 561)
+    }
+
+    func testAGapAcrossTheWindowIsAskedFromTheWindowFirst() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        record(3000, in: &ledger)
+        XCTAssertEqual(next(ledger, counter: 3000, floor: 2001), 2001)
+        for sequence in stride(from: 2001, to: 3000, by: 3) {
+            record(sequence, in: &ledger)
+        }
+        answer(&ledger, from: 2001, through: 3000, floor: 2001)
+        XCTAssertEqual(holes(ledger), [[1501, 2000]])
+        XCTAssertEqual(next(ledger, counter: 3000, floor: 2001), 1503)
+    }
+
+    func testWhatTheWindowRequestLeftOutWaits() {
+        var ledger = filled(1500)
+        answer(&ledger, from: 561, through: 1500, floor: 561)
+        record(3000, in: &ledger)
+        answer(&ledger, from: 2001, through: 3000, floor: 2001)
+        XCTAssertEqual(holes(ledger), [[1501, 1998], [1999, 2999]])
+        XCTAssertEqual(ledger.holes.map { $0.retry }, [ICanHistoryRetry(), ICanHistoryRetry(attempts: 1, notBefore: at(1800))])
+        XCTAssertEqual(next(ledger, counter: 3000, floor: 2001), 1503)
+    }
+
+    func testWhatTheSensorDoesNotKeepBeforeTheWindowIsForgotten() {
+        var ledger = answeredUpTo(30)
+        for sequence in stride(from: 600, through: 900, by: 3) {
+            record(sequence, in: &ledger)
+        }
+        XCTAssertEqual(next(ledger, counter: 900, floor: 561), 561)
+        answer(&ledger, from: 561, through: 900, floor: 561)
+        XCTAssertEqual(holes(ledger), [[31, 558], [559, 599]])
+        XCTAssertEqual(next(ledger, counter: 900, floor: 561), 33)
+        answer(&ledger, from: 33, through: 900, floor: 561)
+        XCTAssertEqual(holes(ledger), [[559, 599]])
+        XCTAssertEqual(ledger.holes.first?.retry, ICanHistoryRetry(attempts: 2, notBefore: at(3600)))
+        XCTAssertNil(next(ledger, counter: 900, floor: 561, after: 3599))
+        XCTAssertEqual(next(ledger, counter: 900, floor: 561, after: 3600), 561)
+    }
+
+    func testAnOldHoleStaysWhenTheSensorSentNothing() {
+        var ledger = answeredUpTo(30)
+        record(600, in: &ledger)
+        record(603, in: &ledger)
+        answer(&ledger, from: 33, through: 603, floor: 561, received: false)
+        XCTAssertEqual(holes(ledger), [[31, 599]])
+        XCTAssertEqual(ledger.holes.first?.retry, ICanHistoryRetry(attempts: 1, notBefore: at(1800)))
+    }
+
+    func testTheLedgerSurvivesBeingSaved() throws {
+        var ledger = answeredUpTo(297)
+        record(309, in: &ledger)
+        answer(&ledger, from: 300, through: 309, after: 100)
+        let data = try JSONEncoder().encode(ledger)
+        let restored = try JSONDecoder().decode(ICanHistoryLedger.self, from: data)
+        XCTAssertEqual(restored, ledger)
+        XCTAssertNil(restored.earlier)
+        XCTAssertNil(restored.older)
+
+        let pending = try JSONDecoder().decode(ICanHistoryLedger.self, from: JSONEncoder().encode(filled(300)))
+        XCTAssertEqual(pending.older, ICanHistoryRetry())
+    }
+
+    func testAnOlderStateCountsAsDeliveredUpToItsNewestSequence() {
+        let ledger = ICanHistoryLedger(newest: 300, newestDate: t0)
+        XCTAssertEqual(ledger.lowest, 0)
+        XCTAssertNil(ledger.earlier)
+        XCTAssertNil(ledger.older)
+        XCTAssertFalse(ledger.isMissing(150))
+        XCTAssertTrue(ledger.isMissing(303))
+    }
+}
+
+// Expected values from a Python port of Glucy's request and dating rules (`maybeRequestTemperatureHistory`,
+// `storeOriginalTemperature`).
+final class ICanTemperaturePolicyTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    private func record(_ sequence: Int, _ celsius: Float?, subtype: Int = ICanConstants.snSubtypeOriginal) -> ICanHistoryRecord {
+        return ICanHistoryRecord(sequence: sequence, subtype: subtype, glucose: nil, currentValue: nil, temperatureC: celsius)
+    }
+
+    func testTheRequestCoversTheLastThirtyMinutes() {
+        XCTAssertEqual(ICanTemperaturePolicy.startSequence(anchor: 300, interval: 3), 270)
+        XCTAssertEqual(ICanTemperaturePolicy.startSequence(anchor: 300, interval: 1), 270)
+        XCTAssertEqual(ICanTemperaturePolicy.startSequence(anchor: 12, interval: 3), 3)
+        XCTAssertEqual(ICanTemperaturePolicy.startSequence(anchor: 20, interval: 1), 1)
+    }
+
+    func testTheRequestFitsBetweenTwoLiveFrames() {
+        XCTAssertFalse(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 9.9, readingInterval: 3))
+        XCTAssertTrue(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 10, readingInterval: 3))
+        XCTAssertTrue(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 20, readingInterval: 3))
+        XCTAssertFalse(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 21, readingInterval: 3))
+        XCTAssertTrue(ICanTemperaturePolicy.fitsBetweenFrames(sinceLiveFrame: 20, readingInterval: 1))
+    }
+
+    func testTheRecordsAskedForAreDatedFromTheLiveFrame() {
+        let records = [
+            record(267, 33), record(270, 33), record(279, 33.5), record(282, nil),
+            record(285, 34, subtype: ICanConstants.snSubtypeGlucose), record(300, 34.25), record(303, 34.5)
+        ]
+        let found = ICanTemperaturePolicy.temperatures(records, from: 270, anchorSequence: 300, anchorDate: t0, now: t0.addingTimeInterval(10))
+        XCTAssertEqual(found.map { $0.date.timeIntervalSince(t0) }, [-1800, -1260, 0])
+        XCTAssertEqual(found.map { $0.celsius }, [33, 33.5, 34.25])
+    }
+
+    func testARecordFromTheFutureIsLeftOut() {
+        let found = ICanTemperaturePolicy.temperatures([record(300, 34)], from: 270, anchorSequence: 300, anchorDate: t0, now: t0.addingTimeInterval(-1))
+        XCTAssertTrue(found.isEmpty)
     }
 }

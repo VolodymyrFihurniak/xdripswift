@@ -1483,11 +1483,17 @@ import AppIntents
                     // Preserve verified Libre Watch minutes even when a newer row arrived first
                     // through application context. Keep the existing cadence for iPhone Libre 2.
                     let retainsNativeMinutes = isLibre3 || (transmitterType == .Libre2 && glucose.valueIsFromWatch)
+                    // An iCan sensor sends its whole session again when it is added again: what an earlier
+                    // sensor entry already stored is not stored a second time.
+                    let repeatsAnotherSensor = transmitterType == .iCan && glucose.backfilledAt != nil
+                        && existingBgReadingsInIncomingRange.contains {
+                            $0.sensor != activeSensor && abs($0.timeStamp.timeIntervalSince(glucose.timeStamp)) <= duplicateReadingWindow
+                        }
                     let shouldInsertReading: Bool
                     if retainsNativeMinutes {
                         shouldInsertReading = !existingReadingInSameSlot
                     } else {
-                        shouldInsertReading = !duplicateReading && (glucose.timeStamp > checktimestamp || ((index == 0) && (glucose.timeStamp > timeStampLastBgReading.addingTimeInterval(10))) || isHistoricalGapFill)
+                        shouldInsertReading = !duplicateReading && !repeatsAnotherSensor && (glucose.timeStamp > checktimestamp || ((index == 0) && (glucose.timeStamp > timeStampLastBgReading.addingTimeInterval(10))) || isHistoricalGapFill)
                     }
                     if shouldInsertReading {
                         // check on glucoseLevelRaw > 0 because I've had a case where a faulty sensor was giving negative values
@@ -1570,7 +1576,10 @@ import AppIntents
                     previousVisibleReadingTimeStamp: previousVisibleReadingTimeStamp,
                     currentVisibleReadingTimeStamp: latestVisibleReadingTimeStamp()
                 )
-                for accepted in acceptedReadings {
+                // the log keeps one day of entries: older readings of a long backfill are no news in it and
+                // would push out everything else
+                let logCutoff = Date().addingTimeInterval(-TroubleshootingLogStore.retentionPeriod)
+                for accepted in acceptedReadings where accepted.reading.timeStamp > logCutoff {
                     TroubleshootingLogStore.shared.record(.standard(.glucoseAccepted(
                         mgDl: accepted.reading.finalValue,
                         source: TroubleshootingLogSource(directTransmitterType: transmitterType),
@@ -2319,7 +2328,10 @@ import AppIntents
             // vendor models on CT2 and CT4, Ottai: the sensor's expression and coefficients, Sibionics GS3 China and GS1 Pro: the sensor's own value). Unless an AiDex takes it (above), a
             // fingerstick is applied by xDrip's weighted calibration on top of that value, as for Sibionics 2. `NoCalibrator` stored
             // calibrations with slope 0 and intercept 0 here, which moved no reading (and the second one was dropped).
-            calibrator = Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")
+            // Only a CT5 set to "Calibrate in the transmitter" takes the value itself; xDrip's own curve on top would count it twice.
+            calibrator = (cgmTransmitter as? CGMAnytimeTransmitter)?.calibratesInSensor == true
+                ? NoCalibrator()
+                : Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")
 
         case .mq:
             // The driver's own port of the transmitter algorithm turns the raw current into mg/dL; a fingerstick moves its reference inside the driver, xDrip's calibrator is not used.
@@ -3192,8 +3204,9 @@ import AppIntents
               let bluetoothTransmitter = cgmTransmitter as? BluetoothTransmitter,
               let activeSensor = activeSensor,
               MeterCalibration.supports(cgmTransmitter.cgmTransmitterType()),
-              // a meter value is never written into a sensor without the person entering it
+              // a meter value is never written into a sensor or transmitter without the person entering it
               (cgmTransmitter as? CGMAiDexTransmitter)?.calibratesInSensor != true,
+              (cgmTransmitter as? CGMAnytimeTransmitter)?.calibratesInSensor != true,
               cgmTransmitter.overruleIsWebOOPEnabled(),
               cgmTransmitter.transmitterCalibrationStatus()?.preventsCalibrationSubmission != true else {
             trace("in evaluateMeterCalibration, no active sensor that a meter reading can calibrate, reading dropped", log: self.log, category: ConstantsLog.categoryRootView, type: .info)
