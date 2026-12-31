@@ -94,8 +94,8 @@ Insulin and carbs still on board are two small capsules on the main chart, left 
 reading, or the present time when the reading is over 10 minutes old): a blue drop for insulin and an orange triangle
 for carbs. The dots on the line sit on the insulin and carb curves. They replace the IOB and COB panel above the chart.
 
-- With the experimental insulins on (**Settings → Experimental features → Treatments and devices → Insulins**), the
-  blue number is the insulin left on its own curves (rapid insulins). The blue area on the chart shows how fast the
+- With **Show insulin activity on the chart** on (**Settings → Experimental features → Treatments and devices →
+  Insulins**), the blue number is the insulin left on its own curves (rapid insulins). The blue area on the chart shows how fast the
   insulin acts, so its height is not this number. A tap lists every insulin with eIOB and the basal insulin.
 - Otherwise it is xDrip's IOB estimate, and a tap shows how it was worked out. A pump or AID system's numbers open its
   status, which also keeps its row above the chart.
