@@ -382,6 +382,7 @@
 "common_lastReadingAtFormat" = "Останній показник о %@";
 "common_noDataAvailable" = "Немає даних";
 "common_sharedCalendar" = "Спільний календар";
+"common_jsonAddress" = "JSON-адреса";
 "common_calendar" = "Календар";
 "common_disabled" = "Вимкнено";
 "next" = "Далі";

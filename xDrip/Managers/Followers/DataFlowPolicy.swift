@@ -139,6 +139,12 @@ struct DataFlowPolicy {
         nightscoutEnabled && !isMaster && followerDataSource == .nightscout
     }
 
+    /// A JSON address follower reads glucose from the address the person typed, which can also carry the sender's
+    /// IOB and COB.
+    var importsGlucoseFromJSONAddress: Bool {
+        !isMaster && followerDataSource == .jsonURL
+    }
+
     /// Nightscout glucose export is independent of therapy import ownership.
     var exportsGlucoseToNightscout: Bool {
         guard nightscoutEnabled else { return false }

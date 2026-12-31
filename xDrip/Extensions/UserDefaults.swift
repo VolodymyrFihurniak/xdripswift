@@ -501,6 +501,24 @@ extension UserDefaults {
         /// last Calendar Follow read timestamp
         case calendarFollowLastRead = "calendarFollowLastRead"
 
+        /// what the JSON address follower gets back, `JsonFollowerFormat` raw value
+        case jsonFollowerFormat = "jsonFollowerFormat"
+
+        /// seconds between two requests of the JSON address follower
+        case jsonFollowerPollSeconds = "jsonFollowerPollSeconds"
+
+        /// changes when the address, headers, format or interval of the JSON address follower are saved
+        case jsonFollowerRevision = "jsonFollowerRevision"
+
+        /// why the last request of the JSON address follower failed, nil after a request that gave readings
+        case jsonFollowerLastError = "jsonFollowerLastError"
+
+        /// host of the JSON address follower, shown in place of the address (which is in the Keychain)
+        case jsonFollowerHost = "jsonFollowerHost"
+
+        /// tells one JSON follower address from another without storing it
+        case jsonFollowerFingerprint = "jsonFollowerFingerprint"
+
         // Contact image
 
         /// enable contact image yes or no
@@ -2820,6 +2838,69 @@ extension UserDefaults {
         }
         set {
             set(newValue, forKey: Key.calendarFollowLastRead.rawValue)
+        }
+    }
+
+    // MARK: - JSON address follower
+
+    /// what the JSON address follower gets back, `JsonFollowerFormat` raw value, default outbound JSON
+    @objc dynamic var jsonFollowerFormat: String {
+        get {
+            return string(forKey: Key.jsonFollowerFormat.rawValue) ?? "outbound_json"
+        }
+        set {
+            set(newValue, forKey: Key.jsonFollowerFormat.rawValue)
+        }
+    }
+
+    /// seconds between two requests, default 60
+    @objc dynamic var jsonFollowerPollSeconds: Int {
+        get {
+            let seconds = integer(forKey: Key.jsonFollowerPollSeconds.rawValue)
+            return seconds > 0 ? max(30, seconds) : 60
+        }
+        set {
+            set(newValue, forKey: Key.jsonFollowerPollSeconds.rawValue)
+        }
+    }
+
+    /// changes when the settings of the JSON address follower are saved
+    @objc dynamic var jsonFollowerRevision: Int {
+        get {
+            return integer(forKey: Key.jsonFollowerRevision.rawValue)
+        }
+        set {
+            set(newValue, forKey: Key.jsonFollowerRevision.rawValue)
+        }
+    }
+
+    /// why the last request of the JSON address follower failed, nil after a request that gave readings
+    @objc dynamic var jsonFollowerLastError: String? {
+        get {
+            return string(forKey: Key.jsonFollowerLastError.rawValue)
+        }
+        set {
+            set(newValue, forKey: Key.jsonFollowerLastError.rawValue)
+        }
+    }
+
+    /// host of the address, nil when no address is stored
+    @objc dynamic var jsonFollowerHost: String? {
+        get {
+            return string(forKey: Key.jsonFollowerHost.rawValue)
+        }
+        set {
+            set(newValue, forKey: Key.jsonFollowerHost.rawValue)
+        }
+    }
+
+    /// short SHA-256 of the address, for telling a changed source
+    @objc dynamic var jsonFollowerFingerprint: String? {
+        get {
+            return string(forKey: Key.jsonFollowerFingerprint.rawValue)
+        }
+        set {
+            set(newValue, forKey: Key.jsonFollowerFingerprint.rawValue)
         }
     }
 

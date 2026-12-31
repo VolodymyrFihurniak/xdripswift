@@ -192,6 +192,10 @@ struct CrashDiagnosticReport: Codable {
 final class CrashDiagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
     static let shared = CrashDiagnostics()
 
+    /// How far iOS's exit and hang reports have been written to the Activity Log.
+    static let exitsReportedUntilKey = "metricKitExitsReportedUntil"
+    static let hangsReportedUntilKey = "metricKitHangsReportedUntil"
+
     private let queue = DispatchQueue(label: "xdrip.crash-diagnostics", qos: .utility)
     private let snapshots = OSAllocatedUnfairLock(initialState: [CrashDiagnosticReport.Snapshot]())
     private let appExecutable = Bundle.main.object(forInfoDictionaryKey: "CFBundleExecutable") as? String ?? ""
@@ -199,6 +203,8 @@ final class CrashDiagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Se
     // Keep cache state on the utility queue and hold the snapshot lock only to read or swap bytes.
     private var report = CrashDiagnosticReport()
     private var persistedFingerprints: [String]?
+    private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryAppDelegate)
+
     // Keep the private cache name stable across upgrades and attachment name changes.
     private lazy var cacheURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
         .appendingPathComponent("crash-diagnostics.json")
@@ -211,7 +217,10 @@ final class CrashDiagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Se
         restoreCache()
         MXMetricManager.shared.add(self)
         // Check diagnostics already available at launch as well as later callbacks.
-        queue.async { self.process(MXMetricManager.shared.pastDiagnosticPayloads, receivedAt: Date()) }
+        queue.async {
+            self.process(MXMetricManager.shared.pastDiagnosticPayloads, receivedAt: Date())
+            self.reportExits(MXMetricManager.shared.pastPayloads)
+        }
     }
 
     func restoreCache() {
@@ -230,7 +239,49 @@ final class CrashDiagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Se
         queue.async { self.process(payloads, receivedAt: receivedAt) }
     }
 
+    /// iOS delivers these at most once a day, about the day before.
+    func didReceive(_ payloads: [MXMetricPayload]) {
+        queue.async { self.reportExits(payloads) }
+    }
+
+    private func reportExits(_ payloads: [MXMetricPayload]) {
+        let periods = payloads.compactMap { payload in
+            payload.applicationExitMetrics.map {
+                AppExitReport.ExitPeriod(from: payload.timeStampBegin, to: payload.timeStampEnd, counts: TroubleshootingExitCounts($0))
+            }
+        }
+        let defaults = UserDefaults.standard
+        let new = AppExitReport.newExitPeriods(periods, after: defaults.object(forKey: Self.exitsReportedUntilKey) as? Date)
+        guard let last = new.last else { return }
+        for period in new {
+            trace("iOS exit report: %{public}@", log: log, category: ConstantsLog.categoryAppDelegate, type: .info,
+                  troubleshooting: .standard(.systemExits(period.counts, from: period.from, to: period.to)), period.counts.summary)
+        }
+        defaults.set(last.to, forKey: Self.exitsReportedUntilKey)
+    }
+
+    private func reportHangs(_ payloads: [MXDiagnosticPayload]) {
+        let periods = payloads.map { payload -> AppExitReport.HangPeriod in
+            let hangs = payload.hangDiagnostics ?? []
+            return AppExitReport.HangPeriod(
+                from: payload.timeStampBegin, to: payload.timeStampEnd, count: hangs.count,
+                longestSeconds: hangs.map { $0.hangDuration.converted(to: .seconds).value }.max() ?? 0)
+        }
+        let defaults = UserDefaults.standard
+        let new = AppExitReport.newHangPeriods(periods, after: defaults.object(forKey: Self.hangsReportedUntilKey) as? Date)
+        guard let last = new.last else { return }
+        for period in new {
+            trace("iOS hang report: %{public}@ hangs, longest %{public}@ s", log: log, category: ConstantsLog.categoryAppDelegate,
+                  type: .info,
+                  troubleshooting: .standard(.systemHangs(count: period.count, longestSeconds: period.longestSeconds,
+                                                          from: period.from, to: period.to)),
+                  String(period.count), String(format: "%.1f", period.longestSeconds))
+        }
+        defaults.set(last.to, forKey: Self.hangsReportedUntilKey)
+    }
+
     private func process(_ payloads: [MXDiagnosticPayload], receivedAt: Date) {
+        reportHangs(payloads)
         let crashes = payloads.flatMap { payload in
             (payload.crashDiagnostics ?? []).compactMap { diagnostic in
                 let metadata = diagnostic.metaData
@@ -271,5 +322,157 @@ final class CrashDiagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Se
         } catch {
             // Keep serving the in-memory snapshot if the cache cannot be written.
         }
+    }
+}
+
+// MARK: - How the previous run ended
+
+/// The last thing known about a run of the app, kept in a small file so that the next run can tell how it ended.
+struct AppRunRecord: Codable, Equatable {
+    var lastActivity: Date
+    var bootTime: Date?
+    var appVersion: String
+    var closedNormally: Bool
+}
+
+/// The previous run ended without closing: why, and when it last did something.
+struct AppRunEnd: Equatable {
+    let cause: TroubleshootingRunEndCause
+    let lastActivity: Date
+}
+
+enum AppRunEvaluator {
+    /// Differences of the boot time below this are clock corrections, not restarts.
+    static let bootTolerance: TimeInterval = 60
+
+    static func endCause(of previous: AppRunRecord, bootTime: Date?, appVersion: String) -> TroubleshootingRunEndCause? {
+        guard !previous.closedNormally else { return nil }
+        // A restart: the phone booted after the last activity. A moved clock shifts the boot time too, but not past it.
+        if let bootTime, bootTime.timeIntervalSince(previous.lastActivity) > -bootTolerance,
+           previous.bootTime.map({ bootTime.timeIntervalSince($0) > bootTolerance }) ?? true {
+            return .phoneRestarted
+        }
+        return previous.appVersion == appVersion ? .unexplained : .appUpdated
+    }
+}
+
+/// Writes the record of this run while it is alive and reads the one of the previous run when the app starts.
+/// iOS stops an app without telling it, so the record has to be written before that happens.
+final class AppRunMonitor: @unchecked Sendable {
+    /// Activity is saved at most this often.
+    static let heartbeatInterval: TimeInterval = 30
+
+    private let lock = NSLock()
+    private let fileURL: URL?
+    private var record: AppRunRecord
+    private var previousRunEnd: AppRunEnd?
+
+    init(fileURL: URL?, now: Date, bootTime: Date?, appVersion: String) {
+        self.fileURL = fileURL
+        let previous = fileURL.flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode(AppRunRecord.self, from: $0) }
+        if let previous, let cause = AppRunEvaluator.endCause(of: previous, bootTime: bootTime, appVersion: appVersion) {
+            previousRunEnd = AppRunEnd(cause: cause, lastActivity: previous.lastActivity)
+        }
+        record = AppRunRecord(lastActivity: now, bootTime: bootTime, appVersion: appVersion, closedNormally: false)
+        save()
+    }
+
+    func noteActivity(at now: Date = Date()) {
+        lock.lock()
+        defer { lock.unlock() }
+        // Either direction: after the clock moved back, the saved time is in the future.
+        guard abs(now.timeIntervalSince(record.lastActivity)) >= Self.heartbeatInterval else { return }
+        record.lastActivity = now
+        save()
+    }
+
+    /// iOS asked the app to terminate, so the end of this run needs no explanation.
+    func noteNormalClose(at now: Date = Date()) {
+        lock.lock()
+        defer { lock.unlock() }
+        record.lastActivity = now
+        record.closedNormally = true
+        save()
+    }
+
+    /// Once per process.
+    func takePreviousRunEnd() -> AppRunEnd? {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { previousRunEnd = nil }
+        return previousRunEnd
+    }
+
+    /// Only times and a version number, so it is readable and writable even before the first unlock after a restart.
+    private func save() {
+        guard let fileURL, let data = try? JSONEncoder().encode(record) else { return }
+        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: fileURL, options: [.atomic, .noFileProtection])
+    }
+}
+
+/// MetricKit's reports turned into facts for the log, without MetricKit's types so that they can be tested.
+enum AppExitReport {
+    struct ExitPeriod: Equatable {
+        let from: Date
+        let to: Date
+        let counts: TroubleshootingExitCounts
+    }
+
+    struct HangPeriod: Equatable {
+        let from: Date
+        let to: Date
+        let count: Int
+        let longestSeconds: Double
+    }
+
+    /// The periods not reported yet that had an abnormal exit, oldest first.
+    static func newExitPeriods(_ periods: [ExitPeriod], after reportedUntil: Date?) -> [ExitPeriod] {
+        periods.filter { !$0.counts.isEmpty && $0.to > (reportedUntil ?? .distantPast) }.sorted { $0.to < $1.to }
+    }
+
+    static func newHangPeriods(_ periods: [HangPeriod], after reportedUntil: Date?) -> [HangPeriod] {
+        periods.filter { $0.count > 0 && $0.to > (reportedUntil ?? .distantPast) }.sorted { $0.to < $1.to }
+    }
+}
+
+// MARK: - Running app values
+
+extension AppRunMonitor {
+    static let shared = AppRunMonitor(
+        fileURL: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("app-run.json"),
+        now: Date(), bootTime: systemBootTime(), appVersion: currentAppVersion())
+
+    private static func systemBootTime() -> Date? {
+        var time = timeval()
+        var size = MemoryLayout<timeval>.stride
+        var name: [Int32] = [CTL_KERN, KERN_BOOTTIME]
+        guard sysctl(&name, u_int(name.count), &time, &size, nil, 0) == 0, time.tv_sec > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(time.tv_sec))
+    }
+
+    private static func currentAppVersion() -> String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+    }
+}
+
+private extension TroubleshootingExitCounts {
+    /// Foreground and background added up; normal exits are not counted.
+    init(_ exits: MXAppExitMetric) {
+        let front = exits.foregroundExitData
+        let back = exits.backgroundExitData
+        self.init(
+            memoryLimit: front.cumulativeMemoryResourceLimitExitCount + back.cumulativeMemoryResourceLimitExitCount,
+            memoryPressure: back.cumulativeMemoryPressureExitCount,
+            watchdog: front.cumulativeAppWatchdogExitCount + back.cumulativeAppWatchdogExitCount,
+            cpuLimit: back.cumulativeCPUResourceLimitExitCount,
+            crash: front.cumulativeBadAccessExitCount + front.cumulativeIllegalInstructionExitCount
+                + back.cumulativeBadAccessExitCount + back.cumulativeIllegalInstructionExitCount,
+            abnormal: front.cumulativeAbnormalExitCount + back.cumulativeAbnormalExitCount,
+            lockedFile: back.cumulativeSuspendedWithLockedFileExitCount,
+            backgroundTaskTimeout: back.cumulativeBackgroundTaskAssertionTimeoutExitCount)
     }
 }

@@ -328,6 +328,7 @@ enum XDripCGMMetadataBuilder {
         case .medtrumEasyView: return "medtrum_easyview"
         case .calendar: return "shared_calendar"
         case .careLink: return "carelink"
+        case .jsonURL: return "json_address"
         }
     }
 
@@ -351,7 +352,7 @@ enum XDripCGMMetadataBuilder {
     private static func followerExpectedInterval(_ type: FollowerDataSourceType) -> Double {
         switch type {
         case .libreLinkUp, .libreLinkUpRussia, .medtrumEasyView: return 60
-        case .nightscout, .dexcomShare, .calendar: return 300
+        case .nightscout, .dexcomShare, .calendar, .jsonURL: return 300
         case .careLink: return 300
         }
     }

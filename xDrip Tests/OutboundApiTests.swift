@@ -1667,3 +1667,134 @@ private final class FakeOutboundTransport: OutboundApiTransport {
         XCTAssertEqual(rig.transport.requests.count, 2)
     }
 }
+
+/// The placeholders a message can add to the reading (docs/outbound-api.md). The expected values come
+/// from `tools/outbound_tokens_reference.py`.
+final class OutboundApiExtraTokenTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    private func dose(_ secondsAgo: TimeInterval, _ units: Double, _ notes: String? = nil,
+                      _ kind: ExperimentalTreatment.Kind = .bolus) -> ExperimentalTreatment {
+        ExperimentalTreatment(date: now.addingTimeInterval(-secondsAgo), amount: units, kind: kind, notes: notes)
+    }
+
+    func testInsulinPlaceholderNamesAreThoseOfJugglucoNGPresets() {
+        XCTAssertEqual(InsulinProfile.allCases.map { OutboundApiInsulinTokens.slug(of: $0) }, [
+            "rapid_acting_generic", "long_acting_generic", "humulin_r_novolin_r", "novorapid_novolog", "humalog", "apidra",
+            "fiasp", "lyumjev", "afrezza", "humulin_n_novolin_n", "ultra_long_basal_generic", "lantus_basaglar_semglee",
+            "toujeo", "levemir", "tresiba", "awiqli", "humulin_r_u_500", "ryzodeg", "novolog_mix_70_30_novomix_30",
+            "humalog_mix_50_50", "humalog_mix_75_25", "humulin_70_30_novolin_70_30"
+        ])
+        XCTAssertEqual(OutboundApiInsulinTokens.slug(for: "  Fast  Insulin "), "fast_insulin")
+        XCTAssertEqual(OutboundApiInsulinTokens.slug(for: "Інсулін 2"), "інсулін_2")
+        XCTAssertEqual(OutboundApiInsulinTokens.slug(for: "---"), "")
+    }
+
+    func testUnitsKeepAtMostTwoDecimals() {
+        let values: [Double] = [12, 0.5, 10, 2.25, 3.456, 0.004, 0.0004]
+        XCTAssertEqual(values.map { OutboundApiInsulinTokens.formatUnits($0) }, ["12", "0.5", "10", "2.25", "3.46", "0", "0"])
+    }
+
+    func testInsulinFiguresFromTheLoggedDoses() {
+        let doses = [
+            dose(9 * 3600, 1),
+            dose(30_000, 0.5, "Fiasp"),
+            dose(3 * 3600, 4),
+            dose(2 * 3600, 14, "Tresiba", .basalInjection),
+            dose(1800, 2.5, "NovoRapid"),
+            dose(0, 0, "Tresiba", .basalInjection),
+            dose(-600, 3),
+            dose(600, 30, nil, .carbs)
+        ]
+        let insulins = OutboundApiInsulinTokens.insulins(doses: doses, onBoard: [.aspart: 3.456, .degludec: 12, .fiasp: 0.0004],
+                                                         bolusDefault: .aspart, basalDefault: .glargineU100, now: now, calendar: utc)
+        let values = OutboundApiInsulinTokens.values(insulins, formatTime: { String(Int($0.timeIntervalSince1970)) })
+
+        XCTAssertEqual(insulins.count, InsulinProfile.allCases.count)
+        XCTAssertEqual(values["novorapid_novolog"], "2.5")
+        XCTAssertEqual(values["novorapid_novolog_time"], "1799998200")
+        XCTAssertEqual(values["novorapid_novolog_ago"], "30")
+        XCTAssertEqual(values["novorapid_novolog_iob"], "3.46")
+        XCTAssertEqual(values["novorapid_novolog_today"], "6.5")
+        XCTAssertEqual(values["tresiba"], "14")
+        XCTAssertEqual(values["tresiba_time"], "1799992800")
+        XCTAssertEqual(values["tresiba_ago"], "120")
+        XCTAssertEqual(values["tresiba_iob"], "12")
+        XCTAssertEqual(values["tresiba_today"], "14")
+        XCTAssertEqual(values["fiasp"], "0.5")
+        XCTAssertEqual(values["fiasp_time"], "1799970000")
+        XCTAssertEqual(values["fiasp_ago"], "500")
+        XCTAssertEqual(values["fiasp_iob"], "0")
+        XCTAssertEqual(values["fiasp_today"], "0")
+        XCTAssertEqual(values["humalog"], "")
+        XCTAssertEqual(values["humalog_time"], "")
+        XCTAssertEqual(values["humalog_ago"], "")
+        XCTAssertEqual(values["humalog_iob"], "0")
+        XCTAssertEqual(values["humalog_today"], "0")
+    }
+
+    func testRawTemperatureBatteryAndTherapyPlaceholders() {
+        var reading = OutboundApiReading(eventId: "e", sensorId: "S1", timestamp: now, mgdl: 123.4, slopeMgdlPerMinute: nil,
+                                         trendName: "", isMmol: false, test: false)
+        reading.rawMgdl = 131.2
+        reading.extras = OutboundApiExtras(iob: 1.234, cob: 12.34, temperatureC: 33.44, battery: .percentage(percentage: 87))
+
+        func values(_ reading: OutboundApiReading) -> [String: String] {
+            OutboundApiTemplate.values(reading: reading, recipient: "", lowMgdl: 70, highMgdl: 180,
+                                       formatTime: { _ in "T" }, formatClock: { _ in "C" })
+        }
+        let all = values(reading)
+        XCTAssertEqual(all["raw"], "131")
+        XCTAssertEqual(all["raw_mgdl"], "131")
+        XCTAssertEqual(all["raw_mmol"], "7.28")
+        XCTAssertEqual(all["temp"], "33.4")
+        XCTAssertEqual(all["battery"], "87%")
+        XCTAssertEqual(all["iob"], "1.23")
+        XCTAssertEqual(all["cob"], "12.3")
+        XCTAssertEqual(all["journal_iob"], "1.23")
+        XCTAssertEqual(all["journal_cob"], "12.3")
+
+        reading.isMmol = true
+        reading.extras = OutboundApiExtras(iob: 0, cob: 0,
+                                           battery: .dexcom(family: .g5, voltageA: 316, voltageB: 300, resist: 1, runtime: 1, temperature: 1))
+        let zero = values(reading)
+        XCTAssertEqual(zero["raw"], "7.3")
+        XCTAssertEqual(zero["temp"], "")
+        XCTAssertEqual(zero["battery"], "3.160 V")
+        XCTAssertEqual(zero["iob"], "0.00")
+        XCTAssertEqual(zero["cob"], "0.0")
+
+        reading.rawMgdl = nil
+        reading.extras = OutboundApiExtras()
+        let none = values(reading)
+        for name in ["raw", "raw_mgdl", "raw_mmol", "temp", "battery", "iob", "cob"] {
+            XCTAssertEqual(none[name], "", name)
+        }
+    }
+
+    func testTherapyAmountsAreUnknownRatherThanZeroWithoutData() {
+        let empty = TherapyMetricState(source: .local, referenceDate: now, reason: .noTreatments)
+        XCTAssertEqual(OutboundApiTemplate.amount(of: empty, at: now, emptyIsZero: true), 0)
+        XCTAssertNil(OutboundApiTemplate.amount(of: empty, at: now, emptyIsZero: false))
+
+        let current = TherapyMetricState(amount: 1.5, source: .local, referenceDate: now, expiresAt: now.addingTimeInterval(600),
+                                         visibilityDeadline: now.addingTimeInterval(3600))
+        XCTAssertEqual(OutboundApiTemplate.amount(of: current, at: now, emptyIsZero: true), 1.5)
+
+        let stale = TherapyMetricState(amount: 1.5, source: .nightscout, referenceDate: now.addingTimeInterval(-3600), reason: .stale)
+        XCTAssertNil(OutboundApiTemplate.amount(of: stale, at: now, emptyIsZero: true))
+    }
+
+    func testPlaceholderNamesAreReadAsRenderReadsThem() {
+        XCTAssertEqual(OutboundApiTemplate.placeholderNames(in: "{value} {fiasp_iob} {{x}} {bad name} {} {\"a\": {iob}}"),
+                       ["value", "fiasp_iob", "x", "iob"])
+        XCTAssertTrue(OutboundApiInsulinTokens.placeholderNames.contains("fiasp_iob"))
+        XCTAssertTrue(OutboundApiInsulinTokens.placeholderNames.isDisjoint(with: Set(OutboundApiTemplate.tokenNames)))
+    }
+}

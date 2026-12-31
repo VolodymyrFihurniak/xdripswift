@@ -62,6 +62,7 @@ public enum FollowerDataSourceType: Int, CaseIterable {
     case calendar = 5
     // Persisted raw values are append-only. Never move CareLink ahead of existing cases.
     case careLink = 6
+    case jsonURL = 7
 
     /// UI display order for the follower source picker.
     ///
@@ -75,7 +76,8 @@ public enum FollowerDataSourceType: Int, CaseIterable {
             .careLink,
             .libreLinkUp,
             .libreLinkUpRussia,
-            .medtrumEasyView
+            .medtrumEasyView,
+            .jsonURL
         ]
     }
 
@@ -129,6 +131,8 @@ public enum FollowerDataSourceType: Int, CaseIterable {
             return Texts_Common.sharedCalendar
         case .careLink:
             return "CareLink"
+        case .jsonURL:
+            return Texts_Common.jsonAddress
         }
     }
     
@@ -147,6 +151,8 @@ public enum FollowerDataSourceType: Int, CaseIterable {
             return Texts_Common.calendar
         case .careLink:
             return "CareLink"
+        case .jsonURL:
+            return "JSON"
         }
     }
     
@@ -164,6 +170,8 @@ public enum FollowerDataSourceType: Int, CaseIterable {
             return "CAL"
         case .careLink:
             return "CL"
+        case .jsonURL:
+            return "JSON"
         }
     }
     
@@ -181,6 +189,9 @@ public enum FollowerDataSourceType: Int, CaseIterable {
             return ConstantsFollower.secondsUntilFollowerDisconnectWarningNightscout
         case .careLink:
             return 20 * 60
+        case .jsonURL:
+            // two missed requests, never sooner than the Nightscout warning
+            return max(ConstantsFollower.secondsUntilFollowerDisconnectWarningNightscout, 2 * UserDefaults.standard.jsonFollowerPollSeconds + 10)
         }
     }
 

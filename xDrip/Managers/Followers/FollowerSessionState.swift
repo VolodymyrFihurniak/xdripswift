@@ -47,7 +47,7 @@ extension UserDefaults {
             return dexcomShareManuallyLoggedOut
         case .medtrumEasyView:
             return medtrumEasyViewManuallyLoggedOut
-        case .nightscout, .calendar, .careLink:
+        case .nightscout, .calendar, .careLink, .jsonURL:
             return false
         }
     }

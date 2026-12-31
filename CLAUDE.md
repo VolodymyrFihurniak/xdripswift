@@ -488,8 +488,10 @@ Outbound API (`docs/outbound-api.md`, JugglucoNG `OutboundApi`, Settings → Sha
 `OutboundApiSettingsView.swift`. Hooked in `RootApplicationCoordinator.processNewGlucoseData` beside the Dexcom Share upload (foreground or BLE wake,
 with a background task); `ExperimentalPowerSaving` raises the interval to 5 min unless urgent. Token, URL and headers live in the Keychain
 (`OutboundApiKeychainSecretStore`, one item per destination), config/state in UserDefaults `outboundApiDestinations` / `outboundApiState`, all excluded
-from backups. iOS has no timer, so JugglucoNG's stale/missed message is a note posted before the next reading (`gapNotice`), never on time. Not ported:
-IOB/COB/raw/battery tokens, retries, Activity Log entries. Never compiled or tried against Telegram.
+from backups. iOS has no timer, so JugglucoNG's stale/missed message is a note posted before the next reading (`gapNotice`), never on time.
+Placeholders `{raw}`, `{iob}`, `{cob}`, `{temp}`, `{battery}` and per insulin (`OutboundApiInsulinTokens`, `OutboundApiExtrasReader`) read only
+what a template names; tests `OutboundApiExtraTokenTests` (passed with Swift on Linux, numbers from `tools/outbound_tokens_reference.py`). Not
+ported: retries, Activity Log entries. Never tried against Telegram.
 Third destination **InfluxDB** (`docs/outbound-api.md` "InfluxDB", port of xDrip+ `InfluxDBUploader`, `OutboundApiPreset.influxDB`, **uncompiled, never tried against a
 server**): `OutboundApiInflux` builds line protocol with xDrip+'s measurements/tags/field names AND field types (`glucose`: floats + `rssi=100i`, `noise=1i`, string
 `direction`; `meter`; `calibration` with `scale=1i`; an integer field must stay an integer or InfluxDB refuses the point) and `POST <address>/write?db=&rp=&precision=ms`
@@ -799,6 +801,19 @@ Sensor history (`docs/sensor-history.md`, Sensor management → Sensor history; 
 Cleanup removes old readings and checks, so `SensorHistoryStore` (Application Support/`sensor-history.json`) keeps each sensor's compared pairs and last reading;
 `HouseKeeper` runs the loader before deleting. Test numbers: `tools/sensor_history_reference.py`.
 
+## JSON address follower (Glucy "API source")
+
+Data source "JSON Address" (`FollowerDataSourceType.jsonURL`, raw 7; `docs/user-guide/features.md#json-address-follower`; **uncompiled, never
+tried against a server**). Everything is at the end of `FollowerBgReading.swift` (no new file): `JsonFollowerParser` (pure port of Glucy's
+`parseOutboundJson` and GlucoWatch text), `JsonFollowerSettings` (URL + headers in the Keychain, service `<app>.jsonfollower`, never in backups or
+logs; `remember` keeps the host and a SHA-256 prefix in UserDefaults for Home and the post-processing context) and `JsonFollowManager` (GET every
+30 s to 5 min, calendar follower structure: timer unless heartbeat keep-alive, keep-alive source `.jsonAddress`, last 24 h newest first to
+`followerInfoReceived`; a settings change bumps `jsonFollowerRevision`). The sender's IOB/COB go to `ExperimentalRemoteIobStore.jsonFollower`
+(Home only, no local treatments, 15 minutes, never watch or widgets). Test vectors in `JsonFollowerTests` (end of `FollowerSettingsTests.swift`) come from
+the unchanged Kotlin on the JVM (`tools/json_follower_reference/run.py <Glucy clone> HEAD`). Deviations from Glucy: only http/https, IOB time
+read like reading times, sorted keys when texts are collected, COB alone not shown, only the last 24 h, journal entries not imported, no
+Telegram or VK presets.
+
 ## Nightscout API v3 (follower)
 
 Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,
@@ -945,6 +960,28 @@ Statistics → Generate Report → Export to CSV (`docs/csv-export.md`; **uncomp
 week at a time, then calibrations and treatments, up to three files in `tmp/csv-export`; `NoCalibrator` rows have no sensor value or curve, `raw` is
 `BgReading.rawData`, `calibrated` is `calculatedValue`), the date screen at the end of `GenerateReportView.swift`, strings `common_csv_*`, tests
 `GlucoseCSVExportTests` at the end of `GMIStatisticsTests.swift`.
+
+## History import (Glucy, Juggluco, CSV)
+
+Settings → Data Management → Import Data → "Glucy, Juggluco or CSV file" (`docs/history-import.md`; **never compiled by Xcode or tried
+with a real export**). Everything is in `ImportDataView.swift`: `HistoryFileParser`/`HistoryFileRowReader` (columns found by header
+name), `HistoryImportPlanner` (the app's own data wins: 30 s window, periods covered at ≤ 15 min spacing; treatments within 60 s with
+the same amount), `HistoryImportWriter` (child context, batches of 1000, main then private save), the review screen. Imported readings
+carry `NightscoutImportService.fileImportedBgReadingIDPrefix` (`file-import:`), so `isImportedBgReadingID` keeps them off Nightscout and
+Loop; imported treatments are `uploaded = true` with `EmptyId`. Glucy quirk: since commit 33d9f86ce its CSV preset rows are one cell
+short of the header (read from the first filled cell after `RecordType`); Juggluco writes mg/dL for every glucose column but `mmol/L`.
+Tests `HistoryImportTests` (end of `DataManagementServiceTests.swift`), numbers from `tools/history_import_reference.py`.
+
+## App exit diagnostics (why readings stop at night)
+
+`docs/app-exit-diagnostics.md`; Glucy logs Android's process exit reasons, iOS has no such API; **uncompiled, never tried on a phone**.
+`AppRunMonitor` (`Utilities/CrashDiagnostics.swift`): every `trace()` call is a heartbeat (saved at most every 30 s) into
+Application Support/`app-run.json` (no file protection, so it works before the first unlock), `willTerminate` marks a normal
+close, and `Trace.initialize` writes one Activity Log entry after "App started." when the previous run did not close: phone
+restarted (`kern.boottime` after the last activity), app updated, or unexplained (stopped by iOS, crash or swipe). MetricKit:
+`applicationExitMetrics` (daily) and `hangDiagnostics` become log entries, reported once (`metricKit*ReportedUntil`, excluded
+from backups). The pure logic is between `// MARK: - How the previous run ended` and `// MARK: - Running app values` and the
+text in `TroubleshootingLog.swift` under `// MARK: - How a run ended`; numbers in tests from `tools/app_exit_reference.py`.
 
 ## Localisation
 

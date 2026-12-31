@@ -952,6 +952,13 @@ final class RootHomeStateModel: ObservableObject {
                 } else {
                     detail = UserDefaults.standard.followerPatientName ?? UserDefaults.standard.calendarFollowCalendarId ?? ""
                 }
+            case .jsonURL:
+                if UserDefaults.standard.jsonFollowerHost == nil {
+                    detail = Texts_SettingsView.valueIsRequired
+                    detailColor = ConstantsAppColors.urgent
+                } else {
+                    detail = UserDefaults.standard.followerPatientName ?? UserDefaults.standard.jsonFollowerHost ?? ""
+                }
             case .careLink:
                 // CareLink exposes a native observable state instead of a public status-page API.
                 let snapshot = CareLinkAccountState.shared.snapshot

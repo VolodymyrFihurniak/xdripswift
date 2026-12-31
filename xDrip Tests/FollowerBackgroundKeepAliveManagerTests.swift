@@ -170,7 +170,8 @@ final class FollowerBackgroundKeepAliveManagerTests: XCTestCase {
             .dexcomShare,
             .medtrumEasyView,
             .sharedCalendar,
-            .careLink
+            .careLink,
+            .jsonAddress
         ]
 
         for source in sources {

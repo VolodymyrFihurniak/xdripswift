@@ -251,7 +251,12 @@ struct OutboundApiDestinationEditor: View {
         let tokens = OutboundApiTemplate.tokenNames.map { "{" + $0 + "}" }.joined(separator: " ")
         let intro = OutboundApiTexts.text("templateFooter", "Placeholders, replaced by the reading:")
         let notes = OutboundApiTexts.text("templateFooter2", "{value} follows your unit; {mgdl} is always mg/dL and {mmol} always mmol/L. {time} is the time of the reading. {message} is only for a body template.")
-        return intro + " " + tokens + "\n\n" + notes
+        // the two insulins in use, so their spelling does not have to be guessed
+        let insulins = [UserDefaults.standard.experimentalBolusInsulin, UserDefaults.standard.experimentalBasalInsulin]
+            .map { "{" + OutboundApiInsulinTokens.slug(of: $0) + "_iob}" }
+        let perInsulin = String(format: OutboundApiTexts.text("insulinTokens", "Each insulin also has its own, for example %@."),
+                                insulins.joined(separator: " "))
+        return intro + " " + tokens + "\n\n" + notes + " " + perInsulin
     }
 
     private var messageSection: some View {

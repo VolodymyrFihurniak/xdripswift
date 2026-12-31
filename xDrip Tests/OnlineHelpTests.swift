@@ -74,7 +74,12 @@ final class OnlineHelpTests: XCTestCase {
             (.sibionicsGs1Pro, "sibionics-gs1-pro")
         ]
 
-        XCTAssertEqual(expectations.count + forkExpectations.count, OnlineHelpTopic.allCases.count)
+        // The last one is the fork's feature guide (the JSON address follower), checked below.
+        XCTAssertEqual(expectations.count + forkExpectations.count + 1, OnlineHelpTopic.allCases.count)
+        XCTAssertEqual(
+            OnlineHelp.url(for: .jsonAddressFollower, languageIdentifier: "uk", translate: true)?.absoluteString,
+            "https://github.com/VolodymyrFihurniak/xdripswift/blob/master/docs/user-guide/features.md#json-address-follower"
+        )
 
         for (topic, anchor) in forkExpectations {
             let url = OnlineHelp.url(for: topic, languageIdentifier: "uk", translate: true)
@@ -172,6 +177,7 @@ final class OnlineHelpTests: XCTestCase {
         XCTAssertEqual(FollowerDataSourceType.medtrumEasyView.onlineHelpTopic, .medtrumEasyViewFollower)
         XCTAssertEqual(FollowerDataSourceType.calendar.onlineHelpTopic, .sharedCalendarFollower)
         XCTAssertEqual(FollowerDataSourceType.careLink.onlineHelpTopic, .careLinkFollower)
+        XCTAssertEqual(FollowerDataSourceType.jsonURL.onlineHelpTopic, .jsonAddressFollower)
     }
 
     func testBluetoothPeripheralTypesHaveExactTopics() {

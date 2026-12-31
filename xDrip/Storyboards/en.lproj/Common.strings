@@ -271,6 +271,7 @@
 "common_lastReadingAtFormat" = "Last reading at %@";
 "common_noDataAvailable" = "No Data Available";
 "common_sharedCalendar" = "Shared Calendar";
+"common_jsonAddress" = "JSON Address";
 "common_calendar" = "Calendar";
 "common_statistics_weekdays" = "Days of the week";
 "common_statistics_weekdaysFooter" = "In bold: the day with the most time in range.";

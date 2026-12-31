@@ -1118,5 +1118,8 @@ class Texts_Common {
 
     static let calendar = NSLocalizedString("common_calendar", tableName: filename, bundle: .main, value: "Calendar", comment: "Short follower data source name")
 
+    /// Follower data source that asks an address the person typed.
+    static let jsonAddress = NSLocalizedString("common_jsonAddress", tableName: filename, bundle: .main, value: "JSON Address", comment: "Follower data source name")
+
     static let noDataAvailable = NSLocalizedString("common_noDataAvailable", tableName: filename, bundle: .main, value: "No Data Available", comment: "Widget family without content")
 }

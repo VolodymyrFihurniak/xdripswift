@@ -32,6 +32,37 @@ Under **Settings → Sharing and Services**.
 | Upload to Tidepool | **Tidepool** | [Tidepool](../tidepool.md) |
 | Upload to Nocturne | **Nocturne** | [Nocturne](../nocturne.md) |
 
+## JSON address follower
+
+Follows any server or home-made device that answers a web address with glucose readings.
+
+1. In **Settings → Data Source** set **Master or Follower** to **Follower**, then **Data Source** to
+   **JSON Address**.
+2. Open **Status** below it, then **Web Address**, and type the address. **Check Now** asks it once
+   without saving.
+3. Choose **Answer Format** and **Check Every** (30 s to 5 min). Optional **Headers**, one per line,
+   for example `Authorization: Bearer …`.
+
+The app sends a GET request and takes the readings of the last 24 hours. The address and headers are
+kept in the Keychain and are not part of backups. A server on the internet needs https; plain http
+works only for devices in your local network. To be read in the background the app needs background
+keep-alive (it is switched from Disabled to Normal when you choose this source; with Heartbeat, the
+address is asked when the heartbeat arrives).
+
+**JSON** answers: one reading, a list, or an object with `readings` or `entries`. A reading has
+`timestamp` (or `date`, `mills`, `datetime`) and `glucose_mgdl` (or `sgv`, `mgdl`) or
+`glucose_mmol` (or `mmol`). The body of this app's own [Outbound API](../outbound-api.md) JSON
+webhook is one such reading, so a server that keeps the last one can be followed.
+
+**GlucoWatch Text** answers: lines such as `TS:<time>|GV:5.6` (`GV` is mmol/L, `MGDL:` is mg/dL),
+alone or inside the `message`, `text` or `body` fields of a JSON answer.
+
+If the answer also carries the sender's insulin on board (`iob`, and optionally `cob`, with its own
+`timestamp`), and this phone has no treatments of its own, **Home** shows it as **Remote IOB/COB**
+while it is under 15 minutes old. Other entries in an answer are not imported.
+
+Never tried with a real server or device.
+
 ## Treatments
 
 | Feature | Where | More |
@@ -93,6 +124,22 @@ that only show or check more, without touching alarms or uploads.
 | Start a new Libre sensor without the Libre app (cannot be undone) | **Devices**, the Libre 2, MiaoMiao or Bubble screen, **Activate a new sensor** | [Libre activation](../libre-activation.md) |
 | Libre 2 sensor status and last link problem | **Devices**, the Libre 2 screen | [Libre 2](../libre2-connection-and-status.md) |
 | Restart a Dexcom G6 session before it ends (off-label) | **Devices**, the G6 transmitter, **Session restart** | [G6 restart](../dexcom-g6-session-restart.md) |
+
+## Moving from Android
+
+Under **Settings → Data Management → Import Data**.
+
+| Feature | Where | More |
+| --- | --- | --- |
+| Bring readings and treatments from Glucy, Juggluco or a CSV file | **Glucy, Juggluco or CSV file** | [History import](../history-import.md) |
+
+## When readings are missing
+
+Under **Settings → Troubleshooting**.
+
+| Feature | Where | More |
+| --- | --- | --- |
+| How the app ended when nobody closed it (phone restart, update, stopped by iOS), and iOS's own counts of exits and freezes | **Activity Log** | [Why the app stopped](../app-exit-diagnostics.md) |
 
 ## Statistics and widgets
 

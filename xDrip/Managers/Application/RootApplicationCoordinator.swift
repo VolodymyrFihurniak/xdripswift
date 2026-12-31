@@ -128,6 +128,9 @@ import AppIntents
     /// CalendarFollowManager instance
     private var calendarFollowManager: CalendarFollowManager?
 
+    /// JsonFollowManager instance
+    private var jsonFollowManager: JsonFollowManager?
+
     /// Long-lived CareLink follower manager. Switching sources pauses it without clearing login.
     private var careLinkFollowManager: CareLinkFollowManager?
 
@@ -519,6 +522,7 @@ import AppIntents
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.medtrumEasyViewEmail.rawValue, options: .new, context: nil)
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.medtrumEasyViewPassword.rawValue, options: .new, context: nil)
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.medtrumEasyViewSelectedPatientUid.rawValue, options: .new, context: nil)
+        UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.jsonFollowerRevision.rawValue, options: .new, context: nil)
         
         // if the Nightscout Follower type changes, update the UI
         UserDefaults.standard.addObserver(self, forKeyPath: UserDefaults.Key.nightscoutFollowType.rawValue, options: .new, context: nil)
@@ -598,6 +602,9 @@ import AppIntents
         
         // add tracing when app will terminate - this only works for non-suspended apps, probably (not tested) also works for apps that crash in the background
         ApplicationManager.shared.addClosureToRunWhenAppWillTerminate(key: applicationManagerKeyTraceAppWillTerminate, closure: {
+            // The next start must not take this end for one that iOS forced.
+            AppRunMonitor.shared.noteNormalClose()
+
             // force the live activity to end if it exists to prevent it becoming "orphaned" and unclosable by the app
             Task { await LiveActivityManager.shared.endAllActivities() }
             
@@ -683,6 +690,8 @@ import AppIntents
             calendarFollowManager?.download()
         case .careLink:
             careLinkFollowManager?.refreshNow()
+        case .jsonURL:
+            jsonFollowManager?.download(force: true)
         }
     }
 
@@ -697,7 +706,7 @@ import AppIntents
             medtrumEasyViewFollowManager?.logIn()
         case .careLink:
             CareLinkAccountState.shared.logIn()
-        case .nightscout, .calendar:
+        case .nightscout, .calendar, .jsonURL:
             break
         }
     }
@@ -713,7 +722,7 @@ import AppIntents
             medtrumEasyViewFollowManager?.logOut()
         case .careLink:
             CareLinkAccountState.shared.logOut()
-        case .nightscout, .calendar:
+        case .nightscout, .calendar, .jsonURL:
             break
         }
     }
@@ -823,6 +832,13 @@ import AppIntents
 
         // setup calendarFollowManager
         calendarFollowManager = CalendarFollowManager(
+            coreDataManager: coreDataManager,
+            followerDelegate: self,
+            backgroundKeepAliveManager: followerBackgroundKeepAliveManager
+        )
+
+        // setup jsonFollowManager
+        jsonFollowManager = JsonFollowManager(
             coreDataManager: coreDataManager,
             followerDelegate: self,
             backgroundKeepAliveManager: followerBackgroundKeepAliveManager
@@ -1054,6 +1070,7 @@ import AppIntents
             self.dexcomShareFollowManager?.download()
             self.medtrumEasyViewFollowManager?.download()
             self.calendarFollowManager?.download()
+            self.jsonFollowManager?.download()
             // In heartbeat mode this tick owns CareLink cadence instead of its internal timer.
             self.careLinkFollowManager?.download()
         }, cgmTransmitterInfoChanged: cgmTransmitterInfoChanged, connectionPresentationChanged: { [weak self] in
@@ -1894,7 +1911,8 @@ import AppIntents
              UserDefaults.Key.dexcomSharePassword,
              UserDefaults.Key.medtrumEasyViewEmail,
              UserDefaults.Key.medtrumEasyViewPassword,
-             UserDefaults.Key.medtrumEasyViewSelectedPatientUid:
+             UserDefaults.Key.medtrumEasyViewSelectedPatientUid,
+             UserDefaults.Key.jsonFollowerRevision:
             bgPostProcessingManager?.refreshSourceContext()
             
         default:
@@ -4347,9 +4365,11 @@ extension RootApplicationCoordinator: @preconcurrency FollowerDelegate {
                 let existingReadingInSameSlot = existingBgReadingsInIncomingRange.contains { abs($0.timeStamp.timeIntervalSince(followGlucoseData.timeStamp)) <= duplicateReadingWindow }
 
                 // Calendar Follow payloads carry a small history window so the follower can recover
-                // missed calendar syncs. Keep the older-than-latest gap-fill rule scoped to Calendar
-                // Follow so the behaviour of the other follower sources remains unchanged.
-                let isHistoricalGapFill = UserDefaults.standard.followerDataSourceType == .calendar && followGlucoseData.timeStamp <= checktimestamp && !existingReadingInSameSlot
+                // missed calendar syncs, and a JSON address may answer with its history. Keep the
+                // older-than-latest gap-fill rule scoped to those two so the behaviour of the other
+                // follower sources remains unchanged.
+                let followerSource = UserDefaults.standard.followerDataSourceType
+                let isHistoricalGapFill = (followerSource == .calendar || followerSource == .jsonURL) && followGlucoseData.timeStamp <= checktimestamp && !existingReadingInSameSlot
 
                 if followGlucoseData.timeStamp > timeStampLastBgReading || isHistoricalGapFill {
                     var newReading: BgReading?
@@ -4386,6 +4406,11 @@ extension RootApplicationCoordinator: @preconcurrency FollowerDelegate {
                         // Convert through CareLink's follower factory, then continue through the
                         // same Core Data and downstream integration flow as every other source.
                         if let followManager = careLinkFollowManager {
+                            newReading = followManager.createBgReading(followGlucoseData: followGlucoseData)
+                        }
+
+                    case .jsonURL:
+                        if let followManager = jsonFollowManager {
                             newReading = followManager.createBgReading(followGlucoseData: followGlucoseData)
                         }
 

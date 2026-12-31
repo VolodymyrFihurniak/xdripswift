@@ -256,14 +256,16 @@ final class SettingsViewDataSourceSettingsViewModel: NSObject, SettingsViewModel
             )
             UserDefaults.standard.uploadReadingstoDexcomShare = false
         }
-        if newType == .calendar && UserDefaults.standard.followerBackgroundKeepAliveType == .disabled {
+        // Both are only read while the app runs, so without keep-alive nothing would arrive in the background.
+        if (newType == .calendar || newType == .jsonURL) && UserDefaults.standard.followerBackgroundKeepAliveType == .disabled {
             UserDefaults.standard.followerBackgroundKeepAliveType = .normal
             trace(
-                "background keep-alive was automatically changed from Disabled to Normal for Calendar",
+                "background keep-alive was automatically changed from Disabled to Normal for %{public}@",
                 log: log,
                 category: ConstantsLog.categorySettingsViewDataSourceSettingsViewModel,
                 type: .info,
-                troubleshooting: .standard(.configuration(.keepAliveChanged(.normal)))
+                troubleshooting: .standard(.configuration(.keepAliveChanged(.normal))),
+                newType.description
             )
         }
     }

@@ -58,6 +58,9 @@ CommonCrypto, CoreBluetooth and `os` do not exist there: compile small stand-in 
 `-enable-testing`, then the tests with a hand-written `XCTMain([testCase([...])])`. A driver can be
 type-checked (`-typecheck`) against stand-ins of `BluetoothTransmitter` and the delegates, copying the
 real signatures; plant one mistake to see that the check fails. This does not replace the CI build.
+SwiftUI screens type-check against a small stand-in `SwiftUI` module (a result builder over parameter packs; the stand-in
+views need `return fatalError()` in `body`). `NSSortDescriptor(key:ascending:)` and the security-scoped `URL` methods are
+missing on Linux: declare them in the `xdrip` module.
 
 ### Kotlin core on the JVM
 

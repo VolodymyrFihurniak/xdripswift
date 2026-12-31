@@ -175,9 +175,36 @@ again. A name holds no brace or whitespace.
 | `{status}`, `{status_emoji}` | `in_range`, `low`, `high` and a green, red or yellow circle |
 | `{time}`, `{timestamp}` | date and time of the reading in your region's short format, milliseconds since 1970 |
 | `{sensor}`, `{event_id}`, `{recipient}`, `{test}` | sensor id, event id, the chat id (Telegram), `true` or `false` |
+| `{raw}`, `{raw_mgdl}`, `{raw_mmol}` | the value as the sensor delivered it, before calibration, in your unit, mg/dL (integer) and mmol/L (2 decimals); empty without a glucose-like raw value (between 1 and 600 mg/dL: raw counts are left out) |
+| `{iob}`, `{cob}` | insulin and carbohydrates on board as on the Home screen, 2 and 1 decimals (also `{journal_iob}`, `{journal_cob}`); `0.00` / `0.0` when nothing was logged, empty when the app cannot tell |
+| `{temp}` | the sensor's skin temperature in °C with 1 decimal (Sibionics, at most 30 minutes from the reading), else empty |
+| `{battery}` | the transmitter's battery as `87%`, or a Dexcom transmitter's voltage as `3.160 V`; empty when unknown |
 | `{message}` | the rendered message template, only in a webhook body template |
 
 Default Telegram text: `{status_emoji} {value} {unit} {trend_arrow} {time}`.
+
+### Per insulin
+
+Every insulin of the app's catalogue has five placeholders, named after its preset as in JugglucoNG: the
+English preset name in lower case, every other run of characters replaced with `_` (`{fiasp}`,
+`{novorapid_novolog_iob}`, `{lantus_basaglar_semglee_ago}`, `{humalog_mix_50_50_today}`,
+`{rapid_acting_generic}`). The names do not change with the app's language. A logged dose belongs to the
+insulin its notes name, else to the default rapid or basal insulin of Experimental features.
+
+| Placeholder | Value |
+|---|---|
+| `{name}` | units of the last dose |
+| `{name_time}`, `{name_ago}` | its time of day, and the minutes since it |
+| `{name_iob}` | units still to act, from the insulin's own curve |
+| `{name_today}` | units taken since midnight |
+
+Without a dose the first three are empty; the last two read `0`. The curve of each insulin is used for
+`{name_iob}`, so with a single insulin it can differ a little from `{iob}`, which is the value of the Home
+screen.
+
+Treatments are read only for a template that names them, so a message with none of these costs nothing
+extra. The standard webhook body and the InfluxDB points are unchanged: put a placeholder in a body template
+to send these values. A message can then carry insulin and carbohydrate data to the server or chat you set.
 
 ## Storage and privacy
 
@@ -199,6 +226,7 @@ Default Telegram text: `{status_emoji} {value} {unit} {trend_arrow} {time}`.
 | `xDrip/Managers/OutboundApi/OutboundApi.swift` | model, template, trigger, interval, planner, requests, parsers, InfluxDB line protocol and batch planner (`OutboundApiInflux`, `OutboundApiInfluxBatchPlanner`), Keychain store, dispatcher, `OutboundApiManager` |
 | `xDrip/SwiftUIViews/Settings/OutboundApiSettingsView.swift` | the settings screens |
 | `xDrip Tests/OutboundApiTests.swift` | unit tests |
+| `tools/outbound_tokens_reference.py` | Python port of the per-insulin and extra placeholder rules |
 | `tools/influx_line_protocol_reference.py` | Python port of the InfluxDB rules that produced the test numbers |
 | `xDrip/Storyboards/{en,uk}.lproj/SettingsViews.strings` | strings, keys `outbound.*` |
 
@@ -211,8 +239,8 @@ protocol, so the tests use a fake one.
 - The VK and Delta Chat presets.
 - Native InfluxDB 2 (`/api/v2/write`, org and bucket), gzip and `consistency=all`, and a "send history again from a
   date" action for InfluxDB (only the 24 hour backfill after a failed write).
-- JugglucoNG placeholders for insulin, carbs, raw values, battery, temperature, alarms and the
-  journal (`{iob}`, `{cob}`, `{raw*}`, `{battery}`, `{temp}`, `{alarm}` and per-insulin tokens).
+- JugglucoNG placeholders `{auto*}`, `{sensor_gen}`, `{alarm}`, `{journal}` and `{journal_events}`, and its
+  extra fields of the standard body.
 - The timer-based stale and missed message (replaced by the note before the next reading, see above).
 - Automatic retries of a failed send, and an Activity Log entry per send (the result is on the
   destination's screen and in the debug trace).

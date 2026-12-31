@@ -687,6 +687,8 @@
 "experimental.remoteCobTitle" = "Remote COB";
 "experimental.remoteIobAccessibility" = "Insulin on board from the main phone";
 "experimental.remoteCobAccessibility" = "Carbohydrates on board from the main phone";
+"experimental.jsonIobSource" = "From the JSON address";
+"experimental.jsonIobFooter" = "This phone has no treatments of its own to work these out from. They are shown only while the values from the address are under 15 minutes old.";
 "experimental.remoteIobSource" = "From the main phone, through Nightscout";
 "experimental.remoteIobFooter" = "This phone has no treatments of its own to work these out from. They are shown only while the main phone's last upload is under 15 minutes old.";
 "experimental.chartCursor" = "Chart cursor";
@@ -1053,6 +1055,7 @@
 "outbound.headers" = "Headers (optional)";
 "outbound.templateFooter" = "Placeholders, replaced by the reading:";
 "outbound.templateFooter2" = "{value} follows your unit; {mgdl} is always mg/dL and {mmol} always mmol/L. {time} is the time of the reading. {message} is only for a body template.";
+"outbound.insulinTokens" = "Each insulin also has its own, for example %@.";
 "outbound.bodyTemplate" = "Body template (optional)";
 "outbound.bodyHint" = "Empty sends the standard body (schema xdrip.outbound.glucose.v1). A body template is sent as it is, so it must be valid JSON; values are escaped for you, put quotes around text placeholders.";
 "outbound.triggerFooter" = "The interval is counted between readings, so 5 minutes sends every reading of a sensor that reads every 5 minutes; 0 sends every reading. While Power saving applies, at most one reading per 5 minutes is sent, except when glucose is out of range.";
@@ -1742,3 +1745,40 @@
 "experimental.journalCalibration.title" = "Calibrate from journal checks";
 "experimental.journalCalibration.footer" = "A new blood glucose check in the journal opens the calibration prompt with its value.";
 "experimental.journalCalibration.prompt" = "From the journal: %@, measured at %@. Check the value before you confirm.";
+
+/* History file import (Glucy, Juggluco, CSV) */
+"historyImport.title" = "Glucy, Juggluco or CSV file";
+"historyImport.chooseFiles" = "Choose Files";
+"historyImport.formats" = "History exported by Glucy or Juggluco, or a CSV with date, time and glucose columns.";
+"historyImport.count" = "Count";
+"historyImport.range" = "Range";
+"historyImport.skip" = "Do not import";
+"historyImport.labels" = "Juggluco Labels";
+"historyImport.labelsFooter" = "Exercise amounts are taken as minutes.";
+"historyImport.unsupported" = "Blood pressure and temp basal";
+"historyImport.localOnly" = "Imported data is not sent to Nightscout or Loop.";
+"historyImport.recentInsulin" = "Recent insulin doses count toward insulin on board.";
+"historyImport.nightscoutFirst" = "If you use Nightscout, set it up first, so its entries are not added twice.";
+"historyImport.done" = "Import Finished";
+"historyImport.alreadyThere" = "Already in the App";
+"historyImport.tooOld" = "Older Than Retention";
+"historyImport.tooOldFooter" = "Raise the retention period under Manage Data to keep older history.";
+"historyImport.nothing" = "There is nothing to import in these files.";
+"historyImport.unreadable" = "%@ has no columns the app can read.";
+"settingsviews_jsonFollowerSectionAddress" = "Address";
+"settingsviews_jsonFollowerAddress" = "Web Address";
+"settingsviews_jsonFollowerHeaders" = "Headers (optional)";
+"settingsviews_jsonFollowerHeadersHint" = "One per line, for example Authorization: Bearer …";
+"settingsviews_jsonFollowerFormat" = "Answer Format";
+"settingsviews_jsonFollowerFormatJson" = "JSON";
+"settingsviews_jsonFollowerFormatText" = "GlucoWatch Text";
+"settingsviews_jsonFollowerInterval" = "Check Every";
+"settingsviews_jsonFollowerSeconds" = "%d s";
+"settingsviews_jsonFollowerCheck" = "Check Now";
+"settingsviews_jsonFollowerCheckResult" = "Readings: %1$d. Newest %2$@ at %3$@.";
+"settingsviews_jsonFollowerInvalidAddress" = "This is not a web address.";
+"settingsviews_jsonFollowerNotConfigured" = "Enter the address the app should ask.";
+"settingsviews_jsonFollowerNoReadings" = "The answer has no glucose readings.";
+"settingsviews_jsonFollowerUnreadable" = "The answer could not be read as JSON.";
+"settingsviews_jsonFollowerHttpError" = "The server answered %1$d. %2$@";
+"settingsviews_jsonFollowerEditorFooter" = "The app sends a GET request to this address and takes over the glucose readings of the last day. The address and headers may carry a token, so they are kept in the Keychain of this iPhone and are not part of backups. Plain http works only for devices in your local network; a server on the internet needs https.";

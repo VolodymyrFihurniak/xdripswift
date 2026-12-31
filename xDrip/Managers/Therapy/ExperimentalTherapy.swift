@@ -3146,7 +3146,10 @@ struct ExperimentalRemoteIob: Equatable, Sendable {
 /// The newest `ExperimentalRemoteIob` a poll has found. Held in memory only: a restart starts with
 /// none and the next poll fills it.
 final class ExperimentalRemoteIobStore: @unchecked Sendable {
+    /// What the Nightscout follower's devicestatus poll found.
     static let shared = ExperimentalRemoteIobStore()
+    /// What the JSON address follower's last answer carried. Kept apart, so that neither clears the other.
+    static let jsonFollower = ExperimentalRemoteIobStore()
 
     private let lock = NSLock()
     private var latest: ExperimentalRemoteIob?
@@ -3187,11 +3190,27 @@ final class ExperimentalRemoteIobStore: @unchecked Sendable {
     }
 }
 
+extension ExperimentalRemoteIob {
+    /// The insulin and carbs an answer of the JSON address follower carried; without IOB there is nothing to show.
+    init?(jsonFollower: JsonFollowerIob) {
+        guard let iob = jsonFollower.iob, Self.unitsRange.contains(iob) else { return nil }
+        self.init(iob: iob,
+                  eiob: jsonFollower.eiob.flatMap { Self.unitsRange.contains($0) ? $0 : nil },
+                  cob: jsonFollower.cob.flatMap { Self.gramsRange.contains($0) ? $0 : nil },
+                  date: jsonFollower.date)
+    }
+}
+
 extension DataFlowPolicy {
     /// This phone reads its glucose from Nightscout and neither follows an AID's status (which owns
     /// IOB and COB) nor takes pump data from CareLink, and the user turned the follow switch on.
     func showsRemoteIob(enabled: Bool) -> Bool {
         enabled && importsGlucoseFromNightscout && !importsStatusFromNightscout && !importsTherapyFromCareLink
+    }
+
+    /// The same for the sender's numbers in the answer of a JSON address, which need no switch of their own.
+    var showsJSONAddressIob: Bool {
+        importsGlucoseFromJSONAddress && !importsStatusFromNightscout && !importsTherapyFromCareLink
     }
 
     /// The same settings with no remote therapy source: only treatments logged on this phone count.

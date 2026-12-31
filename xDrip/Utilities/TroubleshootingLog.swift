@@ -64,6 +64,7 @@ enum TroubleshootingLogSource: String, Codable {
     case medtrumEasyView
     case calendar
     case careLink
+    case jsonAddress
 
     /// Converts the persisted follower selection to its safe troubleshooting equivalent.
     init(_ followerSource: FollowerDataSourceType) {
@@ -75,6 +76,7 @@ enum TroubleshootingLogSource: String, Codable {
         case .medtrumEasyView: self = .medtrumEasyView
         case .calendar: self = .calendar
         case .careLink: self = .careLink
+        case .jsonURL: self = .jsonAddress
         }
     }
 
@@ -237,6 +239,7 @@ enum TroubleshootingLogSource: String, Codable {
         case .medtrumEasyView: return "Medtrum EasyView"
         case .calendar: return "Shared Calendar"
         case .careLink: return "CareLink"
+        case .jsonAddress: return "JSON address"
         }
     }
 
@@ -252,7 +255,7 @@ enum TroubleshootingLogSource: String, Codable {
     var isFollowerSource: Bool {
         switch self {
         case .nightscout, .libreLinkUp, .libreLinkUpRussia, .dexcomShare,
-             .medtrumEasyView, .calendar, .careLink:
+             .medtrumEasyView, .calendar, .careLink, .jsonAddress:
             return true
         case .dexcom, .dexcomG5, .dexcomG6, .dexcomOne, .dexcomG7, .dexcomOnePlus,
              .dexcomStelo, .miaoMiao, .bubble, .libre3, .libre2, .libre2Gen2, .libre2PlusGen2, .libre2EU, .libre2PlusEU,
@@ -266,6 +269,80 @@ enum TroubleshootingAppActivity: String, Codable {
     case started
     case terminated
 }
+
+// MARK: - How a run ended
+
+/// Why the previous run of the app ended without closing.
+enum TroubleshootingRunEndCause: String, Codable {
+    case phoneRestarted
+    case appUpdated
+    /// iOS stopped it (memory, hang), it crashed, or it was swiped away while suspended: iOS does not say which.
+    case unexplained
+}
+
+/// The abnormal exits iOS counted in one reporting period, foreground and background added up. Counts only.
+struct TroubleshootingExitCounts: Codable, Equatable {
+    var memoryLimit = 0
+    var memoryPressure = 0
+    var watchdog = 0
+    var cpuLimit = 0
+    var crash = 0
+    var abnormal = 0
+    var lockedFile = 0
+    var backgroundTaskTimeout = 0
+
+    /// The reasons that explain a gap in readings come first.
+    private var reasons: [(count: Int, label: String)] {
+        [(memoryLimit, "over the app memory limit"), (memoryPressure, "iOS freeing memory"),
+         (watchdog, "not responding"), (cpuLimit, "too much CPU in the background"),
+         (lockedFile, "holding a file lock while suspended"), (backgroundTaskTimeout, "a background task ran too long"),
+         (crash, "crash"), (abnormal, "another abnormal exit")]
+    }
+
+    var total: Int { reasons.reduce(0) { $0 + $1.count } }
+    var isEmpty: Bool { total == 0 }
+    var summary: String { reasons.filter { $0.count > 0 }.map { "\($0.count) × \($0.label)" }.joined(separator: ", ") }
+}
+
+/// The English sentences of the Activity Log about how the app ended, froze or restarted.
+enum TroubleshootingRunText {
+    static func duration(_ seconds: TimeInterval) -> String {
+        guard seconds >= 60 else { return "less than a minute" }
+        let minutes = Int((seconds / 60).rounded())
+        guard minutes >= 60 else { return "about \(minutes) min" }
+        let rest = minutes % 60
+        return rest == 0 ? "about \(minutes / 60) h" : "about \(minutes / 60) h \(rest) min"
+    }
+
+    static func previousRun(cause: TroubleshootingRunEndCause, since: String, gap: TimeInterval) -> String {
+        let activity = "Last activity: \(since), \(duration(gap)) before this start."
+        switch cause {
+        case .phoneRestarted:
+            return "The phone restarted. \(activity)"
+        case .appUpdated:
+            return "The app was updated. \(activity)"
+        case .unexplained:
+            return "The app ended without being closed: iOS may have stopped it (for example to free memory), "
+                + "it may have crashed, or it was swiped away. \(activity)"
+        }
+    }
+
+    static func exits(_ counts: TroubleshootingExitCounts, from: String, to: String) -> String {
+        "iOS report, \(from) to \(to): the app was ended \(times(counts.total)): \(counts.summary)."
+    }
+
+    static func hangs(count: Int, longestSeconds: Double, from: String, to: String) -> String {
+        let longest = String(format: "%.1f s", longestSeconds)
+        return "iOS report, \(from) to \(to): the app froze \(times(count)), "
+            + (count == 1 ? "for \(longest)." : "the longest for \(longest).")
+    }
+
+    private static func times(_ count: Int) -> String {
+        count == 1 ? "1 time" : "\(count) times"
+    }
+}
+
+// MARK: - Bluetooth activity
 
 /// Bluetooth states deliberately refer only to "the configured device".
 /// Peripheral names, serial numbers and transmitter identifiers must remain in developer tracing.
@@ -987,6 +1064,12 @@ enum TroubleshootingIntegrationActivity: Codable, Equatable {
 enum TroubleshootingLogKind: Codable, Equatable {
     /// App lifecycle only. No scene, window or process diagnostics are retained.
     case app(TroubleshootingAppActivity)
+    /// The previous run ended without closing. `lastActivity` is when it last did something, `timestamp` of the entry the next start.
+    case previousRunEnded(cause: TroubleshootingRunEndCause, lastActivity: Date)
+    /// Abnormal exits that iOS counted in one reporting period (MetricKit), recorded when the report arrives.
+    case systemExits(TroubleshootingExitCounts, from: Date, to: Date)
+    /// Freezes of the main thread that iOS measured in one reporting period (MetricKit).
+    case systemHangs(count: Int, longestSeconds: Double, from: Date, to: Date)
     /// Bluetooth state without a peripheral name or identifier.
     case bluetooth(TroubleshootingBluetoothActivity)
     /// A successful user-initiated Add scan, including the bounded Bluetooth advertising name.
@@ -1864,7 +1947,8 @@ final class TroubleshootingLogStore {
                 // Keep the user's submission and each deduplicated transmitter transition visible.
                 result.append(entry)
 
-            case .heartbeatReceived, .configuration, .dataManagement, .glucoseManagement, .treatment, .novoPen:
+            case .heartbeatReceived, .configuration, .dataManagement, .glucoseManagement, .treatment, .novoPen,
+                 .previousRunEnded, .systemExits, .systemHangs:
                 // Each heartbeat is evidence that the transmitter/app link was alive at that moment.
                 // Configuration, reading-management and treatment rows are explicit user changes.
                 // None is timer-derived polling noise, so every occurrence is meaningful and retained
@@ -2228,6 +2312,19 @@ struct TroubleshootingLogReportBuilder {
             case .started: return "App started."
             case .terminated: return "App was closed."
             }
+
+        case let .previousRunEnded(cause, lastActivity):
+            return TroubleshootingRunText.previousRun(cause: cause, since: measurementTimeText(lastActivity, recordedAt: entry.timestamp),
+                                                      gap: entry.timestamp.timeIntervalSince(lastActivity))
+
+        case let .systemExits(counts, from, to):
+            return TroubleshootingRunText.exits(counts, from: shortDateTimeFormatter.string(from: from),
+                                                to: shortDateTimeFormatter.string(from: to))
+
+        case let .systemHangs(count, longestSeconds, from, to):
+            return TroubleshootingRunText.hangs(count: count, longestSeconds: longestSeconds,
+                                                from: shortDateTimeFormatter.string(from: from),
+                                                to: shortDateTimeFormatter.string(from: to))
 
         case let .bluetooth(activity):
             switch activity {

@@ -101,15 +101,24 @@ final class TherapyMetricsManager {
         return "\(version)-\(UserDefaults.standard.nightscoutTreatmentsUpdateCounter)-\(policy.therapyDataSource.rawValue)-\(policy.nightscoutFollowType.rawValue)-\(settings)"
     }
 
-    /// - Parameter includesRemoteIob: Home only. The IOB and COB another phone uploaded to Nightscout
-    ///   (`ExperimentalRemoteIob`) may stand in for a phone with no treatments of its own. Every
-    ///   other consumer (watch, widgets, Live Activity, chart) leaves it off and never sees them.
+    /// - Parameter includesRemoteIob: Home only. The IOB and COB another phone uploaded to Nightscout, or the
+    ///   ones in the answer of a JSON address (`ExperimentalRemoteIob`), may stand in for a phone with no
+    ///   treatments of its own. Every other consumer (watch, widgets, Live Activity, chart) leaves it off and
+    ///   never sees them.
     func snapshot(at date: Date = .now, external: AIDStatus? = nil, historical: Bool = false, includesRemoteIob: Bool = false) -> TherapyMetricsSnapshot {
         let policy = UserDefaults.standard.dataFlowPolicy
         let settings = TherapyModelSettings(defaults: .standard)
         let status = historical ? external : externalStatus?() ?? external
-        let remoteIob = includesRemoteIob && !historical && UserDefaults.standard.experimentalNightscoutIobFollow
-            ? ExperimentalRemoteIobStore.shared.fresh(at: date) : nil
+        // The store of the current follower only: the JSON address answer carries the numbers itself, Nightscout's
+        // are read behind their own switch.
+        var remoteIob: ExperimentalRemoteIob?
+        if includesRemoteIob && !historical {
+            if policy.importsGlucoseFromJSONAddress {
+                remoteIob = ExperimentalRemoteIobStore.jsonFollower.fresh(at: date)
+            } else if UserDefaults.standard.experimentalNightscoutIobFollow {
+                remoteIob = ExperimentalRemoteIobStore.shared.fresh(at: date)
+            }
+        }
         let needsInputs = policy.externalIOBSource == nil || policy.externalCOBSource == nil
         let currentDate = Date()
         let window = TherapyModelSettings.visibilityInterval
@@ -119,6 +128,25 @@ final class TherapyMetricsManager {
             to: currentDate, policy: policy, settings: settings) : []
         return Self.resolve(at: date, external: status, policy: policy, settings: settings, entries: entries,
             currentDate: currentDate, recentEntries: recentEntries, remoteIob: remoteIob)
+    }
+
+    /// The snapshot with the treatments already read. `snapshot` answers "not read yet" on the main
+    /// thread and reads in the background, which is right for a screen that redraws but not for a
+    /// message that is sent once. Remote IOB and COB (`ExperimentalRemoteIob`) are not included.
+    @MainActor
+    func snapshotAfterReading(at date: Date = .now) async -> TherapyMetricsSnapshot {
+        let policy = UserDefaults.standard.dataFlowPolicy
+        let settings = TherapyModelSettings(defaults: .standard)
+        let status = externalStatus?()
+        var entries: [TherapyTreatment]? = []
+        if policy.externalIOBSource == nil || policy.externalCOBSource == nil {
+            let start = date.addingTimeInterval(-TherapyModelSettings.visibilityInterval)
+            entries = await withCheckedContinuation { continuation in
+                // off the main thread `treatments` waits for Core Data
+                inputQueue.async { continuation.resume(returning: self.treatments(from: start, to: date, policy: policy, settings: settings)) }
+            }
+        }
+        return Self.resolve(at: date, external: status, policy: policy, settings: settings, entries: entries)
     }
 
     static func resolve(at date: Date, external status: AIDStatus?, policy: DataFlowPolicy, settings: TherapyModelSettings, entries: [TherapyTreatment]?, currentDate: Date? = nil, recentEntries: [TherapyTreatment]? = [], remoteIob: ExperimentalRemoteIob? = nil) -> TherapyMetricsSnapshot {
@@ -142,7 +170,7 @@ final class TherapyMetricsManager {
         // from one document. Only a confirmed empty treatment window counts: a pending or failed read
         // is not proof, and a phone that has treatments keeps its own IOB and COB, so a remote value
         // never sits beside a local one (nor beside the chart's local curves).
-        if let remoteIob, remoteIob.isFresh(at: date), policy.showsRemoteIob(enabled: true),
+        if let remoteIob, remoteIob.isFresh(at: date), policy.showsRemoteIob(enabled: true) || policy.showsJSONAddressIob,
            policy.externalIOBSource == nil, policy.externalCOBSource == nil,
            result.iob.source == .local, result.iob.reason == .noTreatments,
            result.cob.source == .local, result.cob.reason == .noTreatments {

@@ -467,6 +467,8 @@ private struct NightscoutImportedTreatment: Sendable {
 final class NightscoutImportService: @unchecked Sendable {
     /// Imported IDs are namespaced so live Nightscout upload can avoid echoing downloaded entries back.
     static let importedBgReadingIDPrefix = "nightscout-import:"
+    /// Readings from a history file (Glucy, Juggluco, CSV). Like downloaded ones, they are not sent to Nightscout or Loop.
+    static let fileImportedBgReadingIDPrefix = "file-import:"
 
     private static let outerChunkDuration: TimeInterval = 24 * 60 * 60
     private static let minimumSubdivisionDuration: TimeInterval = 5 * 60
@@ -515,7 +517,7 @@ final class NightscoutImportService: @unchecked Sendable {
     }
 
     static func isImportedBgReadingID(_ id: String) -> Bool {
-        id.hasPrefix(importedBgReadingIDPrefix)
+        id.hasPrefix(importedBgReadingIDPrefix) || id.hasPrefix(fileImportedBgReadingIDPrefix)
     }
 
     /// Downloads and merge-fills only the supplied BG intervals.

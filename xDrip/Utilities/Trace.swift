@@ -97,6 +97,9 @@ func trace(
         TroubleshootingLogStore.shared.record(troubleshooting)
     }
 
+    // Every trace shows that the app is running, which the next start uses to say how this run ended.
+    AppRunMonitor.shared.noteActivity()
+
     traceOutputLock.lock()
     defer { traceOutputLock.unlock() }
     
@@ -355,6 +358,13 @@ class Trace {
                 type: .info,
                 troubleshooting: .standard(.app(.started))
             )
+
+            if let end = AppRunMonitor.shared.takePreviousRunEnd() {
+                trace("previous run ended without closing: %{public}@, last activity %{public}@", log: log,
+                      category: ConstantsLog.debuglogging, type: .info,
+                      troubleshooting: .standard(.previousRunEnded(cause: end.cause, lastActivity: end.lastActivity)),
+                      end.cause.rawValue, end.lastActivity.description)
+            }
         }
         
     }

@@ -912,6 +912,8 @@
 "experimental.remoteCobTitle" = "Віддалений COB";
 "experimental.remoteIobAccessibility" = "Активний інсулін з основного телефона";
 "experimental.remoteCobAccessibility" = "Активні вуглеводи з основного телефона";
+"experimental.jsonIobSource" = "З JSON-адреси";
+"experimental.jsonIobFooter" = "На цьому телефоні немає власних записів лікування, з яких це можна обчислити. Значення показуються, лише поки дані з адреси молодші за 15 хвилин.";
 "experimental.remoteIobSource" = "З основного телефона через Nightscout";
 "experimental.remoteIobFooter" = "На цьому телефоні немає власних записів лікування, з яких це можна обчислити. Значення показуються, лише поки останнє відвантаження основного телефона молодше за 15 хвилин.";
 
@@ -1082,6 +1084,23 @@
 "settingsviews_followerLogIn" = "Увійти";
 "settingsviews_followerLogOut" = "Вийти";
 "settingsviews_followerRefresh" = "Оновити";
+"settingsviews_jsonFollowerSectionAddress" = "Адреса";
+"settingsviews_jsonFollowerAddress" = "Вебадреса";
+"settingsviews_jsonFollowerHeaders" = "Заголовки (необов’язково)";
+"settingsviews_jsonFollowerHeadersHint" = "Кожен з нового рядка, наприклад Authorization: Bearer …";
+"settingsviews_jsonFollowerFormat" = "Формат відповіді";
+"settingsviews_jsonFollowerFormatJson" = "JSON";
+"settingsviews_jsonFollowerFormatText" = "Текст GlucoWatch";
+"settingsviews_jsonFollowerInterval" = "Перевіряти кожні";
+"settingsviews_jsonFollowerSeconds" = "%d с";
+"settingsviews_jsonFollowerCheck" = "Перевірити зараз";
+"settingsviews_jsonFollowerCheckResult" = "Показів: %1$d. Найновіший %2$@ о %3$@.";
+"settingsviews_jsonFollowerInvalidAddress" = "Це не вебадреса.";
+"settingsviews_jsonFollowerNotConfigured" = "Введіть адресу, яку застосунок має опитувати.";
+"settingsviews_jsonFollowerNoReadings" = "У відповіді немає показів глюкози.";
+"settingsviews_jsonFollowerUnreadable" = "Відповідь не вдалося прочитати як JSON.";
+"settingsviews_jsonFollowerHttpError" = "Сервер відповів %1$d. %2$@";
+"settingsviews_jsonFollowerEditorFooter" = "Застосунок надсилає на цю адресу запит GET і переносить покази глюкози за останню добу. Адреса та заголовки можуть містити токен, тому зберігаються у Звʼязці ключів цього iPhone й не потрапляють у резервні копії. Звичайний http працює лише для пристроїв у вашій локальній мережі; серверу в інтернеті потрібен https.";
 "settingsviews_followerNotConfigured" = "Не налаштовано";
 "settingsviews_followerLogInRequired" = "Потрібно увійти";
 "settingsviews_followerAcceptTerms" = "Прийняти умови";
@@ -1524,6 +1543,7 @@
 "outbound.headers" = "Заголовки (необов'язково)";
 "outbound.templateFooter" = "Заповнювачі, які замінюються показником:";
 "outbound.templateFooter2" = "{value} відповідає вашій одиниці; {mgdl} завжди в мг/дл, а {mmol} завжди в ммоль/л. {time} — час показника. {message} лише для шаблону тіла.";
+"outbound.insulinTokens" = "Кожен інсулін має й власні заповнювачі, наприклад %@.";
 "outbound.bodyTemplate" = "Шаблон тіла (необов'язково)";
 "outbound.bodyHint" = "Порожній шаблон надсилає стандартне тіло (схема xdrip.outbound.glucose.v1). Шаблон тіла надсилається як є, тож має бути коректним JSON; значення екрануються автоматично, текстові заповнювачі беріть у лапки.";
 "outbound.triggerFooter" = "Інтервал рахується між показниками, тож 5 хвилин надсилає кожен показник сенсора, що передає раз на 5 хвилин; 0 надсилає кожен показник. Коли діє режим економії, надсилається щонайбільше один показник на 5 хвилин, окрім випадків, коли глюкоза поза діапазоном.";
@@ -2214,3 +2234,23 @@
 "experimental.journalCalibration.title" = "Калібрування з журналу";
 "experimental.journalCalibration.footer" = "Нове вимірювання з пальця в журналі відкриває вікно калібрування з його значенням.";
 "experimental.journalCalibration.prompt" = "З журналу: %@, виміряно о %@. Перевірте значення, перш ніж підтвердити.";
+
+/* History file import (Glucy, Juggluco, CSV) */
+"historyImport.title" = "Файл Glucy, Juggluco або CSV";
+"historyImport.chooseFiles" = "Вибрати файли";
+"historyImport.formats" = "Історія, експортована з Glucy чи Juggluco, або CSV зі стовпцями дати, часу та глюкози.";
+"historyImport.count" = "Кількість";
+"historyImport.range" = "Діапазон";
+"historyImport.skip" = "Не імпортувати";
+"historyImport.labels" = "Мітки Juggluco";
+"historyImport.labelsFooter" = "Кількість для тренувань вважається хвилинами.";
+"historyImport.unsupported" = "Тиск і тимчасовий базал";
+"historyImport.localOnly" = "Імпортовані дані не надсилаються в Nightscout і Loop.";
+"historyImport.recentInsulin" = "Недавні дози інсуліну враховуються в активному інсуліні.";
+"historyImport.nightscoutFirst" = "Якщо користуєтесь Nightscout, спершу налаштуйте його, щоб записи не задвоїлися.";
+"historyImport.done" = "Імпорт завершено";
+"historyImport.alreadyThere" = "Вже є в застосунку";
+"historyImport.tooOld" = "Старші за термін зберігання";
+"historyImport.tooOldFooter" = "Щоб зберегти старішу історію, збільште термін зберігання в «Керуванні даними».";
+"historyImport.nothing" = "У цих файлах немає чого імпортувати.";
+"historyImport.unreadable" = "У файлі %@ немає стовпців, які застосунок уміє читати.";

@@ -116,6 +116,8 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
     case sharedCalendarFollower
     case careLinkFollower
     case medtrumEasyViewFollower
+    /// A section of the fork's feature guide: upstream has no page for this follower.
+    case jsonAddressFollower
 
     // Sensors this fork adds. The upstream documentation does not cover them, so their help opens
     // the sensor guide in this repository (`docs/user-guide/sensors.md`).
@@ -130,17 +132,17 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
     case sibionicsGs3China
     case sibionicsGs1Pro
 
-    /// Whether the topic is a section of the fork's sensor guide on GitHub rather than a Read the Docs page.
-    var isForkSensorGuide: Bool {
+    /// Whether the topic is a section of the fork's guide on GitHub rather than a Read the Docs page.
+    var isForkGuide: Bool {
         switch self {
-        case .sibionics, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China, .sibionicsGs1Pro:
+        case .sibionics, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China, .sibionicsGs1Pro, .jsonAddressFollower:
             return true
         default:
             return false
         }
     }
 
-    /// The case-sensitive documentation path relative to `/en/latest/`, or, for the fork's sensor
+    /// The case-sensitive documentation path relative to `/en/latest/`, or, for the fork's
     /// guide, relative to the repository root.
     ///
     /// Paths deliberately end in `/` because Read the Docs serves these pages as directories.
@@ -233,6 +235,8 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
             return "connect/medtrumEasyView/"
         case .sibionics, .iCan, .aiDex, .anytime, .mq, .ottai, .careSensAir, .smartGuide, .sibionicsGs3China, .sibionicsGs1Pro:
             return "docs/user-guide/sensors.md"
+        case .jsonAddressFollower:
+            return "docs/user-guide/features.md"
         }
     }
 
@@ -274,6 +278,8 @@ enum OnlineHelpTopic: CaseIterable, Hashable {
             return "sibionics-gs3-china"
         case .sibionicsGs1Pro:
             return "sibionics-gs1-pro"
+        case .jsonAddressFollower:
+            return "json-address-follower"
         default:
             return nil
         }
@@ -326,7 +332,7 @@ enum OnlineHelp {
     ) -> URL? {
         // The fork's guide is a GitHub page and is opened directly: the translation preference
         // covers Read the Docs only.
-        if topic.isForkSensorGuide {
+        if topic.isForkGuide {
             var guide = URLComponents()
             guide.scheme = scheme
             guide.host = forkGuideHost
@@ -465,6 +471,8 @@ extension FollowerDataSourceType {
             return .sharedCalendarFollower
         case .careLink:
             return .careLinkFollower
+        case .jsonURL:
+            return .jsonAddressFollower
         }
     }
 }
