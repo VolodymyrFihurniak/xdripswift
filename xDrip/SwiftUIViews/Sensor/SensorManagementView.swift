@@ -947,6 +947,10 @@ struct SensorManagementView: View {
             )
         case .notPermitted:
             return Texts_HomeView.sensorManagementCalibrationNotPermitted
+        case .completed:
+            return Texts_HomeView.sensorManagementCalibrationCompletedShort
+        case let .failed(message):
+            return message
         }
     }
 

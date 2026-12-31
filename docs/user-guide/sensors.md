@@ -39,6 +39,9 @@ Sibionics has its own [calibration methods](../sibionics2-troubleshooting.md#cal
 For iCan, AiDex, Anytime, Ottai, CareSens Air, Sibionics GS3 China and Sibionics GS1 Pro a fingerstick entered with the calibration button
 shifts the sensor's value inside the app; nothing is written to the sensor. MQ and SmartGuide are
 different, see their sections.
+For iCan, AiDex, Anytime, Ottai, CareSens Air and Sibionics GS3 China a fingerstick entered with the calibration button
+shifts the sensor's value inside the app; nothing is written to the sensor, unless an AiDex sensor is set to
+[calibrate in the sensor](#aidex). MQ and SmartGuide are different, see their sections.
 
 To calibrate, press and hold the sensor button at the top of **Home**. To remove a calibration, tap
 the sensor button, open the entry under **Calibration History** and swipe the calibration away
@@ -108,7 +111,10 @@ Details: [iCan](../ican.md).
 - If iOS asks to pair, accept.
 - Sensors advertised as `AiDEX F-…` cannot be used: they need a key from the manufacturer's online
   service.
-- A missed stretch is fetched afterwards, up to 24 hours back.
+- A missed stretch is fetched afterwards, from anywhere in the sensor's session.
+- **Calibrate in the sensor** (sensor screen under **Devices**, off by default) writes each fingerstick into the sensor
+  instead. It cannot be taken back, and the switch stays on until a new session.
+- **Reset sensor** (same screen, older firmware only) erases the sensor and starts a new session.
 
 Details: [AiDex](../aidex.md).
 
@@ -137,7 +143,11 @@ Accuracy has never been compared with a reference. Details: [MQ](../mq.md).
 
 ## Ottai
 
-- **The sensor must already be activated** with the manufacturer's app.
+- A sensor activated with the manufacturer's app works as it is. A **new** sensor can instead be activated
+  from its device screen (**Activate the new sensor**); this cannot be undone and has not been tried on a
+  real sensor.
+- If a new sensor does not show up, try **Wake the sensor with NFC** (in the **Sensor material** section)
+  before you scan.
 - **You need the sensor material:** the keys and coefficients of your sensor, in the JSON format that
   JugglucoNG exports. Copy it, then use **Import from clipboard** in the **Sensor material** section
   before you scan. This app cannot obtain it for you.

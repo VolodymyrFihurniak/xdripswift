@@ -286,6 +286,7 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         let date: Date
         let mgdl: Float
         let live: Bool
+        let temperatureC: Float
     }
 
     // MARK: - timing and limits (JugglucoNG `AnytimeBleManager` constants)
@@ -2104,7 +2105,8 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         if live {
             logLine("Reading id \(output.glucoseId), \(output.mgdl) mg/dL, source \(output.source), \(String(format: "%.2f", output.iwNa)) nA")
         }
-        deliveryBuffer.append(SampleToDeliver(date: Date(timeIntervalSince1970: Double(sampleMs) / 1000), mgdl: output.mgdl, live: live))
+        deliveryBuffer.append(SampleToDeliver(date: Date(timeIntervalSince1970: Double(sampleMs) / 1000), mgdl: output.mgdl, live: live,
+                                              temperatureC: output.temperatureC))
         return true
     }
 
@@ -2113,6 +2115,12 @@ class CGMAnytimeTransmitter: BluetoothTransmitter, CGMTransmitter {
         let samples = deliveryBuffer
         deliveryBuffer.removeAll()
         guard let newest = samples.max(by: { $0.date < $1.date }) else { return }
+        if let address = deviceAddress {
+            SibionicsSkinTemperatureStore.record(
+                samples.compactMap { SibionicsSkinTemperatureStore.sample(date: $0.date, celsius: Double($0.temperatureC)) },
+                for: address
+            )
+        }
 
         let now = Date()
         let startDate: Date? = sensorStartMs > 0 ? Date(timeIntervalSince1970: Double(sensorStartMs) / 1000) : nil

@@ -1317,6 +1317,17 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         )
     }
 
+    /// The last skin temperature the sensor at `address` reported, and how long ago.
+    private func skinTemperatureRow(id: String, address: String) -> BluetoothPeripheralDetailRow {
+        row(
+            id: id,
+            title: Texts_BluetoothPeripheralView.sibionicsSkinTemperature,
+            detail: SibionicsSkinTemperatureStore.latest(for: address).map {
+                "\(SibionicsSkinTemperatureStore.text($0.celsius)) · \(RelativeDateTimeFormatter().localizedString(for: $0.date, relativeTo: Date()))"
+            } ?? Texts_BluetoothPeripheralView.sibionicsNotReported
+        )
+    }
+
     /// What the sensor reported about itself: battery, Device Information, and the wire protocol
     /// and registration key group that produced readings.
     private func sibionicsDeviceInfoSection(address: String, isSibionics1: Bool) -> BluetoothPeripheralDetailSection {
@@ -1340,14 +1351,7 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
             detailIndicator: battery.map { SettingsIndicator(color: $0.percentage <= 10 ? Color.red : $0.percentage <= 25 ? Color.orange : Color.green) }
         )) }
         // The sensor's own thermometer, from the minutes it reported (display only).
-        let skinTemperature = SibionicsSkinTemperatureStore.latest(for: address)
-        rows.append(row(
-            id: "sibionics-skin-temperature",
-            title: Texts_BluetoothPeripheralView.sibionicsSkinTemperature,
-            detail: skinTemperature.map {
-                "\(SibionicsSkinTemperatureStore.text($0.celsius)) · \(RelativeDateTimeFormatter().localizedString(for: $0.date, relativeTo: Date()))"
-            } ?? Texts_BluetoothPeripheralView.sibionicsNotReported
-        ))
+        rows.append(skinTemperatureRow(id: "sibionics-skin-temperature", address: address))
         let fields: [(Sibionics2DeviceStatus.Field, String)] = [
             (.modelNumber, Texts_BluetoothPeripheralView.sibionicsModel),
             (.firmwareRevision, Texts_BluetoothPeripheralView.sibionicsFirmware),
@@ -4149,6 +4153,12 @@ private extension BluetoothPeripheralDetailState {
             )
         ])
 
+        // only history records carry it, so the row appears once one has
+        let address = bluetoothPeripheral.blePeripheral.address
+        if SibionicsSkinTemperatureStore.latest(for: address) != nil {
+            rows.append(skinTemperatureRow(id: "ican-skin-temperature", address: address))
+        }
+
         return [
             BluetoothPeripheralDetailSection(
                 id: "ican",
@@ -4204,6 +4214,7 @@ private extension BluetoothPeripheralDetailState {
             row(id: "aidex-session-start", title: Texts_BluetoothPeripheralView.aiDexSessionStart, detail: state.sensorStartDate?.formatted()),
             row(id: "aidex-expected-end", title: Texts_BluetoothPeripheralView.aiDexExpectedEnd, detail: expectedEnd?.formatted()),
             row(id: "aidex-battery", title: Texts_BluetoothPeripheralView.aiDexBattery, detail: batteryDetail),
+            skinTemperatureRow(id: "aidex-skin-temperature", address: address),
             row(
                 id: "aidex-last-reading",
                 title: Texts_BluetoothPeripheralView.aiDexLastReading,
@@ -4218,14 +4229,99 @@ private extension BluetoothPeripheralDetailState {
             )
         ]
 
+        var actionRows = [
+            toggleRow(
+                id: "aidex-calibrate-in-sensor",
+                title: Texts_BluetoothPeripheralView.aiDexCalibrateInSensor,
+                isOn: state.calibratesInSensor == true,
+                // Once the sensor may hold a value, xDrip's own calibrations must not be applied on top of it.
+                isEnabled: state.sensorCalibrationLocked != true && state.calibrationOutcome != .sent,
+                setValue: { [weak self] isOn in
+                    self?.setAiDexCalibratesInSensor(isOn, for: bluetoothPeripheral)
+                }
+            )
+        ]
+
+        if AiDexResetPolicy.supportsLifecycleReset(firmwareVersion: state.firmware) {
+            actionRows.append(row(
+                id: "aidex-reset",
+                title: Texts_BluetoothPeripheralView.aiDexReset,
+                showsDisclosure: true,
+                action: { [weak self] in
+                    self?.confirmAiDexReset(for: bluetoothPeripheral)
+                }
+            ))
+        }
+
         return [
             BluetoothPeripheralDetailSection(
                 id: "aidex",
                 title: Texts_BluetoothPeripheralView.aiDexSectionTitle,
                 footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
                 rows: rows
-            )
+            ),
+            BluetoothPeripheralDetailSection(id: "aidex-actions", title: nil, rows: actionRows)
         ]
+    }
+
+    /// Switching on asks first: what is written into the sensor cannot be taken back. Switching off is immediate.
+    func setAiDexCalibratesInSensor(_ isOn: Bool, for bluetoothPeripheral: BluetoothPeripheral) {
+        let address = bluetoothPeripheral.blePeripheral.address
+        let apply = { [weak self] in
+            AiDexDeviceStore.setCalibratesInSensor(isOn, address: address)
+            // The calibrator depends on this switch.
+            self?.bluetoothPeripheralManager?.cgmConfigurationDidChange(for: bluetoothPeripheral)
+            self?.refresh()
+        }
+
+        guard isOn else {
+            apply()
+            return
+        }
+
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.aiDexCalibrateInSensor,
+            message: Texts_BluetoothPeripheralView.aiDexCalibrateInSensorMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.aiDexCalibrateInSensorTurnOn,
+            primaryAction: apply,
+            secondaryButtonTitle: Texts_Common.Cancel,
+            secondaryAction: { [weak self] in
+                self?.refresh()
+            }
+        )
+    }
+
+    /// Asks before the sensor is told to erase itself, then says what it answered.
+    func confirmAiDexReset(for bluetoothPeripheral: BluetoothPeripheral) {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.aiDexReset,
+            message: Texts_BluetoothPeripheralView.aiDexResetMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.aiDexReset,
+            primaryAction: { [weak self] in
+                guard let self = self else { return }
+                let show: (AiDexResetResult) -> Void = { [weak self] result in
+                    // The alert view clears `pendingAlert` right after the button action, so the result is
+                    // shown on a later turn of the main queue.
+                    DispatchQueue.main.async { [weak self] in
+                        self?.pendingAlert = BluetoothPeripheralDetailAlert(
+                            title: Texts_BluetoothPeripheralView.aiDexReset,
+                            message: Texts_BluetoothPeripheralView.aiDexResetResult(result)
+                        )
+                        self?.refresh()
+                    }
+                }
+                let transmitter = self.bluetoothPeripheralManager?.getBluetoothTransmitter(
+                    for: bluetoothPeripheral,
+                    createANewOneIfNecesssary: false
+                ) as? CGMAiDexTransmitter
+                guard let aiDexTransmitter = transmitter else {
+                    show(.notSent)
+                    return
+                }
+                aiDexTransmitter.resetSensor(completion: show)
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
     }
 
     /// Identity, battery, electrode currents and link status of an Anytime sensor, read from the per-address
@@ -4296,6 +4392,7 @@ private extension BluetoothPeripheralDetailState {
                 detail: state.lastGlucoseId >= 0 ? String(state.lastGlucoseId) : nil
             ),
             row(id: "anytime-battery", title: Texts_BluetoothPeripheralView.anytimeBattery, detail: batteryDetail),
+            skinTemperatureRow(id: "anytime-skin-temperature", address: address),
             row(id: "anytime-last-reading", title: Texts_BluetoothPeripheralView.anytimeLastReading, detail: lastReadingDetail),
             row(id: "anytime-working-current", title: Texts_BluetoothPeripheralView.anytimeWorkingCurrent, detail: currentDetail(state.iwNa)),
             row(id: "anytime-baseline-current", title: Texts_BluetoothPeripheralView.anytimeBaselineCurrent, detail: currentDetail(state.ibNa)),
@@ -4797,28 +4894,112 @@ private extension BluetoothPeripheralDetailState {
             )
         ]
 
-        return [
+        var sections = [
             BluetoothPeripheralDetailSection(
                 id: "ottai",
                 title: Texts_BluetoothPeripheralView.ottaiSectionTitle,
                 footer: Texts_BluetoothPeripheralView.untestedSensorFooter,
                 rows: statusRows
-            ),
-            BluetoothPeripheralDetailSection(
-                id: "ottai-material",
-                title: Texts_BluetoothPeripheralView.ottaiMaterialSectionTitle,
-                rows: makeOttaiMaterialRows(materials: materials, bluetoothPeripheral: bluetoothPeripheral)
             )
         ]
+        let activationRows = makeOttaiActivationRows(commandStatus: state.commandStatus, bluetoothPeripheral: bluetoothPeripheral)
+        if !activationRows.isEmpty {
+            sections.append(BluetoothPeripheralDetailSection(id: "ottai-activation", title: nil, rows: activationRows))
+        }
+        sections.append(BluetoothPeripheralDetailSection(
+            id: "ottai-material",
+            title: Texts_BluetoothPeripheralView.ottaiMaterialSectionTitle,
+            rows: makeOttaiMaterialRows(materials: materials, bluetoothPeripheral: bluetoothPeripheral)
+        ))
+        return sections
+    }
+
+    /// Activation of a sensor that says it needs one, and how the activation asked for goes.
+    func makeOttaiActivationRows(commandStatus: Int, bluetoothPeripheral: BluetoothPeripheral) -> [BluetoothPeripheralDetailRow] {
+        let status = ottaiTransmitter(for: bluetoothPeripheral)?.activationStatus
+        let needsActivation = OttaiConstants.commandNeedsActivation(commandStatus)
+        var rows = [BluetoothPeripheralDetailRow]()
+        var inProgress = false
+        switch status {
+        case .waitingForSensor, .writing, .confirming: inProgress = true
+        default: break
+        }
+
+        if needsActivation && !inProgress {
+            rows.append(row(
+                id: "ottai-activate",
+                title: Texts_BluetoothPeripheralView.ottaiActivate,
+                showsDisclosure: true,
+                action: { [weak self] in
+                    self?.confirmOttaiActivation(for: bluetoothPeripheral)
+                }
+            ))
+        }
+        if needsActivation, let wakeRow = makeOttaiNfcWakeRow() {
+            rows.append(wakeRow)
+        }
+        if let status = status {
+            rows.append(row(
+                id: "ottai-activation-status",
+                title: Texts_BluetoothPeripheralView.ottaiActivationRow,
+                detail: Texts_BluetoothPeripheralView.ottaiActivationStatusText(status),
+                detailLineLimit: 3
+            ))
+        }
+        return rows
+    }
+
+    /// Some sensors (sold in China or by Syai) need an NFC tap before they can be activated.
+    func makeOttaiNfcWakeRow() -> BluetoothPeripheralDetailRow? {
+        guard OttaiNfcWake.isAvailable else { return nil }
+        return row(
+            id: "ottai-nfc-wake",
+            title: Texts_BluetoothPeripheralView.ottaiNfcWake,
+            showsDisclosure: true,
+            action: {
+                OttaiNfcWake.shared.wake()
+            }
+        )
+    }
+
+    /// An activation cannot be undone, so it asks first.
+    func confirmOttaiActivation(for bluetoothPeripheral: BluetoothPeripheral) {
+        pendingAlert = BluetoothPeripheralDetailAlert(
+            title: Texts_BluetoothPeripheralView.ottaiActivateConfirmTitle,
+            message: Texts_BluetoothPeripheralView.ottaiActivateConfirmMessage,
+            primaryButtonTitle: Texts_BluetoothPeripheralView.ottaiActivateConfirmButton,
+            primaryAction: { [weak self] in
+                guard let self = self else { return }
+                if self.ottaiTransmitter(for: bluetoothPeripheral) == nil {
+                    self.bluetoothPeripheralManager?.connect(to: bluetoothPeripheral)
+                }
+                self.ottaiTransmitter(for: bluetoothPeripheral)?.activateSensor { [weak self] in
+                    self?.refresh()
+                }
+                self.refresh()
+            },
+            secondaryButtonTitle: Texts_Common.Cancel
+        )
+    }
+
+    func ottaiTransmitter(for bluetoothPeripheral: BluetoothPeripheral) -> CGMOttaiTransmitter? {
+        return bluetoothPeripheralManager?.getBluetoothTransmitter(
+            for: bluetoothPeripheral,
+            createANewOneIfNecesssary: false
+        ) as? CGMOttaiTransmitter
     }
 
     /// While adding an Ottai sensor: the material the first connection will be checked against.
     func makeOttaiMaterialAddSection() -> BluetoothPeripheralDetailSection {
+        var rows = makeOttaiMaterialRows(materials: OttaiMaterialsStore.loadPending(), bluetoothPeripheral: nil)
+        if let wakeRow = makeOttaiNfcWakeRow() {
+            rows.append(wakeRow)
+        }
         return BluetoothPeripheralDetailSection(
             id: "ottai-material",
             title: Texts_BluetoothPeripheralView.ottaiMaterialSectionTitle,
             footer: Texts_BluetoothPeripheralView.ottaiMaterialAddFooter,
-            rows: makeOttaiMaterialRows(materials: OttaiMaterialsStore.loadPending(), bluetoothPeripheral: nil)
+            rows: rows
         )
     }
 
@@ -4916,11 +5097,7 @@ private extension BluetoothPeripheralDetailState {
 
     /// The transmitter keeps its own copy of the persisted state, so it applies the change itself.
     func notifyOttaiTransmitterOfMaterialChange(for bluetoothPeripheral: BluetoothPeripheral, removed: Bool) {
-        let transmitter = bluetoothPeripheralManager?.getBluetoothTransmitter(
-            for: bluetoothPeripheral,
-            createANewOneIfNecesssary: false
-        ) as? CGMOttaiTransmitter
-        if let transmitter = transmitter {
+        if let transmitter = ottaiTransmitter(for: bluetoothPeripheral) {
             transmitter.sensorMaterialsDidChange(removed: removed)
         } else if !removed {
             // no transmitter yet: creating one connects to the stored address

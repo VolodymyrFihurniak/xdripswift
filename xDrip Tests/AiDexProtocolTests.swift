@@ -147,6 +147,10 @@ final class AiDexProtocolTests: XCTestCase {
             ("Smart-22222BZTJ3", "X-22222BZTJ3", "22222BZTJ3"),
             ("IndiaX-22222E7T6K", "X-22222E7T6K", "22222E7T6K"),
             ("VitaTok-22222DA48D", "X-22222DA48D", "22222DA48D"),
+            ("RXC-22222ABC9P", "X-22222ABC9P", "22222ABC9P"),
+            ("RXCX-22222ABC9P", nil, "RXCX-22222ABC9P"),
+            ("RXC-1234567", nil, "RXC-1234567"),
+            ("RXC-22222ABC9P-extra", nil, "RXC-22222ABC9P-extra"),
             ("Lumi-2222258CUW", "X-2222258CUW", "2222258CUW"),
             ("Linx X-2222293NWA", "X-2222293NWA", "2222293NWA"),
             ("Dexcom G7", nil, "Dexcom G7"),
@@ -192,7 +196,7 @@ final class AiDexProtocolTests: XCTestCase {
     }
 
     func testAdvertisementNamePrefixes() {
-        for name in ["AiDEX X-2222267V4E", "AiDEX X-22222689WH", "Smart-22222BZTJ3", "IndiaX-22222E7T6K", "VitaTok-22222DA48D"] {
+        for name in ["AiDEX X-2222267V4E", "AiDEX X-22222689WH", "Smart-22222BZTJ3", "IndiaX-22222E7T6K", "VitaTok-22222DA48D", "RXC-22222ABC9P"] {
             XCTAssertTrue(AiDexOpcodes.isAiDexDevice(name: name), name)
         }
         for name in ["Dexcom G7", "Smartwatch-22222BZTJ3", ""] {
@@ -1196,7 +1200,7 @@ final class AiDexProtocolTests: XCTestCase {
     func testEveryLinkProblemHasAText() {
         let problems: [AiDexLinkProblem] = [
             .linkLost, .keyExchangeFailed, .savedKeyRejected, .pairingRefused, .unsupportedFSeries,
-            .serialUnknown, .noReadings, .historyFailed, .sensorNotStarted, .sensorEnded, .notAnAiDex
+            .serialUnknown, .noReadings, .historyFailed, .sensorNotStarted, .sensorEnded, .notAnAiDex, .pairingRemoved
         ]
         var texts = Set<String>()
         for problem in problems {
@@ -1205,6 +1209,13 @@ final class AiDexProtocolTests: XCTestCase {
             texts.insert(text)
         }
         XCTAssertEqual(texts.count, problems.count)
+    }
+
+    func testEveryResetResultHasAText() {
+        let results: [AiDexResetResult] = [.accepted, .refused, .noAnswer, .notSent]
+        let texts = Set(results.map { Texts_BluetoothPeripheralView.aiDexResetResult($0) })
+        XCTAssertFalse(texts.contains(""))
+        XCTAssertEqual(texts.count, results.count)
     }
 
     func testFSeriesAdvertisementIsRefusedWithoutAStoredKey() {
@@ -1247,5 +1258,114 @@ final class AiDexProtocolTests: XCTestCase {
         XCTAssertNil(AiDexWearProfile.displayWearDays(sensorDays: nil, modelName: nil))
         XCTAssertNil(AiDexWearProfile.displayWearDays(sensorDays: nil, modelName: "unknown"))
         XCTAssertEqual(AiDexWearProfile.fallbackDays, 15)
+    }
+}
+
+/// Lifecycle reset and fingerstick calibration written to the sensor. The reset and quarantine expectations
+/// come from JugglucoNG's unchanged `AiDexRuntimePolicy.kt` and `AiDexHistoryPolicy.kt` run on the JVM; the
+/// calibration decisions are this app's own (the value range and the 7 minute warm-up are JugglucoNG's).
+final class AiDexResetAndCalibrationTests: XCTestCase {
+
+    private let reference = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func testFirmwareFrom183RefusesTheLifecycleReset() {
+        let accepting: [String?] = [nil, "", "  ", "1.6.0", "1.7.1", "1.8.0", "1.8.2", "1.8", "0.9.9", "1.8.x", "v1.8.3", " 1.7.1 ", "1..2"]
+        for firmware in accepting {
+            XCTAssertTrue(AiDexResetPolicy.supportsLifecycleReset(firmwareVersion: firmware), "firmware \(firmware ?? "nil")")
+        }
+        for firmware in ["1.8.3", "1.8.4", "1.9", "2.0.0", "1.8.3.1"] {
+            XCTAssertFalse(AiDexResetPolicy.supportsLifecycleReset(firmwareVersion: firmware), "firmware \(firmware)")
+        }
+    }
+
+    func testOnlyABareAcknowledgementWithStatusOneConfirmsTheReset() {
+        let cases: [(length: Int, status: Int, confirmed: Bool)] = [
+            (1, 1, false), (2, 1, true), (3, 1, true), (4, 1, true), (5, 1, false), (20, 1, false),
+            (2, 0, false), (4, 0, false), (0, 255, false), (4, 2, false)
+        ]
+        for c in cases {
+            XCTAssertEqual(AiDexResetPolicy.isClearStorageConfirmed(responseLength: c.length, responseStatus: c.status), c.confirmed, "length \(c.length) status \(c.status)")
+        }
+    }
+
+    func testAHistoryRangeThatReachesPastTheResetIsTheErasedSession() {
+        func quarantine(_ newest: Int, _ secondsAfterReset: TimeInterval) -> Bool {
+            return AiDexHistoryPolicy.shouldQuarantinePostResetHistoryRange(newestOffsetMinutes: newest, resetRequestedAt: reference, now: reference.addingTimeInterval(secondsAfterReset))
+        }
+        XCTAssertTrue(quarantine(100, 60))
+        XCTAssertFalse(quarantine(31, 60))
+        XCTAssertTrue(quarantine(32, 60))
+        XCTAssertFalse(quarantine(30, 0))
+        XCTAssertTrue(quarantine(31, 0))
+        XCTAssertFalse(quarantine(0, 60))
+        XCTAssertFalse(quarantine(100, 71 * 60))
+        XCTAssertTrue(quarantine(101, 71 * 60 - 0.001))
+        XCTAssertTrue(quarantine(31, -600))
+        XCTAssertFalse(quarantine(14_000, 13_970 * 60))
+        XCTAssertTrue(quarantine(14_001, 13_970 * 60))
+        XCTAssertFalse(AiDexHistoryPolicy.shouldQuarantinePostResetHistoryRange(newestOffsetMinutes: 100, resetRequestedAt: nil, now: reference))
+    }
+
+    func testASessionStartFromBeforeTheResetRequestIsStale() {
+        XCTAssertTrue(AiDexResetPolicy.isStaleSessionStart(reference.addingTimeInterval(-121), resetRequestedAt: reference))
+        XCTAssertFalse(AiDexResetPolicy.isStaleSessionStart(reference.addingTimeInterval(-120), resetRequestedAt: reference))
+        XCTAssertFalse(AiDexResetPolicy.isStaleSessionStart(reference.addingTimeInterval(5), resetRequestedAt: reference))
+    }
+
+    private func decide(_ value: Int, after: TimeInterval, offset: Int = 500, frameAge: TimeInterval? = 30) -> AiDexCalibrationPolicy.Decision {
+        let now = reference.addingTimeInterval(after)
+        return AiDexCalibrationPolicy.decide(glucoseMgDl: value, enteredAt: reference, now: now, offsetMinutes: offset, lastLiveFrameAt: frameAge.map { now.addingTimeInterval(-$0) })
+    }
+
+    func testAFingerstickIsWrittenOnlyNextToAFreshLiveFrame() {
+        XCTAssertEqual(decide(110, after: 40), .send(offsetMinutes: 500, glucoseMgDl: 110))
+        XCTAssertEqual(decide(110, after: 40, frameAge: nil), .wait)
+        XCTAssertEqual(decide(110, after: 40, frameAge: 90), .send(offsetMinutes: 500, glucoseMgDl: 110))
+        XCTAssertEqual(decide(110, after: 40, frameAge: 91), .wait)
+    }
+
+    func testAFingerstickIsHeldBackDuringTheFirstSevenMinutes() {
+        XCTAssertEqual(decide(110, after: 40, offset: 6), .wait)
+        XCTAssertEqual(decide(110, after: 40, offset: 7), .send(offsetMinutes: 7, glucoseMgDl: 110))
+    }
+
+    func testAValueOutsideTheSensorsRangeIsRefusedAtOnce() {
+        XCTAssertEqual(decide(29, after: 0), .outOfRange)
+        XCTAssertEqual(decide(30, after: 0), .send(offsetMinutes: 500, glucoseMgDl: 30))
+        XCTAssertEqual(decide(500, after: 0), .send(offsetMinutes: 500, glucoseMgDl: 500))
+        XCTAssertEqual(decide(501, after: 0), .outOfRange)
+    }
+
+    func testAFingerstickThatWaitedTooLongIsNotWritten() {
+        XCTAssertEqual(decide(110, after: 299), .send(offsetMinutes: 500, glucoseMgDl: 110))
+        XCTAssertEqual(decide(110, after: 300), .expired)
+        XCTAssertEqual(decide(110, after: 300, frameAge: nil), .expired)
+    }
+
+    func testAStoredOutcomeSettlesOnceItsTimeHasPassed() {
+        func resolved(_ outcome: AiDexCalibrationOutcome, after: TimeInterval) -> AiDexCalibrationOutcome {
+            return AiDexCalibrationPolicy.resolved(outcome, since: reference, now: reference.addingTimeInterval(after))
+        }
+        XCTAssertEqual(resolved(.queued, after: 299), .queued)
+        XCTAssertEqual(resolved(.queued, after: 300), .notSent)
+        XCTAssertEqual(resolved(.sent, after: 29), .sent)
+        XCTAssertEqual(resolved(.sent, after: 30), .unanswered)
+        XCTAssertEqual(resolved(.accepted, after: 100_000), .accepted)
+        XCTAssertEqual(resolved(.refused, after: 100_000), .refused)
+    }
+}
+
+/// A sensor added again sends its whole session again: the minutes already stored are left alone.
+final class AiDexHistoryRepeatTests: XCTestCase {
+
+    func testAHistoryRowAnEarlierSensorEntryStoredIsARepeat() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let stored = [at.addingTimeInterval(-150), at.addingTimeInterval(600)]
+        let row = GlucoseData(timeStamp: at, glucoseLevelRaw: 100, backfilledAt: at.addingTimeInterval(3600))
+        XCTAssertTrue(row.repeatsStoredHistory(stored, within: 150))
+        XCTAssertFalse(row.repeatsStoredHistory([at.addingTimeInterval(-151)], within: 150))
+        XCTAssertFalse(row.repeatsStoredHistory([], within: 150))
+        // a live value is never dropped for this
+        XCTAssertFalse(GlucoseData(timeStamp: at, glucoseLevelRaw: 100).repeatsStoredHistory(stored, within: 150))
     }
 }

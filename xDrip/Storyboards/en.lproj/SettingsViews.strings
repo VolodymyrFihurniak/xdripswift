@@ -724,9 +724,9 @@
 "experimental.ribbonFooter" = "Draws a faint band around the readings: the model's own 90 % interval for each minute. Only readings of a Sibionics sensor on the Adaptive V2 glucose model have one. Readings, alarms and uploads are unchanged.";
 "experimental.sensorSection" = "Sensor";
 "experimental.sensorFooter" = "Shows the sensor's age on Home as “Day N / total” instead of days and hours.";
-"experimental.trendGroup" = "Trend (Sibionics)";
-"experimental.trendIntroduction" = "Experimental. For Sibionics 1 and 2 only: changes the trend and the arrow, never the glucose value.";
-"experimental.trendFooter" = "Trend engine works out the trend from a regression over the recent readings, as JugglucoNG does, instead of comparing two readings. It does nothing for other sensors. Values, uploads, the delta and the Fast Drop and Fast Rise alarms are not changed.";
+"experimental.trendGroup" = "Trend";
+"experimental.trendIntroduction" = "Experimental. Changes the trend and the arrow of a sensor this phone reads, never the glucose value.";
+"experimental.trendFooter" = "Trend engine works out the trend from a regression over the recent readings, as JugglucoNG does, instead of comparing two readings. It does nothing in follower mode. Values, uploads, the delta and the Fast Drop and Fast Rise alarms are not changed.";
 "experimental.trendCausalFooter" = "Causal filter first smooths the readings with JugglucoNG's filter, which adds some lag to the trend. It never changes a shown or uploaded value and needs the trend engine.";
 "experimental.treatments" = "Treatments and devices";
 "experimental.treatmentsIntroduction" = "Experimental. Insulin curves and the NovoPen reader, Bluetooth glucose meters, and sharing insulin and carbs on board through Nightscout.";

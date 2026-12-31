@@ -140,8 +140,11 @@ at `master`, so a new section opens only after it is merged.
   Support/sibionics-source, new session = new journal. `probeCodeDidChange` (sensitivity, model, GS3) replays
   the contiguous journal locally a day per step (`replayFromJournal`), then asks the sensor for newer minutes.
   Backups carry the journals (`BackupPayload.sibionicsSourceJournals`), restored by merge, phone wins.
-- **Skin temperature** (`SibionicsSkinTemperatureStore`, end of `Sibionics2ReadingBatchProcessor.swift`; JugglucoNG
-  `SensorTemperature` + Statistics temperature card; display only, never feeds glucose): recorded in `process` for every
+- **Skin temperature** (`SibionicsSkinTemperatureStore`, end of `Sibionics2ReadingBatchProcessor.swift`, used by every
+  sensor that reports one; JugglucoNG `SensorTemperature` + Statistics temperature card; display only, never feeds
+  glucose): AiDex records in `deliver` (live `i2` and 0x24 history), Anytime in `flushDeliveries`, Ottai in `deliver`,
+  iCan from encrypted history records only (live frames are zero there; its device row shows once one arrived; the
+  original-history temperature request is not ported). Sibionics records in `process` for every
   unique minute (live, history, journal replay), one sample per five-minute window (newest wins, keyed by time so replays
   never double count), last 48 h from the newest sample, one JSON per sensor in Application Support/`sibionics-temperature`,
   cleared with the peripheral. Shown as a row in the device info section and as a card in Statistics > CGM data (series of
@@ -301,7 +304,7 @@ remote values. Uncompiled, never tried on a real Nightscout or a JugglucoNG phon
 
 Trend engine (`TrendEngine`, `CausalGlucoseFilter`, `ExperimentalTrendEngine` at the end of ExperimentalTherapy.swift;
 JugglucoNG `logic/TrendEngine.kt`, `CausalGlucoseFilter.kt`, `TrendWindows.kt`; keys `experimentalTrendEngine` and
-`experimentalTrendEngineCausalFilter`, both off): for Sibionics 1/2 in master mode only (`cgmTransmitterType == .sibionics2`) it
+`experimentalTrendEngineCausalFilter`, both off): for every sensor in master mode (JugglucoNG applies it to every sensor) it
 overwrites `calculatedValueSlope`/`hideSlope` at the end of `BgPostProcessingManager.recomputeSlopes` (it runs after every new
 reading and every replay and replaces the slope `Calibrator.findSlope` gave at creation, which only the Loop-delay minute list
 still sees), with a cadence-scaled, recency-weighted regression over the readings before each
@@ -569,9 +572,15 @@ in UserDefaults, `AiDexPairKeyStore` the PAIR key in the Keychain; both cleared 
 v39 iCan + entity, only a link to `BLEPeripheral`), `BluetoothPeripheralType.aiDexType`, `CGMTransmitterType.aiDex` (`FactoryValueXDripCalibrator`, see "Calibration of direct sensors", the sensor's own
 factory-calibrated values, 1-minute readings). iOS has no bond-state API: "paired here" = a stored key, pairing happens on the first `F001` access, and the
 `F001` values bypass `super` (the base class traces every received value). F-series sensors (`AiDEX F-…`, cloud-provisioned keys) are refused with a clear
-link problem. Skipped on purpose: `AiDexCnCloudClient` (China cloud key endpoint, spoofed `X-Forwarded-For`; never port it), default-parameter provisioning,
-the wear-profile catalogue beyond each model's rated days, broadcast scan / `0x11` parser and BLE continuity sync, blood-glucose calibration / BloodControl, Adaptive V2, temperature sidecar,
-reset/unpair actions, PAIR key backup, history beyond 24 h.
+link problem. **Manufacturer functions** (Glucy 777bbc43a, device screen, uncompiled, never tried): "Calibrate in the sensor" (off by default; then
+`NoCalibrator`, the fingerstick goes to the sensor as `0x25` next to a live frame at most 90 s old, within 5 minutes, locked on once the sensor may hold a value;
+`AiDexCalibrationPolicy`, statuses `.completed` / `.failed` in Sensor management; meter readings are never written) and "Reset sensor" (CLEAR_STORAGE `0xF3`,
+firmware < 1.8.3, `AiDexResetPolicy`: 12 s quiet, reconnect after 5 s, forced activation when the start predates the reset, post-reset history quarantine,
+fresh PAIR key with the saved one as fallback). Skipped on purpose: `AiDexCnCloudClient` (China cloud key endpoint, spoofed `X-Forwarded-For`; never port it), default-parameter provisioning,
+the wear-profile catalogue beyond each model's rated days, broadcast scan / `0x11` parser and BLE continuity sync, reading the calibration records back / BloodControl, Adaptive V2,
+unpair (`DELETE_BOND`), PAIR key backup. History covers the whole session (rows reach xDrip a day at a time; the stored
+0x24 cursor waits for them). A re-added sensor sends it all again, so `RootApplicationCoordinator` drops AiDex history rows that another `Sensor`
+entry stored (`GlucoseData.repeatsStoredHistory`).
 
 Anytime / Yuwell CGM (`docs/anytime.md`, JugglucoNG `drivers/anytime`; **uncompiled, never tried on a real sensor**):
 `xDrip/BluetoothTransmitter/CGM/Anytime/AnytimeProtocol.swift` (pure: frame builders/parsers, CT5 cipher, sensor code `AnytimeQr`, family table and
@@ -616,15 +625,23 @@ per-address state and the rejected-address list in UserDefaults, `OttaiMaterials
 screen fills, adopted by the first sensor whose signature matches; all cleared with the peripheral; vectors in `OttaiProtocolTests`/`OttaiFormulaTests`/`OttaiSessionTests`
 come from the unchanged Kotlin run on the JVM). Own Core Data entity `Ottai` (model `xdrip v43 Ottai` = v42 MQ + entity, only a link to `BLEPeripheral`),
 `BluetoothPeripheralType.ottaiType`, `CGMTransmitterType.ottai` (`FactoryValueXDripCalibrator`, 1-minute readings, `sensorWarmupDurationInMinutes()` 0, the pipeline withholds the first
-10 minutes). **The six authentication keys and the per-sensor glucose coefficients exist only in the vendor cloud** (account that owns the sensor), so the driver never
+10 minutes). Cold sensors (Glucy 5961c59cf): no temperature floor (only above 45 °C is refused); a record below 15 °C is believed only from a frame shown to be cut at its record width
+(`OttaiPipeline.framingShown`), else neither stored nor settled and, for a notification, polled again in 5 s; warm-up is counter < 10; one pipeline per driver (`beginSession` per link).
+Phone clock steps (Glucy b37198219+): `OttaiClockStep`/`OttaiClockStepReanchor` (offset = wall − `CLOCK_MONOTONIC_RAW`), a persisted anchor is first checked against live records (fork addition),
+history deferred meanwhile is refetched (`OttaiFrameResult.refetch`), only fresh live records are delivered; tests `OttaiClockStepTests`, `OttaiClockStepPipelineTests`.
+Stale session key (Glucy bf5738a38): `OttaiSessionKeyMonitor` holds live counters that do not follow; three in a row drop the link and re-sign after 2/30/120/300 s (`CBConnectPeripheralOptionStartDelayKey`), and only coherent ceiling drops distrust the ceiling. **The six authentication keys and the per-sensor glucose coefficients exist only in the vendor cloud** (account that owns the sensor), so the driver never
 contacts it and **shows a sensor as unsupported until the user imports the material** (JugglucoNG's portable JSON v1 from the clipboard, device screen or add screen);
 nothing is guessed. Never port the cloud client (`OttaiCloudClient` sends spoofed forwarded-IP headers), `OttaiNetSecurity`, `OttaiRegionalTransport` or the phone-number login. A first signature that does
 not match the material rejects the peripheral for good (address kept in `OttaiDeviceStore.rejectedAddresses`, max 20; importing other material forgives it); the manager
 still creates a Core Data peripheral for it before the handshake (accepted). iOS has no MAC (the 12-digit sensor id comes from the material), no bond-state API, no way to tell a
 read from a notification of `2AA7` (reads in flight counter), and a 185-byte MTU against Android's 247 (history frames may arrive truncated: the largest untested risk). The
 transmitter owns its copy of the state: the screen calls `sensorMaterialsDidChange(removed:)` instead of writing the store. Skipped on purpose: the cloud, firmware/OTA,
-activation of a new sensor (command status 0-2 only hangs up and retries after 5 minutes), NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
+the NFC wake reminder, ended-sensor history, Room diff / persistent hole ledger,
 provisional start from the CGM info, CN V3 server-mediated active authentication, native mirror, fingerstick calibration, battery.
+**Activation** (Glucy 777bbc43a, device screen, **irreversible**, uncompiled, never tried): only on the person's confirmed request (`activateSensor`), kept in memory, dropped after 10 min
+(`OttaiActivation`), rediscovery, then time → encrypted lifetime (`activationLifetimeCandidatesMs`, a refusal re-signs and offers the next shorter) → retain time (`retainTimeMs`, else 48 h) to
+`84C5B711…` → encrypted `0x03`; command status read until 3; a link lost while writing fails it (never retried alone); writes nothing without the needed characteristics. **Wake with NFC**
+(`OttaiNfcWake`, CN/Syai sensors) only opens the field. Not ported: ended-sensor reactivation, Syai cloud binding, the woken-sensor rescan.
 
 Sensor accuracy against fingersticks (`docs/sensor-accuracy.md`, xDrip+ `Accuracy.java` / `BloodTest.evaluateAccuracy`, no setting; **uncompiled, never tried on a phone**):
 Statistics → CGM data card from `StatisticsManager.makeSensorAccuracy` (`BgCheck` treatments vs the displayed reading 10 min later, nearest within 5 min, derived on every load,

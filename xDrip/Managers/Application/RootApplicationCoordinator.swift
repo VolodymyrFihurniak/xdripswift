@@ -1432,8 +1432,14 @@ import AppIntents
                     limit: 3, howOld: nil, forSensor: activeSensor, ignoreRawData: false, ignoreCalculatedValue: false, includingSuppressed: true
                 )
 
+                // an AiDex sensor sends its whole session again when it is added again
+                let otherSensorTimeStamps = transmitterType == .aiDex
+                    ? existingBgReadingsInIncomingRange.filter { $0.sensor != activeSensor }.map(\.timeStamp) : []
+
                 // iterate through array, elements are ordered by timestamp, first is the youngest, we need to start with the oldest
                 for (index, glucose) in glucoseData.enumerated().reversed() {
+                    if glucose.repeatsStoredHistory(otherSensorTimeStamps, within: duplicateReadingWindow) { continue }
+
                     // we only add new glucose values if 5 minutes - 10 seconds younger than latest already existing reading, or, if it's the latest, it needs to be just younger
                     let checktimestamp = Date(timeInterval: 5.0 * 60.0 - 10.0, since: timeStampLastBgReading)
                     let matchingReading = existingBgReadingsInIncomingRange.filter {
@@ -2304,9 +2310,13 @@ import AppIntents
                 calibrator = Sibionics2XDripCalibrator()
             }
 
+        case .aiDex where (cgmTransmitter as? CGMAiDexTransmitter)?.calibratesInSensor == true:
+            // the sensor takes the fingerstick itself, a calibration of xDrip's own on top would count it twice
+            calibrator = NoCalibrator()
+
         case .iCan, .aiDex, .anytime, .ottai, .careSensAir, .sibionicsGs3China, .sibionicsGs1Pro:
             // The driver delivers the sensor's own mg/dL value (iCan, AiDex: factory calibration, Anytime: transmitter value on CT5 or the
-            // vendor models on CT2 and CT4, Ottai: the sensor's expression and coefficients, Sibionics GS3 China and GS1 Pro: the sensor's own value). Nothing can be written to these sensors, so a
+            // vendor models on CT2 and CT4, Ottai: the sensor's expression and coefficients, Sibionics GS3 China and GS1 Pro: the sensor's own value). Unless an AiDex takes it (above), a
             // fingerstick is applied by xDrip's weighted calibration on top of that value, as for Sibionics 2. `NoCalibrator` stored
             // calibrations with slope 0 and intercept 0 here, which moved no reading (and the second one was dropped).
             calibrator = Sibionics2XDripCalibrator(name: "FactoryValueXDripCalibrator")
@@ -3182,6 +3192,8 @@ import AppIntents
               let bluetoothTransmitter = cgmTransmitter as? BluetoothTransmitter,
               let activeSensor = activeSensor,
               MeterCalibration.supports(cgmTransmitter.cgmTransmitterType()),
+              // a meter value is never written into a sensor without the person entering it
+              (cgmTransmitter as? CGMAiDexTransmitter)?.calibratesInSensor != true,
               cgmTransmitter.overruleIsWebOOPEnabled(),
               cgmTransmitter.transmitterCalibrationStatus()?.preventsCalibrationSubmission != true else {
             trace("in evaluateMeterCalibration, no active sensor that a meter reading can calibrate, reading dropped", log: self.log, category: ConstantsLog.categoryRootView, type: .info)

@@ -146,12 +146,12 @@ struct OttaiArrivalStartCorrection: Equatable {
 
     /// Offers an accepted live frame dated from `anchorStartMs`. Returns the start the anchor should
     /// move to, or 0 to leave it.
-    mutating func onAcceptedLive(anchorStartMs: Int64, dataNo: Int, receivedAtMs: Int64) -> Int64 {
+    mutating func onAcceptedLive(anchorStartMs: Int64, dataNo: Int, receivedAtMs: Int64, raisesArrivalStart: Bool = true) -> Int64 {
         if anchorStartMs <= 0 || dataNo < 0 || receivedAtMs <= 0 {
             clearPending()
             return 0
         }
-        if latestArrivalStartMs > 0 {
+        if latestArrivalStartMs > 0 && raisesArrivalStart {
             latestArrivalStartMs = max(latestArrivalStartMs, receivedAtMs - Int64(dataNo) * OttaiTiming.recordIntervalMs)
         }
         let startMs = OttaiTiming.arrivalBoundStartMs(dataNo: dataNo, receivedAtMs: receivedAtMs)
@@ -175,6 +175,17 @@ struct OttaiArrivalStartCorrection: Equatable {
         return (floor > 0 && agreed >= floor) ? agreed : 0
     }
 
+    /// The anchor just seeded may be late by `lateMs` more than one record: the correction may reach that far.
+    mutating func allowFurther(_ lateMs: Int64) {
+        if lowestStartMs > 0 { lowestStartMs -= max(lateMs, 0) }
+    }
+
+    /// The anchor just seeded at `startMs` came from a frame whose delivery may have stalled: its arrival
+    /// bounds nothing.
+    mutating func boundArrivalStart(_ startMs: Int64) {
+        if latestArrivalStartMs > startMs { latestArrivalStartMs = startMs }
+    }
+
     /// Lowest start a correction may still reach, or 0 when the anchor may not be corrected.
     func floorMs() -> Int64 {
         if lowestStartMs > 0 && latestArrivalStartMs > 0 {
@@ -187,6 +198,187 @@ struct OttaiArrivalStartCorrection: Equatable {
         pendingStartMs = 0
         pendingDataNo = -1
         pendingReceivedAtMs = 0
+    }
+}
+
+// MARK: - phone clock steps
+
+/// JugglucoNG `OttaiClockStep`: live dating trusts a stream anchor (start + dataNo minutes), and nothing
+/// moved it when the wall clock jumped. After a step forward every live record was dated too old to be
+/// current; after a step back reading marks sat in the future.
+enum OttaiClockStep {
+
+    /// Genuine frames are a minute apart; a missed one still lands inside this.
+    static let maxPendingAgeMs: Int64 = 3 * OttaiTiming.recordIntervalMs
+    /// Network time keeps a drifting phone clock right in steps of seconds; a step is more.
+    static let clockNudgeMs: Int64 = 30_000
+
+    /// The mark a live sample arriving at `receivedAtMs` is compared against: a mark further past that
+    /// arrival than a fresh sample can be is left over from before a step back and counts as none.
+    static func markBaseline(receivedAtMs: Int64, markMs: Int64) -> Int64 {
+        let leftOver = receivedAtMs > 0 && markMs > receivedAtMs &&
+            !OttaiTiming.isFreshLiveSample(receivedAtMs: receivedAtMs, sampleMs: markMs)
+        return leftOver ? 0 : markMs
+    }
+}
+
+/// JugglucoNG `OttaiClockStep.Reanchor`: decides when the anchor has to move. A single record off the
+/// anchor proves nothing (a corrupt counter looks the same), so two advancing records must imply the same
+/// start; records delivered late in one burst look the same too, so the step must also show between the
+/// wall clock and a clock that is never set. The anchor then moves by that step alone.
+struct OttaiClockStepReanchor: Equatable {
+
+    /// A live record off the anchor by the clock step `stepMs`, `confirmed` once two counters agree.
+    /// `seedLagMs` of it is the lag of the record that set the anchor, not clock.
+    struct Step: Equatable {
+        let stepMs: Int64
+        let confirmed: Bool
+        let seedLagMs: Int64
+    }
+
+    private var pendingStartMs: Int64 = 0
+    private var pendingDataNo = -1
+    private var pendingReceivedAtMs: Int64 = 0
+    /// Wall clock minus the other clock at which the anchor dates a record at its arrival, plus the
+    /// network time nudges since; nil until an anchor is set.
+    private var anchorClockOffsetMs: Int64?
+    /// The offset at the last record seen on the anchor.
+    private var lastOnAnchorOffsetMs: Int64 = 0
+    /// How far before its arrival the anchor dated the record that set it.
+    private var seedLagMs: Int64 = 0
+
+    /// The anchor was just set or moved for a live record that arrived when the wall clock stood
+    /// `clockOffsetMs` ahead of the other one, and dated it `lagMs` before its arrival.
+    mutating func noteAnchorClock(_ clockOffsetMs: Int64, lagMs: Int64 = 0) {
+        anchorClockOffsetMs = clockOffsetMs - lagMs
+        lastOnAnchorOffsetMs = clockOffsetMs
+        seedLagMs = lagMs
+    }
+
+    /// Offers a live record about to be dated from `anchorStartMs`. Returns the clock step it sits off the
+    /// anchor by, or nil when it is on the anchor or off it without a step.
+    mutating func offer(dataNo: Int, lastDataNo: Int, receivedAtMs: Int64, anchorStartMs: Int64, clockOffsetMs: Int64) -> Step? {
+        // a record read again (the poll behind a notification, a stopped counter) says nothing new
+        if anchorStartMs <= 0 || receivedAtMs <= 0 || dataNo < 0 || dataNo <= lastDataNo { return nil }
+        let anchoredMs = anchorStartMs + Int64(dataNo) * OttaiTiming.recordIntervalMs
+        if OttaiTiming.isFreshLiveSample(receivedAtMs: receivedAtMs, sampleMs: anchoredMs) {
+            // follow network time nudges from record to record; a larger change is not one
+            if let anchorOffset = anchorClockOffsetMs {
+                let nudgeMs = clockOffsetMs - lastOnAnchorOffsetMs
+                if abs(nudgeMs) <= OttaiClockStep.clockNudgeMs { anchorClockOffsetMs = anchorOffset + nudgeMs }
+                lastOnAnchorOffsetMs = clockOffsetMs
+            }
+            clear()
+            return nil
+        }
+        let impliedStartMs = OttaiTiming.arrivalBoundStartMs(dataNo: dataNo, receivedAtMs: receivedAtMs)
+        let stepMs = anchorClockOffsetMs.map { clockOffsetMs - $0 }
+        // a seed delivered late alone moves no clock
+        let stepped = stepMs.map { abs($0 - seedLagMs) > OttaiClockStep.clockNudgeMs } ?? false
+        let age = receivedAtMs - pendingReceivedAtMs
+        let agrees = stepped && pendingDataNo >= 0 && pendingDataNo < dataNo &&
+            age >= 1 && age <= OttaiClockStep.maxPendingAgeMs &&
+            abs(impliedStartMs - pendingStartMs) <= OttaiTiming.recordIntervalMs
+        // a confirming record stays the candidate too: refused, its move is dropped and the next one confirms
+        pendingStartMs = impliedStartMs
+        pendingDataNo = dataNo
+        pendingReceivedAtMs = receivedAtMs
+        guard stepped, let step = stepMs else { return nil }
+        return Step(stepMs: step, confirmed: agrees, seedLagMs: seedLagMs)
+    }
+
+    mutating func clear() {
+        pendingStartMs = 0
+        pendingDataNo = -1
+        pendingReceivedAtMs = 0
+    }
+}
+
+// MARK: - stale session key
+
+/// Glucy `OttaiLiveSessionKeyMonitor` (bf5738a38). The sensor holds one AES session key per link, and another app
+/// signing in to it (the maker's app on the same phone) replaces the key while the link stays up. Frames then decrypt
+/// to random counters: no readings, and no reason to distrust the counter ceiling. A jump is held until the next
+/// counter agrees with it; three that agree with nothing mean the key is stale.
+struct OttaiSessionKeyMonitor: Equatable {
+
+    enum Verdict: Equatable {
+        case coherent
+        case incoherent
+        case staleSessionKey
+    }
+
+    static let maxBackwardJitter = 15
+    static let staleKeyFrames = 3
+    private static let maxOfflineMinutes: Int64 = 65_535
+
+    private var anchorDataNo = -1
+    private var anchorAtMs: Int64 = 0
+    private var pendingDataNo = -1
+    private var pendingAtMs: Int64 = 0
+    private var incoherentStreak = 0
+
+    /// Forgets the stream: a new link has a new key.
+    mutating func reset() {
+        self = OttaiSessionKeyMonitor()
+    }
+
+    mutating func observe(latestDataNo: Int, nowMs: Int64, knownAcceptedDataNo: Int = -1, knownAcceptedAtMs: Int64 = 0) -> Verdict {
+        let referenceDataNo = anchorDataNo >= 0 ? anchorDataNo : knownAcceptedDataNo
+        let referenceAtMs = anchorDataNo >= 0 ? anchorAtMs : knownAcceptedAtMs
+        if referenceDataNo < 0 || Self.isPlausibleStep(
+            from: referenceDataNo, at: referenceAtMs, to: latestDataNo, at: nowMs, minDelta: -Self.maxBackwardJitter) {
+            return accept(latestDataNo, atMs: nowMs)
+        }
+        // a poll re-reading the same buffer neither corroborates it nor counts again
+        if pendingDataNo >= 0 && latestDataNo == pendingDataNo { return .incoherent }
+        // a counter that really jumped goes on cleanly from there; a wrong key scatters
+        if pendingDataNo >= 0 && Self.isPlausibleStep(from: pendingDataNo, at: pendingAtMs, to: latestDataNo, at: nowMs, minDelta: 1) {
+            return accept(latestDataNo, atMs: nowMs)
+        }
+        pendingDataNo = latestDataNo
+        pendingAtMs = nowMs
+        incoherentStreak += 1
+        return incoherentStreak >= Self.staleKeyFrames ? .staleSessionKey : .incoherent
+    }
+
+    private mutating func accept(_ dataNo: Int, atMs: Int64) -> Verdict {
+        anchorDataNo = dataNo
+        anchorAtMs = atMs
+        pendingDataNo = -1
+        pendingAtMs = 0
+        incoherentStreak = 0
+        return .coherent
+    }
+
+    /// Forward by no more than a few records, or by the minutes that passed.
+    private static func isPlausibleStep(from previous: Int, at previousMs: Int64, to current: Int, at nowMs: Int64, minDelta: Int) -> Bool {
+        let delta = current - previous
+        if delta < minDelta { return false }
+        if delta <= OttaiTiming.maxReasonableDataNoAhead { return true }
+        if previousMs <= 0 || nowMs <= previousMs { return false }
+        let minutes = (nowMs - previousMs) / OttaiTiming.recordIntervalMs
+        if minutes < 1 || minutes > maxOfflineMinutes { return false }
+        return abs(delta - Int(minutes)) <= OttaiTiming.maxReasonableDataNoAhead
+    }
+
+    /// Whether two ceiling-dropped frames in a row point at one counter region: a stale start time drops N, N+1,
+    /// N+2, a wrong key drops values all over 0...65535, which must not switch the ceiling off.
+    static func isCoherentCeilingDrop(previousDataNo: Int, currentDataNo: Int, live: Bool) -> Bool {
+        if previousDataNo < 0 { return true }
+        let delta = currentDataNo - previousDataNo
+        let ahead = OttaiTiming.maxReasonableDataNoAhead
+        return live ? (0 ... ahead).contains(delta) : (-ahead ... ahead).contains(delta)
+    }
+
+    /// The pause before signing in again after the nth stale key in a row.
+    static func reconnectDelayMs(attempt: Int) -> Int64 {
+        switch attempt {
+        case ...1: return 2_000
+        case 2: return 30_000
+        case 3: return 120_000
+        default: return 300_000
+        }
     }
 }
 
@@ -232,6 +424,11 @@ struct OttaiLruMap<Value> {
         storage.removeAll()
     }
 
+    /// Whether any entry matches; looking does not count as use.
+    func contains(where predicate: (Int, Value) -> Bool) -> Bool {
+        return storage.contains { predicate($0.key, $0.value) }
+    }
+
     private mutating func touch(_ key: Int) {
         if let index = order.firstIndex(of: key) { order.remove(at: index) }
         order.append(key)
@@ -265,6 +462,22 @@ struct OttaiPersistedPipeline: Codable, Equatable {
     var lastAcceptedRawCurrent = 0
 }
 
+/// The frame as the width check sees it: the decrypted payload's length and the records it was cut into.
+struct OttaiFrameCut: Equatable {
+    let payloadLength: Int
+    /// The 12 byte parser records of `OttaiParser.frameRecords`.
+    let records: [[UInt8]]
+}
+
+/// What a live notification means for the safety-net poll.
+enum OttaiNotifyPoll: Equatable {
+    case unchanged
+    /// It brought a sample: the poll stands down.
+    case holdsDown
+    /// Its sample was refused for the width: a polled read should show it soon.
+    case askNow
+}
+
 /// What a decoded frame did.
 struct OttaiFrameResult: Equatable {
     var emitted: [OttaiEmitted] = []
@@ -277,8 +490,14 @@ struct OttaiFrameResult: Equatable {
     /// Of those, the ones that were stored or refused on their own merits.
     var settled: [Int] = []
     /// One line per record decision, for the trace and the tests: `A:` accepted, `R:` refused, `I:` invalid,
-    /// `N:` no method, `S:` no time anchor.
+    /// `W:` cold and the record width is in doubt, `N:` no method, `S:` no time anchor.
     var trace: [String] = []
+    var notifyPoll = OttaiNotifyPoll.unchanged
+    /// The stream anchor was moved or replaced because the phone clock had left it.
+    var anchorMoved = false
+    /// Records history should send (again): a live record too late to be stored as current, and the ones
+    /// that waited while the anchor was being checked.
+    var refetch: Range<Int>?
 }
 
 /// JugglucoNG's path from a decoded frame to a publishable reading: the ceiling filter, the sample
@@ -288,8 +507,6 @@ struct OttaiPipeline {
     var persisted: OttaiPersistedPipeline
     /// The activation start from the sensor material, or the one confirmed from the stream; 0 = unknown.
     var activeTimeMs: Int64
-    /// When set, the warm-up counts from this instant instead of `activeTimeMs`.
-    var warmupAnchorOverrideMs: Int64?
 
     // transient
     private(set) var streamNotifyPhaseKnown = false
@@ -304,6 +521,33 @@ struct OttaiPipeline {
     private(set) var lastEvaluatedSampleMs: Int64 = 0
     private(set) var consecutiveCeilingFullDrops = 0
     private(set) var ceilingDistrusted = false
+    private var lastCeilingDroppedDataNo = -1
+    /// Temperatures of the records of frames shown to be cut at their width, live and history kept apart
+    /// so that a long backfill never evicts the evidence for the next live notification.
+    private var liveTemperatures = OttaiLruMap<Double>(capacity: 64)
+    private var historyTemperatures = OttaiLruMap<Double>(capacity: 64)
+
+    /// The frame being processed: the wall clock minus a clock that is never set; nil when unknown.
+    private var clockOffsetMs: Int64?
+    private var clockStepReanchor = OttaiClockStepReanchor()
+    /// After a clock step moved the anchor: notifications still to agree with it and fresh live frames
+    /// left before history is dated from it.
+    private var laggedStepNotifiesLeft = 0
+    private var laggedStepFramesLeft = 0
+    private var probationNotifyAtMs: Int64 = 0
+    /// Earliest possible start after a step, the delivery lag of the record that set the anchor taken off.
+    private var stepFreshnessStartMs: Int64 = 0
+    /// A reliable anchor kept across a restart, not yet seen to date a live record near its arrival. The
+    /// phone clock may have been set meanwhile (JugglucoNG starts every session without an anchor).
+    private var restoredAnchorUnverified = false
+    private var restoredCheckStartMs: Int64 = 0
+    private var restoredCheckDataNo = -1
+    private var restoredCheckReceivedAtMs: Int64 = 0
+    /// Records waiting for the anchor, to be asked for again.
+    private var deferredForAnchor: Range<Int>?
+
+    /// The anchor a clock step moved is still on probation.
+    private var historyAwaitsArrivalCheck: Bool { return laggedStepNotifiesLeft > 0 }
 
     private struct RejectedSample {
         let rawCurrent: Int
@@ -317,30 +561,43 @@ struct OttaiPipeline {
     }
 
     private static let mgdlPerMmol: Float = 18.0
+    /// How far a lone record may be from a framed one for that to vouch for its width.
+    private static let framedTemperatureMaxGap = 5
+    /// Fresh live frames after which a step's probation lapses without its notifications.
+    private static let clockStepProbationFrames = 10
 
-    init(persisted: OttaiPersistedPipeline = OttaiPersistedPipeline(), activeTimeMs: Int64 = 0, warmupAnchorOverrideMs: Int64? = nil) {
+    private struct ClockStepMove: Equatable {
+        let dataNo: Int
+        let sampleMs: Int64
+        let clockOffsetMs: Int64
+        let receivedAtMs: Int64
+        let seedLagMs: Int64
+    }
+
+    /// What evaluating one record learned besides the reading.
+    private struct RecordOutcome {
+        var refused = false
+        var stepHeld = false
+        var anchorMoved = false
+        var refetch: Range<Int>?
+    }
+
+    init(persisted: OttaiPersistedPipeline = OttaiPersistedPipeline(), activeTimeMs: Int64 = 0) {
         self.persisted = persisted
         self.activeTimeMs = activeTimeMs
-        self.warmupAnchorOverrideMs = warmupAnchorOverrideMs
+        self.restoredAnchorUnverified = persisted.streamStartMs > 0 && persisted.streamStartReliable
     }
 
     var lastDataNo: Int { return persisted.lastDataNo }
     var streamStartMs: Int64 { return persisted.streamStartMs }
     var streamStartReliable: Bool { return persisted.streamStartReliable }
 
-    /// A new connection starts the transient state over (the anchors and the gate baseline stay).
-    mutating func resetTransientState() {
-        streamNotifyPhaseKnown = false
-        acceptedLiveSampleTimes.removeAll()
-        pendingConfirmedStartMs = 0
-        pendingConfirmedDataNo = -1
-        arrivalStartCorrection = OttaiArrivalStartCorrection()
-        recentlyRejected.removeAll()
-        consecutiveContinuityRejects = 0
-        lastEvaluatedDataNo = -1
-        lastEvaluatedSampleMs = 0
+    /// JugglucoNG keeps the pipeline for the driver's lifetime; a new link only starts the ceiling's counts
+    /// over (the anchors, the gate baseline and the framing evidence stay).
+    mutating func beginSession() {
         consecutiveCeilingFullDrops = 0
-        ceilingDistrusted = false
+        lastCeilingDroppedDataNo = -1
+        lastLiveFrameAtMs = 0
     }
 
     private var effectiveActiveTimeMs: Int64 {
@@ -349,19 +606,16 @@ struct OttaiPipeline {
         return 0
     }
 
-    private var warmupAnchorMs: Int64 {
-        if let override = warmupAnchorOverrideMs { return override }
-        return max(activeTimeMs, 0)
-    }
-
     // MARK: frame
 
     /// The part of JugglucoNG's `handleGlucosePayload` after the frame was decrypted and framed.
     /// `methodBlank` is true when the sensor material holds no expression.
     mutating func processFrame(
-        _ readings: [OttaiReading], live: Bool, notify: Bool, receivedAtMs: Int64, nowMs: Int64, methodBlank: Bool = false
+        _ readings: [OttaiReading], live: Bool, notify: Bool, receivedAtMs: Int64, nowMs: Int64, methodBlank: Bool = false,
+        cut: OttaiFrameCut? = nil, clockOffsetMs: Int64? = nil
     ) -> OttaiFrameResult {
         var result = OttaiFrameResult()
+        self.clockOffsetMs = clockOffsetMs
         if !live && OttaiOutputFilter.isMisframedFrame(readings) {
             result.misframed = true
             return result
@@ -369,31 +623,91 @@ struct OttaiPipeline {
         let ceiling = dataNoCeiling(live: live, nowMs: nowMs)
         let plausible = ceiling == Int.max ? readings : readings.filter { $0.record.dataNo <= ceiling }
         result.dropped = readings.count - plausible.count
-        noteCeilingOutcome(offered: readings.count, kept: plausible.count, ceiling: ceiling)
+        // A slot read at the wrong width can decode cold. A cold record is believed only from a frame shown
+        // to be cut at its width; until then it is neither stored nor settled.
+        var widthDoubtful = result.dropped > 0
+        if !widthDoubtful, let cut = cut { widthDoubtful = !framingShown(cut, live: live) }
+        func refusedForWidth(_ reading: OttaiReading) -> Bool {
+            return widthDoubtful && reading.record.temperatureC < OttaiOutputFilter.misframedCountedMinTemperatureC
+        }
+        // Nor does a refused notification stand in for the polled read that can show the width.
+        if live && notify && OttaiTiming.notifyHoldsPollDown(plausible), let last = plausible.last {
+            result.notifyPoll = refusedForWidth(last) ? .askNow : .holdsDown
+        }
+        noteCeilingOutcome(
+            offered: readings.count, kept: plausible.count, ceiling: ceiling, frontDataNo: readings.first?.record.dataNo ?? -1, live: live)
         if live && !plausible.isEmpty { lastLiveFrameAtMs = receivedAtMs }
         for (index, reading) in plausible.enumerated() {
             if !reading.valid {
                 result.trace.append("I:\(reading.record.dataNo)")
-                if !methodBlank { result.settled.append(reading.record.dataNo) }
+                // at a doubtful width a record can decode invalid for being cut wrong
+                if !methodBlank && !widthDoubtful { result.settled.append(reading.record.dataNo) }
                 continue
             }
             if methodBlank {
                 result.trace.append("N:\(reading.record.dataNo)")
                 continue
             }
-            var refused = false
+            if refusedForWidth(reading) {
+                result.trace.append("W:\(reading.record.dataNo)")
+                continue
+            }
+            var outcome = RecordOutcome()
             let emitted = emitReading(
                 reading, live: live, receivedAtMs: receivedAtMs, nowMs: nowMs, batch: plausible, batchIndex: index,
-                liveNotify: live && notify, trace: &result.trace, refused: &refused
+                liveNotify: live && notify, trace: &result.trace, outcome: &outcome
             )
             if let emitted = emitted {
                 result.emitted.append(emitted)
                 result.trace.append("A:\(emitted.dataNo):\(emitted.sampleMs)")
             }
-            if emitted != nil || refused { result.settled.append(reading.record.dataNo) }
+            if emitted != nil || (outcome.refused && !widthDoubtful) { result.settled.append(reading.record.dataNo) }
+            result.anchorMoved = result.anchorMoved || outcome.anchorMoved
+            result.refetch = Self.hull(result.refetch, outcome.refetch)
+            // a fresh record the anchor dates lets the ones that waited for it be asked for again
+            if live && emitted?.fresh == true && !outcome.stepHeld && !historyAwaitsArrivalCheck && !restoredAnchorUnverified {
+                result.refetch = Self.hull(result.refetch, deferredForAnchor)
+                deferredForAnchor = nil
+            }
         }
         result.arrived = plausible.map { $0.record.dataNo }
         return result
+    }
+
+    // MARK: record width
+
+    /// JugglucoNG `framingShown`: whether the frame was cut at its real record width. The body holds one
+    /// record and nothing else, or the frame reads as one slowly changing temperature, or its single record
+    /// continues one of such a frame. All-zero slots are padding. The vendor gate count does not show it: a
+    /// frame cut at the wrong width can pass three in four.
+    private mutating func framingShown(_ cut: OttaiFrameCut, live: Bool) -> Bool {
+        let slots = cut.records.compactMap(OttaiParser.parseRecord).filter { record in
+            !record.recordBytes[4..<OttaiParser.parserRecordSize].allSatisfy { $0 == 0 }
+        }
+        let shown: Bool
+        if slots.isEmpty || cut.payloadLength - OttaiParser.headerSize < OttaiParser.bleRecordSizeE12 {
+            shown = true
+        } else if slots.count == 1 {
+            let only = slots[0]
+            let continues = { (dataNo: Int, celsius: Double) -> Bool in
+                let gap = abs(only.dataNo - dataNo)
+                return gap >= 1 && gap <= Self.framedTemperatureMaxGap &&
+                    OttaiOutputFilter.withinTemperatureStep(only.temperatureC, celsius, maxStepC: OttaiOutputFilter.maxTemperatureStepC)
+            }
+            shown = liveTemperatures.contains(where: continues) || historyTemperatures.contains(where: continues)
+        } else {
+            shown = OttaiOutputFilter.isTemperatureContinuous(slots)
+        }
+        if shown {
+            for record in slots {
+                if live {
+                    liveTemperatures.put(record.dataNo, record.temperatureC)
+                } else {
+                    historyTemperatures.put(record.dataNo, record.temperatureC)
+                }
+            }
+        }
+        return shown
     }
 
     // MARK: ceiling
@@ -405,13 +719,18 @@ struct OttaiPipeline {
         )
     }
 
-    private mutating func noteCeilingOutcome(offered: Int, kept: Int, ceiling: Int) {
+    /// JugglucoNG `noteCeilingOutcome` with Glucy's rule: only drops that point at one counter region add up.
+    private mutating func noteCeilingOutcome(offered: Int, kept: Int, ceiling: Int, frontDataNo: Int, live: Bool) {
         if offered <= 0 || ceiling == Int.max { return }
         if kept > 0 {
             consecutiveCeilingFullDrops = 0
+            lastCeilingDroppedDataNo = -1
             return
         }
-        consecutiveCeilingFullDrops += 1
+        let coherent = OttaiSessionKeyMonitor.isCoherentCeilingDrop(
+            previousDataNo: lastCeilingDroppedDataNo, currentDataNo: frontDataNo, live: live)
+        consecutiveCeilingFullDrops = coherent ? consecutiveCeilingFullDrops + 1 : 1
+        lastCeilingDroppedDataNo = frontDataNo
         if !ceilingDistrusted && OttaiTiming.shouldDistrustCeiling(consecutiveFullDrops: consecutiveCeilingFullDrops) {
             ceilingDistrusted = true
         }
@@ -421,14 +740,14 @@ struct OttaiPipeline {
 
     private mutating func emitReading(
         _ reading: OttaiReading, live: Bool, receivedAtMs: Int64, nowMs: Int64, batch: [OttaiReading], batchIndex: Int,
-        liveNotify: Bool, trace: inout [String], refused: inout Bool
+        liveNotify: Bool, trace: inout [String], outcome: inout RecordOutcome
     ) -> OttaiEmitted? {
         let dataNo = reading.record.dataNo
         let mmol = Float(reading.adjustGlucose)
         let mgdl = mmol * Self.mgdlPerMmol
 
         func refuse(_ reason: String) -> OttaiEmitted? {
-            refused = true
+            outcome.refused = true
             recentlyRejected.put(dataNo, RejectedSample(rawCurrent: reading.record.rawCurrent, mmol: mmol))
             trace.append("R:\(dataNo):\(reason)")
             return nil
@@ -445,21 +764,31 @@ struct OttaiPipeline {
         }
         repairAheadLastDataNoIfNeeded(acceptedDataNo: dataNo, live: live)
         let advancesDataNo = dataNo > persisted.lastDataNo
-        var sampleMs = resolveSampleTimeMs(reading, live: live, receivedAtMs: receivedAtMs, nowMs: nowMs)
+        var move: ClockStepMove?
+        var sampleMs = resolveSampleTimeMs(
+            reading, live: live, receivedAtMs: receivedAtMs, nowMs: nowMs, outcome: &outcome, move: &move
+        )
         if sampleMs <= 0 {
+            if !live && (restoredAnchorUnverified || historyAwaitsArrivalCheck) && !OttaiConstants.isWarmupRecord(dataNo) {
+                deferredForAnchor = Self.hull(deferredForAnchor, dataNo..<(dataNo + 1))
+            }
             trace.append("S:\(dataNo):no-anchor")
             return nil
         }
-        if OttaiConstants.isWithinWarmup(activationStartMs: warmupAnchorMs, sampleMs: sampleMs) {
-            return refuse("warmup")
-        }
+        if OttaiConstants.isWarmupRecord(dataNo) { return refuse("warmup") }
         if let reason = continuityRejectReason(reading, mmol: mmol, sampleMs: sampleMs, live: live, batch: batch, batchIndex: batchIndex) {
             consecutiveContinuityRejects += 1
             noteContinuityEvaluated(dataNo: dataNo, sampleMs: sampleMs)
             return refuse(reason)
         }
+        // only a record that passed every gate moves the anchor
+        if let move = move {
+            moveAnchorByClockStep(move, nowMs: nowMs)
+            outcome.anchorMoved = true
+        }
         let notifyStartMs = OttaiTiming.arrivalBoundStartMs(dataNo: dataNo, receivedAtMs: receivedAtMs)
-        if liveNotify && advancesDataNo && !streamNotifyPhaseKnown &&
+        // a notification that confirmed a step, or came during its probation, may have stalled: no phase
+        if liveNotify && move == nil && !historyAwaitsArrivalCheck && advancesDataNo && !streamNotifyPhaseKnown &&
             notifyStartMs / OttaiTiming.recordIntervalMs == persisted.streamStartMs / OttaiTiming.recordIntervalMs {
             sampleMs = seedStreamTimeAnchor(dataNo: dataNo, sampleHintMs: receivedAtMs, reliable: true, receivedAtMs: receivedAtMs, nowMs: nowMs)
             streamNotifyPhaseKnown = true
@@ -471,10 +800,26 @@ struct OttaiPipeline {
                 acceptedLiveSampleTimes.put(dataNo, sampleMs)
             }
         }
-        let fresh = live && OttaiTiming.isFreshLiveSample(receivedAtMs: receivedAtMs, sampleMs: sampleMs)
+        // a late seed may date a record later than it was made: it must not pass as current
+        let freshnessMs = stepFreshnessStartMs > 0
+            ? min(sampleMs, stepFreshnessStartMs + Int64(dataNo) * OttaiTiming.recordIntervalMs) : sampleMs
+        let fresh = live && OttaiTiming.isFreshLiveSample(receivedAtMs: receivedAtMs, sampleMs: freshnessMs)
         rememberAcceptedReading(reading, mmol: mmol, sampleMs: sampleMs)
-        if live { correctStreamStartFromArrival(dataNo: dataNo, receivedAtMs: receivedAtMs) }
+        if live {
+            correctStreamStartFromArrival(dataNo: dataNo, receivedAtMs: receivedAtMs)
+            if advancesDataNo && fresh && historyAwaitsArrivalCheck {
+                noteProbationFrame(liveNotify: liveNotify, arrivalStartMs: notifyStartMs, receivedAtMs: receivedAtMs)
+            }
+        }
         if advancesDataNo { noteSeenDataNo(dataNo) }
+        // too late to be stored as current: history sends it, once the anchor can date it
+        if live && advancesDataNo && !fresh && batchIndex == batch.count - 1 {
+            if outcome.stepHeld || historyAwaitsArrivalCheck {
+                deferredForAnchor = Self.hull(deferredForAnchor, dataNo..<(dataNo + 1))
+            } else {
+                outcome.refetch = dataNo..<(dataNo + 1)
+            }
+        }
         return OttaiEmitted(
             sampleMs: sampleMs, mgdl: mgdl, dataNo: dataNo, rawCurrent: reading.record.rawCurrent,
             temperatureC: reading.record.temperatureC, fresh: fresh
@@ -483,11 +828,41 @@ struct OttaiPipeline {
 
     // MARK: sample time
 
-    private mutating func resolveSampleTimeMs(_ reading: OttaiReading, live: Bool, receivedAtMs: Int64, nowMs: Int64) -> Int64 {
+    private mutating func resolveSampleTimeMs(
+        _ reading: OttaiReading, live: Bool, receivedAtMs: Int64, nowMs: Int64,
+        outcome: inout RecordOutcome, move: inout ClockStepMove?
+    ) -> Int64 {
         let dataNo = reading.record.dataNo
         if live, let pinned = acceptedLiveSampleTimes.get(dataNo) {
             return pinned
         }
+        // history waits until live records have shown the restored anchor to be right
+        if restoredAnchorUnverified {
+            if !live || !checkRestoredAnchor(dataNo: dataNo, receivedAtMs: receivedAtMs, outcome: &outcome) { return 0 }
+        }
+        // after a phone clock step the anchor moves by the step once two counters agree
+        if live && persisted.streamStartMs > 0 && persisted.streamStartReliable, let offset = clockOffsetMs {
+            let anchored = persisted.streamStartMs + Int64(dataNo) * OttaiTiming.recordIntervalMs
+            if let step = clockStepReanchor.offer(
+                dataNo: dataNo, lastDataNo: persisted.lastDataNo, receivedAtMs: receivedAtMs,
+                anchorStartMs: persisted.streamStartMs, clockOffsetMs: offset
+            ) {
+                if step.confirmed {
+                    // moved by the step alone, a record delivered late keeps its own time
+                    let sampleMs = anchored + step.stepMs
+                    move = ClockStepMove(
+                        dataNo: dataNo, sampleMs: sampleMs, clockOffsetMs: offset, receivedAtMs: receivedAtMs, seedLagMs: step.seedLagMs
+                    )
+                    return min(sampleMs, receivedAtMs)
+                }
+                outcome.stepHeld = true
+                // stepped back, the record goes where the step puts it, not at its arrival
+                if step.stepMs < 0 {
+                    return min(anchored + step.stepMs - max(step.seedLagMs, 0), receivedAtMs)
+                }
+            }
+        }
+        if !live && historyAwaitsArrivalCheck { return 0 }
         if persisted.streamStartMs > 0 && (!live || persisted.streamStartReliable) {
             if live && activeTimeMs <= 0 {
                 offerConfirmedActiveTime(
@@ -531,21 +906,102 @@ struct OttaiPipeline {
             if old > 0 && persisted.streamStartReliable && !reliable {
                 return old + Int64(dataNo) * OttaiTiming.recordIntervalMs
             }
+            if old == 0 { stepFreshnessStartMs = 0 }
             persisted.streamStartMs = start
             persisted.streamStartReliable = reliable
             arrivalStartCorrection.onAnchorSeeded(
                 startMs: start,
                 seedArrivalStartMs: receivedAtMs > 0 ? receivedAtMs - Int64(dataNo) * OttaiTiming.recordIntervalMs : 0
             )
-            if reliable { offerConfirmedActiveTime(startMs: start, dataNo: dataNo, nowMs: nowMs) }
+            // a step before the next record would otherwise have no clock to be measured against
+            if reliable && receivedAtMs > 0, let offset = clockOffsetMs {
+                clockStepReanchor.noteAnchorClock(offset, lagMs: receivedAtMs - sampleHintMs)
+            }
+            // on a step's probation the anchor may carry a lag: each frame's arrival offers the start
+            if reliable && !historyAwaitsArrivalCheck { offerConfirmedActiveTime(startMs: start, dataNo: dataNo, nowMs: nowMs) }
         }
         return sampleHintMs
     }
 
     private mutating func correctStreamStartFromArrival(dataNo: Int, receivedAtMs: Int64) {
-        let corrected = arrivalStartCorrection.onAcceptedLive(anchorStartMs: persisted.streamStartMs, dataNo: dataNo, receivedAtMs: receivedAtMs)
+        // on a step's probation a stalled delivery cannot be told from one on time, so none raises the bound
+        let corrected = arrivalStartCorrection.onAcceptedLive(
+            anchorStartMs: persisted.streamStartMs, dataNo: dataNo, receivedAtMs: receivedAtMs,
+            raisesArrivalStart: !historyAwaitsArrivalCheck
+        )
         if corrected <= 0 { return }
         persisted.streamStartMs = corrected
+        stepFreshnessStartMs = 0
+        if let offset = clockOffsetMs { clockStepReanchor.noteAnchorClock(offset) }
+    }
+
+    // MARK: clock steps
+
+    /// Whether the anchor a restart brought back still dates live records near their arrival. Two
+    /// advancing records, at least half a minute apart, that agree on another start show the clock has
+    /// left it: it is dropped, and the record seeds a new one.
+    private mutating func checkRestoredAnchor(dataNo: Int, receivedAtMs: Int64, outcome: inout RecordOutcome) -> Bool {
+        let anchoredMs = persisted.streamStartMs + Int64(dataNo) * OttaiTiming.recordIntervalMs
+        if OttaiTiming.isFreshLiveSample(receivedAtMs: receivedAtMs, sampleMs: anchoredMs) {
+            restoredAnchorUnverified = false
+            if let offset = clockOffsetMs { clockStepReanchor.noteAnchorClock(offset) }
+            return true
+        }
+        let impliedStartMs = OttaiTiming.arrivalBoundStartMs(dataNo: dataNo, receivedAtMs: receivedAtMs)
+        let age = receivedAtMs - restoredCheckReceivedAtMs
+        let agrees = restoredCheckDataNo >= 0 && restoredCheckDataNo < dataNo &&
+            age >= OttaiTiming.recordIntervalMs / 2 && age <= OttaiClockStep.maxPendingAgeMs &&
+            abs(impliedStartMs - restoredCheckStartMs) <= OttaiTiming.recordIntervalMs
+        restoredCheckStartMs = impliedStartMs
+        restoredCheckDataNo = dataNo
+        restoredCheckReceivedAtMs = receivedAtMs
+        guard agrees else {
+            outcome.stepHeld = true
+            return false
+        }
+        restoredAnchorUnverified = false
+        persisted.streamStartMs = 0
+        persisted.streamStartReliable = false
+        outcome.anchorMoved = true
+        return true
+    }
+
+    /// Moves the anchor by the step `move` was dated with.
+    private mutating func moveAnchorByClockStep(_ move: ClockStepMove, nowMs: Int64) {
+        // The moved anchor keeps any lag the old one had. Whether it has one shows only once records come
+        // on time: until then history waits and its start is no activation.
+        let priorLag = stepFreshnessStartMs > 0 ? max(persisted.streamStartMs - stepFreshnessStartMs, 0) : 0
+        laggedStepNotifiesLeft = 2
+        probationNotifyAtMs = 0
+        laggedStepFramesLeft = Self.clockStepProbationFrames
+        _ = seedStreamTimeAnchor(
+            dataNo: move.dataNo, sampleHintMs: move.sampleMs, reliable: true, receivedAtMs: move.receivedAtMs, nowMs: nowMs
+        )
+        // a seed lag that was a late delivery, not clock, made the move that much too far
+        stepFreshnessStartMs = persisted.streamStartMs - max(priorLag, move.seedLagMs)
+        arrivalStartCorrection.boundArrivalStart(persisted.streamStartMs)
+        arrivalStartCorrection.allowFurther(move.seedLagMs)
+        clockStepReanchor.noteAnchorClock(move.clockOffsetMs)
+    }
+
+    /// An advancing fresh live frame during the probation. A notification, pushed as the sensor makes its
+    /// record, that came no earlier than the anchor dates it shows the anchor is not late; two that came
+    /// apart end the probation. Without notifications it lapses after `clockStepProbationFrames` frames.
+    private mutating func noteProbationFrame(liveNotify: Bool, arrivalStartMs: Int64, receivedAtMs: Int64) {
+        if liveNotify && arrivalStartMs >= persisted.streamStartMs &&
+            receivedAtMs - probationNotifyAtMs >= OttaiTiming.recordIntervalMs / 2 {
+            laggedStepNotifiesLeft -= 1
+            probationNotifyAtMs = receivedAtMs
+        }
+        laggedStepFramesLeft -= 1
+        if laggedStepFramesLeft <= 0 { laggedStepNotifiesLeft = 0 }
+    }
+
+    /// The smallest range holding both.
+    private static func hull(_ a: Range<Int>?, _ b: Range<Int>?) -> Range<Int>? {
+        guard let a = a else { return b }
+        guard let b = b else { return a }
+        return min(a.lowerBound, b.lowerBound)..<max(a.upperBound, b.upperBound)
     }
 
     /// Two independent live anchors that agree commit an activation start; a replay of one counter is not
@@ -936,5 +1392,122 @@ enum OttaiCgmInfo {
     /// JugglucoNG `streamingStaleThresholdMs`: how long a streaming link may stay silent.
     static func streamingStaleThresholdMs(livePollIntervalMs: Int64) -> Int64 {
         return max(streamActivityStaleMs, livePollIntervalMs * 3 + 15_000)
+    }
+}
+
+// MARK: - Activation
+
+/// Glucy `ActStep`: the writes of an activation, in order, then the reads that confirm it.
+enum OttaiActivationStep: Equatable {
+    /// The phone's time, into the Current Time characteristic.
+    case clock
+    /// The life length of the sensor, encrypted.
+    case lifetime
+    /// How long the sensor keeps its data after the end.
+    case retention
+    /// The activate command: from here on there is no way back.
+    case command
+    /// The command status is read until the sensor says it is running.
+    case confirming
+}
+
+/// Why an activation the person asked for did not happen.
+enum OttaiActivationFailure: Equatable {
+    case noMaterial
+    /// The material has no expression, so the sensor would be started for readings that cannot be computed.
+    case noExpression
+    case notAnswered
+    case linkLost
+    case missingCharacteristic
+    case writeRefused
+    case lifetimeRefused
+    case notConfirmed
+}
+
+/// What the device screen says about an activation.
+enum OttaiActivationStatus: Equatable {
+    case waitingForSensor
+    case writing
+    case confirming
+    case activated
+    case failed(OttaiActivationFailure)
+}
+
+/// One activation the person asked for, kept in memory only, so it never outlives the app (the
+/// negotiation of Glucy `OttaiBleManager`).
+struct OttaiActivation: Equatable {
+    /// A request that has not started by then is dropped, so it can never start a sensor much later.
+    static let requestLifetimeMs: Int64 = 10 * 60_000
+    /// Glucy `POST_ACTIVATION_CONFIRM_MAX_ATTEMPTS`.
+    static let maxConfirmReads = 4
+
+    /// On the clock of the driver that asks `isExpired`.
+    let requestedAtMs: Int64
+    /// Longest first, `OttaiConstants.activationLifetimeCandidatesMs`.
+    let lifetimeCandidatesMs: [Int64]
+    private(set) var candidateIndex = 0
+    /// The step in progress; nil while waiting for a sensor that says it needs activation.
+    private(set) var step: OttaiActivationStep?
+    private(set) var confirmReads = 0
+
+    init(requestedAtMs: Int64, cloudActiveExpireMs: Int64) {
+        self.requestedAtMs = requestedAtMs
+        lifetimeCandidatesMs = OttaiConstants.activationLifetimeCandidatesMs(cloudActiveExpireMs: cloudActiveExpireMs)
+    }
+
+    var lifetimeMs: Int64 {
+        return lifetimeCandidatesMs[min(candidateIndex, lifetimeCandidatesMs.count - 1)]
+    }
+
+    /// A write is on its way: losing the link now fails the activation.
+    var isWriting: Bool {
+        switch step {
+        case .clock, .lifetime, .retention, .command: return true
+        case .confirming, nil: return false
+        }
+    }
+
+    /// Only a request that is still waiting for the sensor can run out of time.
+    func isExpired(at nowMs: Int64) -> Bool {
+        return step == nil && nowMs - requestedAtMs >= Self.requestLifetimeMs
+    }
+
+    /// A new sign-in found a sensor that needs activation: the writes start with the clock.
+    mutating func begin() {
+        step = .clock
+        confirmReads = 0
+    }
+
+    /// The sensor took the write of the current step (or has no characteristic for the life length).
+    mutating func writeAccepted() {
+        switch step {
+        case .clock: step = .lifetime
+        case .lifetime: step = .retention
+        case .retention: step = .command
+        case .command: step = .confirming
+        case .confirming, nil: break
+        }
+    }
+
+    /// The sensor refused the life length. True when a shorter one is left to offer after a new sign-in
+    /// (Glucy `retryMaxActiveTime`).
+    mutating func lifetimeRefused() -> Bool {
+        guard step == .lifetime, candidateIndex + 1 < lifetimeCandidatesMs.count else { return false }
+        candidateIndex += 1
+        step = nil
+        return true
+    }
+
+    /// After a status that does not say "running": true to read it again. False gives the activation up,
+    /// which happens only on a later sign-in with every read used.
+    func confirmsAgain(commandOnThisLink: Bool) -> Bool {
+        return step == .confirming && (commandOnThisLink || confirmReads < Self.maxConfirmReads)
+    }
+
+    /// True while another confirmation read may be made.
+    mutating func nextConfirmRead() -> Bool {
+        guard step == .confirming, confirmReads < Self.maxConfirmReads else { return false }
+        confirmReads += 1
+        return true
     }
 }

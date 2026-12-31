@@ -38,6 +38,12 @@ public class GlucoseData {
         return timeStamp <= slotCutoff
     }
 
+    /// A history value of a minute that another sensor entry already stored. A sensor that is added again
+    /// sends its whole session again, and those minutes are not stored twice.
+    func repeatsStoredHistory(_ otherSensorTimeStamps: [Date], within window: TimeInterval) -> Bool {
+        return backfilledAt != nil && otherSensorTimeStamps.contains { abs($0.timeIntervalSince(timeStamp)) <= window }
+    }
+
     var description: String {
         
         return "timeStamp = " + timeStamp.description(with: .current) + ", glucoseLevelRaw = " + glucoseLevelRaw.description

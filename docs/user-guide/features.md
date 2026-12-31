@@ -62,7 +62,7 @@ that only show or check more, without touching alarms or uploads.
 | Feature | Where | More |
 | --- | --- | --- |
 | Line instead of dots, chart cursor, likely range, sensor day counter | **Chart and Home** | [Experimental features](../experimental-features.md) |
-| Smoother trend arrow for Sibionics | **Trend (Sibionics)** | [Trend engine](../experimental-features.md#trend-engine-sibionics) |
+| Smoother trend arrow | **Trend** | [Trend engine](../experimental-features.md#trend-engine) |
 | Glucose prediction, insulin curves and dose hints | **Glucose prediction** | [Prediction](../experimental-features.md#glucose-prediction) |
 | PIN lock for Devices and Settings | **Restricted mode** | [Restricted mode](../experimental-features.md#restricted-mode) |
 | Fewer updates to save battery | **Power saving** | [Power saving](../experimental-features.md#power-saving) |
@@ -82,7 +82,7 @@ that only show or check more, without touching alarms or uploads.
 
 | Feature | Where | More |
 | --- | --- | --- |
-| Time in ranges by time of day, recurring lows and very highs, average rise after meals, Sibionics skin temperature | **Statistics → Summary** | |
+| Time in ranges by time of day, recurring lows and very highs, average rise after meals, skin temperature (Sibionics, AiDex, iCan, Anytime, Ottai) | **Statistics → Summary** | |
 | Sensor accuracy against fingersticks | **Statistics → Summary** | [Sensor accuracy](../sensor-accuracy.md) |
 | GRI, MAGE, MODD and other metrics, comparison with the period before | **Statistics → Summary** | [Advanced metrics](../advanced-glucose-metrics.md) |
 | A widget that changes with the glucose status | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |

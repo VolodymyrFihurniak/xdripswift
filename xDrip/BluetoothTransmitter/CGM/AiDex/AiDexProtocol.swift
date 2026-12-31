@@ -68,6 +68,9 @@ enum AiDexOpcodes {
     static let shelfMode = 0xF1
     static let clearStorage = 0xF3
 
+    /// Status byte of an accepted calibration or reset command.
+    static let commandAccepted = 0x01
+
     /// Length of a glucose data frame on F003.
     static let dataFrameLength = 17
     /// Length of a status / keepalive frame on F003.
@@ -93,7 +96,7 @@ enum AiDexOpcodes {
         return nil
     }
 
-    static let knownNamePrefixes = ["AiDex", "AiDEX", "AIDEX", "Linx", "LINX", "CGM", "Smart-", "IndiaX-", "VitaTok-"]
+    static let knownNamePrefixes = ["AiDex", "AiDEX", "AIDEX", "Linx", "LINX", "CGM", "Smart-", "IndiaX-", "VitaTok-", "RXC-"]
 
     static func isAiDexDevice(name: String?) -> Bool {
         guard let name = name else { return false }
@@ -263,7 +266,7 @@ enum AiDexCrypto {
 // MARK: - Serial identity
 
 /// Advertisement names carry the serial behind a one-letter generation prefix ("AiDEX X-2222267V4E",
-/// "Lumi-2222258CUW", "Smart-22222BZTJ3", "IndiaX-22222E7T6K", "VitaTok-22222DA48D"). The prefix is a
+/// "Lumi-2222258CUW", "Smart-22222BZTJ3", "IndiaX-22222E7T6K", "VitaTok-22222DA48D", "RXC-22222ABC9P"). The prefix is a
 /// label, never a protocol capability; the bare serial is what the crypto uses.
 enum AiDexSerialIdentity {
     private static let canonicalPrefix = "X-"
@@ -277,7 +280,7 @@ enum AiDexSerialIdentity {
 
     /// A family word may carry the generation letter glued to it ("IndiaX-22222E7T6K") or none ("VitaTok-22222DA48D").
     private static let familyPrefixed = try! NSRegularExpression(
-        pattern: "(?:^|\\s)(?:AIDEX|LINX|LUMI|VISTA|SMART|INDIA|VITATOK)\\s*(?:[A-Z]\\s*-|[-_])?\\s*([A-Z0-9]{8,14})(?=$|\\s)",
+        pattern: "(?:^|\\s)(?:RXC-|(?:AIDEX|LINX|LUMI|VISTA|SMART|INDIA|VITATOK)\\s*(?:[A-Z]\\s*-|[-_])?)\\s*([A-Z0-9]{8,14})(?=$|\\s)",
         options: [.caseInsensitive]
     )
 
@@ -1185,6 +1188,16 @@ enum AiDexHistoryPolicy {
         guard let latest = latestAccepted, latest.timeIntervalSince1970 > 0 else { return true }
         return candidate >= latest
     }
+
+    static let postResetResidueGraceMinutes = 30
+
+    /// After a reset, a history range that reaches further than the time since the request is the erased
+    /// session still in the sensor's ring: its rows are skipped.
+    static func shouldQuarantinePostResetHistoryRange(newestOffsetMinutes: Int, resetRequestedAt: Date?, now: Date) -> Bool {
+        guard newestOffsetMinutes > 0, let requested = resetRequestedAt else { return false }
+        let elapsedMinutes = Int(max(0, now.timeIntervalSince(requested)) / 60)
+        return newestOffsetMinutes > elapsedMinutes + postResetResidueGraceMinutes
+    }
 }
 
 // MARK: - Live offset
@@ -1381,6 +1394,101 @@ struct AiDexActivationTimeZone: Equatable {
         let dstSeconds = Int(timeZone.daylightSavingTimeOffset(for: date))
         let standardSeconds = timeZone.secondsFromGMT(for: date) - dstSeconds
         return AiDexActivationTimeZone(tzQuarters: standardSeconds / quarterHour, dstQuarters: dstSeconds / quarterHour)
+    }
+}
+
+// MARK: - Lifecycle reset
+
+/// CLEAR_STORAGE (0xF3): the sensor erases its session and its pairing and takes a new session.
+enum AiDexResetPolicy {
+    /// Nothing else is sent while the sensor clears its storage.
+    static let quietWindow: TimeInterval = 12
+    static let reconnectDelay: TimeInterval = 5
+    /// A session start this much before the reset request belongs to the old session.
+    static let staleStartTolerance: TimeInterval = 2 * 60
+
+    private static let refusingFirmware = [1, 8, 3]
+
+    /// Firmware 1.8.3 and later answer the reset with a refusal and keep their history. A version that
+    /// cannot be read does not hide the action.
+    static func supportsLifecycleReset(firmwareVersion: String?) -> Bool {
+        let trimmed = firmwareVersion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return true }
+        var parts = [Int]()
+        for field in trimmed.split(separator: ".", omittingEmptySubsequences: false) {
+            guard let number = Int(field.trimmingCharacters(in: .whitespacesAndNewlines)) else { return true }
+            parts.append(number)
+        }
+        for (index, refusing) in refusingFirmware.enumerated() {
+            let part = index < parts.count ? parts[index] : 0
+            if part != refusing { return part < refusing }
+        }
+        return false
+    }
+
+    /// A reply longer than an acknowledgement is not one: newer firmware answers with other data.
+    static func isClearStorageConfirmed(responseLength: Int, responseStatus: Int) -> Bool {
+        return (2...4).contains(responseLength) && responseStatus == AiDexOpcodes.commandAccepted
+    }
+
+    static func isStaleSessionStart(_ start: Date, resetRequestedAt: Date) -> Bool {
+        return start < resetRequestedAt.addingTimeInterval(-staleStartTolerance)
+    }
+}
+
+// MARK: - Calibration written to the sensor
+
+/// What became of the last fingerstick written to the sensor.
+enum AiDexCalibrationOutcome: String, Codable {
+    case queued
+    case sent
+    case accepted
+    case refused
+    case outOfRange
+    /// It could not be written in time and was not written.
+    case notSent
+    /// Written, but no reply came: the sensor may or may not hold it.
+    case unanswered
+}
+
+/// SET_CALIBRATION (0x25): the fingerstick goes to the sensor with the offset of the current live frame.
+enum AiDexCalibrationPolicy {
+    /// What the sensor takes.
+    static let valueRange = 30...500
+    /// Minutes of a session before the sensor takes a fingerstick.
+    static let warmupMinutes = 7
+    /// A value that could not be written within this time is not written at all, the sensor would attribute
+    /// it to a later minute.
+    static let sendWindow: TimeInterval = 5 * 60
+    /// The write goes out only next to a live frame, whose offset it carries.
+    static let liveFrameMaxAge: TimeInterval = 90
+    static let replyTimeout: TimeInterval = 30
+
+    enum Decision: Equatable {
+        case send(offsetMinutes: Int, glucoseMgDl: Int)
+        case wait
+        case outOfRange
+        case expired
+    }
+
+    static func decide(glucoseMgDl: Int, enteredAt: Date, now: Date, offsetMinutes: Int, lastLiveFrameAt: Date?) -> Decision {
+        guard valueRange.contains(glucoseMgDl) else { return .outOfRange }
+        guard now.timeIntervalSince(enteredAt) < sendWindow else { return .expired }
+        guard let frame = lastLiveFrameAt, now.timeIntervalSince(frame) <= liveFrameMaxAge,
+              offsetMinutes >= warmupMinutes else { return .wait }
+        return .send(offsetMinutes: offsetMinutes, glucoseMgDl: glucoseMgDl)
+    }
+
+    /// A stored outcome once its time has passed, for a driver that was not running when it did.
+    static func resolved(_ outcome: AiDexCalibrationOutcome, since: Date, now: Date) -> AiDexCalibrationOutcome {
+        switch outcome {
+        case .queued where now.timeIntervalSince(since) >= sendWindow:
+            return .notSent
+        case .sent where now.timeIntervalSince(since) >= replyTimeout:
+            return .unanswered
+        default:
+            return outcome
+        }
     }
 }
 

@@ -14,10 +14,12 @@ find problems; the troubleshooting log (source "AiDex") is the first place to lo
 
 Devices → **+** → CGM → **AiDex**. A notice explains the preparation, then **Scan** lists every
 sensor whose name looks like an AiDex sensor (`AiDEX…`, `LinX…`, `CGM…`, `Smart-…`,
-`IndiaX-…`, `VitaTok-…`, or a name that carries an `X-…` serial) and connects to the one you tap.
+`IndiaX-…`, `VitaTok-…`, `RXC-…`, or a name that carries an `X-…` serial) and connects to the one you tap.
 Scanning runs in the foreground only; once a sensor is known the app reconnects to that sensor's address. The device screen shows
 the model, serial, firmware, hardware, rated wear time, whether a pairing key is stored, session
-start, expected end, battery voltage, last reading and the last link problem.
+start, expected end, battery voltage, skin temperature, last reading and the last link problem. The
+skin temperature (the sensor's `i2` channel, live and from history) also shows as a card in
+**Statistics → Summary**; it is for information only.
 
 ## Before you scan
 
@@ -46,16 +48,20 @@ start, expected end, battery voltage, last reading and the last link problem.
 - Resolves the minute offset of each live frame against the sensor's history range (`AiDexLiveOffset`)
   so that a reading is stored at the time the sensor measured it.
 - Downloads missed minutes with `0x22` (range), `0x23` (raw ADC pages, cached) and `0x24`
-  (calibrated pages, merged with the cache), page by page with a 25 s timeout, a persisted cursor
-  and a window of at most 24 hours. The first download starts when the live stream has delivered a
-  frame, or after 65 s without one.
+  (calibrated pages, merged with the cache), page by page with a 25 s timeout and a persisted cursor.
+  As in JugglucoNG, everything the sensor holds that was not downloaded yet is asked for, so a sensor
+  added in the middle of its session brings its whole history. The rows go to xDrip a day at a time. A
+  sensor that is removed and added again sends it all once more; minutes an earlier entry already stored
+  are not stored a second time.
+  The first download starts when the live stream has delivered a frame, or after 65 s without one.
 - Takes the sensor start from `2AAA` and the run time, corrected from the minute offsets; xDrip
   starts a sensor automatically from that date. A sensor that shows no session is activated once
   (`0x20` with the local start time and time zone in quarter hours), and no second activation is sent
   within 10 minutes.
 - The sensor's own factory-calibrated readings are delivered as they are; a fingerstick entered in xDrip is applied on top of
-  them by xDrip's weighted calibration (`FactoryValueXDripCalibrator`, nothing is written to the sensor). Readings arrive every minute. Rated wear time comes from the sensor, 15 days until
-  it has reported one. Warm-up is 0, as in JugglucoNG.
+  them by xDrip's weighted calibration (`FactoryValueXDripCalibrator`, nothing is written to the sensor) unless
+  [calibration in the sensor](#calibrating-in-the-sensor) is switched on. Readings arrive every minute. Rated wear time comes
+  from the sensor, 15 days until it has reported one. Warm-up is 0, as in JugglucoNG.
 - Watchdogs: 80 s without a live frame while connected (first the `F002`/`F003` notifications are
   switched off and on, then the link is recycled), 5 minutes without any frame at all.
 - Key exchange failures follow `AiDexKeyExchangePolicy`: a stored key is tried first and a failed
@@ -63,6 +69,35 @@ start, expected end, battery voltage, last reading and the last link problem.
   third failure a phone that holds a stored key asks the sensor for a new one on the next connection;
   otherwise the driver waits 15 minutes (a stored key was refused) or 5 minutes (no key) before it
   reconnects.
+
+## Calibrating in the sensor
+
+Device screen → **Calibrate in the sensor** (off by default, asks before it turns on). Ported from Glucy (ex-JugglucoNG,
+`777bbc43a`). While it is on:
+
+- xDrip's own calibration is not applied to new readings of this sensor: they are the sensor's values.
+- A fingerstick entered in xDrip is written into the sensor (`0x25`, the current minute offset and the value in mg/dL) next to a
+  live frame that is at most 90 seconds old, once the sensor is past its first 7 minutes. Values from 30 to 500 mg/dL are
+  taken. A value that could not be written within 5 minutes is dropped and reported as not sent.
+- Sensor management shows what became of it: waiting, sent, accepted, refused, outside the sensor's range, not sent or no
+  answer (30 seconds).
+- Once the sensor accepted a value, or did not answer, the switch stays on until a new session (a new sensor or a reset), so
+  xDrip's calibration is never applied on top of the sensor's.
+- Readings from a Bluetooth glucose meter are not written into the sensor, neither automatically nor from the prompt.
+
+## Resetting the sensor
+
+Device screen → **Reset sensor**, shown for firmware older than 1.8.3 (or a version that cannot be read): newer firmware refuses
+it. The command (`0xF3`, CLEAR_STORAGE) makes the sensor erase its readings, calibrations and pairing and start a new session.
+The driver follows Glucy:
+
+- nothing else is sent for 12 seconds, then the link is dropped and made again after 5 seconds;
+- history cursors go back to zero; a session start from before the reset is treated as stale and the sensor is activated once
+  more; history that reaches further than the new session (plus 30 minutes) is skipped as leftovers of the old one;
+- a new pairing key is asked for, the old one is kept until a live frame proves the new one.
+
+iOS cannot remove a Bluetooth bond from an app. If the sensor forgot the pairing while the iPhone still holds it, the last link
+problem says so: forget the sensor in iPhone Settings → Bluetooth and let the app pair again.
 
 ## What differs from JugglucoNG because of iOS
 
@@ -94,14 +129,11 @@ available.
   days of each model are used, see `docs/sensor-life.md`).
 - The broadcast scan payload parser and the connected broadcast command (`0x11`), and the BLE
   continuity sync that merges broadcasts with a link.
-- Blood-glucose calibration (`0x25`..`0x27` are parsed, never sent), BloodControl and the retained
-  calibration.
+- Reading the sensor's calibration records back (`0x26`, `0x27`), BloodControl and the retained calibration.
 - The adaptive algorithm (Adaptive V2) and the algorithm controller: the sensor's own value is used.
-- The skin temperature sidecar (`AiDexTemperatureStore`).
-- Resetting or unpairing from the app. To pair with a sensor again, remove the pairing in iOS
+- Unpairing from the app (`DELETE_BOND`). To pair with a sensor again, remove the pairing in iOS
   Bluetooth settings and delete the peripheral here.
 - Backup or export of the PAIR key. A new phone pairs afresh.
-- History older than 24 hours. JugglucoNG asks for the whole session.
 
 ## Where the code is
 

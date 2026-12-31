@@ -175,8 +175,7 @@ enum OttaiHex {
 
 // MARK: - Constants and identity
 
-/// JugglucoNG `OttaiConstants` (the cloud endpoints, preference keys and the activation and
-/// firmware helpers are not ported).
+/// JugglucoNG `OttaiConstants` (the cloud endpoints, preference keys and firmware helpers are not ported).
 enum OttaiConstants {
 
     static let displayName = "Ottai CGM"
@@ -198,6 +197,17 @@ enum OttaiConstants {
     static let charAuthDeviceParam = CBUUID(string: "86805092-92B5-4D8C-9D73-0785FF6F9147")
     static let charAuthAppParam = CBUUID(string: "1756EF6E-884B-4EB0-B646-F04AB18408F9")
     static let charAuthSign = CBUUID(string: "785022C6-08C0-48AF-AD17-684BB889AA83")
+
+    /// Written once by an activation: how long the sensor keeps its data after the end.
+    static let serviceDestructive = CBUUID(string: "84C5B711-655A-460D-89CA-337DBC981857")
+    static let charDestructive = CBUUID(string: "6AA799B6-B374-4148-8F36-6D440C0EC203")
+
+    // MARK: Activation
+
+    /// Encrypted and written to the command characteristic, it starts the sensor's life.
+    static let activateCommandByte: UInt8 = 0x03
+    /// Glucy `DEFAULT_RETAIN_TIME_MS`, used when the material has no retain time.
+    static let defaultRetainTimeMs: Int64 = 172_800_000
 
     // MARK: Lifetime and cadence
 
@@ -223,6 +233,20 @@ enum OttaiConstants {
         return (minActiveExpireMs...maxActiveExpireMs).contains(value) ? value : 0
     }
 
+    /// Glucy `activationMaxActiveCandidatesMs`: the life lengths offered to the sensor in turn until it
+    /// takes one, longest first: the material's own when it is over 30 days, then 30 down to 15 days,
+    /// then the material's own.
+    static func activationLifetimeCandidatesMs(cloudActiveExpireMs: Int64) -> [Int64] {
+        let sanitized = sanitizeActiveExpireMs(cloudActiveExpireMs)
+        let cloud = sanitized > 0 ? sanitized : defaultActiveExpireMs
+        var candidates = cloud > extendedLifetimeMs ? [cloud] : []
+        for days in stride(from: extendedLifetimeDays, through: 15, by: -1) {
+            candidates.append(Int64(days) * 24 * 3600 * 1000)
+        }
+        if !candidates.contains(cloud) { candidates.append(cloud) }
+        return candidates
+    }
+
     static func expectedLifetimeMs(cloudActiveExpireMs: Int64, acceptedMaxActiveMs: Int64) -> Int64 {
         let accepted = sanitizeActiveExpireMs(acceptedMaxActiveMs)
         if accepted > 0 { return accepted }
@@ -232,8 +256,10 @@ enum OttaiConstants {
     }
 
     /// Whether a sample falls inside the post-activation settling window. Pass 0 to disable the gate.
-    static func isWithinWarmup(activationStartMs: Int64, sampleMs: Int64) -> Bool {
-        return activationStartMs > 0 && sampleMs > 0 && sampleMs < activationStartMs + warmupSuppressMs
+    /// Glucy `isWarmupRecord`: the electrode has not settled during the first ten records. Judged by the
+    /// record's own counter, so a history replay, a phone clock step and a restart all agree.
+    static func isWarmupRecord(_ dataNo: Int) -> Bool {
+        return dataNo >= 0 && Int64(dataNo) * 60_000 < warmupSuppressMs
     }
 
     /// Sensor command state: 0 to 2 need activation, 3 is activated, 4 and above ended.
@@ -397,7 +423,7 @@ enum OttaiCrypto {
         return trimTrailingZeroBlock(plain)
     }
 
-    /// Encrypts with zero padding up to a 16 byte multiple. Used by the tests only.
+    /// Encrypts with zero padding up to a 16 byte multiple (the activation writes).
     static func encryptPayload(_ plain: [UInt8], sessionKeyHex: String) -> [UInt8]? {
         guard let key = OttaiHex.bytes(sessionKeyHex) else { return nil }
         return ecb(zeroPad16(plain), key: key, encrypt: true)
@@ -440,6 +466,39 @@ enum OttaiCrypto {
         }
         guard status == kCCSuccess, moved == input.count else { return nil }
         return Array(output.prefix(moved))
+    }
+}
+
+// MARK: - Activation payloads
+
+/// The bytes an activation writes (Glucy `writeRtc`, `writeMaxActiveTime`, `writeDestructionTime`,
+/// `writeActivateCmd`).
+enum OttaiActivationPayload {
+
+    /// The phone's time for the Current Time characteristic: Unix seconds, 4 bytes little endian.
+    static func clock(unixSeconds: Int64) -> [UInt8] {
+        return OttaiBleAuth.intToBytesLE(Int32(truncatingIfNeeded: unixSeconds))
+    }
+
+    /// The sensor's life length in seconds (8 bytes little endian), encrypted with the session key.
+    static func lifetime(ms: Int64, sessionKeyHex: String) -> [UInt8]? {
+        return OttaiCrypto.encryptPayload(littleEndian(ms / 1000), sessionKeyHex: sessionKeyHex)
+    }
+
+    /// The retain time in seconds (8 bytes little endian) and `0x04`, in clear: a duration, not a date.
+    static func retention(retainTimeMs: Int64) -> [UInt8] {
+        let ms = retainTimeMs > 0 ? retainTimeMs : OttaiConstants.defaultRetainTimeMs
+        return littleEndian(ms / 1000) + [0x04]
+    }
+
+    /// The activate command, encrypted: one block.
+    static func command(sessionKeyHex: String) -> [UInt8]? {
+        guard !sessionKeyHex.isEmpty else { return nil }
+        return OttaiCrypto.encryptPayload([OttaiConstants.activateCommandByte], sessionKeyHex: sessionKeyHex)
+    }
+
+    private static func littleEndian(_ value: Int64) -> [UInt8] {
+        return (0..<8).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) }
     }
 }
 
@@ -632,6 +691,14 @@ enum OttaiParser {
             vendorValidCount(payload, recordSize: bleRecordSizeE12, currentLow: 0, temperatureLow: 7),
             vendorValidCount(payload, recordSize: bleRecordSize, currentLow: 4, temperatureLow: 6)
         )
+    }
+
+    /// JugglucoNG `learnRecordSize`: content that proves its layout fixes it, a short payload proves nothing.
+    /// The version string may only seed a width nothing has proved yet.
+    static func learnedRecordSize(after payload: [UInt8], deviceVersion: String, current: Int) -> Int {
+        let decisive = contentRecordSize(payload)
+            ?? (current == 0 ? decisiveRecordSize(payload, deviceVersion: deviceVersion) : nil)
+        return decisive ?? current
     }
 
     /// The layout this payload can prove, or nil: a confirmed version string proves it, otherwise
@@ -1099,7 +1166,9 @@ enum OttaiOutputFilter {
 
     static let minRawCurrent = 1_000
     static let maxTemperatureC = 45.0
-    static let minTemperatureC = 15.0
+    /// A sensor outdoors in winter really sits below 15 C, so there is no floor above freezing. The
+    /// temperature is an unsigned field: garbage decodes high (185-421 C), and the maximum refuses it.
+    static let minTemperatureC = 0.0
     static let maxGlucoseMmol: Float = 40.0
     /// A one minute point moving this far while the electrode current jumps this much is noise.
     static let singleSampleDeltaMmol: Float = 1.5
@@ -1107,12 +1176,22 @@ enum OttaiOutputFilter {
     static let misframedMinRecords = 8
     static let impossibleTemperatureLowC = 0.0
     static let impossibleTemperatureHighC = 60.0
+    /// A record read at the wrong width can decode 0-15 C, so `isMisframedFrame` counts a record as passing
+    /// only from here up, and a colder record is believed only from a frame shown to be cut at its width.
+    static let misframedCountedMinTemperatureC = 15.0
+    /// Largest step between two neighbouring records of a frame cut at its real width; in a frame of
+    /// `longFrameSlots` or more the looser limit applies (skin in cold water cools faster than 3 C a minute).
+    static let maxTemperatureStepC = 3.0
+    static let maxLongFrameTemperatureStepC = 10.0
+    static let longFrameSlots = 5
 
     /// True when a history frame is almost certainly decoded at the wrong record width: nearly all of
     /// it fails the hard gate and most temperatures are physically impossible.
     static func isMisframedFrame(_ readings: [OttaiReading]) -> Bool {
         if readings.count < misframedMinRecords { return false }
-        let accepted = readings.filter { hardRejectReason($0.record, mmol: Float($0.adjustGlucose)) == nil }.count
+        let accepted = readings.filter {
+            $0.record.temperatureC >= misframedCountedMinTemperatureC && hardRejectReason($0.record, mmol: Float($0.adjustGlucose)) == nil
+        }.count
         if accepted * 4 >= readings.count { return false }
         let impossible = readings.filter { isImpossibleTemperature($0.record.temperatureC) }.count
         return impossible * 2 > readings.count
@@ -1131,6 +1210,19 @@ enum OttaiOutputFilter {
             return "temp=\(record.temperatureC)"
         }
         return nil
+    }
+
+    /// Whether `records` (padding left out) read as one slowly changing temperature.
+    static func isTemperatureContinuous(_ records: [OttaiRecord]) -> Bool {
+        let maxStepC = records.count >= longFrameSlots ? maxLongFrameTemperatureStepC : maxTemperatureStepC
+        return records.count >= 2 && zip(records, records.dropFirst()).allSatisfy {
+            withinTemperatureStep($0.temperatureC, $1.temperatureC, maxStepC: maxStepC)
+        }
+    }
+
+    /// Temperatures sent in hundredths of a degree differ by at most `maxStepC`, compared in hundredths.
+    static func withinTemperatureStep(_ a: Double, _ b: Double, maxStepC: Double) -> Bool {
+        return (abs(a - b) * 100).rounded() <= (maxStepC * 100).rounded()
     }
 
     static func isOneMinuteRawExcursion(candidateMmol: Float, candidateRaw: Int, baselineMmol: Float, baselineRaw: Int) -> Bool {
@@ -1161,6 +1253,8 @@ struct OttaiMaterials: Equatable, Codable {
     var activeExpireTimeMs: Int64
     var acceptedMaxActiveMs: Int64
     var deviceVersion: String
+    /// Written by an activation (nil = the default). Optional, so an item saved without it still loads.
+    var retainTimeMs: Int64? = nil
 
     var authKeys: [[UInt8]]? { return OttaiCrypto.parseAuthKeys(keyAHex) }
 
@@ -1216,7 +1310,7 @@ struct OttaiMaterials: Equatable, Codable {
         let keyA = OttaiConstants.kotlinTrim(string("keyAHex"))
         guard OttaiCrypto.parseAuthKeys(keyA) != nil else { return (nil, .invalidKeys) }
         let name = string("displayName")
-        let materials = OttaiMaterials(
+        var materials = OttaiMaterials(
             sensorId: id,
             displayName: name.isEmpty ? OttaiConstants.displayName : name,
             keyAHex: keyA,
@@ -1227,6 +1321,8 @@ struct OttaiMaterials: Equatable, Codable {
             acceptedMaxActiveMs: integer("acceptedMaxActiveMs"),
             deviceVersion: string("deviceVersion")
         )
+        let retain = integer("retainTimeMs")
+        if retain > 0 { materials.retainTimeMs = retain }
         return (materials, nil)
     }
 }

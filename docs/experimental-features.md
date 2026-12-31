@@ -11,7 +11,7 @@ section and a footer that explains it in full:
 
 - **Recommended set** (a button, see below);
 - **Chart and Home**: Glucose on the chart, Chart cursor, Likely range around readings, Sensor day counter;
-- **Trend (Sibionics)**: Trend engine and its causal filter;
+- **Trend**: Trend engine and its causal filter;
 - **Glucose prediction** (with Dose hints);
 - **Treatments and devices**: Insulins, Insulin pens (NFC), Glucose meters (Bluetooth), IOB and COB
   through Nightscout, Food photo, Apple Health activity;
@@ -35,11 +35,11 @@ the lifetime rounded to the nearest whole day, so a Libre 2 Plus (15 days + 12 h
 and a Libre 2 (14 days + 12 hours) 15, as in JugglucoNG; the real end is unchanged. A reminder
 before the end already exists: Settings → Alerts → Sensor ending soon (24 hours by default).
 
-## Trend engine (Sibionics)
+## Trend engine
 
-**Trend engine** (Trend (Sibionics), `TrendEngine`, JugglucoNG `TrendEngine`; UserDefaults `experimentalTrendEngine`, off by
-default) replaces how the trend slope, and so the arrow, of **Sibionics 1 and 2** readings is
-calculated. It does nothing for any other sensor, a follower or a Libre/Dexcom phone.
+**Trend engine** (Trend, `TrendEngine`, JugglucoNG `TrendEngine`; UserDefaults `experimentalTrendEngine`, off by
+default) replaces how the trend slope, and so the arrow, of the readings of **any sensor this phone
+reads** is calculated, as JugglucoNG does for every sensor. It does nothing in follower mode.
 
 xDrip's own slope compares a reading with the nearest older one that is at least four minutes
 away, which at one reading a minute is one noisy pair. The engine instead fits a line through the

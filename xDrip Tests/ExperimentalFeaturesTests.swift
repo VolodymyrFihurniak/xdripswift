@@ -4290,11 +4290,11 @@ final class TrendEngineTests: XCTestCase {
         XCTAssertTrue(ExperimentalTrendEngine.velocities(readings: [], causalFilter: true).isEmpty)
     }
 
-    func testOnlyASibionicsSensorOnThisPhoneIsAffectedAndItIsOffByDefault() throws {
-        XCTAssertTrue(ExperimentalTrendEngine.appliesTo(isMaster: true, cgmTransmitterType: .sibionics2))
-        XCTAssertFalse(ExperimentalTrendEngine.appliesTo(isMaster: false, cgmTransmitterType: .sibionics2))
-        XCTAssertFalse(ExperimentalTrendEngine.appliesTo(isMaster: true, cgmTransmitterType: .Libre2))
-        XCTAssertFalse(ExperimentalTrendEngine.appliesTo(isMaster: true, cgmTransmitterType: .dexcomG7))
+    func testAnySensorOfThisPhoneIsAffectedAndItIsOffByDefault() throws {
+        for type in CGMTransmitterType.allCases {
+            XCTAssertTrue(ExperimentalTrendEngine.appliesTo(isMaster: true, cgmTransmitterType: type), type.rawValue)
+            XCTAssertFalse(ExperimentalTrendEngine.appliesTo(isMaster: false, cgmTransmitterType: type), type.rawValue)
+        }
         XCTAssertFalse(ExperimentalTrendEngine.appliesTo(isMaster: true, cgmTransmitterType: nil))
 
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "TrendEngineSettingsTests"))
@@ -4305,7 +4305,9 @@ final class TrendEngineTests: XCTestCase {
         XCTAssertFalse(ExperimentalTrendEngine.isActive(defaults: defaults))
         defaults.experimentalTrendEngine = true
         XCTAssertTrue(ExperimentalTrendEngine.isActive(defaults: defaults))
-        defaults.cgmTransmitterTypeAsString = CGMTransmitterType.Libre2.rawValue
+        defaults.cgmTransmitterTypeAsString = CGMTransmitterType.ottai.rawValue
+        XCTAssertTrue(ExperimentalTrendEngine.isActive(defaults: defaults))
+        defaults.isMaster = false
         XCTAssertFalse(ExperimentalTrendEngine.isActive(defaults: defaults))
     }
 }

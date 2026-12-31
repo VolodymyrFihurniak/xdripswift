@@ -2088,6 +2088,16 @@ final class SibionicsSkinTemperatureStoreTests: XCTestCase {
         }
     }
 
+    func testATemperatureFromAnotherSensorBecomesASampleRoundedToTenths() {
+        // AiDex, iCan and Anytime report Float values with 0.01 or 0.1 °C steps; both are kept at 0.1.
+        XCTAssertEqual(SibionicsSkinTemperatureStore.sample(date: start, celsius: Double(Float(3329) / 100)), sample(0, 33.3))
+        XCTAssertEqual(SibionicsSkinTemperatureStore.sample(date: start, celsius: Double(Float(3345) / 100)), sample(0, 33.5))
+        XCTAssertNil(SibionicsSkinTemperatureStore.sample(date: start, celsius: 0))
+        XCTAssertNil(SibionicsSkinTemperatureStore.sample(date: start, celsius: -5))
+        XCTAssertNil(SibionicsSkinTemperatureStore.sample(date: start, celsius: 80))
+        XCTAssertNil(SibionicsSkinTemperatureStore.sample(date: start, celsius: .nan))
+    }
+
     func testTextShowsOneDecimalInCelsius() {
         let english = Locale(identifier: "en_US")
         XCTAssertEqual(SibionicsSkinTemperatureStore.text(33.3, locale: english), "33.3 °C")

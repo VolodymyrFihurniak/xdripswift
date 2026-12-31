@@ -474,11 +474,12 @@ enum SibionicsSourceJournal {
 
 // MARK: - Skin temperature
 
-/// The skin temperature a Sibionics sensor reports with every minute, for the device screen and the
-/// Statistics temperature card (JugglucoNG `SensorTemperature` and its Statistics temperature card,
-/// fed from the native `temppolls` channel). Display only: nothing here reaches glucose, calibration,
-/// alarms or uploads. One sample per five minutes for the last 48 hours is kept in one small JSON
-/// file per sensor in Application Support.
+/// The skin temperature a sensor reports with its readings, for the device screen and the Statistics
+/// temperature card (JugglucoNG `SensorTemperature`, its sensor temperature stores and its Statistics
+/// temperature card). Sibionics reports one every minute; AiDex, iCan, Anytime and Ottai with their
+/// records (the name and the folder are older than those). Display only: nothing here reaches glucose,
+/// calibration, alarms or uploads. One sample per five minutes for the last 48 hours is kept in one
+/// small JSON file per sensor in Application Support.
 enum SibionicsSkinTemperatureStore {
     struct Sample: Codable, Equatable {
         let date: Date
@@ -506,11 +507,16 @@ enum SibionicsSkinTemperatureStore {
         celsius.isFinite && celsius > 0 && celsius < 80
     }
 
-    /// The temperature of one minute, rounded to the sensor's 0.1 °C step (a journal keeps it as a
-    /// Float, so a replayed minute reads back as the same value). Nil when the sensor sent none.
+    /// The temperature of one minute (a journal keeps it as a Float, so a replayed minute reads back
+    /// as the same value). Nil when the sensor sent none.
     static func sample(from reading: Sibionics2RawReading) -> Sample? {
-        guard isPlausible(reading.temperatureC) else { return nil }
-        return Sample(date: reading.eventTime, celsius: (reading.temperatureC * 10).rounded() / 10)
+        sample(date: reading.eventTime, celsius: reading.temperatureC)
+    }
+
+    /// One reported temperature, rounded to 0.1 °C. Nil when the value is not a temperature.
+    static func sample(date: Date, celsius: Double) -> Sample? {
+        guard isPlausible(celsius) else { return nil }
+        return Sample(date: date, celsius: (celsius * 10).rounded() / 10)
     }
 
     /// Samples oldest first, one per five-minute window (the newest of the window wins, a later

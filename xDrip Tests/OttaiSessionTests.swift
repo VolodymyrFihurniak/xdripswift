@@ -167,8 +167,7 @@ final class OttaiSessionTests: XCTestCase {
         var pipelines: [String: OttaiPipeline] = [:]
         for scenario in OttaiSessionVectors.scenarios {
             let f = scenario.components(separatedBy: "|")
-            let override: Int64? = Int64(f[3])! >= 0 ? Int64(f[3])! : nil
-            pipelines[f[0]] = OttaiPipeline(activeTimeMs: Int64(f[1])!, warmupAnchorOverrideMs: override)
+            pipelines[f[0]] = OttaiPipeline(activeTimeMs: Int64(f[1])!)
         }
         XCTAssertEqual(pipelines.count, 9)
         var checked = 0
@@ -235,7 +234,7 @@ final class OttaiSessionTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(OttaiPersistedPipeline.self, from: data), persisted)
     }
 
-    func testResetTransientStateKeepsAnchorsAndBaseline() {
+    func testANewSessionKeepsAnchorsAndBaseline() {
         var pipeline = OttaiPipeline(activeTimeMs: 0)
         let record = OttaiRecord(dataNo: 300, voltage: 0, runtimeSec: 18000, rawCurrent: 10000, temperatureC: 32, recordBytes: [UInt8](repeating: 0, count: 12))
         let reading = OttaiReading(record: record, adjustGlucose: 5.0, monitorTimeMs: 0, valid: true, formulaFailed: false)
@@ -244,12 +243,12 @@ final class OttaiSessionTests: XCTestCase {
         XCTAssertEqual(pipeline.lastDataNo, 300)
         let start = pipeline.streamStartMs
         XCTAssertGreaterThan(start, 0)
-        pipeline.resetTransientState()
+        pipeline.beginSession()
         XCTAssertEqual(pipeline.streamStartMs, start)
         XCTAssertEqual(pipeline.lastDataNo, 300)
         XCTAssertEqual(pipeline.persisted.lastAcceptedDataNo, 300)
-        XCTAssertEqual(pipeline.consecutiveContinuityRejects, 0)
-        XCTAssertFalse(pipeline.streamNotifyPhaseKnown)
+        XCTAssertEqual(pipeline.lastLiveFrameAtMs, 0)
+        XCTAssertEqual(pipeline.consecutiveCeilingFullDrops, 0)
     }
 
     // MARK: history chain
@@ -352,6 +351,237 @@ final class OttaiSessionTests: XCTestCase {
         XCTAssertEqual(window.states[0], OttaiHistoryWindow.settled)
         XCTAssertTrue(window.covers(start: 10, endExclusive: 13))
         XCTAssertFalse(window.covers(start: 10, endExclusive: 12))
+    }
+}
+
+// MARK: - Cold sensors: the record width must be shown (Glucy `OttaiRecordWidthTests`)
+
+/// The driver's payload path as far as the pipeline: decryption, width learning, framing, the formula and the
+/// frame's books, as `CGMOttaiTransmitter.handleGlucosePayload` runs it. Expectations are Glucy's.
+final class OttaiRecordWidthTests: XCTestCase {
+
+    private static let key = String(repeating: "0", count: 32)
+    private static let deviceVersion = "E1.1.4(V1.7.S2530.1)"
+    private static let coefficients = "0.1,0.5,18.5,0.0000,-0.0017,0.5010,0.1098,0.015,0.95,0.8,1.1,0.05,172800,1"
+        .split(separator: ",").compactMap { Double($0) }
+    private static let now: Int64 = 1_760_000_000_000
+
+    private var pipeline = OttaiPipeline()
+    private var learned = 0
+    private var activeTimeMs: Int64 = 0
+
+    /// A sensor activated `minutes` before now.
+    private func useSensor(minutes: Int, learned: Int = 0) {
+        activeTimeMs = Self.now - Int64(minutes) * 60_000
+        pipeline = OttaiPipeline(activeTimeMs: activeTimeMs)
+        self.learned = learned
+    }
+
+    @discardableResult
+    private func deliver(_ page: [UInt8], live: Bool, notify: Bool = false) throws -> OttaiFrameResult {
+        let cipher = try XCTUnwrap(OttaiCrypto.encryptPayload(page, sessionKeyHex: Self.key))
+        let payload = try XCTUnwrap(OttaiCrypto.decryptPayload(cipher, sessionKeyHex: Self.key))
+        learned = OttaiParser.learnedRecordSize(after: payload, deviceVersion: Self.deviceVersion, current: learned)
+        let records = OttaiParser.frameRecords(payload, deviceVersion: Self.deviceVersion, learned: learned > 0 ? learned : nil)
+        let method = OttaiMethodDefaults.standard14CoefficientMethod
+        let readings = (live ? Array(records.suffix(1)) : records).compactMap {
+            OttaiParser.toReading($0, method: method, coefficients: Self.coefficients, activeTimeMs: activeTimeMs)
+        }
+        return pipeline.processFrame(
+            readings, live: live, notify: notify, receivedAtMs: Self.now, nowMs: Self.now,
+            cut: OttaiFrameCut(payloadLength: payload.count, records: records)
+        )
+    }
+
+    private func header(_ front: Int) -> [UInt8] {
+        return [0, 0, 0, 0, UInt8(front & 0xFF), UInt8((front >> 8) & 0xFF), 0, 0]
+    }
+
+    private func le(_ value: Int) -> [UInt8] {
+        return [UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)]
+    }
+
+    /// 8 byte records: voltage, runtime (3 bytes), current, temperature in hundredths of a degree.
+    private func eightBytePage(_ front: Int, raws: [Int], centi: Int) -> [UInt8] {
+        var page = header(front)
+        for (index, raw) in raws.enumerated() {
+            let runtime = (front + index) * 60 + 13
+            page += [0x1E, UInt8((runtime >> 16) & 0xFF), UInt8(runtime & 0xFF), UInt8((runtime >> 8) & 0xFF)]
+            page += le(raw) + le(centi)
+        }
+        return page
+    }
+
+    private func eightBytePage(_ front: Int, _ count: Int, raw: Int, centi: Int) -> [UInt8] {
+        return eightBytePage(front, raws: [Int](repeating: raw, count: count), centi: centi)
+    }
+
+    /// 9 byte records of the low current fixture: current, five bytes, temperature.
+    private func nineBytePage(_ front: Int, raws: [Int], centis: [Int]) -> [UInt8] {
+        var page = header(front)
+        for (raw, centi) in zip(raws, centis) { page += le(raw) + [0x44, 0xE0, 0x89, 0x8A, 0x13] + le(centi) }
+        return page
+    }
+
+    private func nineBytePage(_ front: Int, _ count: Int, raw: Int, centi: Int) -> [UInt8] {
+        return nineBytePage(front, raws: [Int](repeating: raw, count: count), centis: [Int](repeating: centi, count: count))
+    }
+
+    /// A live notification of a 9 byte sensor: one record and seven bytes of padding.
+    private func nineByteNotify(_ dataNo: Int, raw: Int, centi: Int) -> [UInt8] {
+        return nineBytePage(dataNo, 1, raw: raw, centi: centi) + [UInt8](repeating: 0, count: 7)
+    }
+
+    func testAColdSlotOfALiveReadAtAGuessedWidthIsNotPublished() throws {
+        // 8 byte records, a learned width of 9, a low current stretch: read at 9, the last slot takes the
+        // next record's current (900) for its temperature, 9.00 C.
+        let front = 4320
+        let page = eightBytePage(front, 7, raw: 900, centi: 3100)
+        XCTAssertNil(OttaiParser.contentRecordSize(page))
+        let slot = try XCTUnwrap(OttaiParser.frameRecords(page, learned: 9).last.flatMap(OttaiParser.parseRecord))
+        XCTAssertEqual(slot.temperatureC, 9.0, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(slot.rawCurrent, OttaiOutputFilter.minRawCurrent)
+        useSensor(minutes: front + 6, learned: 9)
+        try deliver(page, live: true)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+    }
+
+    func testAColdReadingIsKeptFromANotifyAndFromAFrameCutAtItsWidth() throws {
+        let front = 4320
+        useSensor(minutes: front + 12)
+        // One record: nothing to misframe.
+        try deliver(eightBytePage(front, 1, raw: 12_000, centi: 900), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front)
+        // A polled read of 9 byte records.
+        try deliver(nineBytePage(front + 1, 9, raw: 12_000, centi: 900), live: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 9)
+        // The two record answer to a short gap proves no width by its content.
+        let pair = nineBytePage(front + 10, 2, raw: 12_000, centi: 900)
+        XCTAssertNil(OttaiParser.contentRecordSize(pair))
+        let result = try deliver(pair, live: false)
+        XCTAssertEqual(pipeline.lastDataNo, front + 11)
+        XCTAssertEqual(result.settled, [front + 10, front + 11])
+    }
+
+    func testAHistoryFrameCutAtALearnedWrongWidthIsLeftForARetry() throws {
+        let front = 4320
+        useSensor(minutes: front + 12, learned: 9)
+        let result = try deliver(eightBytePage(front, 7, raw: 900, centi: 3100), live: false)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertEqual(result.settled, [])
+    }
+
+    func testANotifyRefusedForItsWidthDoesNotHoldThePollDown() throws {
+        let front = 4320
+        useSensor(minutes: front + 6, learned: 9)
+        let result = try deliver(eightBytePage(front, 7, raw: 900, centi: 3100), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertEqual(result.notifyPoll, .askNow)
+    }
+
+    func testAColdFrameCutAtItsWidthKeepsItsReadingsBesideLowCurrentRecords() throws {
+        // Half the records fail the vendor gate on current; the frame still holds together.
+        let front = 4320
+        useSensor(minutes: front + 6)
+        let result = try deliver(
+            nineBytePage(front, raws: [950, 12_000, 950, 12_500], centis: [900, 900, 900, 900]), live: false
+        )
+        XCTAssertEqual(pipeline.lastDataNo, front + 3)
+        XCTAssertEqual(result.settled, [front, front + 1, front + 2, front + 3])
+    }
+
+    func testOlderHistoryCannotEvictTheEvidenceForAColdLiveNotify() throws {
+        let front = 4320
+        useSensor(minutes: front + 12, learned: 9)
+        try deliver(nineBytePage(front, 9, raw: 12_000, centi: 900), live: true)
+        for page in 0..<4 {
+            try deliver(nineBytePage(front - 200 + page * 18, 18, raw: 12_000, centi: 3100), live: false)
+        }
+        let result = try deliver(nineByteNotify(front + 9, raw: 12_000, centi: 905), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 9)
+        XCTAssertEqual(result.notifyPoll, .holdsDown)
+    }
+
+    func testASingleColdRecordIsBelievedOnlyWhenItContinuesAFramedOne() throws {
+        let front = 4320
+        useSensor(minutes: front + 12, learned: 9)
+        // One record and its padding: nothing in the frame shows its width.
+        var result = try deliver(nineByteNotify(front + 9, raw: 12_000, centi: 900), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertEqual(result.notifyPoll, .askNow)
+        // The polled read that shows it.
+        try deliver(nineBytePage(front, 9, raw: 12_000, centi: 900), live: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 8)
+        result = try deliver(nineByteNotify(front + 9, raw: 12_000, centi: 905), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 9)
+        XCTAssertEqual(result.notifyPoll, .holdsDown)
+        // A record that jumps away from it is not, nor one too far from any framed record.
+        try deliver(nineByteNotify(front + 10, raw: 12_000, centi: 1_400), live: true, notify: true)
+        try deliver(nineByteNotify(front + 20, raw: 12_000, centi: 905), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 9)
+        // Exactly 3 C below the only framed record in reach still continues it (9.05 - 6.05 > 3.0 in doubles).
+        try deliver(nineByteNotify(front + 14, raw: 12_000, centi: 605), live: true, notify: true)
+        XCTAssertEqual(pipeline.lastDataNo, front + 14)
+    }
+
+    func testAShortFrameOfNineByteRecordsAtALearnedEightIsLeftForARetry() throws {
+        let front = 4320
+        useSensor(minutes: front + 6, learned: 8)
+        let page = nineBytePage(front, 2, raw: 900, centi: 900)
+        XCTAssertNil(OttaiParser.contentRecordSize(page))
+        XCTAssertFalse(OttaiParser.frameRecords(page, learned: 8).compactMap(OttaiParser.parseRecord)
+            .allSatisfy(OttaiParser.isRecordSane))
+        let result = try deliver(page, live: false)
+        XCTAssertEqual(result.settled, [])
+    }
+
+    func testPaddingAfterTheLastRecordDoesNotMakeAColdFrameDoubtful() throws {
+        let front = 4320
+        useSensor(minutes: front + 6)
+        try deliver(eightBytePage(front, 3, raw: 12_000, centi: 900) + [UInt8](repeating: 0, count: 8), live: false)
+        XCTAssertEqual(pipeline.lastDataNo, front + 2)
+    }
+
+    func testAFrameThatWinsTheWrongWidthWithThreeInFourValidIsStillDoubtful() throws {
+        let front = 3295
+        useSensor(minutes: front + 12)
+        let page = eightBytePage(front, 5, raw: 900, centi: 3100)
+        XCTAssertEqual(OttaiParser.contentRecordSize(page), 9)
+        let result = try deliver(page, live: false)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertEqual(result.settled, [])
+    }
+
+    func testAFrameCutAtTheWrongWidthThatPassesTheVendorGateIsStillDoubtful() throws {
+        // Read at 9, five of six slots pass the vendor gate, and one reads 12.9 C.
+        let front = 1132
+        useSensor(minutes: front + 12)
+        let page = eightBytePage(front, raws: [900, 900, 900, 900, 1030, 0x0405, 900], centi: 3100)
+        XCTAssertEqual(OttaiParser.contentRecordSize(page), 9)
+        let result = try deliver(page, live: false)
+        for dataNo in [front + 1, front + 4, front + 5] {
+            XCTAssertTrue(result.arrived.contains(dataNo))
+            XCTAssertFalse(result.settled.contains(dataNo))
+        }
+    }
+
+    func testAHistoryAnswerOfPaddingOnlyIsSettledAtOnce() throws {
+        let front = 4320
+        useSensor(minutes: front + 6, learned: 8)
+        let result = try deliver(header(front) + [UInt8](repeating: 0, count: 16), live: false)
+        XCTAssertEqual(pipeline.lastDataNo, -1)
+        XCTAssertFalse(result.arrived.isEmpty)
+        XCTAssertEqual(result.settled, result.arrived)
+    }
+
+    func testAFastColdDropInALongFrameIsStored() throws {
+        // Into cold water: 4 C a minute, below the 15 C the width doubt guards.
+        let front = 4320
+        useSensor(minutes: front + 6, learned: 9)
+        try deliver(
+            nineBytePage(front, raws: [Int](repeating: 12_000, count: 5), centis: [1700, 1300, 900, 900, 900]), live: false
+        )
+        XCTAssertEqual(pipeline.lastDataNo, front + 4)
     }
 }
 
@@ -489,17 +719,17 @@ enum OttaiSessionVectors {
         "POLLDOWN|last|true"
     ]
 
-    /// `name|activeTimeMs|nowMs|warmupAnchorOverrideMs (-1 = none)`
+    /// `name|activeTimeMs|nowMs`
     static let scenarios: [String] = [
-        "anchor|0|1760000000000|-1",
-        "known|1759740800000|1760000000000|-1",
-        "continuity|0|1760000000000|-1",
-        "history|1759992800000|1760000000000|-1",
-        "misframed|1759996400000|1760000000000|-1",
-        "ahead|0|1760000000000|-1",
-        "noanchor|0|1760000000000|-1",
-        "evict|0|1760000000000|-1",
-        "warmup|0|1760000000000|1759998200000"
+        "anchor|0|1760000000000",
+        "known|1759740800000|1760000000000",
+        "continuity|0|1760000000000",
+        "history|1759992800000|1760000000000",
+        "misframed|1759996400000|1760000000000",
+        "ahead|0|1760000000000",
+        "noanchor|0|1760000000000",
+        "evict|0|1760000000000",
+        "warmup|0|1760000000000"
     ]
 
     /// `name|step|live|notify|receivedAtMs|nowMs|methodBlank|readings|emitted|misframed|dropped|arrived|settled|state|trace`;
@@ -526,7 +756,9 @@ enum OttaiSessionVectors {
         "continuity|5|1|1|1760000300000|1760000300000|0|305:402099999999999a:13120:4040000000000000:18300:0:1|1760000300000:43156667:305:13120:1|0|0|305|305|305,1759982000000,1,1759982000000,305,1760000300000,4104cccd,13120,0,305,1760000300000,0,0,1,1760000300000|A:305:1760000300000",
         "continuity|6|1|1|1760000360000|1760000360000|0|306:4020cccccccccccd:13140:4040000000000000:18360:0:1|1760000360000:43173333:306:13140:1|0|0|306|306|306,1759982000000,1,1759982000000,306,1760000360000,41066666,13140,0,306,1760000360000,0,0,1,1760000360000|A:306:1760000360000",
         "continuity|7|1|0|1760000370000|1760000370000|0|306:4020cccccccccccd:13140:4040000000000000:18360:0:1|1760000360000:43173333:306:13140:1|0|0|306|306|306,1759982000000,1,1759982000000,306,1760000360000,41066666,13140,0,306,1760000360000,0,0,1,1760000370000|A:306:1760000360000",
-        "history|0|0|0|1760000000000|1760000000000|0|20:4014000000000000:10000:4040000000000000:1200:1759994000000:1;21:4014666666666666:10040:4040000000000000:1260:1759994060000:1;22:4022000000000000:14000:4040000000000000:1320:1759994120000:1;23:4014cccccccccccd:10080:4040000000000000:1380:1759994180000:1;24:4014cccccccccccd:10090:4040000000000000:1440:1759994240000:1;25:4015333333333333:800:4040000000000000:1500:1759994300000:1;26:4015333333333333:10100:4049000000000000:1560:1759994360000:1;27:0000000000000000:10100:4040000000000000:1620:1759994420000:1;28:401599999999999a:10110:4040000000000000:1680:1759994480000:1;65535:401599999999999a:10110:4040000000000000:3932100:1763924900000:0;620:4016000000000000:10120:4040000000000000:37200:1760030000000:1|1759994000000:42b40000:20:10000:0,1759994060000:42b79999:21:10040:0,1759994180000:42bb3333:23:10080:0,1759994240000:42bb3333:24:10090:0,1759994480000:42c26667:28:10110:0|0|2|20,21,22,23,24,25,26,27,28|20,21,22,23,24,25,26,27,28|28,1759992800000,0,1759992800000,28,1759994480000,40accccd,10110,0,28,1759994480000,0,0,0,0|A:20:1759994000000,A:21:1759994060000,R:22:continuity-prev,A:23:1759994180000,A:24:1759994240000,R:25:hard-raw=800,R:26:hard-temp=50.0,R:27:hard-glucose=0.0,A:28:1759994480000",
+        // Settled differs from the Kotlin harness since Glucy 5961c59cf: a frame with records past the ceiling
+        // (65535 and 620 here) is width-doubtful, so the ones refused on their merits are not settled.
+        "history|0|0|0|1760000000000|1760000000000|0|20:4014000000000000:10000:4040000000000000:1200:1759994000000:1;21:4014666666666666:10040:4040000000000000:1260:1759994060000:1;22:4022000000000000:14000:4040000000000000:1320:1759994120000:1;23:4014cccccccccccd:10080:4040000000000000:1380:1759994180000:1;24:4014cccccccccccd:10090:4040000000000000:1440:1759994240000:1;25:4015333333333333:800:4040000000000000:1500:1759994300000:1;26:4015333333333333:10100:4049000000000000:1560:1759994360000:1;27:0000000000000000:10100:4040000000000000:1620:1759994420000:1;28:401599999999999a:10110:4040000000000000:1680:1759994480000:1;65535:401599999999999a:10110:4040000000000000:3932100:1763924900000:0;620:4016000000000000:10120:4040000000000000:37200:1760030000000:1|1759994000000:42b40000:20:10000:0,1759994060000:42b79999:21:10040:0,1759994180000:42bb3333:23:10080:0,1759994240000:42bb3333:24:10090:0,1759994480000:42c26667:28:10110:0|0|2|20,21,22,23,24,25,26,27,28|20,21,23,24,28|28,1759992800000,0,1759992800000,28,1759994480000,40accccd,10110,0,28,1759994480000,0,0,0,0|A:20:1759994000000,A:21:1759994060000,R:22:continuity-prev,A:23:1759994180000,A:24:1759994240000,R:25:hard-raw=800,R:26:hard-temp=50.0,R:27:hard-glucose=0.0,A:28:1759994480000",
         "history|1|0|0|1760000001000|1760000001000|0|2:4022000000000000:14000:4040000000000000:120:1759992920000:1;3:4014000000000000:10000:4040000000000000:180:1759992980000:1;4:4014000000000000:10010:4040000000000000:240:1759993040000:1||0|0|2,3,4|2,3,4|28,1759992800000,0,1759992800000,28,1759994480000,40accccd,10110,0,28,1759994480000,0,0,0,0|R:2:warmup,R:3:warmup,R:4:warmup",
         "misframed|0|0|0|1760000000000|1760000000000|0|100:0000000000000000:200:4058c00000000000:6000:1760002400000:1;101:0000000000000000:201:4058c00000000000:6060:1760002460000:1;102:0000000000000000:202:4058c00000000000:6120:1760002520000:1;103:0000000000000000:203:4058c00000000000:6180:1760002580000:1;104:0000000000000000:204:4058c00000000000:6240:1760002640000:1;105:0000000000000000:205:4058c00000000000:6300:1760002700000:1;106:0000000000000000:206:4058c00000000000:6360:1760002760000:1;107:0000000000000000:207:4058c00000000000:6420:1760002820000:1;108:0000000000000000:208:4058c00000000000:6480:1760002880000:1;109:0000000000000000:209:4058c00000000000:6540:1760002940000:1||1|0|||-1,0,0,1759996400000,-1,0,00000000,0,0,-1,0,0,0,0,0|",
         "misframed|1|1|1|1760000000000|1760000000000|0|5000:4014000000000000:10000:4040000000000000:300000:1760296400000:1||0|1|||-1,0,0,1759996400000,-1,0,00000000,0,0,-1,0,1,0,0,0|",
@@ -616,4 +848,988 @@ enum OttaiSessionVectors {
         "warmup|0|1|1|1759998500000|1759998500000|0|5:4014000000000000:10000:4040000000000000:300:0:1||0|0|5|5|-1,1759998200000,1,0,-1,0,00000000,0,0,-1,0,0,0,0,1759998500000|R:5:warmup",
         "warmup|1|1|1|1759999700000|1759999700000|0|25:4014000000000000:10020:4040000000000000:1500:0:1|1759999700000:42b40000:25:10020:1|0|0|25|25|25,1759998200000,1,1759998200000,25,1759999700000,40a00000,10020,0,25,1759999700000,0,0,1,1759999700000|A:25:1759999700000"
     ]
+}
+
+// MARK: - phone clock steps
+
+private extension OttaiClockStepReanchor {
+    /// The step the anchor moves by, or nil while it stays.
+    mutating func moves(_ dataNo: Int, _ lastDataNo: Int, _ receivedAtMs: Int64, _ startMs: Int64, _ offsetMs: Int64) -> Int64? {
+        guard let step = offer(
+            dataNo: dataNo, lastDataNo: lastDataNo, receivedAtMs: receivedAtMs, anchorStartMs: startMs, clockOffsetMs: offsetMs
+        ), step.confirmed else { return nil }
+        return step.stepMs
+    }
+}
+
+/// JugglucoNG `OttaiClockStepTests`: when the stream anchor moves after a phone clock step.
+final class OttaiClockStepTests: XCTestCase {
+
+    private let minute: Int64 = 60_000
+    private let start: Int64 = 1_793_227_980_000
+    /// Wall clock minus the monotonic clock while the anchor is on the wall clock.
+    private let offset: Int64 = 1_793_000_000_000
+
+    private func arrival(_ dataNo: Int, step: Int64 = 0) -> Int64 {
+        return start + Int64(dataNo) * minute + 5_000 + step
+    }
+
+    private func anchored() -> OttaiClockStepReanchor {
+        var reanchor = OttaiClockStepReanchor()
+        reanchor.noteAnchorClock(offset)
+        return reanchor
+    }
+
+    func testAMarkInsideTheFreshWindowIsKept() {
+        let now = arrival(30)
+        XCTAssertEqual(OttaiClockStep.markBaseline(receivedAtMs: now, markMs: now + 60_000), now + 60_000)
+        XCTAssertEqual(OttaiClockStep.markBaseline(receivedAtMs: now, markMs: now - 600_000), now - 600_000)
+    }
+
+    func testAMarkAStepBackLeftInTheFutureCountsAsNone() {
+        let now = arrival(30)
+        XCTAssertEqual(OttaiClockStep.markBaseline(receivedAtMs: now, markMs: now + 3_600_000), 0)
+        XCTAssertEqual(OttaiClockStep.markBaseline(receivedAtMs: now, markMs: now + 181_000), 0)
+    }
+
+    func testTwoAdvancingCountersAfterAStepMoveTheAnchor() {
+        for step: Int64 in [3_600_000, -3_600_000] {
+            var reanchor = anchored()
+            XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+            XCTAssertEqual(reanchor.moves(32, 31, arrival(32, step: step), start, offset + step), step)
+        }
+    }
+
+    func testRecordsOnTheAnchorNeverMoveIt() {
+        var reanchor = anchored()
+        for n in 31...40 { XCTAssertNil(reanchor.moves(n, n - 1, arrival(n), start, offset)) }
+    }
+
+    func testASingleCorruptCounterCannotMoveTheAnchor() {
+        var reanchor = anchored()
+        XCTAssertNil(reanchor.moves(90, 30, arrival(31), start, offset))
+        XCTAssertNil(reanchor.moves(32, 31, arrival(32), start, offset))
+        XCTAssertNil(reanchor.moves(33, 32, arrival(33), start, offset))
+    }
+
+    func testACorruptCounterAfterAStepDoesNotAgreeWithAGenuineOne() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(34, 31, arrival(32, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(33, 32, arrival(33, step: step), start, offset + step))
+        XCTAssertEqual(reanchor.moves(34, 33, arrival(34, step: step), start, offset + step), step)
+    }
+
+    func testAReReadCounterDoesNotCorroborate() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(31, 31, arrival(31, step: step) + 8_000, start, offset + step))
+        XCTAssertEqual(reanchor.moves(32, 31, arrival(32, step: step), start, offset + step), step)
+    }
+
+    func testRecordsDeliveredLateInOneBurstDoNotMoveTheAnchor() {
+        var reanchor = anchored()
+        let late = arrival(31) + 5 * minute
+        XCTAssertNil(reanchor.moves(31, 30, late, start, offset))
+        XCTAssertNil(reanchor.moves(32, 31, late + 5, start, offset))
+        var stepped = anchored()
+        XCTAssertNil(stepped.moves(31, 30, late, start, offset + 5 * minute))
+        XCTAssertEqual(stepped.moves(32, 31, late + 5, start, offset + 5 * minute), 5 * minute)
+    }
+
+    func testWithoutTheClockTheAnchorWasSetOnAStepIsNotTaken() {
+        let step: Int64 = 3_600_000
+        var reanchor = OttaiClockStepReanchor()
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31), start, offset))
+        XCTAssertNil(reanchor.moves(32, 31, arrival(32, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(33, 32, arrival(33, step: step), start, offset + step))
+    }
+
+    func testAStepInsideTheFreshWindowIsStillMeasuredLater() {
+        var reanchor = anchored()
+        let step: Int64 = 150_000
+        XCTAssertNil(reanchor.moves(31, 30, start + 31 * minute + 4_000 + step, start, offset + step))
+        XCTAssertNil(reanchor.moves(32, 31, start + 32 * minute + 40_000 + step, start, offset + step))
+        XCTAssertEqual(reanchor.moves(33, 32, start + 33 * minute + 40_000 + step, start, offset + step), step)
+    }
+
+    func testACorruptCounterOnTheOldAnchorDoesNotHideAStep() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(92, 31, arrival(32, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(33, 32, arrival(33, step: step), start, offset + step))
+        XCTAssertEqual(reanchor.moves(34, 33, arrival(34, step: step), start, offset + step), step)
+    }
+
+    func testNetworkTimeNudgesAreFollowedSoALateBurstStaysLate() {
+        var reanchor = anchored()
+        for k in 1...5 {
+            XCTAssertNil(reanchor.moves(30 + k, 29 + k, arrival(30 + k), start, offset + Int64(k) * 10_000))
+        }
+        let late = arrival(36) + 260_000
+        XCTAssertNil(reanchor.moves(36, 35, late, start, offset + 50_000))
+        XCTAssertNil(reanchor.moves(37, 36, late + 5, start, offset + 50_000))
+    }
+
+    func testAStalledBurstAfterAStepInsideTheWindowGivesTheStepAlone() {
+        var reanchor = anchored()
+        let step: Int64 = 40_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        let stalled = start + 32 * minute + 250_000
+        XCTAssertNil(reanchor.moves(32, 31, stalled, start, offset + step))
+        XCTAssertEqual(reanchor.moves(33, 32, stalled + 5, start, offset + step), step)
+    }
+
+    func testNudgesAreStillFollowedAfterAChangeThatStayedOnTheAnchor() {
+        var reanchor = anchored()
+        let change: Int64 = 40_000
+        for k in 0...40 {
+            XCTAssertNil(reanchor.moves(31 + k, 30 + k, arrival(31 + k, step: change), start, offset + change + Int64(k) * 5_000))
+        }
+        let step: Int64 = 3_600_000
+        let now = offset + change + 200_000 + step
+        XCTAssertNil(reanchor.moves(72, 71, arrival(72, step: change + step), start, now))
+        XCTAssertEqual(reanchor.moves(73, 72, arrival(73, step: change + step), start, now), change + step)
+    }
+
+    func testTheFirstRecordOffByAStepIsReportedButOnlyTheSecondMovesTheAnchor() {
+        var reanchor = anchored()
+        let step: Int64 = -3_600_000
+        let first = reanchor.offer(dataNo: 31, lastDataNo: 30, receivedAtMs: arrival(31, step: step), anchorStartMs: start, clockOffsetMs: offset + step)
+        XCTAssertEqual(first?.stepMs, step)
+        XCTAssertEqual(first?.confirmed, false)
+        let second = reanchor.offer(dataNo: 32, lastDataNo: 31, receivedAtMs: arrival(32, step: step), anchorStartMs: start, clockOffsetMs: offset + step)
+        XCTAssertEqual(second?.confirmed, true)
+        var other = anchored()
+        XCTAssertNil(other.offer(dataNo: 31, lastDataNo: 30, receivedAtMs: arrival(31) + 5 * minute, anchorStartMs: start, clockOffsetMs: offset))
+    }
+
+    func testASlowSensorClockDoesNotHideALaterStep() {
+        var reanchor = anchored()
+        for k in 0...40 {
+            XCTAssertNil(reanchor.moves(31 + k, 30 + k, arrival(31 + k) + Int64(k) * 2_000, start, offset))
+        }
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(72, 71, arrival(72, step: step) + 82_000, start, offset + step))
+        XCTAssertEqual(reanchor.moves(73, 72, arrival(73, step: step) + 84_000, start, offset + step), step)
+    }
+
+    func testACounterOneAheadOnTheSecondRecordStillMovesTheAnchorByTheStep() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertEqual(reanchor.moves(33, 31, arrival(32, step: step), start, offset + step), step)
+    }
+
+    func testCountersThatJumpAheadTogetherWithoutAClockStepDoNotMoveTheAnchor() {
+        var reanchor = anchored()
+        XCTAssertNil(reanchor.moves(91, 30, arrival(31), start, offset))
+        XCTAssertNil(reanchor.moves(92, 91, arrival(32), start, offset))
+    }
+
+    func testACandidateExpiresAcrossAGapAndAnOnTimeRecordDropsIt() {
+        var reanchor = anchored()
+        let step: Int64 = 3_600_000
+        XCTAssertNil(reanchor.moves(31, 30, arrival(31, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(35, 31, arrival(35, step: step), start, offset + step))
+        XCTAssertNil(reanchor.moves(36, 35, arrival(36), start, offset))
+        XCTAssertNil(reanchor.moves(37, 36, arrival(37, step: step), start, offset + step))
+        XCTAssertEqual(reanchor.moves(38, 37, arrival(38, step: step), start, offset + step), step)
+    }
+}
+
+/// JugglucoNG `OttaiClockStepManagerTests` run against the pipeline, then the anchor this fork keeps across
+/// restarts. A reading the Kotlin original publishes or stores live is a fresh one here; a record it reads back
+/// from history is asked for again (`refetch`).
+final class OttaiClockStepPipelineTests: XCTestCase {
+
+    private let start: Int64 = 1_793_223_480_000
+    private let minute: Int64 = 60_000
+    private var pipeline = OttaiPipeline()
+
+    override func setUp() {
+        super.setUp()
+        pipeline = OttaiPipeline(activeTimeMs: start)
+    }
+
+    /// Wall clock minus the monotonic clock before any step.
+    private var clock: Int64 { return start - minute }
+
+    private func reading(_ dataNo: Int) -> OttaiReading {
+        let record = OttaiRecord(
+            dataNo: dataNo, voltage: 0, runtimeSec: dataNo * 60, rawCurrent: 13_411, temperatureC: 33.8,
+            recordBytes: [UInt8](repeating: 0, count: 12)
+        )
+        return OttaiReading(
+            record: record, adjustGlucose: 7.2, monitorTimeMs: start + Int64(dataNo) * minute, valid: true, formulaFailed: false
+        )
+    }
+
+    /// When record `dataNo` arrives `lag` after its time on a clock stepped by `step`.
+    private func at(_ dataNo: Int, step: Int64 = 0, lag: Int64 = 4_000) -> Int64 {
+        return start + Int64(dataNo) * minute + lag + step
+    }
+
+    /// `step`: how far the wall clock was stepped; the monotonic clock keeps pace with it otherwise.
+    @discardableResult
+    private func emit(_ dataNo: Int, _ arrival: Int64, step: Int64 = 0, notify: Bool = false) -> OttaiFrameResult {
+        return pipeline.processFrame(
+            [reading(dataNo)], live: true, notify: notify, receivedAtMs: arrival, nowMs: arrival, clockOffsetMs: clock + step
+        )
+    }
+
+    /// A history frame of one record.
+    @discardableResult
+    private func history(_ dataNo: Int) -> OttaiFrameResult {
+        let now = start + Int64(dataNo + 1) * minute
+        return pipeline.processFrame([reading(dataNo)], live: false, notify: false, receivedAtMs: now, nowMs: now)
+    }
+
+    /// A reliable anchor at `startMs`, confirmed by the on-time record `lastDataNo` on the clock stepped by `step`.
+    private func anchor(lastDataNo: Int, startMs: Int64? = nil, step: Int64 = 0, activeTimeMs: Int64? = nil) {
+        let anchorStart = startMs ?? start
+        restore(lastDataNo: lastDataNo - 1, startMs: anchorStart, activeTimeMs: activeTimeMs)
+        emit(lastDataNo, anchorStart + Int64(lastDataNo) * minute + 4_000, step: step)
+    }
+
+    /// The pipeline as a restart finds it: a persisted anchor nobody has checked against the clock.
+    private func restore(lastDataNo: Int, startMs: Int64, activeTimeMs: Int64? = nil) {
+        pipeline = OttaiPipeline(
+            persisted: OttaiPersistedPipeline(lastDataNo: lastDataNo, streamStartMs: startMs, streamStartReliable: true),
+            activeTimeMs: activeTimeMs ?? start
+        )
+    }
+
+    private func isFresh(_ result: OttaiFrameResult) -> Bool { return result.emitted.first?.fresh ?? false }
+
+    func testLiveResumesAfterAForwardStepOnceTwoCountersAgree() {
+        anchor(lastDataNo: 100)
+        let step: Int64 = 3_600_000
+        XCTAssertFalse(isFresh(emit(101, at(101, step: step), step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        let second = emit(102, at(102, step: step), step: step)
+        XCTAssertEqual(second.emitted.first?.sampleMs, start + 102 * minute + step)
+        XCTAssertTrue(isFresh(second))
+        XCTAssertTrue(second.anchorMoved)
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+        // history waits until two notifications show the moved anchor carries no lag
+        XCTAssertEqual(history(100).emitted, [])
+        XCTAssertNil(emit(103, at(103, step: step), step: step, notify: true).refetch)
+        XCTAssertEqual(emit(104, at(104, step: step), step: step, notify: true).refetch, 100..<102)
+        XCTAssertEqual(history(100).emitted.first?.sampleMs, start + step + 100 * minute)
+        // the probation over, the next notification sets the anchor's phase at its arrival
+        emit(105, at(105, step: step), step: step, notify: true)
+        XCTAssertEqual(history(100).emitted.first?.sampleMs, start + step + 4_000 + 100 * minute)
+    }
+
+    func testHistoryAfterAStepFromALateLiveSeedWaitsForTheArrivalCorrection() {
+        let trueStart = start - 2_880 * minute + 30_000
+        anchor(lastDataNo: 2_800, startMs: trueStart + 45_000, activeTimeMs: 0)
+        let step: Int64 = 3_600_000
+        emit(2_801, trueStart + 2_801 * minute + 4_000 + step, step: step, notify: true)
+        emit(2_803, trueStart + 2_803 * minute + 4_000 + step, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, trueStart + step + 45_000)
+        XCTAssertEqual(history(2_802).emitted, [])
+        XCTAssertEqual(pipeline.activeTimeMs, 0)
+        emit(2_804, trueStart + 2_804 * minute + 4_000 + step, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, trueStart + step + 4_000)
+        XCTAssertEqual(pipeline.activeTimeMs, trueStart + step + 4_000)
+        XCTAssertEqual(emit(2_805, trueStart + 2_805 * minute + 4_000 + step, step: step, notify: true).refetch, 2_801..<2_803)
+        XCTAssertEqual(history(2_802).emitted.first?.sampleMs, trueStart + step + 4_000 + 2_802 * minute)
+    }
+
+    func testAForwardStepInsideWarmupPublishesTheFirstRecordPastIt() {
+        anchor(lastDataNo: 3)
+        let step: Int64 = 3_600_000
+        for n in 4...9 { XCTAssertEqual(emit(n, at(n, step: step), step: step).emitted, []) }
+        XCTAssertTrue(isFresh(emit(10, at(10, step: step), step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+    }
+
+    func testLiveIsPublishedAgainRightAfterABackwardStep() {
+        anchor(lastDataNo: 100)
+        XCTAssertTrue(isFresh(emit(101, at(101))))
+        let step: Int64 = -3_600_000
+        let first = emit(102, at(102, step: step), step: step)
+        XCTAssertEqual(first.emitted.first?.sampleMs, start + 102 * minute + step)
+        XCTAssertTrue(isFresh(first))
+        emit(103, at(103, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+    }
+
+    func testAForwardStepInsideWarmupDoesNotSkipIt() {
+        anchor(lastDataNo: 3)
+        let step: Int64 = 3_600_000
+        XCTAssertEqual(emit(4, at(4, step: step), step: step).emitted, [])
+        XCTAssertEqual(emit(5, at(5, step: step), step: step).emitted, [])
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        XCTAssertEqual(history(6).emitted, [])
+        XCTAssertEqual(emit(9, at(9, step: step), step: step).emitted, [])
+        XCTAssertTrue(isFresh(emit(10, at(10, step: step), step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+    }
+
+    func testWarmupHoldsThroughARestartAfterAStep() {
+        for step: Int64 in [3_600_000, -3_600_000] {
+            anchor(lastDataNo: 3)
+            emit(4, at(4, step: step), step: step)
+            emit(5, at(5, step: step), step: step)
+            pipeline = OttaiPipeline(persisted: pipeline.persisted, activeTimeMs: start)
+            XCTAssertEqual(emit(6, at(6, step: step), step: step).emitted, [])
+            for n in 0...9 { XCTAssertEqual(history(n).emitted, [], "replayed \(n)") }
+            XCTAssertEqual(emit(7, at(7, step: step), step: step).emitted, [])
+            XCTAssertTrue(isFresh(emit(10, at(10, step: step), step: step)), "step \(step)")
+        }
+    }
+
+    func testAStartFromTheCloudIsNotMovedByTheCorrectionOfAWrongClock() {
+        let behind: Int64 = 30 * 24 * 60 * minute
+        anchor(lastDataNo: 2_880, startMs: start - behind, step: -behind)
+        XCTAssertFalse(isFresh(emit(2_881, at(2_881))))
+        let resumed = emit(2_882, at(2_882))
+        XCTAssertEqual(resumed.emitted.first?.sampleMs, start + 2_882 * minute)
+        XCTAssertTrue(isFresh(resumed))
+    }
+
+    func testAStepRightAfterTheAnchorIsSeededIsStillMeasured() {
+        emit(100, at(100))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        let step: Int64 = 3_600_000
+        emit(101, at(101, step: step), step: step)
+        let arrival = at(102, step: step)
+        XCTAssertTrue(isFresh(emit(102, arrival, step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 102 * minute)
+    }
+
+    func testAStalledBurstAfterASmallStepMovesTheAnchorByTheStepAlone() {
+        anchor(lastDataNo: 100)
+        let step: Int64 = 40_000
+        emit(101, at(101, step: step), step: step)
+        let stalled = start + 102 * minute + 250_000
+        emit(102, stalled, step: step)
+        let late = emit(103, stalled + 5, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+        XCTAssertEqual(late.emitted.first?.sampleMs, start + 103 * minute + step)
+        emit(107, at(107, step: step), step: step)
+        let again = start + 108 * minute + 245_000 + step
+        emit(108, again, step: step)
+        emit(109, again + 5, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+        let second = step + 3_600_000
+        emit(113, at(113, step: second), step: second)
+        emit(114, at(114, step: second), step: second)
+        XCTAssertEqual(pipeline.streamStartMs, start + second)
+    }
+
+    func testRecordsDeliveredLateInOneBurstKeepTheirAnchorDates() {
+        anchor(lastDataNo: 100)
+        let late = start + 106 * minute + 4_000
+        XCTAssertEqual(emit(101, late).refetch, 101..<102)
+        let second = emit(102, late + 5)
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        XCTAssertEqual(second.emitted.first?.sampleMs, start + 102 * minute)
+        XCTAssertFalse(isFresh(second))
+        XCTAssertEqual(second.refetch, 102..<103)
+    }
+
+    func testTheNewestFrameOfABurstAfterAStepBackIsPublished() {
+        anchor(lastDataNo: 100)
+        emit(101, at(101))
+        let step: Int64 = -3_600_000
+        let burst = start + 102 * minute + 70_000 + step
+        XCTAssertEqual(emit(102, burst, step: step).emitted.first?.sampleMs, start + 102 * minute + step)
+        let newest = emit(103, burst + 5, step: step)
+        XCTAssertEqual(newest.emitted.first?.sampleMs, start + 103 * minute + step)
+        XCTAssertTrue(isFresh(newest))
+        XCTAssertEqual(pipeline.streamStartMs, start + step)
+    }
+
+    func testAStepAfterTheArrivalCorrectionIsMeasuredFromTheCorrectedAnchor() {
+        emit(100, at(100))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        let back: Int64 = -62_000
+        emit(101, at(101, step: back), step: back)
+        emit(102, at(102, step: back), step: back)
+        XCTAssertEqual(pipeline.streamStartMs, start - 58_000)
+        let step = back + 3_600_000
+        emit(103, at(103, step: step, lag: 9_000), step: step)
+        XCTAssertTrue(isFresh(emit(104, at(104, step: step, lag: 9_000), step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start - 58_000 + 3_600_000)
+    }
+
+    func testAStepAfterAnAnchorFromTheSensorClockIsMeasuredFromWhereTheAnchorDatedIt() {
+        emit(100, at(100, lag: 100_000))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        let fixed: Int64 = -96_000
+        emit(101, at(101), step: fixed)
+        let step = fixed + 3_600_000
+        emit(102, at(102, step: 3_600_000), step: step)
+        let arrival = at(103, step: 3_600_000)
+        XCTAssertTrue(isFresh(emit(103, arrival, step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 103 * minute)
+    }
+
+    func testHistoryAfterAStepFromALateSeedWaitsForTheArrivalCorrection() {
+        emit(100, at(100, lag: 64_000))
+        emit(101, at(101))
+        let step: Int64 = 3_600_000
+        emit(102, at(102, step: step), step: step)
+        emit(103, at(103, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 64_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(104, at(104, step: step), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 4_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(105, at(105, step: step), step: step, notify: true)
+        XCTAssertEqual(history(90).emitted.first?.sampleMs, start + step + 4_000 + 90 * minute)
+    }
+
+    func testHistoryAfterAStepFromASeedOnAWrongClockWaitsOnlyForTwoNotifications() {
+        emit(100, at(100, lag: 100_000))
+        emit(101, at(101), step: -96_000)
+        let step: Int64 = 3_504_000
+        emit(102, at(102, step: 3_600_000), step: step)
+        let arrival = at(103, step: 3_600_000)
+        emit(103, arrival, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 103 * minute)
+        emit(103, arrival + 30, step: step, notify: true)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(104, at(104, step: 3_600_000), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 103 * minute)
+        XCTAssertNotEqual(history(90).emitted, [])
+    }
+
+    func testAReReadALatePollOrANotificationAfterAGapDoNotEndTheProbation() {
+        emit(100, at(100, lag: 64_000))
+        emit(101, at(101))
+        let step: Int64 = 3_600_000
+        emit(102, at(102, step: step), step: step)
+        let confirming = at(103, step: step)
+        emit(103, confirming, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 64_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(103, confirming + 30, step: step, notify: true)
+        emit(104, at(104, step: step, lag: 70_000), step: step)
+        emit(108, at(108, step: step), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 64_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(109, at(109, step: step), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 4_000)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(110, at(110, step: step), step: step, notify: true)
+        XCTAssertNotEqual(history(90).emitted, [])
+    }
+
+    func testAProbationWithoutNotificationsLapsesAfterTenFrames() {
+        emit(100, at(100, lag: 64_000))
+        emit(101, at(101))
+        let step: Int64 = 3_600_000
+        emit(102, at(102, step: step), step: step)
+        emit(103, at(103, step: step), step: step)
+        for n in 104...111 { emit(n, at(n, step: step, lag: 70_000), step: step) }
+        XCTAssertEqual(history(90).emitted, [])
+        emit(112, at(112, step: step, lag: 70_000), step: step)
+        XCTAssertNotEqual(history(90).emitted, [])
+    }
+
+    func testAStalledBurstAfterALateSeedAndAStepEndsOnTheOnTimeRecords() {
+        emit(100, at(100, lag: 55_000))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        emit(101, at(101))
+        let step: Int64 = 3_600_000
+        let burst = start + 102 * minute + 160_000 + step
+        emit(102, burst, step: step)
+        emit(103, burst + 5, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 55_000)
+        emit(105, at(105, step: step), step: step)
+        let arrival = at(106, step: step)
+        XCTAssertTrue(isFresh(emit(106, arrival, step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 106 * minute)
+    }
+
+    func testAConfirmingFrameStalledPastTheWindowDoesNotKeepTheSeedLag() {
+        emit(100, at(100, lag: 110_000))
+        let step: Int64 = 3_600_000
+        let burst = start + 101 * minute + 300_000 + step
+        emit(101, burst, step: step)
+        XCTAssertFalse(isFresh(emit(102, burst + 5, step: step)))
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 110_000)
+        emit(107, at(107, step: step), step: step)
+        let arrival = at(108, step: step)
+        emit(108, arrival, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 108 * minute)
+    }
+
+    func testFinishingTheHistoryWaitCannotMakeStaleLiveDataCurrent() {
+        emit(100, at(100, lag: 110_000))
+        let step: Int64 = 3_600_000
+        for n in 101...103 { emit(n, at(n, step: step, lag: 120_000), step: step, notify: true) }
+        XCTAssertNotEqual(history(90).emitted, [])
+        XCTAssertFalse(isFresh(emit(104, at(104, step: step, lag: 240_000), step: step)))
+    }
+
+    func testAConfirmingFrameStalledLessThanTheSeedLagDoesNotKeepIt() {
+        emit(100, at(100, lag: 110_000))
+        let step: Int64 = 3_600_000
+        let burst = start + 101 * minute + 190_000 + step
+        emit(101, burst, step: step)
+        emit(102, burst + 5, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 110_000)
+        emit(105, at(105, step: step), step: step)
+        let arrival = at(106, step: step)
+        emit(106, arrival, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 106 * minute)
+    }
+
+    func testAFrameStalledOnTheProbationDoesNotNarrowTheCorrection() {
+        emit(100, at(100, lag: 110_000))
+        let nudge: Int64 = -30_000
+        emit(102, at(102, step: nudge), step: nudge)
+        let step = nudge + 3_600_000
+        emit(103, at(103, step: step), step: step)
+        emit(104, at(104, step: step), step: step)
+        emit(105, at(105, step: step, lag: 210_000), step: step)
+        emit(109, at(109, step: step), step: step)
+        let arrival = at(110, step: step)
+        emit(110, arrival, step: step)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 110 * minute)
+    }
+
+    func testANotificationStalledOnTheProbationSetsNoPhase() {
+        emit(100, at(100, lag: 80_000))
+        let step: Int64 = 3_600_000
+        emit(102, at(102, step: step), step: step)
+        emit(103, at(103, step: step), step: step)
+        emit(104, at(104, step: step, lag: 75_000), step: step, notify: true)
+        emit(106, at(106, step: step), step: step, notify: true)
+        let arrival = at(107, step: step)
+        emit(107, arrival, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 107 * minute)
+    }
+
+    func testTwoNotificationsOfOneStalledBurstDoNotEndTheProbation() {
+        // an anchor 45 s late whose phase a notification has already set
+        restore(lastDataNo: 99, startMs: start + 45_000)
+        emit(100, start + 45_000 + 100 * minute, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + 45_000)
+        let step: Int64 = 3_600_000
+        emit(101, at(101, step: step), step: step, notify: true)
+        emit(102, at(102, step: step), step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 45_000)
+        let burst = start + 103 * minute + 110_000 + step
+        emit(103, burst, step: step, notify: true)
+        emit(104, burst + 5, step: step, notify: true)
+        XCTAssertEqual(history(90).emitted, [])
+        emit(106, at(106, step: step), step: step, notify: true)
+        let arrival = at(107, step: step)
+        emit(107, arrival, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 107 * minute)
+        XCTAssertNotEqual(history(90).emitted, [])
+    }
+
+    func testALateNotificationThatConfirmsAStepDoesNotSetTheMovedAnchorsPhase() {
+        emit(100, at(100, lag: 110_000))
+        let step: Int64 = 3_600_000
+        let burst = start + 101 * minute + 175_000 + step
+        emit(101, burst, step: step, notify: true)
+        emit(102, burst + 5, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 110_000)
+        emit(105, at(105, step: step), step: step, notify: true)
+        let arrival = at(106, step: step)
+        emit(106, arrival, step: step, notify: true)
+        XCTAssertEqual(pipeline.streamStartMs, arrival - 106 * minute)
+    }
+
+    func testAFirstFrameStalledPastTheWindowAfterAStepBackIsNotPublishedAsCurrent() {
+        anchor(lastDataNo: 100)
+        emit(101, at(101))
+        let step: Int64 = -3_600_000
+        let burst = start + 102 * minute + 200_000 + step
+        let stale = emit(102, burst, step: step)
+        XCTAssertEqual(stale.emitted.first?.sampleMs, start + 102 * minute + step)
+        XCTAssertFalse(isFresh(stale))
+        let newest = emit(103, burst + 5, step: step)
+        XCTAssertEqual(newest.emitted.first?.sampleMs, start + 103 * minute + step)
+        XCTAssertTrue(isFresh(newest))
+    }
+
+    func testACounterOneAheadThatEndsTheArrivalCorrectionDoesNotDateALaterStepEarly() {
+        emit(100, at(100))
+        let back: Int64 = -62_000
+        emit(101, at(101, step: back), step: back)
+        emit(103, at(102, step: back), step: back)
+        XCTAssertEqual(pipeline.streamStartMs, start - 58_000)
+        let step = back + 3_600_000
+        emit(104, at(104, step: step), step: step)
+        emit(105, at(105, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start - 58_000 + 3_600_000)
+    }
+
+    func testAStalledBurstAfterALatePollSeedWithNoStepDoesNotMoveTheAnchor() {
+        emit(100, at(100, lag: 100_000))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        emit(102, at(102))
+        let stalled = start + 103 * minute + 250_000
+        emit(103, stalled)
+        emit(104, stalled + 5)
+        XCTAssertEqual(pipeline.streamStartMs, start)
+    }
+
+    func testASeedPolledLateIsTakenBackAfterAStepOnceRecordsComeOnTime() {
+        emit(100, at(100, lag: 110_000))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        emit(102, at(102))
+        let step: Int64 = 3_600_000
+        emit(103, at(103, step: step), step: step)
+        emit(104, at(104, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 110_000)
+        emit(105, at(105, step: step), step: step)
+        emit(106, at(106, step: step), step: step)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 4_000)
+        XCTAssertFalse(isFresh(emit(107, at(107, step: step, lag: 200_000), step: step)))
+    }
+
+    // MARK: the anchor kept across restarts
+
+    func testARestoredAnchorIsConfirmedByAnOnTimeRecordAndHistoryWaitsForIt() {
+        restore(lastDataNo: 100, startMs: start)
+        XCTAssertEqual(history(90).emitted, [])
+        let live = emit(101, at(101))
+        XCTAssertEqual(live.emitted.first?.sampleMs, start + 101 * minute)
+        XCTAssertFalse(live.anchorMoved)
+        XCTAssertEqual(live.refetch, 90..<91)
+        XCTAssertEqual(history(90).emitted.first?.sampleMs, start + 90 * minute)
+    }
+
+    func testARestoredAnchorTheClockHasLeftIsDroppedOnceTwoRecordsAgree() {
+        restore(lastDataNo: 100, startMs: start)
+        let step: Int64 = 3_600_000
+        XCTAssertEqual(history(90).emitted, [])
+        XCTAssertEqual(emit(101, at(101, step: step), step: step).emitted, [])
+        XCTAssertEqual(pipeline.streamStartMs, start)
+        XCTAssertEqual(pipeline.lastDataNo, 100)
+        let second = emit(102, at(102, step: step), step: step)
+        XCTAssertTrue(second.anchorMoved)
+        XCTAssertEqual(pipeline.streamStartMs, start + step + 4_000)
+        XCTAssertTrue(isFresh(second))
+        XCTAssertEqual(second.refetch, 90..<91)
+    }
+
+    func testACorruptCounterOrABurstDoesNotDropARestoredAnchor() {
+        restore(lastDataNo: 100, startMs: start)
+        XCTAssertEqual(emit(190, at(101)).emitted, [])
+        XCTAssertTrue(isFresh(emit(102, at(102))))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+
+        restore(lastDataNo: 100, startMs: start)
+        let late = start + 106 * minute + 4_000
+        XCTAssertEqual(emit(101, late).emitted, [])
+        XCTAssertEqual(emit(102, late + 5).emitted, [])
+        XCTAssertTrue(isFresh(emit(107, at(107))))
+        XCTAssertEqual(pipeline.streamStartMs, start)
+    }
+}
+
+// MARK: - stale session key (Glucy `OttaiLiveSessionKeyMonitorTests`, and the ceiling's coherence)
+
+final class OttaiSessionKeyMonitorTests: XCTestCase {
+
+    private let minute: Int64 = 60_000
+    private let t0: Int64 = 1_797_860_000_000
+
+    func testTheFieldTraceOfAWrongKeyIsHeldAndTriggersRecovery() {
+        var monitor = OttaiSessionKeyMonitor()
+        XCTAssertEqual(monitor.observe(latestDataNo: 300, nowMs: t0), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 301, nowMs: t0 + minute), .coherent)
+
+        // the dataNo values of Glucy's field trace after another app re-keyed the sensor
+        let trace = [51842, 9483, 39054]
+        XCTAssertEqual(monitor.observe(latestDataNo: trace[0], nowMs: t0 + 2 * minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: trace[1], nowMs: t0 + 3 * minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: trace[2], nowMs: t0 + 4 * minute), .staleSessionKey)
+
+        XCTAssertFalse(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 51841, currentDataNo: 9482, live: true))
+        XCTAssertFalse(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 9482, currentDataNo: 39053, live: true))
+        XCTAssertFalse(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 39053, currentDataNo: 17465, live: true))
+    }
+
+    func testFramesDecryptedWithARotatedKeyAreCaughtBeforeEmitting() throws {
+        let oldKey = "0123456789abcdef0123456789abcdef"
+        let rotatedKey = "fedcba9876543210fedcba9876543210"
+        let version = "E1.2.3(V1.7.SH2542.1)"
+        var monitor = OttaiSessionKeyMonitor()
+
+        func nineByteNotify(_ dataNo: Int) -> [UInt8] {
+            var payload = [UInt8](repeating: 0, count: 32)
+            payload[4] = UInt8(dataNo & 0xFF)
+            payload[5] = UInt8((dataNo >> 8) & 0xFF)
+            payload[6] = 0xFF
+            payload[7] = 0xFF
+            // a 9 byte record: current 15391, voltage 0x47, 33.50 °C
+            payload[8] = 0x1F
+            payload[9] = 0x3C
+            payload[14] = 0x47
+            payload[15] = 0x16
+            payload[16] = 0x0D
+            return payload
+        }
+
+        for step in 0 ..< 2 {
+            let cipher = try XCTUnwrap(OttaiCrypto.encryptPayload(nineByteNotify(300 + step), sessionKeyHex: oldKey))
+            let plain = try XCTUnwrap(OttaiCrypto.decryptPayload(cipher, sessionKeyHex: oldKey))
+            XCTAssertEqual(plain.count, 24)
+            let records = OttaiParser.frameRecords(plain, deviceVersion: version, learned: 9)
+            XCTAssertEqual(records.count, 1)
+            let dataNo = try XCTUnwrap(records.last.flatMap(OttaiParser.parseRecord)).dataNo
+            XCTAssertEqual(dataNo, 300 + step)
+            XCTAssertEqual(monitor.observe(latestDataNo: dataNo, nowMs: t0 + Int64(step) * minute), .coherent)
+        }
+
+        // the sensor moved to the rotated key while the driver still decrypts with the old one
+        var verdicts = [OttaiSessionKeyMonitor.Verdict]()
+        for step in 0 ..< 3 {
+            let cipher = try XCTUnwrap(OttaiCrypto.encryptPayload(nineByteNotify(302 + step), sessionKeyHex: rotatedKey))
+            let bogus = try XCTUnwrap(OttaiCrypto.decryptPayload(cipher, sessionKeyHex: oldKey))
+            // the second block no longer ends in zero bytes: nothing is trimmed, two records
+            XCTAssertEqual(bogus.count, 32)
+            let records = OttaiParser.frameRecords(bogus, deviceVersion: version, learned: 9)
+            XCTAssertEqual(records.count, 2)
+            let dataNo = try XCTUnwrap(records.last.flatMap(OttaiParser.parseRecord)).dataNo
+            verdicts.append(monitor.observe(latestDataNo: dataNo, nowMs: t0 + Int64(2 + step) * minute))
+        }
+        XCTAssertEqual(verdicts, [.incoherent, .incoherent, .staleSessionKey])
+    }
+
+    func testASingleCorruptFrameDoesNotReconnectAndTheNextGoodOneRecovers() {
+        var monitor = OttaiSessionKeyMonitor()
+        XCTAssertEqual(monitor.observe(latestDataNo: 1600, nowMs: t0), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 1602, nowMs: t0 + 2 * minute), .coherent)
+    }
+
+    func testAPollReplayNeitherCorroboratesACorruptFrameNorCountsAgain() {
+        var monitor = OttaiSessionKeyMonitor()
+        XCTAssertEqual(monitor.observe(latestDataNo: 1600, nowMs: t0), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute + 10_000), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute + 20_000), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 34044, nowMs: t0 + minute + 30_000), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 1602, nowMs: t0 + 2 * minute), .coherent)
+    }
+
+    func testAGenuineCounterResetIsCorroboratedByTheNextMinute() {
+        var monitor = OttaiSessionKeyMonitor()
+        XCTAssertEqual(monitor.observe(latestDataNo: 1600, nowMs: t0), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 0, nowMs: t0 + minute), .incoherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 1, nowMs: t0 + 2 * minute), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: 2, nowMs: t0 + 3 * minute), .coherent)
+    }
+
+    func testDaysOfflineAndClockStepsStayCoherent() {
+        var monitor = OttaiSessionKeyMonitor()
+        let fiveDays = 5 * 24 * 60 * minute
+        let afterGap = 300 + 5 * 24 * 60
+        XCTAssertEqual(monitor.observe(latestDataNo: afterGap, nowMs: t0 + fiveDays, knownAcceptedDataNo: 300, knownAcceptedAtMs: t0), .coherent)
+        // the phone clock stepped two hours back while streaming
+        XCTAssertEqual(monitor.observe(latestDataNo: afterGap + 1, nowMs: t0 + fiveDays - 120 * minute), .coherent)
+        // a re-read of the same record, and records a little out of order
+        XCTAssertEqual(monitor.observe(latestDataNo: afterGap + 1, nowMs: t0 + fiveDays), .coherent)
+        XCTAssertEqual(monitor.observe(latestDataNo: afterGap - 5, nowMs: t0 + fiveDays + 1_000), .coherent)
+    }
+
+    func testAnOldAnchorRefusesAnArbitraryCounterInsideTheGap() {
+        var monitor = OttaiSessionKeyMonitor()
+        let fiveDays = 5 * 24 * 60 * minute
+        XCTAssertEqual(monitor.observe(latestDataNo: 4000, nowMs: t0 + fiveDays, knownAcceptedDataNo: 300, knownAcceptedAtMs: t0), .incoherent)
+        // a gap past 65535 minutes widens no window
+        let sixtyDays = 60 * 24 * 60 * minute
+        XCTAssertEqual(monitor.observe(latestDataNo: 50000, nowMs: t0 + sixtyDays, knownAcceptedDataNo: 300, knownAcceptedAtMs: t0), .incoherent)
+    }
+
+    func testCoherentCeilingDropsStillShowAStaleStartBound() {
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: -1, currentDataNo: 15000, live: true))
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15000, currentDataNo: 15001, live: true))
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15001, currentDataNo: 15002, live: true))
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15000, currentDataNo: 15018, live: false))
+        XCTAssertTrue(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15018, currentDataNo: 15000, live: false))
+        XCTAssertFalse(OttaiSessionKeyMonitor.isCoherentCeilingDrop(previousDataNo: 15000, currentDataNo: 51841, live: false))
+    }
+
+    func testTheReconnectBackoffGrowsToFiveMinutesAndAResetForgetsTheStream() {
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 1), 2_000)
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 2), 30_000)
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 3), 120_000)
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 4), 300_000)
+        XCTAssertEqual(OttaiSessionKeyMonitor.reconnectDelayMs(attempt: 10), 300_000)
+
+        var monitor = OttaiSessionKeyMonitor()
+        _ = monitor.observe(latestDataNo: 300, nowMs: t0)
+        _ = monitor.observe(latestDataNo: 51842, nowMs: t0 + minute)
+        _ = monitor.observe(latestDataNo: 9483, nowMs: t0 + 2 * minute)
+        monitor.reset()
+        XCTAssertEqual(monitor.observe(latestDataNo: 304, nowMs: t0 + 3 * minute), .coherent)
+    }
+
+    // MARK: the ceiling
+
+    private static let now: Int64 = 1_760_000_000_000
+
+    /// A sensor activated 1000 minutes ago: records past 1120 are dropped.
+    private func pipelineAtCounter1000() -> OttaiPipeline {
+        return OttaiPipeline(activeTimeMs: Self.now - 1000 * 60_000)
+    }
+
+    private func feed(_ pipeline: inout OttaiPipeline, dataNo: Int, live: Bool = true) -> OttaiFrameResult {
+        let record = OttaiRecord(dataNo: dataNo, voltage: 0, runtimeSec: dataNo * 60, rawCurrent: 10000, temperatureC: 32, recordBytes: [UInt8](repeating: 0, count: 12))
+        let reading = OttaiReading(record: record, adjustGlucose: 5.0, monitorTimeMs: 0, valid: true, formulaFailed: false)
+        return pipeline.processFrame([reading], live: live, notify: false, receivedAtMs: Self.now, nowMs: Self.now)
+    }
+
+    func testRandomCountersNeverSwitchTheCeilingOff() {
+        var pipeline = pipelineAtCounter1000()
+        for dataNo in [51842, 9483, 39054, 17466, 2376, 63118] {
+            XCTAssertEqual(feed(&pipeline, dataNo: dataNo).dropped, 1)
+        }
+        XCTAssertFalse(pipeline.ceilingDistrusted)
+    }
+
+    func testACoherentStreamPastAStaleBoundStillSwitchesTheCeilingOff() {
+        var pipeline = pipelineAtCounter1000()
+        for dataNo in [20000, 20001, 20002] {
+            XCTAssertEqual(feed(&pipeline, dataNo: dataNo).dropped, 1)
+        }
+        XCTAssertTrue(pipeline.ceilingDistrusted)
+    }
+}
+
+// MARK: - activation
+
+/// Expected values come from Glucy's Kotlin (`activationMaxActiveCandidatesMs`, `encryptPayload`,
+/// `encryptActivateCmd`, `intToBytesLE`) run unchanged on the JVM.
+final class OttaiActivationTests: XCTestCase {
+
+    private static let day: Int64 = 24 * 3600 * 1000
+    private static let sessionKey = "7f3a9c01d4e5b6a7c8d9e0f1a2b3c4d5"
+
+    private func candidateDays(_ cloudDays: Int64) -> [Int64] {
+        return OttaiConstants.activationLifetimeCandidatesMs(cloudActiveExpireMs: cloudDays * Self.day).map { $0 / Self.day }
+    }
+
+    func testLifetimeCandidates() {
+        let usual: [Int64] = [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15]
+        for cloud: Int64 in [0, 15, 28, 30, 9, 46] {
+            XCTAssertEqual(candidateDays(cloud), usual, "cloud \(cloud)")
+        }
+        XCTAssertEqual(candidateDays(31), [31] + usual)
+        XCTAssertEqual(candidateDays(40), [40] + usual)
+        XCTAssertEqual(candidateDays(12), usual + [12])
+    }
+
+    func testWritePayloads() throws {
+        XCTAssertEqual(OttaiHex.string(OttaiActivationPayload.clock(unixSeconds: 1_796_731_200)), "40f1176b")
+        let thirtyDays = try XCTUnwrap(OttaiActivationPayload.lifetime(ms: 30 * Self.day, sessionKeyHex: Self.sessionKey))
+        XCTAssertEqual(OttaiHex.string(thirtyDays), "2a827af5c64bac6bb1993cfc91865220")
+        let fifteenDays = try XCTUnwrap(OttaiActivationPayload.lifetime(ms: 15 * Self.day, sessionKeyHex: Self.sessionKey))
+        XCTAssertEqual(OttaiHex.string(fifteenDays), "91cabb0eec263fe7343418885a4cefe1")
+        XCTAssertEqual(OttaiHex.string(OttaiActivationPayload.retention(retainTimeMs: 0)), "00a302000000000004")
+        XCTAssertEqual(OttaiHex.string(OttaiActivationPayload.retention(retainTimeMs: 100_000_000)), "a08601000000000004")
+        let command = try XCTUnwrap(OttaiActivationPayload.command(sessionKeyHex: Self.sessionKey))
+        XCTAssertEqual(OttaiHex.string(command), "6fa17a8455fddb1339bbb9f8b3eebcf8")
+        XCTAssertNil(OttaiActivationPayload.command(sessionKeyHex: ""))
+    }
+
+    func testTheWritesComeInOrderAndEndInTheConfirmation() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        XCTAssertNil(activation.step)
+        activation.begin()
+        XCTAssertEqual(activation.step, .clock)
+        XCTAssertTrue(activation.isWriting)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .lifetime)
+        XCTAssertEqual(activation.lifetimeMs, 30 * Self.day)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .retention)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .command)
+        XCTAssertTrue(activation.isWriting)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .confirming)
+        XCTAssertFalse(activation.isWriting)
+        activation.writeAccepted()
+        XCTAssertEqual(activation.step, .confirming)
+    }
+
+    func testARefusedLifetimeTriesTheNextShorterOneAfterANewSignIn() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        for days: Int64 in [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16] {
+            activation.begin()
+            activation.writeAccepted()
+            XCTAssertEqual(activation.lifetimeMs, days * Self.day)
+            XCTAssertTrue(activation.lifetimeRefused())
+            XCTAssertNil(activation.step)
+            XCTAssertFalse(activation.isWriting)
+        }
+        activation.begin()
+        activation.writeAccepted()
+        XCTAssertEqual(activation.lifetimeMs, 15 * Self.day)
+        XCTAssertFalse(activation.lifetimeRefused(), "nothing shorter is left")
+        XCTAssertEqual(activation.step, .lifetime)
+    }
+
+    func testOnlyARefusedLifetimeIsTriedAgain() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        activation.begin()
+        XCTAssertFalse(activation.lifetimeRefused())
+        XCTAssertEqual(activation.step, .clock)
+    }
+
+    func testOnlyAWaitingRequestExpires() {
+        let requested: Int64 = 5_000_000
+        let late = requested + 10 * 60_000
+        var activation = OttaiActivation(requestedAtMs: requested, cloudActiveExpireMs: 0)
+        XCTAssertFalse(activation.isExpired(at: late - 1))
+        XCTAssertTrue(activation.isExpired(at: late))
+        activation.begin()
+        XCTAssertFalse(activation.isExpired(at: late), "a write on its way is not dropped")
+    }
+
+    func testTheConfirmationIsReadFourTimes() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        XCTAssertFalse(activation.nextConfirmRead())
+        activation.begin()
+        for _ in 0..<4 { activation.writeAccepted() }
+        XCTAssertEqual(activation.step, .confirming)
+        for _ in 0..<4 { XCTAssertTrue(activation.nextConfirmRead()) }
+        XCTAssertFalse(activation.nextConfirmRead())
+    }
+
+    func testAStatusThatDoesNotSayRunningIsReadAgainWhileReadsAreLeft() {
+        var activation = OttaiActivation(requestedAtMs: 0, cloudActiveExpireMs: 0)
+        activation.begin()
+        XCTAssertFalse(activation.confirmsAgain(commandOnThisLink: true), "nothing to confirm before the command")
+        for _ in 0..<4 { activation.writeAccepted() }
+        // the link dropped right after the command: the next sign-in still has its reads
+        XCTAssertTrue(activation.confirmsAgain(commandOnThisLink: false))
+        while activation.nextConfirmRead() {}
+        XCTAssertFalse(activation.confirmsAgain(commandOnThisLink: false))
+        // with none left on the command's own link, one more sign-in reads the status
+        XCTAssertTrue(activation.confirmsAgain(commandOnThisLink: true))
+    }
+
+    func testTheMaterialKeepsTheRetainTimeAndOldItemsStillLoad() throws {
+        let keys = String(repeating: "ab", count: 96)
+        let json = "{\"v\":1,\"sensorId\":\"AABBCCDDEEFF\",\"keyAHex\":\"\(keys)\",\"retainTimeMs\":259200000}"
+        XCTAssertEqual(OttaiMaterials.parse(json: json).materials?.retainTimeMs, 259_200_000)
+        let without = "{\"v\":1,\"sensorId\":\"AABBCCDDEEFF\",\"keyAHex\":\"\(keys)\"}"
+        let parsed = try XCTUnwrap(OttaiMaterials.parse(json: without).materials)
+        XCTAssertNil(parsed.retainTimeMs)
+        // an item the earlier build saved to the Keychain has no such key
+        var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(parsed)) as? [String: Any])
+        stored.removeValue(forKey: "retainTimeMs")
+        let decoded = try JSONDecoder().decode(OttaiMaterials.self, from: JSONSerialization.data(withJSONObject: stored))
+        XCTAssertEqual(decoded, parsed)
+    }
 }
