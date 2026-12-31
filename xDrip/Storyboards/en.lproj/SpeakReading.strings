@@ -12,3 +12,15 @@
 "currenttrend" = "It's trending";
 "deltanoncomputable" = "non computable";
 "currentdelta" = "Difference from last reading is";
+
+/// spoken names of alarms
+"alarm_verylow" = "Urgent low glucose";
+"alarm_low" = "Low glucose";
+"alarm_high" = "High glucose";
+"alarm_veryhigh" = "Urgent high glucose";
+"alarm_fastdrop" = "Glucose falling fast";
+"alarm_fastrise" = "Glucose rising fast";
+"alarm_predictedlow" = "Low predicted";
+"alarm_predictedhigh" = "High predicted";
+"alarm_persistenthigh" = "Glucose stays high";
+"alarm_test" = "Test alarm";

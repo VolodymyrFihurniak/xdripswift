@@ -222,6 +222,8 @@ final class AlertEntryEditorViewModel: ObservableObject {
     @Published var selectionList: SettingsSelectionListContent?
     @Published var datePicker: SettingsDatePickerContent?
     @Published var confirmation: SettingsConfirmationContent?
+    /// What "Test alarm" has to say back, such as why nothing is heard.
+    @Published var testMessage: AlarmTestMessage?
 
     let minimumStart: Int16
     let maximumStart: Int16
@@ -282,6 +284,17 @@ final class AlertEntryEditorViewModel: ObservableObject {
                 alertTypeID: defaultAlertType.objectID
             )
         }
+    }
+
+    /// A test makes sense for an alarm that is on, with an alarm type that is enabled.
+    var canTest: Bool { !isDisabled && alertType.enabled }
+
+    /// Presents the alarm with its chosen alarm type, also before it is saved.
+    func test(after delay: TimeInterval) {
+        let request = AlarmTestRequest(kind: alertKindValue, alertType: alertType, delay: delay) { [weak self] outcome in
+            self?.testMessage = AlarmTestMessage(outcome)
+        }
+        NotificationCenter.default.post(name: .testAlarmRequested, object: request)
     }
 
     /// Returns the rows that should be visible for the current alarm state.
@@ -673,9 +686,24 @@ private struct AlertEntrySnapshot {
     let alertTypeID: NSManagedObjectID
 }
 
+/// Why a test alarm does not sound as asked.
+struct AlarmTestMessage: Identifiable {
+    let id = UUID()
+    let text: String
+
+    init?(_ outcome: AlarmTestOutcome) {
+        switch outcome {
+        case .raised: return nil
+        case .quietWindow: text = Texts_Alerts.testAlarmQuiet
+        case .alarmSounding: text = Texts_Alerts.testAlarmSounding
+        }
+    }
+}
+
 struct AlertEntryEditorView: View {
     @StateObject private var viewModel: AlertEntryEditorViewModel
     @State private var showsUnsavedChanges = false
+    @State private var showsTestChoices = false
 
     let close: () -> Void
 
@@ -703,6 +731,11 @@ struct AlertEntryEditorView: View {
             Section {
                 ForEach(viewModel.rows, id: \.rawValue) { setting in
                     row(for: setting)
+                }
+            }
+            if viewModel.canTest {
+                Section {
+                    testAlarmButton
                 }
             }
         }
@@ -773,6 +806,18 @@ struct AlertEntryEditorView: View {
                 }
             )
         }
+    }
+
+    private var testAlarmButton: some View {
+        Button(Texts_Alerts.testAlarm) { showsTestChoices = true }
+            .confirmationDialog(Texts_Alerts.testAlarm, isPresented: $showsTestChoices, titleVisibility: .visible) {
+                Button(Texts_Alerts.testAlarmNow) { viewModel.test(after: 0) }
+                Button(Texts_Alerts.testAlarmDelayed) { viewModel.test(after: AlarmTestPolicy.delaySeconds) }
+                Button(Texts_Common.Cancel, role: .cancel) {}
+            }
+            .alert(item: $viewModel.testMessage) { message in
+                Alert(title: Text(Texts_Alerts.testAlarm), message: Text(message.text), dismissButton: .default(Text(Texts_Common.Ok)))
+            }
     }
 
     /// Builds the SwiftUI row for each alarm editor setting.

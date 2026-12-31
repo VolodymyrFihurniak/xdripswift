@@ -20,6 +20,8 @@ final class BackupService: @unchecked Sendable {
         UserDefaults.Key.dexcomSensorSessionIdentityData.rawValue,
         // Outbound API destinations: their tokens live in the Keychain and cannot move, and the delivery state is local.
         "outboundApiDestinations", "outboundApiState",
+        // Custom reminders: the time zone of the pending notifications belongs to this phone.
+        "customReminderPlannedTimeZone",
         // Alarm escalation: it works only with the destinations above, and what it waited for belongs to this phone.
         "alarmEscalationSettings", "alarmEscalationState", "alarmEscalationLastLocation",
         // Tidepool: what was uploaded and the device name belong to this phone; the sign-in is in the Keychain.
@@ -42,6 +44,8 @@ final class BackupService: @unchecked Sendable {
         CrashDiagnostics.exitsReportedUntilKey, CrashDiagnostics.hangsReportedUntilKey,
         // System alarms: what iOS has planned on this phone and the Stop taps not yet applied.
         "systemAlarmIds", "systemAlarmStops",
+        // Low and High alarms answered in the running episode belong to the glucose this phone has seen.
+        UserDefaults.Key.alarmAnsweredEpisodes.rawValue,
         // Meter readings as calibrations: the waiting reading and what became of the last one belong to this phone's meter.
         MeterCalibrationStore.pendingKey, MeterCalibrationStore.handledKey, MeterCalibrationStore.outcomeKey,
         // Next sensor: the session a takeover started belongs to the sensor running on this phone.

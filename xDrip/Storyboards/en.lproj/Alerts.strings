@@ -12,6 +12,8 @@
 "alerts_verylowalerttitle" = "Very Low Alarm";
 "alerts_snooze" = "Snooze";
 "alerts_select_snooze_time" = "Select Snooze Time";
+"alerts_other_snooze_time" = "Other Time…";
+"alerts_close_without_snoozing" = "Close without snoozing";
 "alerts_missedreadingalerttitle" = "Missed Readings";
 "alerts_notloopingalerttitle" = "Not Looping";
 "alerts_sensortransmitterfailure" = "Sensor/Transmitter Failure";
@@ -41,3 +43,10 @@
 "alerts_persistentHighForMinutes" = "for %ld min";
 "alerts_signalRestoredTitle" = "Signal restored";
 "alerts_signalRestoredBody" = "Readings are back after %ld min.";
+"alerts_testAlarm" = "Test alarm";
+"alerts_testAlarmNow" = "Now";
+"alerts_testAlarmDelayed" = "In 10 seconds (lock the phone)";
+"alerts_testAlarmMarker" = "TEST";
+"alerts_testAlarmDetail" = "Test alarm: nothing is snoozed";
+"alerts_testAlarmSounding" = "An alarm is sounding. Test when it has stopped.";
+"alerts_testAlarmQuiet" = "Quiet window: no sound or vibration now, a real alarm would be the same.";

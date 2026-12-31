@@ -5,6 +5,7 @@ import os
 /// Allows playback and cancellation to be tested without producing audio.
 protocol AlarmAudioPlaying: AnyObject {
     var numberOfLoops: Int { get set }
+    var volume: Float { get set }
     var delegate: AVAudioPlayerDelegate? { get set }
     func play() -> Bool
     func pause()
@@ -13,6 +14,124 @@ protocol AlarmAudioPlaying: AnyObject {
 
 extension AVAudioPlayer: AlarmAudioPlaying {}
 
+/// Where an alarm sound file is: the bundled sounds first, then the ones the person imported.
+enum AlarmSoundFiles {
+    /// Plays nothing: for a notification that should only vibrate, and to keep the app running while a sound waits.
+    static let silence = "20ms-of-silence.caf"
+
+    /// iOS looks here, besides the app bundle, for the sound of a notification.
+    static var importedDirectory: URL {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library", isDirectory: true)
+        return library.appendingPathComponent("Sounds", isDirectory: true)
+    }
+
+    static func url(for fileName: String, bundle: Bundle = .main, imported: URL = AlarmSoundFiles.importedDirectory) -> URL? {
+        guard !fileName.isEmpty else { return nil }
+        if let bundled = bundle.url(forResource: fileName, withExtension: "") { return bundled }
+        let file = imported.appendingPathComponent(fileName)
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    /// The file behind an alarm type's sound name: a built-in sound, else an imported one, else the xDrip sound.
+    static func fileName(forSoundName name: String, imported: URL = AlarmSoundFiles.importedDirectory) -> String {
+        let builtIn = ConstantsSounds.allSoundsBySoundNameAndFileName()
+        if let index = builtIn.soundNames.firstIndex(of: name) { return builtIn.fileNames[index] }
+        let custom = CustomAlarmSounds.fileName(for: name)
+        if FileManager.default.fileExists(atPath: imported.appendingPathComponent(custom).path) { return custom }
+        return ConstantsSounds.getSoundFile(forSound: .xdripalert)
+    }
+}
+
+/// Alarm sounds the person imported from a file. iOS plays a notification sound only when it is shorter than
+/// 30 seconds and PCM, so every import becomes a 16-bit CAF in Library/Sounds, named `custom~<name>.caf`.
+/// The alarm type stores the name, as it does for the built-in sounds.
+enum CustomAlarmSounds {
+    static let filePrefix = "custom~"
+    static let maximumDuration: TimeInterval = 29.5
+    private static let maximumNameLength = 40
+
+    enum ImportError: Error {
+        case unreadable
+    }
+
+    static func isCustom(fileName: String) -> Bool { fileName.hasPrefix(filePrefix) }
+
+    static func fileName(for name: String) -> String { "\(filePrefix)\(name).caf" }
+
+    static func names(in directory: URL = AlarmSoundFiles.importedDirectory) -> [String] {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return files.filter { $0.hasPrefix(filePrefix) && $0.hasSuffix(".caf") }
+            .map { String($0.dropFirst(filePrefix.count).dropLast(4)) }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// The imported file's own name, fit for a file name and different from every `taken` sound name.
+    static func uniqueName(for original: String, taken: [String]) -> String {
+        let unsafe = CharacterSet(charactersIn: "/:\\").union(.controlCharacters)
+        var base = original.components(separatedBy: unsafe).joined(separator: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasPrefix(".") { base.removeFirst() }
+        base = String(base.prefix(maximumNameLength)).trimmingCharacters(in: .whitespaces)
+        if base.isEmpty { base = "Sound" }
+        let used = Set(taken.map { $0.lowercased() })
+        var name = base
+        var number = 2
+        while used.contains(name.lowercased()) {
+            name = "\(base) \(number)"
+            number += 1
+        }
+        return name
+    }
+
+    /// Copies at most the first 29.5 seconds of an audio file into Library/Sounds and returns the sound's name.
+    /// `reserved` are names that mean something else in the sound list.
+    static func importSound(from source: URL, reserved: [String] = [], into directory: URL = AlarmSoundFiles.importedDirectory) throws -> String {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+
+        let input = try AVAudioFile(forReading: source)
+        let format = input.processingFormat
+        guard input.length > 0, format.sampleRate > 0, format.channelCount <= 2 else { throw ImportError.unreadable }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = uniqueName(for: source.deletingPathExtension().lastPathComponent,
+                              taken: ConstantsSounds.allSoundsBySoundNameAndFileName().soundNames + names(in: directory) + reserved)
+        let destination = directory.appendingPathComponent(fileName(for: name))
+        do {
+            try copy(input, format: format, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        return name
+    }
+
+    /// The output file is closed when this returns.
+    private static func copy(_ input: AVAudioFile, format: AVAudioFormat, to destination: URL) throws {
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
+        ]
+        let output = try AVAudioFile(forWriting: destination, settings: settings,
+                                     commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else { throw ImportError.unreadable }
+        let end = min(input.length, AVAudioFramePosition(maximumDuration * format.sampleRate))
+        while input.framePosition < end {
+            try input.read(into: buffer, frameCount: AVAudioFrameCount(min(8192, end - input.framePosition)))
+            if buffer.frameLength == 0 { break }
+            try output.write(from: buffer)
+        }
+    }
+
+    static func delete(_ name: String, from directory: URL = AlarmSoundFiles.importedDirectory) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(fileName(for: name)))
+    }
+}
+
 /// Plays audio through the playback session, overriding the silent switch.
 class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryPlaySound)
@@ -20,6 +139,9 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     private static let activationQueue = DispatchQueue(label: "SoundPlayer.audioSessionActivation")
 
     private var audioPlayer: AlarmAudioPlaying?
+    /// The sound that waits while the phone only vibrates.
+    private var delayedPlayer: AlarmAudioPlaying?
+    private var cancelDelayedStart: (() -> Void)?
     private var playbackID: UUID?
     private var activationID: UUID?
     private var repeats = false
@@ -33,15 +155,18 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     private let activateSession: (@escaping (Error?) -> Void) -> Void
     private let makePlayer: (URL) throws -> AlarmAudioPlaying
     private let scheduleVibration: (@escaping () -> Void) -> (() -> Void)
+    private let scheduleStart: (TimeInterval, @escaping () -> Void) -> (() -> Void)
 
     init(
         activateSession: @escaping (@escaping (Error?) -> Void) -> Void = SoundPlayer.activateAudioSession,
         makePlayer: @escaping (URL) throws -> AlarmAudioPlaying = { try AVAudioPlayer(contentsOf: $0) },
-        scheduleVibration: @escaping (@escaping () -> Void) -> (() -> Void) = SoundPlayer.scheduleRepeatedVibration
+        scheduleVibration: @escaping (@escaping () -> Void) -> (() -> Void) = SoundPlayer.scheduleRepeatedVibration,
+        scheduleStart: @escaping (TimeInterval, @escaping () -> Void) -> (() -> Void) = SoundPlayer.scheduleOnce
     ) {
         self.activateSession = activateSession
         self.makePlayer = makePlayer
         self.scheduleVibration = scheduleVibration
+        self.scheduleStart = scheduleStart
         super.init()
         observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notification in
             guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -77,11 +202,22 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
         return { timer.cancel() }
     }
 
-    /// Play the file once unless repetition is requested.
-    func playSound(soundFileName: String, repeatSound: Bool = false, repeatVibration: (() -> Void)? = nil, onFinished: (() -> Void)? = nil) {
+    private static func scheduleOnce(after delay: TimeInterval, action: @escaping () -> Void) -> (() -> Void) {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + delay)
+        timer.setEventHandler(handler: action)
+        timer.resume()
+        return { timer.cancel() }
+    }
+
+    /// Play the file once unless repetition is requested. With `startDelay` the phone only vibrates
+    /// (when `repeatVibration` is given) until then, while silence keeps the app running.
+    func playSound(soundFileName: String, repeatSound: Bool = false, repeatVibration: (() -> Void)? = nil,
+                   startDelay: TimeInterval = 0, onFinished: (() -> Void)? = nil) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in
-                self?.playSound(soundFileName: soundFileName, repeatSound: repeatSound, repeatVibration: repeatVibration, onFinished: onFinished)
+                self?.playSound(soundFileName: soundFileName, repeatSound: repeatSound, repeatVibration: repeatVibration,
+                                startDelay: startDelay, onFinished: onFinished)
             }
             return
         }
@@ -91,16 +227,51 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
         self.repeatVibration = repeatVibration
         completion = onFinished
         do {
-            guard let url = Bundle.main.url(forResource: soundFileName, withExtension: "") else {
-                throw CocoaError(.fileNoSuchFile)
+            let sound = try preparedPlayer(for: soundFileName, loops: repeatSound)
+            if startDelay > 0 {
+                delayedPlayer = sound
+                audioPlayer = try preparedPlayer(for: AlarmSoundFiles.silence, loops: true)
+                let waitingID = playbackID
+                cancelDelayedStart = scheduleStart(startDelay) { [weak self] in self?.startDelayedSound(waitingID) }
+            } else {
+                audioPlayer = sound
             }
-            audioPlayer = try makePlayer(url)
-            audioPlayer?.delegate = self
-            audioPlayer?.numberOfLoops = repeatSound ? -1 : 0
             activateAndPlay()
         } catch {
             playbackFailed(error)
         }
+    }
+
+    private func preparedPlayer(for soundFileName: String, loops: Bool) throws -> AlarmAudioPlaying {
+        guard let url = AlarmSoundFiles.url(for: soundFileName) else { throw CocoaError(.fileNoSuchFile) }
+        let player = try makePlayer(url)
+        player.delegate = self
+        player.numberOfLoops = loops ? -1 : 0
+        return player
+    }
+
+    /// The vibration-only part is over: the alarm sound takes the place of the silence.
+    private func startDelayedSound(_ waitingID: UUID?) {
+        guard let waitingID, playbackID == waitingID, let sound = delayedPlayer else { return }
+        delayedPlayer = nil
+        cancelDelayedStart?()
+        cancelDelayedStart = nil
+        stopRepeatedVibration()
+        audioPlayer?.stop()
+        audioPlayer?.delegate = nil
+        audioPlayer = sound
+        activationID = nil
+        repeatVibration?()
+        activateAndPlay()
+    }
+
+    /// Lets a spoken announcement be heard over the sound.
+    func setDucked(_ ducked: Bool) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.setDucked(ducked) }
+            return
+        }
+        audioPlayer?.volume = ducked ? 0.2 : 1
     }
 
     private func activateAndPlay() {
@@ -128,7 +299,8 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func startRepeatedVibration() {
         stopRepeatedVibration()
-        guard repeats, repeatVibration != nil, let playbackID, !paused, !interrupted else { return }
+        // While a delayed sound waits, the phone vibrates even for an alarm that does not repeat.
+        guard repeats || delayedPlayer != nil, repeatVibration != nil, let playbackID, !paused, !interrupted else { return }
         // Ignore callbacks queued before a pause or a replacement alarm.
         let vibrationID = UUID()
         self.vibrationID = vibrationID
@@ -185,6 +357,10 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             return
         }
         stopRepeatedVibration()
+        cancelDelayedStart?()
+        cancelDelayedStart = nil
+        delayedPlayer?.delegate = nil
+        delayedPlayer = nil
         repeatVibration = nil
         playbackID = nil
         activationID = nil
@@ -206,7 +382,7 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             stopRepeatedVibration()
             activationID = nil
             audioPlayer?.pause()
-            if !repeats { stopPlaying() }
+            if !repeats && delayedPlayer == nil { stopPlaying() }
         case .ended:
             let wasInterrupted = interrupted
             interrupted = false
@@ -239,6 +415,7 @@ class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     deinit {
+        cancelDelayedStart?()
         cancelVibration?()
         observers.forEach(NotificationCenter.default.removeObserver)
         audioPlayer?.stop()

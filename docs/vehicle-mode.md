@@ -11,6 +11,11 @@ While the phone is in a vehicle, two things can change (each has its own switch,
 - **Speak readings**: every new reading is spoken, even when Speak readings is off and outside its daily schedule.
   Language, introduction, trend, delta and the interval come from the Speak readings settings.
 
+With vehicle mode and "Detect car audio" on, **Speak the value on connecting** (off by default) reads the newest value once when the phone
+starts to play to the car, whatever the Speak readings schedule and interval say. It waits 3 seconds for the car's audio,
+reads at most once in 10 minutes, and says nothing when a reading was just spoken, an alarm is sounding or the newest
+reading is older than 11 minutes.
+
 Vehicle mode also posts a notification when it starts (on by default, xDrip+ plays a chime) and repeats it
 every 90 minutes of driving (on by default, evaluated at each new reading). Home shows a car symbol in the data source
 row while it is on.

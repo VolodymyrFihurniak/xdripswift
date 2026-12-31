@@ -828,6 +828,19 @@ class Texts_SettingsView {
         return NSLocalizedString("openNightscout", tableName: filename, bundle: Bundle.main, value: "Open Nightscout", comment: "nightscout settings, when clicking the cell, open the nightscout url")
     }()
 
+    // MARK: - Alarm behaviour (Alerts and notifications > Alerting)
+
+    static let alarmBehaviourSectionTitle = NSLocalizedString("alarms.behaviour.section", tableName: filename, bundle: .main, value: "Behaviour and voice", comment: "Section of the alarm settings: how fired alarms behave and sound.")
+    static let speakAlarms = NSLocalizedString("alarms.speak", tableName: filename, bundle: .main, value: "Speak alarms", comment: "Switch: fired alarms are read aloud with their name and value.")
+    static let vibrateFirst = NSLocalizedString("alarms.vibrateFirst", tableName: filename, bundle: .main, value: "Vibrate first", comment: "Row: how long a fired alarm only vibrates before it sounds.")
+    static let vibrateFirstOff = NSLocalizedString("alarms.vibrateFirst.off", tableName: filename, bundle: .main, value: "Off", comment: "Vibrate first is off.")
+    static let vibrateFirstSeconds = NSLocalizedString("alarms.vibrateFirst.seconds", tableName: filename, bundle: .main, value: "%d seconds", comment: "Vibrate first for this many seconds.")
+    static let alarmRearmAfterRecovery = NSLocalizedString("alarms.rearmAfterRecovery", tableName: filename, bundle: .main, value: "Repeat only after recovery", comment: "Switch: an answered Low or High alarm waits until glucose is back before it alarms again.")
+    static let notificationShowIOBCOB = NSLocalizedString("notification.showIOBCOB", tableName: filename, bundle: .main, value: "IOB and COB", comment: "Switch: the reading notification also shows insulin and carbohydrates on board.")
+    static let sensorConnectedSound = NSLocalizedString("sensorConnection.sound", tableName: filename, bundle: .main, value: "Sound when the sensor connects", comment: "Switch: a chime when the sensor connects again after a pause.")
+    static let sensorConnectedTitle = NSLocalizedString("sensorConnection.title", tableName: filename, bundle: .main, value: "Sensor connected", comment: "Notification title when the sensor connects again.")
+    static let alarmBehaviourFooter = NSLocalizedString("alarms.behaviour.footer", tableName: filename, bundle: .main, value: "Speech is heard even in Silent mode. Urgent Low is never delayed and always repeats.", comment: "Footer of the alarm behaviour section.")
+
     // MARK: - Section Speak
 
     static let labelSpeakIntroduction = NSLocalizedString("speak.introduction", tableName: filename, bundle: .main, value: "Speak Introduction", comment: "Include the opening words before the glucose value.")

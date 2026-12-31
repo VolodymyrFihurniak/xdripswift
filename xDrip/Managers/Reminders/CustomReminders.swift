@@ -129,10 +129,12 @@ struct CustomReminder: Codable, Equatable, Identifiable {
     var lastSnoozedFor: TimeInterval
     var lastFired: Date?
     var firedTimes: Int
+    /// The time zone whose time of day `nextDue` was set in, nil until the next refresh records it.
+    var timeZone: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, alternateTitle, alternating, alternate, nextDue, period, enabled, repeating, chimeOnly
-        case weekdays, weekends, speak, silent, markOnChart, snoozedUntil, lastSnoozedFor, lastFired, firedTimes
+        case weekdays, weekends, speak, silent, markOnChart, snoozedUntil, lastSnoozedFor, lastFired, firedTimes, timeZone
     }
 
     /// xDrip+ `Reminder.create`: enabled, repeating, first due one period from now.
@@ -187,20 +189,63 @@ struct CustomReminder: Codable, Equatable, Identifiable {
         return result
     }
 
+    // MARK: time of day
+
+    /// A period of whole days keeps its time of day when the clocks or the time zone change, like an alarm clock.
+    /// A shorter period is an interval.
+    var followsTheClock: Bool { step.truncatingRemainder(dividingBy: 86_400) == 0 }
+
+    /// `nextDue` as the same day and time of day in the calendar's zone.
+    private func wallClockDue(in calendar: Calendar) -> Date {
+        guard followsTheClock, let timeZone, timeZone != calendar.timeZone.identifier,
+              let zone = TimeZone(identifier: timeZone) else { return nextDue }
+        var origin = calendar
+        origin.timeZone = zone
+        let parts = origin.dateComponents([.year, .month, .day, .hour, .minute, .second], from: nextDue)
+        return calendar.date(from: parts) ?? nextDue
+    }
+
+    /// `count` periods after `date`: calendar days for a period of whole days.
+    private func stepped(_ date: Date, by count: Int, calendar: Calendar) -> Date {
+        let interval = date.addingTimeInterval(Double(count) * step)
+        guard followsTheClock else { return interval }
+        return calendar.date(byAdding: .day, value: count * Int(step / 86_400), to: date) ?? interval
+    }
+
+    /// Moves the due time to the same time of day in the calendar's zone. One that is already due, or whose new
+    /// time has passed, keeps its moment; the following ones use the new zone either way.
+    mutating func follow(_ calendar: Calendar, now: Date) {
+        let zone = calendar.timeZone.identifier
+        guard let old = timeZone, followsTheClock else {
+            timeZone = zone
+            return
+        }
+        guard old != zone else { return }
+        let moved = wallClockDue(in: calendar)
+        guard nextDue > now, moved > now else { return }
+        // a postponement is counted from the due time
+        if let until = snoozedUntil, until > nextDue { snoozedUntil = until.addingTimeInterval(moved.timeIntervalSince(nextDue)) }
+        nextDue = moved
+        timeZone = zone
+    }
+
     /// xDrip+ `getPotentialNextSchedule`: the first due time + n x period (n >= 1) that is not in the past.
     func nextScheduledDate(after now: Date, calendar: Calendar) -> Date {
-        let periods = (now.timeIntervalSince(nextDue) / step).rounded(.up)
-        return movedToAllowedDay(nextDue.addingTimeInterval(max(1, periods) * step), calendar: calendar)
+        let start = wallClockDue(in: calendar)
+        var periods = max(1, Int((now.timeIntervalSince(start) / step).rounded(.down)))
+        while stepped(start, by: periods, calendar: calendar) < now { periods += 1 }
+        return movedToAllowedDay(stepped(start, by: periods, calendar: calendar), calendar: calendar)
     }
 
     /// The due time that follows `date` in the series.
     func scheduledDate(following date: Date, calendar: Calendar) -> Date {
-        movedToAllowedDay(date.addingTimeInterval(step), calendar: calendar)
+        let base = date == nextDue ? wallClockDue(in: calendar) : date
+        return movedToAllowedDay(stepped(base, by: 1, calendar: calendar), calendar: calendar)
     }
 
     /// One period from `now` ("new timing" of xDrip+'s reschedule question).
     func dateOneStepFromNow(_ now: Date, calendar: Calendar) -> Date {
-        movedToAllowedDay(now.addingTimeInterval(step), calendar: calendar)
+        movedToAllowedDay(stepped(now, by: 1, calendar: calendar), calendar: calendar)
     }
 
     // MARK: changes
@@ -210,6 +255,7 @@ struct CustomReminder: Codable, Equatable, Identifiable {
         nextDue = date
         if alternating { alternate.toggle() }
         snoozedUntil = nil
+        timeZone = nil
     }
 
     /// xDrip+ `snoozeReminder`: a due reminder is snoozed from now, one not yet due is postponed from its due time.
@@ -224,6 +270,7 @@ struct CustomReminder: Codable, Equatable, Identifiable {
     mutating func acknowledge(at now: Date, startingFromNow: Bool, calendar: Calendar) {
         if repeating || !isDue(at: now) {
             scheduleNext(at: startingFromNow ? dateOneStepFromNow(now, calendar: calendar) : nextScheduledDate(after: now, calendar: calendar))
+            timeZone = calendar.timeZone.identifier
         } else {
             enabled = false
             snoozedUntil = nil
@@ -253,6 +300,7 @@ extension CustomReminder {
         lastSnoozedFor = try values.decodeIfPresent(TimeInterval.self, forKey: .lastSnoozedFor) ?? 0
         lastFired = try values.decodeIfPresent(Date.self, forKey: .lastFired)
         firedTimes = try values.decodeIfPresent(Int.self, forKey: .firedTimes) ?? 0
+        timeZone = try values.decodeIfPresent(String.self, forKey: .timeZone)
     }
 }
 
@@ -466,6 +514,16 @@ final class CustomReminderStore {
         }
     }
 
+    /// After a time zone change (`CustomReminder.follow`). Also records the zone of reminders that have none.
+    func follow(_ calendar: Calendar, now: Date) {
+        lock.lock()
+        defer { lock.unlock() }
+        var list = load()
+        let before = list
+        for index in list.indices { list[index].follow(calendar, now: now) }
+        if list != before { save(list) }
+    }
+
     /// Catches up with the time that has passed while the app did not run: counts the reminders whose alert time
     /// has come (xDrip+ `notified`), moves a chime on to its next time or completes it. Returns the reminders that
     /// fell due since the last call.
@@ -489,6 +547,7 @@ final class CustomReminderStore {
                 reminder.lastFired = fire
                 if reminder.repeating {
                     reminder.scheduleNext(at: reminder.nextScheduledDate(after: now, calendar: calendar))
+                    reminder.timeZone = calendar.timeZone.identifier
                 } else {
                     reminder.enabled = false
                     reminder.snoozedUntil = nil
@@ -530,6 +589,9 @@ enum CustomReminderScheduler {
     static let reminderIDUserInfoKey = "customReminderID"
     static let speaksUserInfoKey = "customReminderSpeaks"
 
+    /// The time zone the pending notifications were planned in.
+    static let plannedTimeZoneKey = "customReminderPlannedTimeZone"
+
     private static let traceLog = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryAlertManager)
     private static let marksLock = NSLock()
     private static var pendingMarks: [CustomReminderFiring] = []
@@ -540,6 +602,8 @@ enum CustomReminderScheduler {
     /// manager is given; until then they wait.
     static func refresh(now: Date = Date(), store: CustomReminderStore = .shared, center: UNUserNotificationCenter = .current(),
                         calendar: Calendar = .current, coreDataManager: CoreDataManager? = nil) {
+        store.follow(calendar, now: now)
+        UserDefaults.standard.set(calendar.timeZone.identifier, forKey: plannedTimeZoneKey)
         let firings = store.advance(now: now, calendar: calendar)
         queueMarks(firings)
         if let coreDataManager { writePendingMarks(coreDataManager) }
@@ -555,6 +619,14 @@ enum CustomReminderScheduler {
             trace("custom reminders: %{public}d notifications pending, %{public}d replaced", log: traceLog, category: ConstantsLog.categoryAlertManager,
                   type: .info, planned.count, stale.count)
         }
+    }
+
+    /// Plans again when the phone's time zone is no longer the one of the pending notifications. iOS does not wake
+    /// the app for the change, so this also runs at every new reading.
+    static func refreshIfTimeZoneChanged(coreDataManager: CoreDataManager?) {
+        NSTimeZone.resetSystemTimeZone()
+        guard UserDefaults.standard.string(forKey: plannedTimeZoneKey) != TimeZone.current.identifier else { return }
+        refresh(coreDataManager: coreDataManager)
     }
 
     static func request(for item: PlannedCustomReminderNotification, now: Date) -> UNNotificationRequest {

@@ -200,6 +200,9 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
            tempBlueToothTransmitterWhileScanningForNewBluetoothPeripheral !== bluetoothTransmitter,
            getBluetoothPeripheral(for: bluetoothTransmitter) == nil { return }
         
+        // decided before the connection timestamp is overwritten below
+        playSensorConnectionSound(for: bluetoothTransmitter)
+
         // before exiting save the changes
         defer {
             coreDataManager.saveChanges()
@@ -584,4 +587,42 @@ extension BluetoothPeripheralManager: BluetoothTransmitterDelegate {
         }
     }
 
+}
+
+// MARK: - Sound when a sensor connects
+
+/// A sound for a sensor that connects again after a pause (an idea from Glucy).
+enum SensorConnectionSoundPolicy {
+    /// Sensors that hang up between readings are back within five minutes, so only a longer pause counts.
+    static let minimumPause: TimeInterval = 11 * 60
+    static let notificationIdentifier = "sensorConnectionSound"
+
+    /// `lastChange` is when this sensor last connected or disconnected, nil before its first connection.
+    /// `lastReading` is the newest reading: a closed app leaves an old `lastChange` behind, not old readings.
+    static func shouldPlay(lastChange: Date?, lastReading: Date?, now: Date) -> Bool {
+        guard let lastChange else { return true }
+        let lastSign = max(lastChange, lastReading ?? lastChange)
+        return now.timeIntervalSince(lastSign) >= minimumPause
+    }
+}
+
+extension BluetoothPeripheralManager {
+    /// A notification with a chime when the CGM connects for the first time or after a pause.
+    private func playSensorConnectionSound(for bluetoothTransmitter: BluetoothTransmitter) {
+        guard UserDefaults.standard.sensorConnectionSound, bluetoothTransmitter is CGMTransmitter else { return }
+        let known = getBluetoothPeripheral(for: bluetoothTransmitter)
+            ?? bluetoothPeripherals.first { $0.blePeripheral.address == bluetoothTransmitter.deviceAddress }
+        guard SensorConnectionSoundPolicy.shouldPlay(
+            lastChange: known?.blePeripheral.lastConnectionStatusChangeTimeStamp,
+            lastReading: BgReadingsAccessor(coreDataManager: coreDataManager).last(forSensor: nil)?.timeStamp,
+            now: Date()
+        ) else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = Texts_SettingsView.sensorConnectedTitle
+        content.body = bluetoothTransmitter.deviceName ?? ""
+        content.sound = UNNotificationSound(named: UNNotificationSoundName(ConstantsSounds.getSoundFile(forSound: .Store_Door_Chime)))
+        // the same identifier: a newer connection replaces the older notification
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: SensorConnectionSoundPolicy.notificationIdentifier, content: content, trigger: nil))
+    }
 }

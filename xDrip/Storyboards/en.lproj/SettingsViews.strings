@@ -160,6 +160,7 @@
 "vehicleMode.motionUnavailable" = "Not available on this phone";
 "vehicleMode.motionFooter" = "iOS recognises the motion type (walking, running, cycling, driving) on the phone and needs access to Motion & Fitness. Walking, or a stop of five minutes or more, ends vehicle mode.";
 "vehicleMode.detectCarAudio" = "Detect car audio";
+"vehicleMode.speakOnConnect" = "Speak the value on connecting";
 "vehicleMode.carDevice" = "Car Bluetooth device";
 "vehicleMode.notSet" = "Not set";
 "vehicleMode.carDeviceMessage" = "Name of the Bluetooth audio device of your car. Connect the phone to the car first and its name is filled in. Leave empty to forget it.";
@@ -1782,3 +1783,14 @@
 "settingsviews_jsonFollowerUnreadable" = "The answer could not be read as JSON.";
 "settingsviews_jsonFollowerHttpError" = "The server answered %1$d. %2$@";
 "settingsviews_jsonFollowerEditorFooter" = "The app sends a GET request to this address and takes over the glucose readings of the last day. The address and headers may carry a token, so they are kept in the Keychain of this iPhone and are not part of backups. Plain http works only for devices in your local network; a server on the internet needs https.";
+
+"alarms.behaviour.section" = "Behaviour and voice";
+"alarms.speak" = "Speak alarms";
+"alarms.behaviour.footer" = "Speech is heard even in Silent mode. Urgent Low is never delayed and always repeats.";
+"alarms.rearmAfterRecovery" = "Repeat only after recovery";
+"notification.showIOBCOB" = "IOB and COB";
+"sensorConnection.sound" = "Sound when the sensor connects";
+"sensorConnection.title" = "Sensor connected";
+"alarms.vibrateFirst" = "Vibrate first";
+"alarms.vibrateFirst.off" = "Off";
+"alarms.vibrateFirst.seconds" = "%d seconds";

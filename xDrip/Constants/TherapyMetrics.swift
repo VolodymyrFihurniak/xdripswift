@@ -86,6 +86,17 @@ struct TherapyMetricsSnapshot: Codable, Hashable, Sendable {
     }
 }
 
+extension TherapyMetricsSnapshot {
+    /// "IOB 1.2 U · COB 15 g" for the reading notification, with only the values available at `date`.
+    func notificationText(at date: Date = .now) -> String? {
+        let parts = [(iob, true), (cob, false)].compactMap { metric, isIOB -> String? in
+            guard metric.value(at: date) != nil else { return nil }
+            return (isIOB ? "IOB " : "COB ") + metric.formatted(isIOB: isIOB, at: date)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
 extension UserDefaults {
     /// Controls the Home pump panel and status strip within the Treatments master gate.
     /// Default to the existing visible behaviour when no preference has been saved.

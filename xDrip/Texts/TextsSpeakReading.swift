@@ -154,4 +154,38 @@ public static func setLanguageCode(code:String?) {
         }
     }
 
+    // MARK: - spoken alarms
+
+    static var testAlarm: String {
+        NSLocalizedString("alarm_test", tableName: filename, bundle: bundle!, value: "Test alarm", comment: "Said before the name of a tested alarm")
+    }
+
+    /// The name a fired alarm is announced with. Nil for the alarms that are not spoken: device,
+    /// calibration, battery and sensor expiry warnings.
+    static func alarmName(_ kind: AlertKind) -> String? {
+        switch kind {
+        case .verylow:
+            return NSLocalizedString("alarm_verylow", tableName: filename, bundle: bundle!, value: "Urgent low glucose", comment: "Spoken name of an alarm")
+        case .low:
+            return NSLocalizedString("alarm_low", tableName: filename, bundle: bundle!, value: "Low glucose", comment: "Spoken name of an alarm")
+        case .high:
+            return NSLocalizedString("alarm_high", tableName: filename, bundle: bundle!, value: "High glucose", comment: "Spoken name of an alarm")
+        case .veryhigh:
+            return NSLocalizedString("alarm_veryhigh", tableName: filename, bundle: bundle!, value: "Urgent high glucose", comment: "Spoken name of an alarm")
+        case .fastdrop:
+            return NSLocalizedString("alarm_fastdrop", tableName: filename, bundle: bundle!, value: "Glucose falling fast", comment: "Spoken name of an alarm")
+        case .fastrise:
+            return NSLocalizedString("alarm_fastrise", tableName: filename, bundle: bundle!, value: "Glucose rising fast", comment: "Spoken name of an alarm")
+        case .predictedLow:
+            return NSLocalizedString("alarm_predictedlow", tableName: filename, bundle: bundle!, value: "Low predicted", comment: "Spoken name of an alarm")
+        case .predictedHigh:
+            return NSLocalizedString("alarm_predictedhigh", tableName: filename, bundle: bundle!, value: "High predicted", comment: "Spoken name of an alarm")
+        case .persistentHigh:
+            return NSLocalizedString("alarm_persistenthigh", tableName: filename, bundle: bundle!, value: "Glucose stays high", comment: "Spoken name of an alarm")
+        case .missedreading, .calibration, .batterylow, .phonebatterylow, .notlooping, .sensorTransmitterFailure,
+             .dexcomG5BatteryLow, .dexcomG7BatteryLow, .sensorEndingSoon, .sensorExpectedExpiry:
+            return nil
+        }
+    }
+
 }

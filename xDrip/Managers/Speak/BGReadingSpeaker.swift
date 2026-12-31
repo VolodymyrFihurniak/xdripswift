@@ -3,6 +3,7 @@ import AVFoundation
 import AudioToolbox
 import os
 import Speech
+import UIKit
 
 class BGReadingSpeaker:NSObject {
     
@@ -23,6 +24,12 @@ class BGReadingSpeaker:NSObject {
     
     /// timestamp of last spoken reading, initially set to 1 jan 1970
     private var timeStampLastSpokenReading:Date
+    
+    /// when something was last said, so that two announcements of the same reading do not follow each other
+    private var lastSpeechAt:Date?
+    
+    /// keeps the app running while the car announcement waits and speaks
+    private var carSpeechTask:UIBackgroundTaskIdentifier = .invalid
     
     /// to solve problem that sometemes UserDefaults key value changes is triggered twice for just one change
     private let keyValueObserverTimeKeeper:KeyValueObserverTimeKeeper = KeyValueObserverTimeKeeper()
@@ -80,6 +87,11 @@ class BGReadingSpeaker:NSObject {
         if sharedSoundPlayer.isPlaying() {
             return
         }
+
+        // a fired alarm is being read aloud, it names the value itself
+        if AlarmSpeaker.shared.isAnnouncing {
+            return
+        }
         
         // get latest reading, ignore sensor, rawdata, timestamp - only 1
         let lastReadings = bgReadingsAccessor.get2LatestBgReadings(minimumTimeIntervalInMinutes: 4.0)
@@ -116,6 +128,35 @@ class BGReadingSpeaker:NSObject {
         timeStampLastSpokenReading = bgReadingToSpeak.timeStamp
     }
 
+    /// Reads the newest value once when the phone connects to the car (vehicle mode), whatever the
+    /// schedule and interval say.
+    func speakOnCarConnection() {
+        endCarSpeechTask()
+        carSpeechTask = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endCarSpeechTask() }
+        // the car needs a moment to switch to the phone's audio, or it cuts the first words
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.sayLatestReadingForCar()
+            // long enough for the sentence
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.endCarSpeechTask() }
+        }
+    }
+
+    private func sayLatestReadingForCar() {
+        if sharedSoundPlayer.isPlaying() || AlarmSpeaker.shared.isAnnouncing { return }
+        // the automatic announcement of a new reading may have come first
+        if let lastSpeechAt, Date().timeIntervalSince(lastSpeechAt) < 30 { return }
+        let readings = bgReadingsAccessor.get2LatestBgReadings(minimumTimeIntervalInMinutes: 4.0)
+        guard let reading = readings.first, Date().timeIntervalSince(reading.timeStamp) <= 11 * 60 else { return }
+        say(text: Self.readingText(readings), language: Texts_SpeakReading.languageCode)
+        timeStampLastSpokenReading = reading.timeStamp
+    }
+
+    private func endCarSpeechTask() {
+        guard carSpeechTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(carSpeechTask)
+        carSpeechTask = .invalid
+    }
+
     /// Use the same wording for automatic readings and the settings preview.
     private static func readingText(_ readings: [BgReading]) -> String {
         let reading = readings[0]
@@ -143,18 +184,8 @@ class BGReadingSpeaker:NSObject {
         
         //Glucose
         // create reading value
-        var currentBgReadingFormatted = glucose
-        // copied from Spike
-        if !UserDefaults.standard.bloodGlucoseUnitIsMgDl {
-            currentBgReadingFormatted = assertFractionalDigits(number: currentBgReadingFormatted)
-        }
-        currentBgReadingFormatted = formatLocaleSpecific(number: currentBgReadingFormatted, languageCode: Texts_SpeakReading.languageCode)
-        if (currentBgReadingFormatted == "HIGH") {
-            currentBgReadingFormatted = ". " + Texts_SpeakReading.high;
-        } else if (currentBgReadingFormatted == "LOW") {
-            currentBgReadingFormatted = ". " + Texts_SpeakReading.low;
-        }
-        currentBgReadingOutput += currentBgReadingFormatted + ". "
+        let spoken = spokenGlucose(glucose)
+        currentBgReadingOutput += (spoken.isWord ? ". " : "") + spoken.text + ". "
         
         // Trend
         // if trend needs to be spoken, then compose trend text
@@ -189,6 +220,26 @@ class BGReadingSpeaker:NSObject {
         return currentBgReadingOutput
     }
 
+    /// The value as it is read aloud: mmol/L keeps one decimal, and the words HIGH and LOW
+    /// (in the language of the phone) become words of the speech language.
+    private static func spokenGlucose(_ glucose: String) -> (text: String, isWord: Bool) {
+        if glucose == "HIGH" || glucose == Texts_Common.HIGH { return (Texts_SpeakReading.high, true) }
+        if glucose == "LOW" || glucose == Texts_Common.LOW { return (Texts_SpeakReading.low, true) }
+        var value = glucose
+        // copied from Spike
+        if !UserDefaults.standard.bloodGlucoseUnitIsMgDl {
+            value = assertFractionalDigits(number: value)
+        }
+        return (formatLocaleSpecific(number: value, languageCode: Texts_SpeakReading.languageCode), false)
+    }
+
+    /// What a fired alarm says: its name and, for a glucose alarm, the value. Nil for alarms that are not spoken.
+    static func alarmText(kind: AlertKind, glucose: String?) -> String? {
+        guard let name = Texts_SpeakReading.alarmName(kind) else { return nil }
+        guard let glucose, !glucose.isEmpty else { return name + "." }
+        return name + ". " + spokenGlucose(glucose).text + "."
+    }
+
     // MARK: - private functions
 
     /// will speak the text, using language code for pronunciation
@@ -199,6 +250,7 @@ class BGReadingSpeaker:NSObject {
         utterance.pitchMultiplier = 1
         utterance.voice = AVSpeechSynthesisVoice(language: language)
         syn.speak(utterance)
+        lastSpeechAt = Date()
 
     }
 
@@ -295,4 +347,112 @@ class BGReadingSpeaker:NSObject {
     }
     
 
+}
+
+// MARK: - Spoken alarms
+
+/// Reads a fired alarm aloud (Settings > Alerts and notifications > Alerting > Speak alarms).
+protocol AlarmSpeaking: AnyObject {
+    /// True from the moment an announcement is planned until it has been spoken.
+    var isAnnouncing: Bool { get }
+    /// Says `text` after `delay` seconds, replacing a planned or running announcement. `duck` is called
+    /// with true while the voice is heard, so that the alarm sound can step back.
+    func announce(_ text: String, kind: AlertKind, after delay: TimeInterval, duck: @escaping (Bool) -> Void)
+    /// Drops the announcement of `kind`, or any announcement when nil.
+    func cancel(kind: AlertKind?)
+}
+
+final class AlarmSpeaker: NSObject, AlarmSpeaking, AVSpeechSynthesizerDelegate {
+    static let shared = AlarmSpeaker()
+
+    /// A voice that never reports back must not keep the readings silent.
+    private static let longestAnnouncement: TimeInterval = 15
+
+    private let synthesizer = AVSpeechSynthesizer()
+    private var kind: AlertKind?
+    private var utterance: AVSpeechUtterance?
+    private var planned: DispatchWorkItem?
+    private var watchdog: DispatchWorkItem?
+    private var duck: ((Bool) -> Void)?
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+
+    private override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    var isAnnouncing: Bool { kind != nil }
+
+    func announce(_ text: String, kind: AlertKind, after delay: TimeInterval, duck: @escaping (Bool) -> Void) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.announce(text, kind: kind, after: delay, duck: duck) }
+            return
+        }
+        cancel(kind: nil)
+        self.kind = kind
+        self.duck = duck
+        // A planned announcement must survive the end of a Bluetooth wake.
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "AlarmSpeaker") { [weak self] in
+            self?.cancel(kind: nil)
+        }
+        let item = DispatchWorkItem { [weak self] in self?.say(text) }
+        planned = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    func cancel(kind: AlertKind?) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.cancel(kind: kind) }
+            return
+        }
+        guard let current = self.kind, kind == nil || kind == current else { return }
+        if utterance != nil { synthesizer.stopSpeaking(at: .immediate) }
+        finish()
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        ended(utterance)
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        ended(utterance)
+    }
+
+    private func say(_ text: String) {
+        planned = nil
+        Texts_SpeakReading.setLanguageCode(code: UserDefaults.standard.speakReadingLanguageCode)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = 0.51
+        utterance.pitchMultiplier = 1
+        utterance.voice = AVSpeechSynthesisVoice(language: Texts_SpeakReading.languageCode)
+        self.utterance = utterance
+        duck?(true)
+        synthesizer.speak(utterance)
+        let item = DispatchWorkItem { [weak self] in self?.finish() }
+        watchdog = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.longestAnnouncement, execute: item)
+    }
+
+    private func ended(_ finished: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in
+            // A replaced announcement must not end the new one.
+            guard let self, self.utterance === finished else { return }
+            self.finish()
+        }
+    }
+
+    private func finish() {
+        planned?.cancel()
+        planned = nil
+        watchdog?.cancel()
+        watchdog = nil
+        utterance = nil
+        kind = nil
+        duck?(false)
+        duck = nil
+        if backgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
+    }
 }

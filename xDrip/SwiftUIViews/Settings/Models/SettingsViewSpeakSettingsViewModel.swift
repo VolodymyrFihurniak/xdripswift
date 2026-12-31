@@ -98,7 +98,8 @@ class SettingsViewSpeakSettingsViewModel: NSObject, SettingsViewModelProtocol {
                 id: "speak.speakBgReadingLanguage",
                 index: Setting.speakBgReadingLanguage.rawValue,
                 sectionID: sectionID,
-                isVisible: UserDefaults.standard.speakReadings
+                // Spoken alarms (Alerts and notifications) use the same language.
+                isVisible: UserDefaults.standard.speakReadings || UserDefaults.standard.speakAlarms
             ),
             SettingsRow(
                 id: "speak.introduction",

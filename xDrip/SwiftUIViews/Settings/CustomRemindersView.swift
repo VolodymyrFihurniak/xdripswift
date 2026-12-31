@@ -512,8 +512,11 @@ struct CustomReminderEditor: View {
             saved.weekends = true
         }
         if !saved.alternating { saved.alternate = false }
-        // xDrip+ clears a snooze when the due time is changed by hand.
-        if let original, original.nextDue != saved.nextDue { saved.snoozedUntil = nil }
+        // xDrip+ clears a snooze when the due time is changed by hand. The new time is one of the current time zone.
+        if let original, original.nextDue != saved.nextDue {
+            saved.snoozedUntil = nil
+            saved.timeZone = nil
+        }
         CustomReminderStore.shared.upsert(saved)
         CustomReminderScheduler.refresh()
         dismiss()

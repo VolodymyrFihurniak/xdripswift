@@ -22,6 +22,14 @@ xDrip+ runs a timer: when a reminder is due it alerts, then alerts again every 1
 - **Snooze**: 30 minutes by default (10 minutes, 1 hour, 3 hours or a day from the context menu). Snoozing a reminder that is not yet due postpones it.
 - A reminder that fell due while the app was closed is caught up the next time it opens (`advance`): the fired count and last-fired time are updated and a chart note is written once.
 
+## Time zone changes
+
+A reminder that repeats every whole number of days keeps its time of day after the phone moves to another time zone or
+the clocks change for summer time; a shorter period keeps its interval. After a time zone change the pending
+notifications are planned again when the app notices it: while it runs, at the next reading, or when it is next opened.
+Until then they ring at the old moment. A reminder that is already due, or whose new time has passed, keeps its moment.
+A postponement made before the due time moves along. The morning summary's send time follows the new zone too.
+
 ## Data
 
 `customReminders` (JSON array) and `customReminderSettings` in UserDefaults; both go into backups. Nothing is uploaded.
@@ -29,7 +37,7 @@ xDrip+ runs a timer: when a reminder is due it alerts, then alerts again every 1
 ## What is not verified
 
 Never compiled (CI is the first compiler), the notification actions, the quiet-night and pause rules and the follow-up chain were never tried on a phone, and `DateComponentsFormatter` wording for weeks was not checked on a device. Test expectations come from `tools/custom_reminders_reference.py` (UTC).
-Not ported: per-reminder custom sounds (`sound_uri`: iOS notification sounds must be bundled with the app), the rule that silences the alert during a phone call, and the Android notification channel.
+Not ported: per-reminder custom sounds (`sound_uri`; imported sounds are offered for alarms only), the rule that silences the alert during a phone call, and the Android notification channel.
 
 ## Morning summary of the night
 

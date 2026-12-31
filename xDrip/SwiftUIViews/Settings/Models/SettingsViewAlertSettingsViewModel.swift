@@ -21,12 +21,22 @@ fileprivate enum Setting:Int, CaseIterable {
 
     /// Selects the oversized picker for snoozing an active alarm.
     case preferLargeSnoozeScreen = 5
+
+    /// Reads fired alarms aloud.
+    case speakAlarms = 6
+
+    /// How long a fired alarm only vibrates before its sound.
+    case vibrateFirst = 7
+
+    /// An answered Low or High alarm repeats only after glucose recovered.
+    case rearmAfterRecovery = 8
     
 }
 
 enum AlertSettingsRowGroup {
     case alertTypes
     case alerts
+    case behaviour
     case sensorHealth
     case volumeTests
 }
@@ -46,6 +56,8 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
         switch rowGroup {
         case .alertTypes, .alerts:
             return nil
+        case .behaviour:
+            return Texts_SettingsView.alarmBehaviourSectionTitle
         case .sensorHealth:
             return nil
         case .volumeTests:
@@ -59,6 +71,8 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
             return Texts_SettingsView.alertTypesSectionFooter
         case .alerts:
             return Texts_SettingsView.alertsSectionFooter
+        case .behaviour:
+            return Texts_SettingsView.alarmBehaviourFooter
         case .sensorHealth:
             return Texts_SettingsView.sensorHealthNotificationsFooter
         case .volumeTests:
@@ -81,6 +95,12 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
                     index: Setting.preferLargeSnoozeScreen.rawValue,
                     sectionID: sectionID
                 )
+            ]
+        case .behaviour:
+            return [
+                nativeSettingsRow(id: "alerts.speakAlarms", index: Setting.speakAlarms.rawValue, sectionID: sectionID),
+                nativeSettingsRow(id: "alerts.vibrateFirst", index: Setting.vibrateFirst.rawValue, sectionID: sectionID),
+                nativeSettingsRow(id: "alerts.rearmAfterRecovery", index: Setting.rearmAfterRecovery.rawValue, sectionID: sectionID)
             ]
         case .sensorHealth:
             return [
@@ -133,6 +153,20 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
                 isOn: { UserDefaults.standard.preferLargeSnoozeScreen },
                 setIsOn: { UserDefaults.standard.preferLargeSnoozeScreen = $0 }
             )
+        case .speakAlarms:
+            return SettingsToggleControl(
+                isOn: { UserDefaults.standard.speakAlarms },
+                setIsOn: { UserDefaults.standard.speakAlarms = $0 }
+            )
+        case .rearmAfterRecovery:
+            return SettingsToggleControl(
+                isOn: { UserDefaults.standard.alarmRearmAfterRecovery },
+                setIsOn: {
+                    UserDefaults.standard.alarmRearmAfterRecovery = $0
+                    // Switching it off forgets what was answered.
+                    if !$0 { UserDefaults.standard.alarmAnsweredEpisodes = [:] }
+                }
+            )
         default:
             return nil
         }
@@ -150,6 +184,16 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
             return .nothing
         case .preferLargeSnoozeScreen:
             return .nothing
+        case .speakAlarms, .rearmAfterRecovery:
+            return .nothing
+        case .vibrateFirst:
+            let choices = AlarmVibrateFirstPolicy.choices
+            return .selectFromList(title: Texts_SettingsView.vibrateFirst, data: choices.map(vibrateFirstLabel),
+                                   selectedRow: choices.firstIndex(of: UserDefaults.standard.alarmSoundDelaySeconds) ?? 0,
+                                   actionTitle: nil, cancelTitle: nil, actionHandler: { index in
+                guard choices.indices.contains(index) else { return }
+                UserDefaults.standard.alarmSoundDelaySeconds = choices[index]
+            }, cancelHandler: nil, didSelectRowHandler: nil)
             
         case .volumeTestSoundPlayer:
             
@@ -218,6 +262,12 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
             return Texts_SettingsView.sensorHealthNotifications
         case .preferLargeSnoozeScreen:
             return Texts_SettingsView.preferLargeSnoozeScreen
+        case .speakAlarms:
+            return Texts_SettingsView.speakAlarms
+        case .vibrateFirst:
+            return Texts_SettingsView.vibrateFirst
+        case .rearmAfterRecovery:
+            return Texts_SettingsView.alarmRearmAfterRecovery
             
         case .volumeTestSoundPlayer:
             return Texts_SettingsView.volumeTestSoundPlayer
@@ -234,11 +284,11 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
         
         switch setting {
 
-        case .alertTypes, .alerts:
+        case .alertTypes, .alerts, .vibrateFirst:
             
             return .disclosure
 
-        case .sensorHealthNotifications, .preferLargeSnoozeScreen:
+        case .sensorHealthNotifications, .preferLargeSnoozeScreen, .speakAlarms, .rearmAfterRecovery:
             return .none
             
         case .volumeTestSoundPlayer, .volumeTestiOSSound:
@@ -250,7 +300,12 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
     }
     
     func detailedText(index: Int) -> String? {
-        return nil
+        guard Setting(rawValue: index) == .vibrateFirst else { return nil }
+        return vibrateFirstLabel(UserDefaults.standard.alarmSoundDelaySeconds)
+    }
+
+    private func vibrateFirstLabel(_ seconds: Int) -> String {
+        seconds > 0 ? String(format: Texts_SettingsView.vibrateFirstSeconds, seconds) : Texts_SettingsView.vibrateFirstOff
     }
     
 }

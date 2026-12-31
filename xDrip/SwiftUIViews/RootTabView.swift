@@ -124,6 +124,8 @@ struct RootTabDependencies {
     @Published var textInputRequest: RootTextInputRequest?
     @Published var textInput = ""
     @Published var pickerData: SnoozePickerData?
+    /// The full alarm screen of a fired alarm, shown instead of the picker sheet.
+    @Published var alarmScreen: AlarmScreenModel?
     weak var sensorProvider: ActiveSensorProviding?
     private var pendingAlertRequests: [RootAlertRequest] = []
     private var isAdvancingAlertQueue = false
@@ -208,7 +210,42 @@ struct RootTabDependencies {
     }
 
     func presentPicker(_ pickerViewData: PickerViewData) {
-        pickerData = SnoozePickerData(pickerViewData)
+        // A test never takes the place of a real alarm that is still shown.
+        let showsRealAlarm = [alarmScreen?.pickerViewData, pickerData?.pickerViewData].contains { $0?.alarmKind != nil && $0?.isTest == false }
+        if pickerViewData.isTest, showsRealAlarm { return }
+
+        // A fired alarm gets the full alarm screen while "Large Snooze Screen" is on.
+        guard let kind = pickerViewData.alarmKind, UserDefaults.standard.preferLargeSnoozeScreen else {
+            pickerData = SnoozePickerData(pickerViewData)
+            return
+        }
+
+        pickerData = nil
+        if let alarmScreen, alarmScreen.kind == kind {
+            // The same alarm raised again by a newer reading: keep the screen, take its snooze actions.
+            alarmScreen.pickerViewData = pickerViewData
+        } else {
+            alarmScreen = AlarmScreenModel(kind: kind, pickerViewData: pickerViewData)
+        }
+    }
+
+    /// The current reading and the chart readings of the alarm screen. Empty until the app has started.
+    func alarmScreenSnapshot() -> AlarmScreenSnapshot {
+        guard let dependencies else { return AlarmScreenSnapshot() }
+
+        let readings = dependencies.bgReadingsAccessor.getLatestBgReadings(
+            limit: nil,
+            fromDate: Date().addingTimeInterval(-3600 * AlarmScreenSnapshot.chartHours),
+            forSensor: nil,
+            ignoreRawData: true,
+            ignoreCalculatedValue: false
+        )
+
+        return AlarmScreenSnapshot(
+            glucose: dependencies.rootHomeStateModel.landscapeGlucoseState(),
+            readingValues: readings.map(\.finalValue),
+            readingDates: readings.map(\.timeStamp)
+        )
     }
 
     /// Returns a notification tap to Home without bypassing the active in-app banner.
@@ -485,6 +522,7 @@ struct RootTabView: View {
         }
         .sheet(item: $stateModel.pickerData) { pickerData in
             // Root-level requests are alerts. The preference changes their scale, not their actions.
+            // A fired alarm with the large preference uses the alarm screen below instead.
             if UserDefaults.standard.preferLargeSnoozeScreen {
                 LargeSnoozePickerView(pickerData: pickerData)
                     .colorScheme(.dark)
@@ -492,6 +530,9 @@ struct RootTabView: View {
                 StandardAlertSnoozePickerView(pickerData: pickerData)
                     .colorScheme(.dark)
             }
+        }
+        .fullScreenCover(item: $stateModel.alarmScreen) { alarmScreen in
+            AlarmScreenView(model: alarmScreen, snapshot: { stateModel.alarmScreenSnapshot() })
         }
     }
 

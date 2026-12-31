@@ -9,6 +9,7 @@ import UIKit
 final class RepeatingAlarmTests: XCTestCase {
     private final class Audio: AlarmAudioPlaying {
         var numberOfLoops = 0
+        var volume: Float = 1
         weak var delegate: AVAudioPlayerDelegate?
         var starts = 0
         var stops = 0
@@ -27,6 +28,8 @@ final class RepeatingAlarmTests: XCTestCase {
         var players = [Audio]()
         var vibrationEvents = [() -> Void]()
         var vibrationCancellations = 0
+        var delayedStarts = [() -> Void]()
+        var delayedStartCancellations = 0
         lazy var sound = SoundPlayer(activateSession: { [unowned self] in self.activations.append($0) }, makePlayer: { [unowned self] _ in
             let audio = Audio()
             self.players.append(audio)
@@ -34,6 +37,9 @@ final class RepeatingAlarmTests: XCTestCase {
         }, scheduleVibration: { [unowned self] action in
             self.vibrationEvents.append(action)
             return { [weak self] in self?.vibrationCancellations += 1 }
+        }, scheduleStart: { [unowned self] _, action in
+            self.delayedStarts.append(action)
+            return { [weak self] in self?.delayedStartCancellations += 1 }
         })
         func activate() { activations.removeFirst()(nil) }
     }
@@ -51,6 +57,46 @@ final class RepeatingAlarmTests: XCTestCase {
         XCTAssertEqual(h.players[0].stops, 1)
         XCTAssertTrue(h.sound.isPlaying())
         h.sound.stopPlaying()
+    }
+
+    func testDelayedSoundVibratesFirstThenTakesThePlaceOfTheSilence() {
+        let h = AudioHarness()
+        var vibrations = 0
+        h.sound.playSound(soundFileName: "xdripalert.aif", repeatVibration: { vibrations += 1 }, startDelay: 10)
+        let sound = h.players[0]
+        let silence = h.players[1]
+        XCTAssertEqual(sound.numberOfLoops, 0)
+        XCTAssertEqual(silence.numberOfLoops, -1)
+        h.activate()
+        XCTAssertEqual(silence.starts, 1)
+        XCTAssertEqual(sound.starts, 0)
+        // Even an alarm that does not repeat vibrates until its sound starts.
+        XCTAssertEqual(h.vibrationEvents.count, 1)
+        h.vibrationEvents[0]()
+        XCTAssertEqual(vibrations, 1)
+        h.delayedStarts[0]()
+        XCTAssertEqual(silence.stops, 1)
+        XCTAssertEqual(vibrations, 2)
+        h.activate()
+        XCTAssertEqual(sound.starts, 1)
+        XCTAssertEqual(h.vibrationEvents.count, 1)
+        h.sound.setDucked(true)
+        XCTAssertEqual(sound.volume, 0.2)
+        h.sound.setDucked(false)
+        XCTAssertEqual(sound.volume, 1)
+        h.sound.stopPlaying()
+    }
+
+    func testAnswerDuringTheDelayNeverStartsTheSound() {
+        let h = AudioHarness()
+        h.sound.playSound(soundFileName: "xdripalert.aif", repeatSound: true, startDelay: 5)
+        h.activate()
+        h.sound.stopPlaying()
+        XCTAssertEqual(h.delayedStartCancellations, 1)
+        h.delayedStarts[0]()
+        XCTAssertTrue(h.activations.isEmpty)
+        XCTAssertEqual(h.players[0].starts, 0)
+        XCTAssertFalse(h.sound.isPlaying())
     }
 
     func testStoppedOrSupersededActivationCannotStart() {
@@ -254,6 +300,164 @@ final class RepeatingAlarmTests: XCTestCase {
         XCTAssertEqual(h.players.count, 2)
         manager.stopAlarmSound(alertKind: .verylow, content: content)
         XCTAssertTrue(h.sound.isPlaying())
+    }
+
+    func testVibrateFirstNeverDelaysUrgentLowOrAlarmsWithoutSoundOrVibration() {
+        func delay(_ kind: AlertKind, configured: Int = 10, vibrates: Bool = true, sound: String? = "a.caf",
+                   allows: Bool = true, system: Bool = false) -> TimeInterval {
+            AlarmVibrateFirstPolicy.soundDelay(configured: configured, kind: kind, vibrates: vibrates, soundFileName: sound,
+                                               allowsVibration: allows, ringsSystemAlarm: system)
+        }
+        XCTAssertEqual(delay(.low), 10)
+        XCTAssertEqual(delay(.high, sound: nil), 10)
+        XCTAssertEqual(delay(.verylow), 0)
+        XCTAssertEqual(delay(.low, configured: 0), 0)
+        XCTAssertEqual(delay(.low, vibrates: false), 0)
+        XCTAssertEqual(delay(.low, sound: ""), 0)
+        XCTAssertEqual(delay(.low, allows: false), 0)
+        XCTAssertEqual(delay(.low, system: true), 0)
+    }
+
+    func testVibrateFirstDelaysTheAppSoundOrSendsASecondNotification() async {
+        let center = TestAlertNotificationCenter()
+        let (core, manager, type, h) = setupAlarm(notificationCenter: center)
+        defer {
+            manager.stopAlarmSound()
+            withExtendedLifetime(core) {}
+        }
+        // Played by the app: the silence first, then the sound.
+        manager.presentImmediateSound(alertKind: .low, alertType: type, entry: nil, soundFileName: "xdripalert.aif",
+                                      content: UNMutableNotificationContent(), soundDelay: 10)
+        XCTAssertEqual(h.players.count, 2)
+        XCTAssertEqual(h.delayedStarts.count, 1)
+        manager.stopAlarmSound()
+
+        // Not overriding mute: the notification only vibrates and a second one brings the sound.
+        type.overridemute = false
+        let content = UNMutableNotificationContent()
+        content.title = "Low"
+        manager.presentImmediateSound(alertKind: .low, alertType: type, entry: nil, soundFileName: "xdripalert.aif",
+                                      content: content, soundDelay: 10)
+        XCTAssertNotNil(content.sound)
+        let identifier = AlarmVibrateFirstPolicy.delayedSoundIdentifier(for: .low)
+        var delayed = await center.pendingNotificationRequests().first { $0.identifier == identifier }
+        XCTAssertEqual(delayed?.content.title, "Low")
+        XCTAssertNotNil(delayed?.content.sound)
+        XCTAssertEqual((delayed?.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval, 10)
+        manager.stopAlarmSound(alertKind: .low)
+        delayed = await center.pendingNotificationRequests().first { $0.identifier == identifier }
+        XCTAssertNil(delayed)
+    }
+
+    func testATestAlarmHasItsOwnNotificationAndSnoozesNothing() async {
+        let center = TestAlertNotificationCenter()
+        let (core, manager, type, h) = setupAlarm(notificationCenter: center)
+        defer {
+            manager.stopAlarmSound()
+            withExtendedLifetime(core) {}
+        }
+        XCTAssertEqual(manager.raiseTestAlarm(alertKind: .low, alertType: type), .raised)
+        XCTAssertEqual(h.players.count, 1)
+        XCTAssertNil(manager.protectedAlarmNotificationIdentifier)
+        XCTAssertFalse(manager.getSnoozeParameters(alertKind: .low).getSnoozeValue().isSnoozed)
+        let requests = await center.pendingNotificationRequests()
+        XCTAssertNil(requests.first { $0.identifier == AlertKind.low.notificationIdentifier() })
+        let test = requests.first { $0.identifier == AlarmTestPolicy.identifier(for: .low) }
+        XCTAssertTrue(test?.content.title.hasPrefix(Texts_Alerts.testAlarmMarker + ": ") == true)
+        XCTAssertEqual(test?.content.userInfo[AlarmTestPolicy.userInfoKey] as? Bool, true)
+        XCTAssertEqual(test?.content.userInfo[AlertManager.alarmDetailKey] as? String, Texts_Alerts.testAlarmDetail)
+    }
+
+    func testARealAlarmTakesThePlaceOfATestAtOnce() {
+        let (core, manager, type, h) = setupAlarm()
+        defer {
+            manager.stopAlarmSound()
+            withExtendedLifetime(core) {}
+        }
+        // Even a test of a more urgent kind does not hold back a real alarm.
+        manager.raiseTestAlarm(alertKind: .verylow, alertType: type)
+        h.activate()
+        _ = present(manager, type, .low)
+        XCTAssertEqual(h.players.count, 2)
+        XCTAssertEqual(manager.protectedAlarmNotificationIdentifier, AlertKind.low.notificationIdentifier())
+    }
+
+    func testNothingIsTestedWhileARealAlarmSounds() async {
+        let center = TestAlertNotificationCenter()
+        let (core, manager, type, h) = setupAlarm(notificationCenter: center)
+        defer {
+            manager.stopAlarmSound()
+            withExtendedLifetime(core) {}
+        }
+        _ = present(manager, type, .low)
+        h.activate()
+        XCTAssertEqual(manager.raiseTestAlarm(alertKind: .high, alertType: type), .alarmSounding)
+        XCTAssertEqual(h.players.count, 1)
+        let requests = await center.pendingNotificationRequests()
+        XCTAssertNil(requests.first { $0.identifier == AlarmTestPolicy.identifier(for: .high) })
+    }
+
+    func testTheButtonsOfATestSnoozeNothing() {
+        let (core, manager, type, h) = setupAlarm()
+        defer {
+            manager.stopAlarmSound()
+            withExtendedLifetime(core) {}
+        }
+        manager.raiseTestAlarm(alertKind: .low, alertType: type)
+        h.activate()
+        let content = UNMutableNotificationContent()
+        let picker = manager.createPickerViewData(forAlertKind: .low, content: content, actionHandler: nil, cancelHandler: nil, isTest: true)
+        XCTAssertTrue(picker.isTest)
+        picker.actionHandler(0)
+        XCTAssertFalse(manager.getSnoozeParameters(alertKind: .low).getSnoozeValue().isSnoozed)
+        XCTAssertFalse(h.sound.isPlaying())
+    }
+
+    func testAnAnsweredLowRepeatsOnlyAfterGlucoseRecovered() async {
+        let defaults = UserDefaults.standard
+        let saved = (defaults.alarmRearmAfterRecovery, defaults.alarmAnsweredEpisodes, defaults.snoozeAllAlertsUntilDate, defaults.isMaster)
+        defer {
+            defaults.alarmRearmAfterRecovery = saved.0
+            defaults.alarmAnsweredEpisodes = saved.1
+            defaults.snoozeAllAlertsUntilDate = saved.2
+            defaults.isMaster = saved.3
+        }
+        defaults.alarmRearmAfterRecovery = true
+        defaults.alarmAnsweredEpisodes = [:]
+        defaults.snoozeAllAlertsUntilDate = nil
+        defaults.isMaster = true
+        let core = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        defer { withExtendedLifetime(core) {} }
+        let types = AlertTypesAccessor(coreDataManager: core)
+        let entries = AlertEntriesAccessor(coreDataManager: core).getAllEntries(forAlertKind: nil, alertTypesAccessor: types)
+        for entry in entries { entry.isDisabled = entry.alertkind != AlertKind.low.rawValue }
+        let low = entries.first { $0.alertkind == AlertKind.low.rawValue }!
+        low.value = 70
+        low.alertType.enabled = true
+        low.alertType.soundname = ""
+        let center = TestAlertNotificationCenter()
+        let manager = AlertManager(coreDataManager: core, soundPlayer: nil, notificationCenter: center, systemAlarms: TestSystemAlarms(allowed: []))
+
+        func lowIsRaised(by value: Double, minutesAgo: Double) async -> Bool {
+            let reading = BgReading(timeStamp: Date().addingTimeInterval(-minutesAgo * 60), sensor: nil, calibration: nil,
+                                    rawData: value, deviceName: nil, nsManagedObjectContext: core.mainManagedObjectContext)
+            reading.calculatedValue = value
+            manager.unSnooze(alertKind: .low)
+            _ = manager.checkAlerts(maxAgeOfLastBgReadingInSeconds: 3600)
+            let requests = await center.pendingNotificationRequests()
+            return requests.contains { $0.identifier == AlertKind.low.notificationIdentifier() }
+        }
+
+        let first = await lowIsRaised(by: 65, minutesAgo: 15)
+        XCTAssertTrue(first)
+        // Snoozed on the alarm screen.
+        manager.createPickerViewData(forAlertKind: .low, content: UNMutableNotificationContent(), actionHandler: nil, cancelHandler: nil).actionHandler(0)
+        let stillLow = await lowIsRaised(by: 62, minutesAgo: 10)
+        XCTAssertFalse(stillLow)
+        let recovered = await lowIsRaised(by: 90, minutesAgo: 5)
+        XCTAssertFalse(recovered)
+        let again = await lowIsRaised(by: 60, minutesAgo: 0)
+        XCTAssertTrue(again)
     }
 
     func testSameRepeatingAlarmRecoversWithoutInterruptionEnd() {
@@ -836,5 +1040,214 @@ final class RepeatingAlarmTests: XCTestCase {
         XCTAssertEqual(restored.snoozeperiod, 30)
         XCTAssertEqual(restored.soundname, "Old sound")
         XCTAssertFalse(restored.repeatSound)
+    }
+}
+
+// MARK: - Alarm screen
+
+@MainActor
+final class AlarmScreenTests: XCTestCase {
+    /// Expected lists from a Python port of `AlarmScreenFamily.gridSnoozeMinutes`.
+    func testButtonsUnderTheLargeOneLeaveOutItsPeriod() {
+        XCTAssertEqual(AlarmScreenFamily(.verylow).gridSnoozeMinutes(defaultMinutes: 30), [10, 15, 45, 60, 120])
+        XCTAssertEqual(AlarmScreenFamily(.high).gridSnoozeMinutes(defaultMinutes: 60), [30, 120, 240, 360, 480])
+        XCTAssertEqual(AlarmScreenFamily(.missedreading).gridSnoozeMinutes(defaultMinutes: 45), [15, 30, 60, 120, 240])
+    }
+
+    func testEveryOneTapPeriodIsASnoozePeriodOfThePicker() {
+        for kind in AlertKind.allCases {
+            for minutes in AlarmScreenFamily(kind).quickSnoozeMinutes {
+                XCTAssertTrue(ConstantsAlerts.snoozeValueMinutes.contains(minutes), "\(kind): \(minutes)")
+            }
+        }
+    }
+
+    func testOnlyThePickerOfAFiredAlarmNamesItsKind() {
+        let core = CoreDataManager(inMemoryModelName: "xdrip")
+        defer { withExtendedLifetime(core) {} }
+        let manager = AlertManager(coreDataManager: core, soundPlayer: nil, notificationCenter: TestAlertNotificationCenter())
+
+        let preSnooze = manager.createPickerViewData(forAlertKind: .low, content: nil, actionHandler: nil, cancelHandler: nil)
+        XCTAssertNil(preSnooze.alarmKind)
+
+        let content = UNMutableNotificationContent()
+        content.userInfo[AlertManager.alarmDetailKey] = "3.9 → → 3.6 in 20 min"
+        let fired = manager.createPickerViewData(forAlertKind: .predictedLow, content: content, actionHandler: nil, cancelHandler: nil)
+        XCTAssertEqual(fired.alarmKind, .predictedLow)
+        XCTAssertEqual(fired.alarmDetail, "3.9 → → 3.6 in 20 min")
+    }
+
+    func testARaisedAlarmKeepsItsScreenAndTakesTheNewActions() {
+        let saved = UserDefaults.standard.preferLargeSnoozeScreen
+        defer { UserDefaults.standard.preferLargeSnoozeScreen = saved }
+        UserDefaults.standard.preferLargeSnoozeScreen = true
+        let stateModel = RootTabStateModel()
+
+        stateModel.presentPicker(picker(.low))
+        let screen = stateModel.alarmScreen
+        XCTAssertEqual(screen?.kind, .low)
+        XCTAssertNil(stateModel.pickerData)
+
+        let newer = picker(.low)
+        stateModel.presentPicker(newer)
+        XCTAssertTrue(stateModel.alarmScreen === screen)
+        XCTAssertTrue(stateModel.alarmScreen?.pickerViewData === newer)
+
+        stateModel.presentPicker(picker(.verylow))
+        XCTAssertEqual(stateModel.alarmScreen?.kind, .verylow)
+        XCTAssertFalse(stateModel.alarmScreen === screen)
+    }
+
+    func testPreSnoozeAndTheSmallSettingKeepThePickerSheet() {
+        let saved = UserDefaults.standard.preferLargeSnoozeScreen
+        defer { UserDefaults.standard.preferLargeSnoozeScreen = saved }
+        UserDefaults.standard.preferLargeSnoozeScreen = true
+        let preSnooze = RootTabStateModel()
+        preSnooze.presentPicker(picker(nil))
+        XCTAssertNil(preSnooze.alarmScreen)
+        XCTAssertNotNil(preSnooze.pickerData)
+
+        UserDefaults.standard.preferLargeSnoozeScreen = false
+        let small = RootTabStateModel()
+        small.presentPicker(picker(.low))
+        XCTAssertNil(small.alarmScreen)
+        XCTAssertNotNil(small.pickerData)
+    }
+
+    func testATestAlarmNeverTakesTheScreenOfARealOne() {
+        let saved = UserDefaults.standard.preferLargeSnoozeScreen
+        defer { UserDefaults.standard.preferLargeSnoozeScreen = saved }
+        UserDefaults.standard.preferLargeSnoozeScreen = true
+        let stateModel = RootTabStateModel()
+        stateModel.presentPicker(picker(.low))
+        let test = picker(.verylow)
+        test.isTest = true
+        stateModel.presentPicker(test)
+        XCTAssertEqual(stateModel.alarmScreen?.kind, .low)
+    }
+
+    private func picker(_ kind: AlertKind?) -> PickerViewData {
+        let data = PickerViewData(withMainTitle: nil, withSubTitle: nil, withData: ConstantsAlerts.snoozeValueStrings,
+                                  selectedRow: 0, withPriority: .high, actionButtonText: nil, cancelButtonText: nil,
+                                  onActionClick: { _ in }, onCancelClick: nil, didSelectRowHandler: nil)
+        data.alarmKind = kind
+        return data
+    }
+}
+
+final class CustomAlarmSoundTests: XCTestCase {
+    func testImportedNamesAreSafeAndUnique() {
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "Rooster", taken: []), "Rooster")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "rooster", taken: ["Rooster"]), "rooster 2")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "Rooster", taken: ["rooster", "Rooster 2"]), "Rooster 3")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "a/b:c", taken: []), "a-b-c")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: "  .  ", taken: []), "Sound")
+        XCTAssertEqual(CustomAlarmSounds.uniqueName(for: String(repeating: "x", count: 60), taken: []).count, 40)
+    }
+
+    func testImportedSoundsAreListedFoundAndDeleted() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for file in [CustomAlarmSounds.fileName(for: "b"), CustomAlarmSounds.fileName(for: "A"), "other.caf"] {
+            try Data([0]).write(to: directory.appendingPathComponent(file))
+        }
+        XCTAssertEqual(CustomAlarmSounds.names(in: directory), ["A", "b"])
+        XCTAssertEqual(AlarmSoundFiles.fileName(forSoundName: "A", imported: directory), "custom~A.caf")
+        XCTAssertEqual(AlarmSoundFiles.fileName(forSoundName: "Gone", imported: directory), "xdripalert.aif")
+        XCTAssertEqual(AlarmSoundFiles.fileName(forSoundName: "Nightguard", imported: directory), "Nightguard.caf")
+        XCTAssertNotNil(AlarmSoundFiles.url(for: "custom~A.caf", imported: directory))
+        XCTAssertNil(AlarmSoundFiles.url(for: "custom~Gone.caf", imported: directory))
+        XCTAssertNil(SystemAlarmPolicy.soundFileName("custom~A.caf"))
+        CustomAlarmSounds.delete("A", from: directory)
+        XCTAssertEqual(CustomAlarmSounds.names(in: directory), ["b"])
+    }
+}
+
+final class AlarmTestPolicyTests: XCTestCase {
+    func testTestNotificationsAreNeverTakenForRealAlarms() {
+        for kind in AlertKind.allCases {
+            let identifier = AlarmTestPolicy.identifier(for: kind)
+            XCTAssertNotEqual(identifier, kind.notificationIdentifier())
+            XCTAssertFalse(AlarmVibrateFirstPolicy.isNotification(identifier, of: kind))
+            XCTAssertFalse(AlarmVibrateFirstPolicy.isNotification(AlarmTestPolicy.delayedSoundIdentifier(for: kind), of: kind))
+        }
+    }
+
+    func testATestNotificationNamesItsAlarm() {
+        for kind in AlertKind.allCases {
+            XCTAssertEqual(AlarmTestPolicy.kind(of: AlarmTestPolicy.identifier(for: kind)), kind)
+            XCTAssertEqual(AlarmTestPolicy.kind(of: AlarmTestPolicy.delayedSoundIdentifier(for: kind)), kind)
+            XCTAssertNil(AlarmTestPolicy.kind(of: kind.notificationIdentifier()))
+        }
+        XCTAssertNil(AlarmTestPolicy.kind(of: "testAlarm.99"))
+    }
+
+    func testTheTitleIsMarkedAsATest() {
+        XCTAssertEqual(AlarmTestPolicy.title("LOW 3.6 ↘ ", marker: "TEST"), "TEST: LOW 3.6 ↘")
+    }
+}
+
+final class AlarmRearmPolicyTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func threshold(_ kind: AlertKind) -> Double {
+        switch kind {
+        case .verylow: return 55
+        case .low: return 70
+        case .high, .persistentHigh: return 180
+        case .veryhigh: return 250
+        default: return 0
+        }
+    }
+
+    private func answered(_ kind: AlertKind, value: Double) -> [String: Double] {
+        AlarmRearmPolicy.answering(kind, valueMgDl: value, date: start, thresholdMgDl: threshold, in: [:])
+    }
+
+    private func isQuiet(_ kind: AlertKind, _ episodes: inout [String: Double], value: Double, minutes: Double) -> Bool {
+        let result = AlarmRearmPolicy.evaluate(kind, valueMgDl: value, thresholdMgDl: threshold(kind),
+                                               date: start.addingTimeInterval(minutes * 60), in: episodes)
+        episodes = result.episodes
+        return result.quiet
+    }
+
+    func testAnAnsweredLowStaysQuietUntilGlucoseIsBackPastItsValueByTheMargin() {
+        var episodes = answered(.low, value: 65)
+        XCTAssertTrue(isQuiet(.low, &episodes, value: 62, minutes: 5))
+        XCTAssertTrue(isQuiet(.low, &episodes, value: 78, minutes: 10))
+        XCTAssertTrue(isQuiet(.low, &episodes, value: 68, minutes: 15))
+        XCTAssertFalse(isQuiet(.low, &episodes, value: 79, minutes: 20))
+        XCTAssertFalse(isQuiet(.low, &episodes, value: 65, minutes: 25))
+    }
+
+    func testAnAnsweredHighStaysQuietUntilGlucoseIsBackDown() {
+        var episodes = answered(.high, value: 200)
+        XCTAssertTrue(isQuiet(.high, &episodes, value: 172, minutes: 5))
+        XCTAssertFalse(isQuiet(.high, &episodes, value: 171, minutes: 10))
+        var persistent = answered(.persistentHigh, value: 200)
+        XCTAssertTrue(isQuiet(.persistentHigh, &persistent, value: 190, minutes: 5))
+        XCTAssertFalse(isQuiet(.persistentHigh, &persistent, value: 171, minutes: 10))
+    }
+
+    func testAnsweringAnUrgentAlarmQuietsTheWeakerOneAndUrgentLowAlwaysRepeats() {
+        var high = answered(.veryhigh, value: 260)
+        XCTAssertTrue(isQuiet(.veryhigh, &high, value: 255, minutes: 5))
+        XCTAssertTrue(isQuiet(.high, &high, value: 230, minutes: 10))
+        var low = answered(.verylow, value: 50)
+        XCTAssertTrue(isQuiet(.low, &low, value: 60, minutes: 5))
+        XCTAssertFalse(isQuiet(.verylow, &low, value: 50, minutes: 10))
+    }
+
+    func testAGapInTheReadingsEndsTheEpisode() {
+        var episodes = answered(.low, value: 65)
+        XCTAssertTrue(isQuiet(.low, &episodes, value: 60, minutes: 30))
+        XCTAssertFalse(isQuiet(.low, &episodes, value: 60, minutes: 61))
+    }
+
+    func testAnAnswerAfterRecoveryOrToAnotherAlarmQuietsNothing() {
+        XCTAssertEqual(answered(.low, value: 90), [:])
+        XCTAssertEqual(answered(.missedreading, value: 65), [:])
+        XCTAssertEqual(Array(answered(.veryhigh, value: 230).keys), [String(AlertKind.high.rawValue)])
     }
 }

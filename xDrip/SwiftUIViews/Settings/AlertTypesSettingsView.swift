@@ -8,6 +8,7 @@
 
 import SwiftUI
 import AudioToolbox
+import UniformTypeIdentifiers
 
 // Alert-type Core Data and validation behavior is owned by the list and editor models.
 @MainActor
@@ -76,6 +77,7 @@ enum AlertTypeEditorSetting: Int, CaseIterable {
     case name
     case vibrate
     case soundName
+    case ownSounds
     case overrideMute
     case repeatSound
     case previewAlert
@@ -107,6 +109,7 @@ final class AlertTypeEditorViewModel: ObservableObject {
     @Published var confirmation: SettingsConfirmationContent?
     @Published var textEntry: SettingsTextEntryContent?
     @Published var selectionList: SettingsSelectionListContent?
+    @Published var showsOwnSounds = false
 
     private var alertType: AlertType?
     private let coreDataManager: CoreDataManager
@@ -276,6 +279,10 @@ final class AlertTypeEditorViewModel: ObservableObject {
         case .soundName:
             showSoundSelection()
 
+        case .ownSounds:
+            stopSoundPlayerIfPlaying()
+            showsOwnSounds = true
+
         case .previewAlert:
             togglePreview()
 
@@ -296,6 +303,8 @@ final class AlertTypeEditorViewModel: ObservableObject {
             return Texts_AlertTypeSettingsView.alertTypeVibrate
         case .soundName:
             return Texts_AlertTypeSettingsView.alertTypeSound
+        case .ownSounds:
+            return Texts_AlertTypeSettingsView.ownSounds
         case .previewAlert:
             return Texts_AlertTypeSettingsView.previewAlert
         case .repeatSound:
@@ -325,26 +334,29 @@ final class AlertTypeEditorViewModel: ObservableObject {
             return Texts_AlertTypeSettingsView.alertTypeDefaultIOSSound
         case .defaultSnoozePeriod:
             return snoozePeriodLabel
-        case .vibrate, .overrideMute, .repeatSound, .previewAlert, .snoozeViaNotification:
+        case .vibrate, .ownSounds, .overrideMute, .repeatSound, .previewAlert, .snoozeViaNotification:
             return nil
         }
     }
 
     /// Builds the sound picker and plays preview sounds as the user moves through
     /// the list. The first two rows represent no sound and the default iOS sound.
+    /// The imported sounds come before the built-in ones.
     private func showSoundSelection() {
         var sounds = ConstantsSounds.allSoundsBySoundNameAndFileName()
+        let imported = CustomAlarmSounds.names()
+        sounds.soundNames.insert(contentsOf: imported, at: 0)
+        sounds.fileNames.insert(contentsOf: imported.map { CustomAlarmSounds.fileName(for: $0) }, at: 0)
         sounds.soundNames.insert(Texts_AlertTypeSettingsView.alertTypeDefaultIOSSound, at: 0)
         sounds.soundNames.insert(Texts_AlertTypeSettingsView.alertTypeNoSound, at: 0)
 
         var selectedRow = 0
         if soundName == nil {
             selectedRow = 1
-        } else {
-            for (index, soundNameInList) in sounds.soundNames.enumerated() where soundNameInList == soundName {
-                selectedRow = index
-                break
-            }
+        } else if let soundName, !soundName.isEmpty {
+            // A sound that no longer exists is played as the xDrip sound, so that one is selected.
+            selectedRow = sounds.soundNames.firstIndex(of: soundName)
+                ?? sounds.soundNames.firstIndex(of: ConstantsSounds.getSoundName(forSound: .xdripalert)) ?? 0
         }
 
         selectionList = SettingsSelectionListContent(
@@ -432,8 +444,7 @@ final class AlertTypeEditorViewModel: ObservableObject {
         stopSoundPlayerIfPlaying()
         if vibrate { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
         guard soundName != "" else { return }
-        let sounds = ConstantsSounds.allSoundsBySoundNameAndFileName()
-        let fileName = sounds.soundNames.firstIndex(where: { $0 == soundName }).map { sounds.fileNames[$0] } ?? "xdripalert.aif"
+        let fileName = soundName.map { AlarmSoundFiles.fileName(forSoundName: $0) } ?? "xdripalert.aif"
         isPreviewPlaying = true
         let repeatVibration: (() -> Void)? = vibrate ? { [weak self] in
             if self?.vibrate == true { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
@@ -480,7 +491,7 @@ struct AlertTypeEditorView: View {
             }
             if viewModel.enabled {
                 Section(header: Text(Texts_AlertTypeSettingsView.alertTypeSound)) {
-                    ForEach(viewModel.rows.filter { [.vibrate, .soundName, .overrideMute, .repeatSound, .previewAlert].contains($0) }, id: \.rawValue) { setting in
+                    ForEach(viewModel.rows.filter { [.vibrate, .soundName, .ownSounds, .overrideMute, .repeatSound, .previewAlert].contains($0) }, id: \.rawValue) { setting in
                         row(for: setting)
                     }
                 }
@@ -550,6 +561,9 @@ struct AlertTypeEditorView: View {
             textEntry: $viewModel.textEntry,
             selectionList: $viewModel.selectionList
         )
+        .sheet(isPresented: $viewModel.showsOwnSounds) {
+            AlarmOwnSoundsView()
+        }
     }
 
     /// Builds the SwiftUI row for each alert type editor setting.
@@ -627,7 +641,7 @@ struct AlertTypeEditorView: View {
             }
             .buttonStyle(.plain)
 
-        case .name, .soundName:
+        case .name, .soundName, .ownSounds:
             SettingsStaticRowView(
                 title: viewModel.title(for: setting),
                 detail: viewModel.detail(for: setting),
@@ -636,5 +650,113 @@ struct AlertTypeEditorView: View {
                 action: { viewModel.select(setting) }
             )
         }
+    }
+}
+
+/// The alarm sounds imported from files. They appear at the top of the sound list of every alarm type.
+struct AlarmOwnSoundsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var model = AlarmOwnSoundsModel()
+    @State private var isImporting = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(footer: Text(Texts_AlertTypeSettingsView.ownSoundsFooter)) {
+                    ForEach(model.names, id: \.self) { name in
+                        Button {
+                            model.play(name)
+                        } label: {
+                            Label(name, systemImage: "play.circle")
+                        }
+                        .swipeActions(allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                model.pendingDelete = name
+                            } label: {
+                                Label(Texts_Common.delete, systemImage: "trash")
+                            }
+                        }
+                    }
+                    Button {
+                        isImporting = true
+                    } label: {
+                        Label(Texts_AlertTypeSettingsView.addSoundFromFile, systemImage: "plus")
+                    }
+                }
+            }
+            .navigationTitle(Texts_AlertTypeSettingsView.ownSounds)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Texts_Common.Ok) { dismiss() }
+                }
+            }
+            .fileImporter(isPresented: $isImporting, allowedContentTypes: [.audio]) { result in
+                model.importSound(result)
+            }
+            .alert(Texts_AlertTypeSettingsView.ownSounds, isPresented: model.showsFailure) {
+                Button(Texts_Common.Ok) { model.failure = nil }
+            } message: {
+                Text(model.failure ?? "")
+            }
+            .alert(String(format: Texts_AlertTypeSettingsView.deleteOwnSound, model.pendingDelete ?? ""),
+                   isPresented: model.showsDeleteConfirmation) {
+                Button(Texts_Common.delete, role: .destructive) { model.deletePending() }
+                Button(Texts_Common.Cancel, role: .cancel) {}
+            } message: {
+                Text(Texts_AlertTypeSettingsView.deleteOwnSoundMessage)
+            }
+        }
+        .onDisappear { model.stop() }
+    }
+}
+
+@MainActor
+final class AlarmOwnSoundsModel: ObservableObject {
+    @Published private(set) var names: [String]
+    @Published var failure: String?
+    @Published var pendingDelete: String?
+
+    private let directory: URL
+    private lazy var player = SoundPlayer()
+
+    init(directory: URL = AlarmSoundFiles.importedDirectory) {
+        self.directory = directory
+        names = CustomAlarmSounds.names(in: directory)
+    }
+
+    var showsFailure: Binding<Bool> {
+        Binding(get: { self.failure != nil }, set: { if !$0 { self.failure = nil } })
+    }
+
+    var showsDeleteConfirmation: Binding<Bool> {
+        Binding(get: { self.pendingDelete != nil }, set: { if !$0 { self.pendingDelete = nil } })
+    }
+
+    func play(_ name: String) {
+        player.playSound(soundFileName: CustomAlarmSounds.fileName(for: name))
+    }
+
+    func stop() {
+        player.stopPlaying()
+    }
+
+    func importSound(_ result: Result<URL, Error>) {
+        do {
+            _ = try CustomAlarmSounds.importSound(from: result.get(), reserved: [
+                Texts_AlertTypeSettingsView.alertTypeNoSound, Texts_AlertTypeSettingsView.alertTypeDefaultIOSSound
+            ], into: directory)
+        } catch {
+            failure = Texts_AlertTypeSettingsView.ownSoundImportFailed
+        }
+        names = CustomAlarmSounds.names(in: directory)
+    }
+
+    func deletePending() {
+        guard let name = pendingDelete else { return }
+        pendingDelete = nil
+        stop()
+        CustomAlarmSounds.delete(name, from: directory)
+        names = CustomAlarmSounds.names(in: directory)
     }
 }

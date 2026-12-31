@@ -33,6 +33,12 @@
 /// When pop up is shown to let user pick the snooze time, this is the title of this pop up
 "alerts_select_snooze_time" = "Виберіть час відкладення";
 
+/// Alarm screen: opens the list of all snooze periods
+"alerts_other_snooze_time" = "Інший час…";
+
+/// Alarm screen: closes the screen and leaves the alarm active
+"alerts_close_without_snoozing" = "Закрити без відкладення";
+
 /// shown on top of the screen that allows user to edit an alert
 "alertsettingsview_screentitle" = "Сигнали";
 
@@ -87,3 +93,10 @@
 "alertTypeWarning" = "Попередження";
 "alerts_signalRestoredTitle" = "Сигнал відновлено";
 "alerts_signalRestoredBody" = "Показники знову надходять після %ld хв.";
+"alerts_testAlarm" = "Перевірити тривогу";
+"alerts_testAlarmNow" = "Зараз";
+"alerts_testAlarmDelayed" = "Через 10 секунд (заблокуйте телефон)";
+"alerts_testAlarmMarker" = "ТЕСТ";
+"alerts_testAlarmDetail" = "Перевірка тривоги: нічого не відкладається";
+"alerts_testAlarmSounding" = "Зараз лунає тривога. Перевірте, коли вона стихне.";
+"alerts_testAlarmQuiet" = "Тихе вікно: зараз без звуку й вібрації, справжня тривога так само.";

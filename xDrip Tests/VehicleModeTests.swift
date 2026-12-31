@@ -269,3 +269,27 @@ final class VehicleModeTests: XCTestCase {
         XCTAssertFalse(VehicleMode.isActive)
     }
 }
+
+/// Reading the value once when the phone connects to the car.
+final class VehicleModeCarAnnouncementTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func announces(was: Bool, is connected: Bool, minutesSinceLast: Double?) -> Bool {
+        VehicleModeRules.shouldAnnounceOnCar(
+            wasConnected: was, isConnected: connected,
+            lastAnnouncedAt: minutesSinceLast.map { now.addingTimeInterval(-$0 * 60) }, now: now
+        )
+    }
+
+    func testOnlyAConnectionToTheCarIsAnnounced() {
+        XCTAssertTrue(announces(was: false, is: true, minutesSinceLast: nil))
+        XCTAssertFalse(announces(was: true, is: true, minutesSinceLast: nil))
+        XCTAssertFalse(announces(was: true, is: false, minutesSinceLast: nil))
+        XCTAssertFalse(announces(was: false, is: false, minutesSinceLast: nil))
+    }
+
+    func testAFlappingCarRouteIsNotAnnouncedAgainWithinTenMinutes() {
+        XCTAssertFalse(announces(was: false, is: true, minutesSinceLast: 5))
+        XCTAssertTrue(announces(was: false, is: true, minutesSinceLast: 10))
+    }
+}

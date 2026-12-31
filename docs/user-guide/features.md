@@ -11,11 +11,19 @@ Under **Settings → Alerts and Notifications**.
 | Feature | Where | More |
 | --- | --- | --- |
 | Predicted low, predicted high and persistent high alarms | **Alarms** | [Experimental features](../experimental-features.md) |
+| Full screen for a fired alarm: value, 3-hour chart and large snooze buttons (on by default) | **Large Snooze Screen** | [Alarm screen](../alarm-screen.md) |
+| Alarms read aloud with their name and value | **Alarms → Speak alarms** | [Spoken alarms](../alarms-and-notifications.md#spoken-alarms) |
+| Your own alarm sound from an audio file | **Alarms → Alarm Types → a type → Own sounds** | [Own sound](../alarms-and-notifications.md#your-own-alarm-sound) |
+| Vibrate first, sound a few seconds later | **Alarms → Vibrate first** | [Vibrate first](../alarms-and-notifications.md#vibrate-first) |
+| Try an alarm the way it arrives | **Alarms → Alarms → an alarm → a time → Test alarm** | [Test an alarm](../alarms-and-notifications.md#test-an-alarm) |
+| Low and High repeat only after glucose recovered | **Alarms → Repeat only after recovery** | [Repeat after recovery](../alarms-and-notifications.md#repeat-only-after-recovery) |
+| A chime when the sensor connects again | **Notifications → Sound when the sensor connects** | [Sensor sound](../alarms-and-notifications.md#sound-when-the-sensor-connects) |
+| IOB and COB in the glucose notification | **Notifications → IOB and COB** | [Notification](../alarms-and-notifications.md#iob-and-cob-in-the-glucose-notification) |
 | Check that alarms can reach you (permissions, sound, Bluetooth) | **Reliability check** | [Reliability check](../reliability-check.md) |
 | Ring urgent low and missed readings through Silent mode (iOS 26 or later, off by default) | **Reliability check** | [Silent mode](../reliability-check.md#ring-through-silent-mode-alarmkit-ios-26-and-later) |
-| Higher low alarms and spoken readings while driving | **Vehicle mode** | [Vehicle mode](../vehicle-mode.md) |
+| Higher low alarms and spoken readings while driving; the value read on connecting to the car | **Vehicle mode** | [Vehicle mode](../vehicle-mode.md) |
 | Message someone when a glucose alarm is not answered (needs an Outbound API destination) | **Alarm escalation** | [Alarm escalation](../alarm-escalation.md) |
-| Your own recurring reminders | **Reminders** | [Reminders](../custom-reminders.md) |
+| Your own recurring reminders (daily ones keep their time after a time zone change) | **Reminders** | [Reminders](../custom-reminders.md) |
 | A morning notification that sums up the night (off by default) | **Reminders → Morning summary of the night** | [Morning summary](../custom-reminders.md#morning-summary-of-the-night) |
 | Smart alarms (fewer alarms while glucose is already turning back) and a quiet window (lows still sound) | **Settings → Experimental features → Alarms** | [Experimental features](../experimental-features.md#smart-alarms), [Quiet window](../experimental-features.md#quiet-window) |
 

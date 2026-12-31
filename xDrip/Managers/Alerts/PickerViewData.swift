@@ -14,6 +14,12 @@ public class PickerViewData {
     var didSelectRowHandler: ((Int) -> Void)?
     var priority: PickerViewPriority?
     var fullScreen: Bool?
+    /// Set only for the picker of an alarm that fired: the full alarm screen is shown for it (see `AlarmScreenView`).
+    var alarmKind: AlertKind?
+    /// What that alarm says beyond the current value, such as where a predicted low is heading.
+    var alarmDetail: String?
+    /// The picker of a test alarm: its buttons silence the test and snooze nothing.
+    var isTest = false
 
     /// initializes PickerViewData.
     /// - parameters:

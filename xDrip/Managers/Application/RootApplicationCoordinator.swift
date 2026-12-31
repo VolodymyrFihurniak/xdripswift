@@ -871,6 +871,15 @@ import AppIntents
         VehicleModeManager.shared.start()
         NotificationCenter.default.addObserver(self, selector: #selector(vehicleModeDidChange), name: .vehicleModeDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(glucoseColoursDidChange), name: .glucoseColoursDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(vehicleModeCarConnected), name: .vehicleModeCarConnected, object: nil)
+        
+        // custom reminders keep their time of day, and the morning summary its send time, after a time zone change
+        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                CustomReminderScheduler.refreshIfTimeZoneChanged(coreDataManager: self?.coreDataManager)
+                MorningSummaryScheduler.shared.refresh()
+            }
+        }
         
         // setup bgPostProcessingManager
         bgPostProcessingManager = BgPostProcessingManager(coreDataManager: coreDataManager, nightscoutSyncManager: nightscoutSyncManager, healthKitManager: healthKitManager)
@@ -1717,6 +1726,9 @@ import AppIntents
                 // Outbound API: Telegram bot and JSON webhook destinations, if the user set any up
                 OutboundApiManager.shared.processNewReading()
                 
+                // custom reminders: iOS does not wake the app for a new time zone, so look at each reading
+                CustomReminderScheduler.refreshIfTimeZoneChanged(coreDataManager: coreDataManager)
+                
                 // the pending morning summary of the night gets the newest figures
                 MorningSummaryScheduler.shared.refresh()
                 
@@ -2527,14 +2539,30 @@ import AppIntents
             
             notificationContent.title = calculatedValueAsString
             
-            // Create Notification Request
-            let notificationRequest = UNNotificationRequest(identifier: ConstantsNotifications.NotificationIdentifierForBgReading.bgReadingNotificationRequest, content: notificationContent, trigger: nil)
-            
-            // Add Request to User Notification Center
-            UNUserNotificationCenter.current().add(notificationRequest) { (error) in
-                if let error = error {
-                    trace("Unable to Add bg reading Notification Request %{public}@", log: self.log, category: ConstantsLog.categoryRootView, type: .error, error.localizedDescription)
+            let log = self.log
+            let deliver = {
+                // Create Notification Request
+                let notificationRequest = UNNotificationRequest(identifier: ConstantsNotifications.NotificationIdentifierForBgReading.bgReadingNotificationRequest, content: notificationContent, trigger: nil)
+                
+                // Add Request to User Notification Center
+                UNUserNotificationCenter.current().add(notificationRequest) { (error) in
+                    if let error = error {
+                        trace("Unable to Add bg reading Notification Request %{public}@", log: log, category: ConstantsLog.categoryRootView, type: .error, error.localizedDescription)
+                    }
                 }
+            }
+            
+            if UserDefaults.standard.notificationShowIOBCOB {
+                // the treatments may still have to be read
+                TherapyMetricsManager.shared.loadedSnapshot { metrics in
+                    if let text = metrics.notificationText() {
+                        notificationContent.body = [notificationContent.body.trimmingCharacters(in: .whitespaces), text]
+                            .filter { !$0.isEmpty }.joined(separator: " · ")
+                    }
+                    deliver()
+                }
+            } else {
+                deliver()
             }
             
             // set timeStampLastBGNotification to now
@@ -3498,6 +3526,11 @@ import AppIntents
         return endDate > now || confirmationUntil != nil ? endDate : nil
     }
 
+    /// the phone started to play to the car: read the newest value once
+    @objc private func vehicleModeCarConnected() {
+        bgReadingSpeaker?.speakOnCarConnection()
+    }
+
     /// vehicle mode started or ended: Home shows a car symbol while it is on
     @objc private func vehicleModeDidChange() {
         publishRootHomeState()
@@ -4196,6 +4229,9 @@ extension RootApplicationCoordinator: @preconcurrency UNUserNotificationCenterDe
             // a custom reminder: banner with sound unless the reminder is silent; spoken when the reminder says so.
             // The morning summary of the night has no sound, so only its banner shows.
             completionHandler(CustomReminderScheduler.presentationOptions(for: notification))
+        } else if notification.request.identifier == SensorConnectionSoundPolicy.notificationIdentifier {
+            // the sound is the point, the app is already on screen
+            completionHandler([.sound])
         } else if notification.request.identifier == BluetoothPeripheralManager.bluetoothOffNotificationIdentifier {
             // Bluetooth was switched off while the app is open (possibly on another screen than Home): show the banner, without sound
             completionHandler([.banner, .list])
@@ -4520,6 +4556,9 @@ extension RootApplicationCoordinator: @preconcurrency FollowerDelegate {
                 
                 // check alerts, create notification, set app badge
                 checkAlertsCreateNotificationAndSetAppBadge()
+                
+                // custom reminders: iOS does not wake the app for a new time zone, so look at each reading
+                CustomReminderScheduler.refreshIfTimeZoneChanged(coreDataManager: coreDataManager)
                 
                 // the pending morning summary of the night gets the newest figures
                 MorningSummaryScheduler.shared.refresh()

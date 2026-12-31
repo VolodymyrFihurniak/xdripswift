@@ -16,3 +16,9 @@
 
 "alerttypesettingsview_repeatsound" = "Repeat Sound";
 "alerttypesettingsview_previewalert" = "Preview Alert";
+"alerttypesettingsview_ownsounds" = "Own sounds";
+"alerttypesettingsview_addsoundfromfile" = "Add from file";
+"alerttypesettingsview_ownsoundsfooter" = "The first 30 seconds are used.";
+"alerttypesettingsview_deleteownsound" = "Delete %@?";
+"alerttypesettingsview_deleteownsoundmessage" = "Alarm types that use it play the xDrip sound.";
+"alerttypesettingsview_ownsoundimportfailed" = "This file cannot be used as an alarm sound.";

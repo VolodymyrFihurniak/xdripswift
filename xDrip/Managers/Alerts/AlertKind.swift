@@ -1652,6 +1652,136 @@ extension UNNotificationSetting {
     }
 }
 
+// MARK: - Glucose context
+
+extension AlertKind {
+    /// Glucose alarms show the value and its chart; device, calibration and missing data warnings stay text only.
+    var includesGlucose: Bool {
+        switch self {
+        case .verylow, .low, .high, .veryhigh, .fastdrop, .fastrise, .predictedLow, .predictedHigh, .persistentHigh:
+            return true
+        case .missedreading, .calibration, .batterylow, .phonebatterylow, .notlooping,
+             .sensorTransmitterFailure, .dexcomG5BatteryLow, .dexcomG7BatteryLow, .sensorEndingSoon, .sensorExpectedExpiry:
+            return false
+        }
+    }
+
+    /// What a test of this alarm says after its title: the latest value, as a real glucose alarm does.
+    func testAlarmBody(lastBgReading: BgReading?) -> String {
+        guard includesGlucose, let lastBgReading else { return "" }
+        return createAlertBodyForBgReadingAlerts(bgReading: lastBgReading, alertKind: self)
+    }
+}
+
+// MARK: - Vibrate first
+
+/// Vibrate first (Settings > Alerts and notifications > Alerting): an immediate alarm only vibrates for a few seconds
+/// before its sound, so that it can be answered without waking anyone. Urgent Low always sounds at once.
+enum AlarmVibrateFirstPolicy {
+    static let choices = [0, 5, 10, 20]
+
+    /// Seconds the sound waits, 0 for none. `soundFileName` is nil for the default iOS sound and "" for no sound.
+    static func soundDelay(configured: Int, kind: AlertKind, vibrates: Bool, soundFileName: String?,
+                           allowsVibration: Bool, ringsSystemAlarm: Bool) -> TimeInterval {
+        guard configured > 0, kind != .verylow, vibrates, soundFileName != "", allowsVibration, !ringsSystemAlarm else { return 0 }
+        return TimeInterval(configured)
+    }
+
+    /// The second notification of an alarm that is not played by the app: it brings the sound.
+    static func delayedSoundIdentifier(for kind: AlertKind) -> String {
+        kind.notificationIdentifier() + ".delayedSound"
+    }
+
+    static func isNotification(_ identifier: String, of kind: AlertKind) -> Bool {
+        identifier == kind.notificationIdentifier() || identifier == delayedSoundIdentifier(for: kind)
+    }
+}
+
+// MARK: - Alarm again only after recovery
+
+/// Once a Low or High alarm is answered, it stays quiet until glucose is back past its value by the margin of
+/// `AlertKind.episodeIsResolved`. Urgent Low always repeats after its snooze.
+///
+/// `episodes` holds, per answered alarm (raw value), the time of the last reading of its episode.
+enum AlarmRearmPolicy {
+    /// Readings further apart than this end an episode: nobody knows what happened in between.
+    static let maximumGap: TimeInterval = 30 * 60
+
+    /// The alarms an answer to `kind` quietens: itself and the weaker alarm of the same direction.
+    static func quietedKinds(answering kind: AlertKind) -> [AlertKind] {
+        switch kind {
+        case .low, .verylow: return [.low]
+        case .high: return [.high]
+        case .veryhigh: return [.veryhigh, .high]
+        case .persistentHigh: return [.persistentHigh]
+        default: return []
+        }
+    }
+
+    /// Whether glucose has left the zone of `kind` far enough to end its episode.
+    static func isOver(kind: AlertKind, valueMgDl: Double, thresholdMgDl: Double) -> Bool {
+        let level: AlertKind = kind == .persistentHigh ? .high : kind
+        return AlertKind.episodeIsResolved(kind: level, valueMgDl: valueMgDl, thresholdMgDl: thresholdMgDl) ?? true
+    }
+
+    /// The answered episodes after `kind` was answered, with `valueMgDl` at `date` the latest reading. An alarm whose
+    /// zone glucose has already left gets no episode.
+    static func answering(_ kind: AlertKind, valueMgDl: Double, date: Date, thresholdMgDl: (AlertKind) -> Double,
+                          in episodes: [String: Double]) -> [String: Double] {
+        var episodes = episodes
+        for quieted in quietedKinds(answering: kind) where !isOver(kind: quieted, valueMgDl: valueMgDl, thresholdMgDl: thresholdMgDl(quieted)) {
+            episodes[String(quieted.rawValue)] = date.timeIntervalSince1970
+        }
+        return episodes
+    }
+
+    /// Whether the alarm of `kind` stays quiet for this reading, and the episodes after it.
+    static func evaluate(_ kind: AlertKind, valueMgDl: Double, thresholdMgDl: Double, date: Date,
+                         in episodes: [String: Double]) -> (quiet: Bool, episodes: [String: Double]) {
+        var episodes = episodes
+        let key = String(kind.rawValue)
+        guard let last = episodes[key] else { return (false, episodes) }
+        if date.timeIntervalSince1970 - last > maximumGap || isOver(kind: kind, valueMgDl: valueMgDl, thresholdMgDl: thresholdMgDl) {
+            episodes[key] = nil
+            return (false, episodes)
+        }
+        episodes[key] = max(last, date.timeIntervalSince1970)
+        return (true, episodes)
+    }
+}
+
+// MARK: - Test alarm
+
+/// "Test alarm" in an alarm's schedule: the alarm arrives as a real one does, and nothing is snoozed or recorded.
+enum AlarmTestPolicy {
+    /// Marks the content of a test notification.
+    static let userInfoKey = "testAlarm"
+    static let identifierPrefix = "testAlarm."
+    /// The "lock the phone" test waits this long.
+    static let delaySeconds: TimeInterval = 10
+    /// The sound of a test stops by itself, even for an alarm type that repeats until answered.
+    static let maximumSoundSeconds: TimeInterval = 30
+
+    static func identifier(for kind: AlertKind) -> String {
+        identifierPrefix + String(kind.rawValue)
+    }
+
+    /// The second notification of a test that vibrates first.
+    static func delayedSoundIdentifier(for kind: AlertKind) -> String {
+        identifier(for: kind) + ".delayedSound"
+    }
+
+    /// The alarm a test notification stands for, nil for every other notification.
+    static func kind(of identifier: String) -> AlertKind? {
+        AlertKind.allCases.first { identifier == self.identifier(for: $0) || identifier == delayedSoundIdentifier(for: $0) }
+    }
+
+    /// What the test says: the alarm's own title, marked as a test.
+    static func title(_ alarmTitle: String, marker: String) -> String {
+        marker + ": " + alarmTitle.trimmingCharacters(in: .whitespaces)
+    }
+}
+
 // MARK: - Alarms that ring through Silent mode
 
 /// Which alarms may also ring as an iOS system alarm (AlarmKit, iOS 26 and later), which the silent switch and a Focus
@@ -1680,9 +1810,9 @@ enum SystemAlarmPolicy {
     }
 
     /// The sound iOS is asked to play for an alarm type's sound file: one of the app's .caf files, else nil for the
-    /// system's alarm sound (AlarmKit is reported not to play .aif files).
+    /// system's alarm sound (AlarmKit is reported not to play .aif files, nor sounds imported into Library/Sounds).
     static func soundFileName(_ fileName: String?) -> String? {
-        guard let fileName, fileName.hasSuffix(".caf") else { return nil }
+        guard let fileName, fileName.hasSuffix(".caf"), !CustomAlarmSounds.isCustom(fileName: fileName) else { return nil }
         return fileName
     }
 
