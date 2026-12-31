@@ -288,6 +288,18 @@ which every target compiles; `experimentalGlucosePalette` is mirrored to the app
 a change posts `.glucoseColoursDidChange`; **a new place that colours a reading must ask the palette**); date jump
 (`GlucoseChartScrollCoordinator.jump(to:)`) and a quick log button on the Home chart; undo after deleting a treatment (`TreatmentDeletion` in
 `TreatmentsViewModel.swift`; a new deletion path should report one). All on by default.
+IOB and COB capsules at "now" (mock-up 5, the owner's choice; `docs/user-guide/features.md` "IOB and COB on Home";
+**uncompiled, never seen on a phone**): the grey IOB/COB panel above the Home chart, `ActiveInsulinCard` and
+`InsulinActivityLegend` are gone. `RootHomeMainChartView.nowTherapy` (`RootHomeNowTherapy`) feeds `ChartNowMarker`
+(`RootHomeChartViews.swift`) through `GlucoseChartView.nowMarker(at:content:)`, which gives the plot, the curve heights
+on the line and the rects the capsules must keep clear. The pure `GlucoseChartNowMarker` (`GlucoseChartView.swift`)
+places the capsules and picks the IOB: the insulin curves when the experimental insulins are on and no pump, AID or
+main phone owns IOB (the owner picked 2.9 from NovoRapid's curve over the general model's 3.79), else what the panel
+showed. A tap opens the insulin list, `TherapyMetricDetailsView` or the AID status. The row above the chart stays only
+for pump/AID status. The general ten-hour model still feeds the watch, Live Activity, glucose notification, Outbound
+`{iob}` and the landscape chart (the owner decides whether to change them; Nightscout uploads already use the curves).
+Test numbers: `tools/chart_now_marker_reference.py` (`GlucoseChartNowMarkerTests`).
+
 Adaptive prediction (`xDrip/Managers/Therapy/AdaptiveGlucoseForecast.swift`): JugglucoNG
 `AdaptiveGlucoseForecast` + `AdaptivePredictionStore`; model JSON in UserDefaults
 (`experimentalAdaptiveForecastModel`), daily refit on a private-queue context over 29 days of

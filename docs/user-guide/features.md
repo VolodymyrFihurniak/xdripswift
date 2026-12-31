@@ -83,10 +83,25 @@ webhook is one such reading, so a server that keeps the last one can be followed
 alone or inside the `message`, `text` or `body` fields of a JSON answer.
 
 If the answer also carries the sender's insulin on board (`iob`, and optionally `cob`, with its own
-`timestamp`), and this phone has no treatments of its own, **Home** shows it as **Remote IOB/COB**
+`timestamp`), and this phone has no treatments of its own, the **Home** capsules show it with an antenna icon
 while it is under 15 minutes old. Other entries in an answer are not imported.
 
 Never tried with a real server or device.
+
+## IOB and COB on Home
+
+Insulin and carbs still on board are two small capsules on the main chart, left of a thin line at "now" (the newest
+reading, or the present time when the reading is over 10 minutes old): a blue drop for insulin and an orange triangle
+for carbs. The dots on the line sit on the insulin and carb curves. They replace the IOB and COB panel above the chart.
+
+- With **Show insulin activity on the chart** on (**Settings → Experimental features → Treatments and devices →
+  Insulins**), the blue number is the insulin left on its own curves (rapid insulins). The blue area on the chart shows how fast the
+  insulin acts, so its height is not this number. A tap lists every insulin with eIOB and the basal insulin.
+- Otherwise it is xDrip's IOB estimate, and a tap shows how it was worked out. A pump or AID system's numbers open its
+  status, which also keeps its row above the chart.
+- The capsules move up to keep readings, treatments and the forecast visible. Scrolled back, they show the values of
+  that moment, dimmed. The chart cursor hides them while it shows its own card.
+- With **Therapy Summary** off (**Settings → Home Screen**), only the insulin-curve capsule shows.
 
 ## Treatments
 

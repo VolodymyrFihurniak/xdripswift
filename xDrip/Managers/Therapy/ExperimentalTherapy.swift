@@ -3478,7 +3478,8 @@ enum ExperimentalChartInputs {
     }
 
     static func plots(chartState: GlucoseChartState, dataStart: Date, dataEnd: Date, showsInsulin: Bool,
-                      defaults: UserDefaults = .standard, now: Date = Date()) async -> GlucoseChartExperimentalPlots {
+                      computesOnBoard: Bool = false, defaults: UserDefaults = .standard,
+                      now: Date = Date()) async -> GlucoseChartExperimentalPlots {
         var plots = GlucoseChartExperimentalPlots()
         plots.drawsGlucoseAsLine = defaults.experimentalGlucoseChartStyle == .line
         if defaults.experimentalUncertaintyRibbonEnabled {
@@ -3503,14 +3504,16 @@ enum ExperimentalChartInputs {
         let atPresent = chartState.endDate.timeIntervalSince(now) > -ConstantsGlucoseChartSwiftUI.experimentalPredictionPresentTolerance
         let wantsPrediction = defaults.experimentalPredictionEnabled && atPresent
         let wantsInsulin = defaults.experimentalInsulinsEnabled && showsInsulin
+        // What is left of each insulin now, for the IOB capsule, with or without the curves.
+        let wantsOnBoard = defaults.experimentalInsulinsEnabled && (showsInsulin || computesOnBoard)
         let wantsHint = defaults.experimentalDoseHintsEnabled && showsInsulin && atPresent
         // A pump or AID system owns insulin on board: the logged treatments would not be the whole story.
         let wantsUncovered = defaults.experimentalUncoveredInsulinWarning && showsInsulin && atPresent
             && defaults.dataFlowPolicy.externalIOBSource == nil
-        guard wantsPrediction || wantsInsulin || wantsHint || wantsUncovered else { return plots }
+        guard wantsPrediction || wantsOnBoard || wantsHint || wantsUncovered else { return plots }
 
         let futureEnd = now.addingTimeInterval(TimeInterval(model.horizonMinutes * 60))
-        let lookBack = max(ExperimentalPredictionModel.lookBack, wantsInsulin ? insulinLookBack(basal: model.basalInsulin) : 0)
+        let lookBack = max(ExperimentalPredictionModel.lookBack, wantsOnBoard ? insulinLookBack(basal: model.basalInsulin) : 0)
         let fetchStart = min(dataStart, now).addingTimeInterval(-lookBack)
         guard let treatments = await TherapyMetricsManager.shared.experimentalTreatments(from: fetchStart, to: max(dataEnd, futureEnd)) else { return plots }
 
@@ -3585,7 +3588,9 @@ enum ExperimentalChartInputs {
                     },
                     countsTowardIOB: layer.insulin.countsTowardPrediction)
             }
-            // What is left of every insulin now, whatever window the chart shows.
+        }
+        if wantsOnBoard {
+            // Whatever window the chart shows.
             plots.onBoardNow = InsulinActivityStack.onBoard(treatments: treatments, at: now, bolusDefault: model.bolusInsulin,
                                                             basalDefault: model.basalInsulin, bodyWeightKg: model.bodyWeightKg)
                 .map { onBoard($0) }

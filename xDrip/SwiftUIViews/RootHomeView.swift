@@ -501,7 +501,7 @@ struct RootHomeView: View {
                 glucoseStatusRow
 
                 if showsTherapyRow(loop) {
-                    RootHomeLoopView(state: loop, actions: actions)
+                    RootHomeLoopView(state: statusOnly(loop), actions: actions)
                 }
 
                 expandableMainChart(showsExpansionButton: false)
@@ -685,7 +685,7 @@ struct RootHomeView: View {
             glucoseStatusRow(spacing: pumpGlucoseSpacing)
 
             if showsTherapyRow(loop) {
-                RootHomeLoopView(state: loop, actions: actions)
+                RootHomeLoopView(state: statusOnly(loop), actions: actions)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -788,6 +788,7 @@ struct RootHomeView: View {
             selectedRange: $selectedRange,
             showsTreatments: showsTreatments,
             allowsTherapyCharts: !state.isScreenLocked,
+            nowTherapy: showsTreatments && !state.usesScreenLockNightLayout ? nowTherapy : nil,
             chartState: chartState,
             isLoading: isLoadingChart,
             scrollCoordinator: scrollCoordinator,
@@ -1052,8 +1053,23 @@ struct RootHomeView: View {
         showTreatments && showTherapySummary && state.visibility.showsPump
     }
 
+    /// The row above the chart is left for the pump or AID status only: IOB and COB are capsules on the chart.
     private func showsTherapyRow(_ loop: RootHomeLoopState) -> Bool {
-        showTreatments && showTherapySummary && !state.usesScreenLockNightLayout && (loop.showsIOB || loop.showsCOB || loop.showsAIDStatus)
+        showTreatments && showTherapySummary && !state.usesScreenLockNightLayout && loop.showsAIDStatus
+    }
+
+    private func statusOnly(_ loop: RootHomeLoopState) -> RootHomeLoopState {
+        var loop = loop
+        loop.showsIOB = false
+        loop.showsCOB = false
+        return loop
+    }
+
+    /// IOB and COB for the capsules at "now" on the main chart.
+    private var nowTherapy: RootHomeNowTherapy {
+        RootHomeNowTherapy(loop: loopDisplayState,
+                           referenceDate: scrollCoordinator.isShowingCurrentTimeRange ? nil : historicalReferenceDate,
+                           showsSummary: showTherapySummary, showAIDStatus: actions.showAIDStatus)
     }
 
     private var loopDisplayState: RootHomeLoopState {
