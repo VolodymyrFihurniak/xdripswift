@@ -707,6 +707,8 @@ struct SettingsGroupedRow {
     let id: String
     let title: String
     var isVisible: Bool = true
+    /// Asked at every reload, unlike `isVisible`: false hides a row the current source or sensor cannot use.
+    var isRelevant: (() -> Bool)? = nil
     var isEnabled: (() -> Bool)? = nil
     var detail: (() -> String?)? = nil
     var detailColor: (() -> Color?)? = nil
@@ -920,6 +922,11 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                 SettingsGroupedRow(
                     id: "sharingServices.dexcomShare",
                     title: Texts_SettingsView.sectionTitleDexcomShareUpload,
+                    // Set up means switched on or a receiver serial number: the account is shared with Share follower mode.
+                    isRelevant: {
+                        uploadDefaults.settingsRelevance.showsDexcomShareUpload(
+                            isSetUp: uploadDefaults.uploadReadingstoDexcomShare || uploadDefaults.dexcomShareUploadSerialNumber?.isEmpty == false)
+                    },
                     detail: {
                         guard uploadDefaults.uploadReadingstoDexcomShare else { return nil }
                         return Texts_Common.enabled
@@ -1158,6 +1165,7 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                 detailIndicator: row.detailIndicator?(),
                 accessory: .disclosure,
                 isEnabled: row.isEnabled?() ?? true,
+                isVisible: row.isRelevant?() ?? true,
                 action: .settingsScreen(row.settingsScreen)
             )
         }

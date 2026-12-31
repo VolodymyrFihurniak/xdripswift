@@ -28,6 +28,12 @@ extension SettingsViewGroupedSettingsViewModel {
                 SettingsGroupedRow(
                     id: "experimental.trend",
                     title: ExperimentalTexts.text("trendGroup", "Trend"),
+                    isRelevant: {
+                        // The trend engine reads the history of this phone's own sensor, whichever it is.
+                        let defaults = UserDefaults.standard
+                        return defaults.settingsRelevance.showsOwnSensorSettings
+                            || defaults.experimentalTrendEngine || defaults.experimentalTrendEngineCausalFilter
+                    },
                     detail: { UserDefaults.standard.experimentalTrendEngine ? Texts_Common.on : Texts_Common.off },
                     settingsScreen: { ExperimentalSettingsViewModel.trendScreen }
                 ),
@@ -430,7 +436,10 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             return [Self.chartStyleRow(), Self.chartCursorRow(), Self.chartExtremesRow(), Self.chartEventMarksRow(), Self.chartDateJumpRow(),
                     Self.homeQuickLogRow(), Self.glucoseColoursRow()]
         case .chartRibbon:
-            return [Self.uncertaintyRibbonRow()]
+            var ribbonRow = Self.uncertaintyRibbonRow()
+            // The switch is on by default, so being on does not mean it was set up.
+            ribbonRow.isVisible = defaults.settingsRelevance.showsSibionicsSetting(isSetUp: false)
+            return [ribbonRow]
         case .homeSensor:
             return [Self.sensorDayCounterRow()]
         case .trend:
@@ -571,7 +580,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                 SettingsRow(id: "experimental.nightscoutIob.follow", title: ExperimentalTexts.text("nightscoutIobFollow", "Show the main phone's IOB and COB"),
                             control: .toggle(isOn: { UserDefaults.standard.experimentalNightscoutIobFollow },
                                              setIsOn: { UserDefaults.standard.experimentalNightscoutIobFollow = $0 }),
-                            isEnabled: policy.importsGlucoseFromNightscout && !policy.importsStatusFromNightscout)
+                            isEnabled: policy.importsGlucoseFromNightscout && !policy.importsStatusFromNightscout,
+                            isVisible: defaults.settingsRelevance.showsRemoteIob(isSetUp: defaults.experimentalNightscoutIobFollow))
             ]
         case .predictionAccuracy:
             return [
@@ -612,7 +622,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                 let choices = MeterCalibrationMode.allCases
                                 guard choices.indices.contains(index) else { return }
                                 MeterCalibrationStore.setMode(choices[index])
-                            }))
+                            }),
+                            isVisible: defaults.settingsRelevance.showsMeterCalibration(isSetUp: MeterCalibrationStore.mode() != .off))
             ]
         case .journalCalibration:
             return [
@@ -1041,8 +1052,10 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             return ExperimentalTexts.text("accuracyFooter", "Keeps the forecast every five minutes for 14 days and compares it with the glucose that followed. If the forecast is often worse than assuming no change, or runs high or low, adjust sensitivity, carb ratio or absorption.")
                 + "\n\n" + ExperimentalTexts.text("predictionRangeFooter", "Show likely range draws a faint band around the forecast: where glucose ended up eight times in ten after this kind of forecast, from the recorded errors at 15, 30, 60 and 120 minutes (beyond two hours it keeps widening as an estimate). It appears once every horizon has at least 36 compared forecasts and is updated every hour.")
         case .nightscoutIob:
-            return ExperimentalTexts.text("nightscoutIobFooter", "Upload sends the insulin on board (IOB), how much of it is acting now (eIOB) and the carbs on board (COB) every five minutes while insulin is on board or a value changes, and every ten minutes while everything is zero. They come from the treatments logged on this phone and its insulin curves, only while a rapid insulin dose of the last 24 hours is logged. Not available while xDrip follows an AID's status from Nightscout.")
-                + "\n\n" + ExperimentalTexts.text("nightscoutIobFollowFooter", "Show the main phone's IOB and COB is for a phone that follows Nightscout and has no treatments of its own to work them out from. It shows the newest upload that is under 15 minutes old, labelled Remote, on the Home screen only. A phone that has its own treatments keeps its own numbers, and remote and local values are never shown together.")
+            let defaults = UserDefaults.standard
+            let upload = ExperimentalTexts.text("nightscoutIobFooter", "Upload sends the insulin on board (IOB), how much of it is acting now (eIOB) and the carbs on board (COB) every five minutes while insulin is on board or a value changes, and every ten minutes while everything is zero. They come from the treatments logged on this phone and its insulin curves, only while a rapid insulin dose of the last 24 hours is logged. Not available while xDrip follows an AID's status from Nightscout.")
+            guard defaults.settingsRelevance.showsRemoteIob(isSetUp: defaults.experimentalNightscoutIobFollow) else { return upload }
+            return upload + "\n\n" + ExperimentalTexts.text("nightscoutIobFollowFooter", "Show the main phone's IOB and COB is for a phone that follows Nightscout and has no treatments of its own to work them out from. It shows the newest upload that is under 15 minutes old, labelled Remote, on the Home screen only. A phone that has its own treatments keeps its own numbers, and remote and local values are never shown together.")
         case .restricted, .pens, .meters, .glucoMen, .foodPhoto: return nil
         case .journalCalibration:
             return ExperimentalTexts.text("journalCalibration.footer", "A new blood glucose check in the journal opens the calibration prompt with its value.")

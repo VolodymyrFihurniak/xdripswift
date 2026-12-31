@@ -168,7 +168,17 @@ public enum AlertKind: Int, CaseIterable {
         kinds.append(.phonebatterylow)
         return kinds
     }
-    
+
+    /// The alarms Settings and Snooze list: `visibleAlertKinds` without those that cannot fire for the current source.
+    static func settingsAlertKinds(hasActiveSensor: Bool, defaults: UserDefaults = .standard) -> [AlertKind] {
+        let relevance = defaults.settingsRelevance
+        let importsAIDStatus = defaults.dataFlowPolicy.importsStatusFromNightscout
+        let receivedBattery = batteryAlertKind(for: defaults.transmitterBatteryInfo)
+        return visibleAlertKinds(for: relevance.cgmTransmitterType).filter {
+            relevance.showsAlarm($0, importsAIDStatus: importsAIDStatus, hasActiveSensor: hasActiveSensor, receivedBattery: receivedBattery)
+        }
+    }
+
     /// if true, then this type of alert will (if raised) create an immediate notification which will have the current reading as text - simply means there's no need to create an additional notification with the current reading
     func createsImmediateNotificationWithBGReading() -> Bool {
         switch self {

@@ -5275,3 +5275,118 @@ final class TreatmentUndoStateTests: XCTestCase {
         XCTAssertEqual(editor.deletion, TreatmentDeletion(objectID: entry.objectID, wasUploaded: false))
     }
 }
+
+/// `SettingsRelevance`: Settings hides what the current source and sensor cannot use.
+final class SettingsRelevanceTests: XCTestCase {
+    private func relevance(isMaster: Bool = true, source: FollowerDataSourceType = .nightscout,
+                           sensor: CGMTransmitterType?, showsEverything: Bool = false) -> SettingsRelevance {
+        SettingsRelevance(isMaster: isMaster, followerDataSource: source, cgmTransmitterType: sensor, showsEverything: showsEverything)
+    }
+
+    func testSensorSettingsFollowTheSensor() {
+        let sibionics = relevance(sensor: .sibionics2)
+        XCTAssertTrue(sibionics.showsSibionicsSetting(isSetUp: false))
+        XCTAssertTrue(sibionics.showsMeterCalibration(isSetUp: false))
+        XCTAssertFalse(sibionics.showsDexcomShareUpload(isSetUp: false))
+
+        let dexcom = relevance(sensor: .dexcomG7)
+        XCTAssertTrue(dexcom.showsDexcomShareUpload(isSetUp: false))
+        XCTAssertFalse(dexcom.showsSibionicsSetting(isSetUp: false))
+        XCTAssertFalse(dexcom.showsMeterCalibration(isSetUp: false))
+
+        let noSensor = relevance(sensor: nil)
+        XCTAssertFalse(noSensor.showsDexcomShareUpload(isSetUp: false))
+        XCTAssertTrue(noSensor.showsDexcomShareUpload(isSetUp: true))
+        XCTAssertTrue(noSensor.showsSibionicsSetting(isSetUp: true))
+        XCTAssertTrue(noSensor.showsMeterCalibration(isSetUp: true))
+    }
+
+    func testFollowerIgnoresTheLastSensorAndShowAdvancedShowsEverything() {
+        let follower = relevance(isMaster: false, sensor: .sibionics2)
+        XCTAssertNil(follower.sensor)
+        XCTAssertFalse(follower.showsSibionicsSetting(isSetUp: false))
+        XCTAssertFalse(follower.showsOwnSensorSettings)
+        XCTAssertFalse(follower.showsNightscoutGlucoseUpload)
+        XCTAssertTrue(follower.showsRemoteIob(isSetUp: false))
+        XCTAssertTrue(relevance(isMaster: false, source: .libreLinkUp, sensor: nil).showsNightscoutGlucoseUpload)
+        XCTAssertFalse(relevance(isMaster: false, source: .libreLinkUp, sensor: nil).showsRemoteIob(isSetUp: false))
+        XCTAssertFalse(relevance(sensor: .dexcom).showsRemoteIob(isSetUp: false))
+
+        let everything = relevance(isMaster: false, sensor: nil, showsEverything: true)
+        XCTAssertTrue(everything.showsDexcomShareUpload(isSetUp: false))
+        XCTAssertTrue(everything.showsSibionicsSetting(isSetUp: false))
+        XCTAssertTrue(everything.showsMeterCalibration(isSetUp: false))
+        XCTAssertTrue(everything.showsOwnSensorSettings)
+        XCTAssertTrue(everything.showsNightscoutGlucoseUpload)
+        XCTAssertTrue(everything.showsAlarm(.notlooping, importsAIDStatus: false, hasActiveSensor: false, receivedBattery: nil))
+    }
+
+    func testAlarmsThatCannotFireAreLeftOut() {
+        let master = relevance(sensor: .sibionics2)
+        let follower = relevance(isMaster: false, sensor: .sibionics2)
+        func shows(_ relevance: SettingsRelevance, _ kind: AlertKind, aid: Bool = false, activeSensor: Bool = false,
+                   battery: AlertKind? = nil) -> Bool {
+            relevance.showsAlarm(kind, importsAIDStatus: aid, hasActiveSensor: activeSensor, receivedBattery: battery)
+        }
+        XCTAssertTrue(shows(master, .sensorTransmitterFailure))
+        XCTAssertTrue(shows(master, .calibration))
+        XCTAssertTrue(shows(master, .batterylow))
+        XCTAssertFalse(shows(master, .notlooping))
+        XCTAssertFalse(shows(follower, .sensorTransmitterFailure))
+        XCTAssertFalse(shows(follower, .calibration))
+        XCTAssertTrue(shows(follower, .calibration, activeSensor: true))
+        XCTAssertFalse(shows(follower, .batterylow))
+        XCTAssertTrue(shows(follower, .batterylow, battery: .batterylow))
+        XCTAssertTrue(shows(follower, .notlooping, aid: true))
+        XCTAssertTrue(shows(follower, .low))
+        XCTAssertTrue(shows(follower, .missedreading))
+        XCTAssertTrue(shows(follower, .phonebatterylow))
+    }
+
+    func testAlarmListReadsTheStoredSettings() throws {
+        let suite = "SettingsRelevanceTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.cgmTransmitterTypeAsString = CGMTransmitterType.sibionics2.rawValue
+
+        let master = AlertKind.settingsAlertKinds(hasActiveSensor: false, defaults: defaults)
+        XCTAssertTrue(master.contains(.sensorTransmitterFailure))
+        XCTAssertTrue(master.contains(.batterylow))
+        XCTAssertFalse(master.contains(.notlooping))
+
+        defaults.isMaster = false
+        let follower = AlertKind.settingsAlertKinds(hasActiveSensor: false, defaults: defaults)
+        XCTAssertFalse(follower.contains(.sensorTransmitterFailure))
+        XCTAssertFalse(follower.contains(.calibration))
+        XCTAssertFalse(follower.contains(.batterylow))
+        XCTAssertTrue(follower.contains(.low))
+
+        defaults.transmitterBatteryInfo = .percentage(percentage: 20)
+        XCTAssertTrue(AlertKind.settingsAlertKinds(hasActiveSensor: false, defaults: defaults).contains(.batterylow))
+    }
+
+    @MainActor
+    func testDexcomShareRowFollowsTheSensor() throws {
+        let suite = "SettingsRelevanceRowTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func isShown() -> Bool? {
+            SettingsViewGroupedSettingsViewModel.sharingAndServices(uploadDefaults: defaults)
+                .settingsRows(sectionID: 0).first { $0.id == "sharingServices.dexcomShare" }?.isVisible
+        }
+        defaults.cgmTransmitterTypeAsString = CGMTransmitterType.sibionics2.rawValue
+        XCTAssertEqual(isShown(), false)
+        defaults.dexcomShareUploadSerialNumber = "AB12345678"
+        XCTAssertEqual(isShown(), true)
+        defaults.dexcomShareUploadSerialNumber = nil
+        defaults.cgmTransmitterTypeAsString = CGMTransmitterType.dexcom.rawValue
+        XCTAssertEqual(isShown(), true)
+        // A Share follower has the account but cannot upload.
+        defaults.isMaster = false
+        defaults.followerDataSourceType = .dexcomShare
+        defaults.dexcomShareAccountName = "test-account"
+        XCTAssertEqual(isShown(), false)
+    }
+}

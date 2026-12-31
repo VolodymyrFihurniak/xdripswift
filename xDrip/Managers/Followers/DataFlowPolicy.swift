@@ -229,3 +229,72 @@ struct DataFlowPolicy {
         return nightscoutEnabled ? .nightscout : .none
     }
 }
+
+// MARK: - Settings relevance
+
+/// Which settings can do anything for the current source and sensor. Settings hides the others.
+///
+/// Glucy's rule: a setting is shown while it applies, or once it is set up, so whatever is already on
+/// can still be turned off. Show Advanced shows everything again.
+struct SettingsRelevance {
+    let isMaster: Bool
+    let followerDataSource: FollowerDataSourceType
+    /// The configured CGM. Follower mode keeps the last master value, so read `sensor` instead.
+    let cgmTransmitterType: CGMTransmitterType?
+    /// Show Advanced is on.
+    let showsEverything: Bool
+
+    /// The sensor this phone reads itself.
+    var sensor: CGMTransmitterType? { isMaster ? cgmTransmitterType : nil }
+
+    /// Sensor noise and sensor health come from the readings of this phone's own sensor.
+    var showsOwnSensorSettings: Bool { showsEverything || isMaster }
+
+    /// A Nightscout follower never writes glucose back to Nightscout.
+    var showsNightscoutGlucoseUpload: Bool { showsEverything || isMaster || followerDataSource != .nightscout }
+
+    /// Dexcom Share upload, which needs master mode, is offered for a Dexcom sensor.
+    func showsDexcomShareUpload(isSetUp: Bool) -> Bool {
+        showsEverything || isSetUp || sensor == .dexcom || sensor == .dexcomG7
+    }
+
+    /// The uncertainty ribbon of Sibionics Adaptive V2.
+    func showsSibionicsSetting(isSetUp: Bool) -> Bool {
+        showsEverything || isSetUp || sensor == .sibionics2
+    }
+
+    /// Meter readings calibrate only the sensors that deliver their own value.
+    func showsMeterCalibration(isSetUp: Bool) -> Bool {
+        showsEverything || isSetUp || sensor.map(MeterCalibration.supports) == true
+    }
+
+    /// Only a Nightscout follower can show the main phone's IOB and COB.
+    func showsRemoteIob(isSetUp: Bool) -> Bool {
+        showsEverything || isSetUp || (!isMaster && followerDataSource == .nightscout)
+    }
+
+    /// False for an alarm that has no way to fire for this source.
+    /// - receivedBattery: the alarm of the last transmitter battery value, which stays after a switch to follower mode.
+    func showsAlarm(_ kind: AlertKind, importsAIDStatus: Bool, hasActiveSensor: Bool, receivedBattery: AlertKind?) -> Bool {
+        if showsEverything { return true }
+        switch kind {
+        case .sensorTransmitterFailure:
+            return isMaster
+        case .calibration:
+            return isMaster || hasActiveSensor
+        case .notlooping:
+            return importsAIDStatus
+        case .batterylow, .dexcomG5BatteryLow, .dexcomG7BatteryLow:
+            return isMaster || kind == receivedBattery
+        default:
+            return true
+        }
+    }
+}
+
+extension UserDefaults {
+    var settingsRelevance: SettingsRelevance {
+        SettingsRelevance(isMaster: isMaster, followerDataSource: followerDataSourceType,
+                          cgmTransmitterType: cgmTransmitterType, showsEverything: showDeveloperSettings)
+    }
+}

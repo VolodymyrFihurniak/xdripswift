@@ -103,13 +103,13 @@ struct SettingsViewAlertSettingsViewModel:SettingsViewModelProtocol {
                 nativeSettingsRow(id: "alerts.rearmAfterRecovery", index: Setting.rearmAfterRecovery.rawValue, sectionID: sectionID)
             ]
         case .sensorHealth:
-            return [
-                nativeSettingsRow(
-                    id: "alerts.sensorHealthNotifications",
-                    index: Setting.sensorHealthNotifications.rawValue,
-                    sectionID: sectionID
-                )
-            ]
+            var healthRow = nativeSettingsRow(
+                id: "alerts.sensorHealthNotifications",
+                index: Setting.sensorHealthNotifications.rawValue,
+                sectionID: sectionID
+            )
+            healthRow.isVisible = UserDefaults.standard.settingsRelevance.showsOwnSensorSettings
+            return [healthRow]
         case .volumeTests:
             return [
                 volumeTestRow(id: "alerts.volumeTestiOSSound", index: Setting.volumeTestiOSSound.rawValue, sectionID: sectionID, symbolName: "bell"),

@@ -4,6 +4,22 @@ Features this fork adds on top of xDrip4iOS. Everything that sends data elsewher
 set it up, except where noted. Many features have not been tried on real hardware or services; the
 linked page says what is unverified.
 
+## Settings shown for your sensor
+
+Settings hides what your sensor or follower source cannot use. A hidden setting comes back with the
+right sensor, and all of them show while **Settings → Advanced Settings → Show Advanced** is on.
+
+| Setting | Shown |
+| --- | --- |
+| **Sharing and Services → Dexcom Share** | in master mode with a Dexcom sensor, or once the upload is on or has a receiver serial number |
+| **Experimental features → Trend (Sibionics)** | in master mode with Sibionics 1 or 2, or while the trend engine is on |
+| **Experimental features → Chart and Home → Likely range around readings** | in master mode with Sibionics 1 or 2 |
+| **Calibrate from meter readings** | in master mode with Sibionics, GS3 China, iCan, AiDex, Anytime, Ottai or CareSens Air, or while it is on |
+| **Show the main phone's IOB and COB** | when following Nightscout, or while it is on |
+| **Nightscout → Upload Options → Upload Every Reading** | everywhere except when following Nightscout |
+| **Sensor Noise** (chart setting), sensor health notifications | in master mode |
+| Alarms for sensor failure, calibration, transmitter battery and not looping | when the alarm can fire: a follower has no sensor or transmitter, and not looping needs an AID follow type |
+
 ## Alarms and reminders
 
 Under **Settings → Alerts and Notifications**.
