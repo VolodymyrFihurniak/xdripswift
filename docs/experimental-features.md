@@ -337,7 +337,11 @@ per kilogram use the study's reference dose (see Body weight under Glucose predi
 - On the chart, a basal injection sits on the bolus row and is moved sideways when a bolus
   marker would cover it. The treatment editor and the Treatments filters list basal right
   after bolus.
-- The IOB/COB numbers and curves of the Treatments settings are unchanged.
+- With the insulin layers on, xDrip's own IOB follows these curves everywhere: the Apple Watch, Live
+  Activity, glucose notification, Outbound API `{iob}` and the landscape chart show the capsule's
+  number. NPH and regular insulin count in it, long-acting basal insulin does not. The insulin type of
+  the Treatments settings then only picks the curve of a dose that names no insulin, until a bolus
+  insulin is chosen here. A pump's or AID system's IOB, and COB, are unchanged.
 
 ### Custom insulins
 

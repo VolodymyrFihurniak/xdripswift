@@ -261,7 +261,8 @@ Drawn only on the Home main chart via `GlucoseChartView.experimentalPlots(_:)`; 
 it needs live in `GlucoseChartView.swift` because that file is also compiled into the widget,
 watch and notification extensions. A treatment's insulin is named in its `notes`
 (`InsulinProfile.matching(notes:)`); every per-dose choice must round-trip through its
-`shortName`. All off by default; IOB/COB is untouched. Also: `AlertKind.predictedLow` (raw 16),
+`shortName`. All off by default; COB is untouched, and IOB follows the curves only with the insulins on (see the IOB
+capsules below). Also: `AlertKind.predictedLow` (raw 16),
 prediction periods/body weight/protein-fat/intensity (notes tokens `P:20 F:15`, `intensity:light`),
 `TherapyParameterEstimator` (sensitivity / carb ratio suggestions from clean corrections and meals, per
 period, applied only on tap), `AlertKind.predictedHigh` (raw 17, `PredictedHighAlert`, JugglucoNG PRE_HIGH + `ForecastIobCoverage`),
@@ -300,8 +301,12 @@ on the line and the rects the capsules must keep clear. The pure `GlucoseChartNo
 places the capsules and picks the IOB: the insulin curves when the experimental insulins are on and no pump, AID or
 main phone owns IOB (the owner picked 2.9 from NovoRapid's curve over the general model's 3.79), else what the panel
 showed. A tap opens the insulin list, `TherapyMetricDetailsView` or the AID status. The row above the chart stays only
-for pump/AID status. The general ten-hour model still feeds the watch, Live Activity, glucose notification, Outbound
-`{iob}` and the landscape chart (the owner decides whether to change them; Nightscout uploads already use the curves).
+for pump/AID status. With the experimental insulins on, `TherapyMetricsManager` computes xDrip's own IOB on the curves too
+(owner: NovoRapid everywhere), so the watch, Live Activity, glucose notification, Outbound `{iob}`, the landscape chart and
+Home's IOB series carry the capsule's number: `insulinCurves()` / `curveIOB` = `ExperimentalDoseCalculator.insulinOnBoard`,
+`TherapyTreatment.notes` names the insulin, `.BasalInjection` entries are fetched only then (an insulin that counts, e.g.
+NPH), and `TherapyMetricState.number` rounds local IOB as the capsule does (Outbound keeps two decimals). The ten-hour model
+is left for the insulins off; a pump's, AID's or main phone's IOB is untouched. A new IOB consumer must go through the manager.
 Test numbers: `tools/chart_now_marker_reference.py` (`GlucoseChartNowMarkerTests`).
 
 Adaptive prediction (`xDrip/Managers/Therapy/AdaptiveGlucoseForecast.swift`): JugglucoNG

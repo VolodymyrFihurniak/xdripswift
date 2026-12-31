@@ -199,8 +199,8 @@ insulin its notes name, else to the default rapid or basal insulin of Experiment
 | `{name_today}` | units taken since midnight |
 
 Without a dose the first three are empty; the last two read `0`. The curve of each insulin is used for
-`{name_iob}`, so with a single insulin it can differ a little from `{iob}`, which is the value of the Home
-screen.
+`{name_iob}`. `{iob}` is the value of the Home screen: with the experimental insulins on it comes from the
+same curves, else from xDrip's ten-hour estimate, which can differ a little for a single insulin.
 
 Treatments are read only for a template that names them, so a message with none of these costs nothing
 extra. The standard webhook body and the InfluxDB points are unchanged: put a placeholder in a body template

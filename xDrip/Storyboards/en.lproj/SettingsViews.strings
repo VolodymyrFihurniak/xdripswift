@@ -601,6 +601,7 @@
 "experimental.insulinDefault" = "Default (%@)";
 "experimental.insulins" = "Insulins";
 "experimental.insulinsFooter" = "The chart shows how fast each insulin is working, in units per hour, stacked in its own colour along the bottom. A curve ends where its source stopped measuring; nothing is extrapolated.";
+"experimental.iobFromCurves" = "IOB follows the insulin curves (Experimental features > Treatments and devices > Insulins).";
 "experimental.customInsulins" = "Custom insulins";
 "experimental.customInsulinsFooter" = "They appear in the insulin pickers. A change also applies to doses already logged.";
 "experimental.customInsulinAdd" = "Add insulin";
