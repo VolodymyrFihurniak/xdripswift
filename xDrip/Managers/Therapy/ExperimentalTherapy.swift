@@ -4008,6 +4008,74 @@ enum MeterCalibrationStore {
     }
 }
 
+// MARK: - Journal blood glucose checks as calibrations
+
+extension Notification.Name {
+    /// Posted when the sheet that may have saved a blood glucose check in the journal has closed.
+    static let journalCalibrationCandidateAvailable = Notification.Name("journalCalibrationCandidateAvailable")
+}
+
+/// A blood glucose check typed or dictated into the journal, waiting for the app to offer a calibration with it.
+struct JournalCalibrationCandidate: Codable, Equatable {
+    let date: Date
+    let mgDl: Double
+}
+
+/// The journal's counterpart of the meter calibration: a blood glucose check entered by hand opens the calibration prompt with
+/// its value, and the person confirms. Glucy can also calibrate from journal entries by itself; this only offers. Off by default.
+enum JournalCalibration {
+    static let enabledKey = "experimentalJournalCalibrationOffer"
+    static let pendingKey = "experimentalJournalCalibrationPending"
+    /// A calibration is paired with the latest reading and stamped now, so an older check is not offered, as for the meter.
+    static let maximumAge = MeterCalibration.askWindow
+    /// A time this far ahead still counts as now.
+    static let futureTolerance: TimeInterval = 5 * 60
+    /// A calibration this recent with about the same value is this check, already entered as a calibration.
+    static let duplicateWindow: TimeInterval = 30 * 60
+    static let duplicateToleranceMgDl = 2.0
+
+    struct Context: Equatable {
+        var now: Date
+        /// The newest real calibration of the active sensor.
+        var lastCalibrationDate: Date?
+        var lastCalibrationMgDl: Double?
+    }
+
+    static func shouldOffer(_ candidate: JournalCalibrationCandidate, in context: Context) -> Bool {
+        let age = context.now.timeIntervalSince(candidate.date)
+        guard age <= maximumAge, age >= -futureTolerance, MeterCalibration.valueRange.contains(candidate.mgDl) else { return false }
+        guard let last = context.lastCalibrationDate else { return true }
+        guard min(candidate.date, context.now) > last else { return false }
+        if let lastMgDl = context.lastCalibrationMgDl, context.now.timeIntervalSince(last) <= duplicateWindow,
+           abs(lastMgDl - candidate.mgDl) <= duplicateToleranceMgDl {
+            return false
+        }
+        return true
+    }
+
+    /// Keeps a newly entered check until the app can offer it, unless a newer one waits. Does nothing while the offer is off.
+    static func record(date: Date, mgDl: Double, defaults: UserDefaults = .standard) {
+        guard defaults.bool(forKey: enabledKey), mgDl.isFinite else { return }
+        if let current = pending(defaults: defaults), current.date > date { return }
+        guard let data = try? JSONEncoder().encode(JournalCalibrationCandidate(date: date, mgDl: mgDl)) else { return }
+        defaults.set(data, forKey: pendingKey)
+    }
+
+    static func pending(defaults: UserDefaults = .standard) -> JournalCalibrationCandidate? {
+        defaults.data(forKey: pendingKey).flatMap { try? JSONDecoder().decode(JournalCalibrationCandidate.self, from: $0) }
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: pendingKey)
+    }
+
+    static func promptMessage(for candidate: JournalCalibrationCandidate, isMgDl: Bool) -> String {
+        String(format: ExperimentalTexts.text("journalCalibration.prompt", "From the journal: %@, measured at %@. Check the value before you confirm."),
+               candidate.mgDl.mgDlToMmolAndToString(mgDl: isMgDl),
+               candidate.date.formatted(date: .omitted, time: .shortened))
+    }
+}
+
 /// Finds, pairs and reads a Bluetooth glucose meter with its own CoreBluetooth central, separate
 /// from xDrip's CGM connections (JugglucoNG `MeterScanner` + `GlucoseMeterGatt`).
 @MainActor

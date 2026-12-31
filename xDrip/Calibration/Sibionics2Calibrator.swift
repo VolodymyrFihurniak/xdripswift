@@ -178,6 +178,40 @@ enum Sibionics2CalibrationValue {
         }
         return raw
     }
+
+    /// The calibrations the live pipeline uses for a reading at `time` (`createNewBgReading`). `calibrations` are oldest first and
+    /// without the switched-off and `NoCalibrator` rows. JugglucoNG weighs those of its history window and keeps the sensor's first
+    /// one; xDrip+ uses the newest one, however old it is.
+    static func applying(_ calibrations: [Calibration], at time: Date, profile: Sibionics2CalibrationProfile) -> [Calibration] {
+        let past = calibrations.filter { $0.timeStamp <= time }
+        let confident = past.filter { $0.sensorConfidence != 0 && $0.slopeConfidence != 0 }
+        let oldest = time.addingTimeInterval(-Double(profile.mode.calibrationHistoryDays) * 24 * 3600)
+        let window = past.filter { $0.timeStamp >= oldest }
+        guard profile.mode.jugglucoAlgorithm != nil else {
+            return confident.last.map { [$0] } ?? window
+        }
+        if let first = confident.first, !window.contains(where: { $0 === first }) { return [first] + window }
+        return window
+    }
+}
+
+/// The calibrations switched off on the calibration data screen. A switched-off calibration stays stored, so it can be switched
+/// on again, but no curve is fitted with it and no reading is evaluated with it. Kept in the defaults rather than in Core Data, so
+/// the data model does not change. `Calibration.id` survives a backup, and so does this set.
+enum CalibrationDisabledStore {
+    static let key = "disabledCalibrationIds"
+
+    static func ids(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: key) ?? [])
+    }
+
+    static func save(_ ids: Set<String>, defaults: UserDefaults = .standard) {
+        if ids.isEmpty {
+            defaults.removeObject(forKey: key)
+        } else {
+            defaults.set(ids.sorted(), forKey: key)
+        }
+    }
 }
 
 /// Recovers the factory readings left at zero by an older Sibionics calibration path.
@@ -196,7 +230,9 @@ enum Sibionics2ReadingRepair {
             calibrationRequest.predicate = NSPredicate(format: "sensor == %@", sensor)
             calibrationRequest.sortDescriptors = [NSSortDescriptor(key: "timeStamp", ascending: true)]
             guard let readings = try? context.fetch(request),
-                  let calibrations = try? context.fetch(calibrationRequest) else { return }
+                  let stored = try? context.fetch(calibrationRequest) else { return }
+            let disabled = CalibrationDisabledStore.ids()
+            let calibrations = stored.filter { !disabled.contains($0.id) }
 
             for reading in readings {
                 let eligible = calibrations.filter {
@@ -285,11 +321,14 @@ enum Sibionics2PersistedReadingReplay {
                 calibration.estimateRawAtTimeOfCalibration *= ratio
             }
             let calibrator = Sibionics2XDripCalibrator()
-            calibrator.recalculateStoredCalibrationCurves(calibrations, historyDays: mode.calibrationHistoryDays)
+            // Every row keeps its sensor values up to date, so a switched-off one can be switched on again; only the others apply.
+            let disabled = CalibrationDisabledStore.ids()
+            let applied = calibrations.filter { !disabled.contains($0.id) }
+            calibrator.recalculateStoredCalibrationCurves(applied, historyDays: mode.calibrationHistoryDays)
 
             var older = [BgReading]()
             for reading in readings where reading.rawData.isFinite && reading.rawData > 0 {
-                let eligible = calibrations.filter {
+                let eligible = applied.filter {
                     $0.timeStamp <= reading.timeStamp &&
                         $0.timeStamp >= reading.timeStamp.addingTimeInterval(-Double(mode.calibrationHistoryDays) * 24 * 3600)
                 }
@@ -484,102 +523,37 @@ enum Sibionics2CalibrationRemoval {
         let recalculatedReadings: [BgReading]
         /// Timestamp of the earliest removed calibration, nil when nothing was removed.
         let earliestRemoved: Date?
+        /// `Calibration.id` values of the removed calibrations.
+        let removedIDs: Set<String>
     }
 
     /// - parameters:
     ///     - ids: `Calibration.id` values to delete; ids that belong to another sensor are ignored. nil deletes every
     ///       calibration of the sensor, also those older than the history window the calibration screen lists
     ///     - profile: calibration family of the sensor, the xDrip+ weighted curve or a JugglucoNG algorithm
+    ///     - disabled: the switched-off calibrations, which apply to nothing
     static func remove(ids: Set<String>?, in context: NSManagedObjectContext, sensor: Sensor,
-                       profile: Sibionics2CalibrationProfile) -> Outcome {
-        var outcome = Outcome(removedCount: 0, recalculatedReadings: [], earliestRemoved: nil)
+                       profile: Sibionics2CalibrationProfile,
+                       disabled: Set<String> = CalibrationDisabledStore.ids()) -> Outcome {
+        var outcome = Outcome(removedCount: 0, recalculatedReadings: [], earliestRemoved: nil, removedIDs: [])
         context.performAndWait {
-            let calibrationRequest: NSFetchRequest<Calibration> = Calibration.fetchRequest()
-            calibrationRequest.predicate = NSPredicate(format: "sensor == %@", sensor)
-            calibrationRequest.sortDescriptors = [NSSortDescriptor(key: "timeStamp", ascending: true)]
-            guard let stored = try? context.fetch(calibrationRequest) else { return }
+            guard let stored = Sibionics2CalibrationRecalculation.calibrations(of: sensor, in: context) else { return }
             let doomed = ids.map { ids in stored.filter { ids.contains($0.id) } } ?? stored
             guard let earliest = doomed.map({ $0.timeStamp }).min() else { return }
             let doomedIDs = Set(doomed.map { $0.id })
-            let anchors = stored.filter { !doomedIDs.contains($0.id) && !$0.isNoCalibratorPlaceholder }
-            // A placeholder row (see `isNoCalibratorPlaceholder`) never changed a reading, so removing only such rows
-            // needs no recalculation.
-            let recalculationStart = doomed.filter { !$0.isNoCalibratorPlaceholder }.map { $0.timeStamp }.min()
-
-            // Fetch everything before changing anything, so a failed fetch leaves the context untouched.
-            var readings = [BgReading]()
-            var older = [BgReading]()
-            if let recalculationStart {
-                let readingRequest: NSFetchRequest<BgReading> = BgReading.fetchRequest()
-                readingRequest.predicate = NSPredicate(
-                    format: "sensor == %@ AND (timeStamp >= %@ OR calibration IN %@)",
-                    sensor, recalculationStart as NSDate, doomed
-                )
-                readingRequest.sortDescriptors = [NSSortDescriptor(key: "timeStamp", ascending: true)]
-                guard let fetched = try? context.fetch(readingRequest) else { return }
-                readings = fetched
-                if let firstReading = readings.first {
-                    let seedRequest: NSFetchRequest<BgReading> = BgReading.fetchRequest()
-                    seedRequest.predicate = NSPredicate(
-                        format: "sensor == %@ AND timeStamp < %@", sensor, firstReading.timeStamp as NSDate
-                    )
-                    seedRequest.sortDescriptors = [NSSortDescriptor(key: "timeStamp", ascending: false)]
-                    seedRequest.fetchLimit = 3
-                    guard let seed = try? context.fetch(seedRequest) else { return }
-                    older = seed
-                }
-            }
-
-            let historyDays = profile.mode.calibrationHistoryDays
-            let calibrator = Sibionics2XDripCalibrator()
-
-            if let recalculationStart {
-                // Calibrations made after the removed ones were fitted with them in their history: fit them again.
-                // Earlier ones cannot have depended on the removed calibrations, so their numbers stay as they are.
-                let untouched = anchors.filter { $0.timeStamp < recalculationStart }.map {
-                    (calibration: $0, slope: $0.slope, intercept: $0.intercept, possibleBad: $0.possibleBad)
-                }
-                calibrator.recalculateStoredCalibrationCurves(anchors, historyDays: historyDays)
-                for item in untouched {
-                    item.calibration.slope = item.slope
-                    item.calibration.intercept = item.intercept
-                    item.calibration.possibleBad = item.possibleBad
-                }
-                for calibration in anchors where calibration.timeStamp >= recalculationStart {
-                    let oldest = calibration.timeStamp.addingTimeInterval(-Double(historyDays) * 24 * 3600)
-                    let history = anchors.filter { $0.timeStamp <= calibration.timeStamp && $0.timeStamp >= oldest }
-                    Sibionics2XDripCalibrator.repairDegenerateFit(of: calibration, among: history)
-                }
-            }
+            // A placeholder row (see `isNoCalibratorPlaceholder`) or a switched-off one never changed a reading, so removing
+            // only such rows needs no recalculation.
+            let recalculationStart = doomed
+                .filter { !$0.isNoCalibratorPlaceholder && !disabled.contains($0.id) }
+                .map { $0.timeStamp }.min()
 
             var recalculated = [BgReading]()
-            for reading in readings where reading.rawData.isFinite && reading.rawData > 0 {
-                if let current = reading.calibration, doomedIDs.contains(current.id) {
-                    reading.calibrationFlag = false
-                }
-                // A reading that carries a remaining calibration was made on that fingerstick: evaluate it at the
-                // calibration's own time, as `Sibionics2JugglucoCalibrator.createNewCalibration` does.
-                let evaluationTime = reading.calibrationFlag
-                    ? max(reading.timeStamp, reading.calibration?.timeStamp ?? reading.timeStamp)
-                    : reading.timeStamp
-                let oldestEligible = evaluationTime.addingTimeInterval(-Double(historyDays) * 24 * 3600)
-                let eligible = anchors.filter { $0.timeStamp <= evaluationTime && $0.timeStamp >= oldestEligible }
-                let value = Sibionics2CalibrationValue.calibrated(
-                    reading.rawData, at: evaluationTime, eligible: eligible, profile: profile
-                )
-                let corrected = value.isFinite && value > 0 ? value : reading.rawData
-                reading.calculatedValue = min(
-                    ConstantsCalibrationAlgorithms.maximumBgReadingCalculatedValueLimit,
-                    max(ConstantsCalibrationAlgorithms.minimumBgReadingCalculatedValue, corrected)
-                )
-                if !reading.calibrationFlag { reading.calibration = eligible.last }
-                reading.ageAdjustedRawValue = reading.rawData
-                reading.adjustedValue = nil
-                reading.smoothedValue = nil
-                calibrator.refreshStoredReadingCalculations(for: reading, last3Readings: &older)
-                older.insert(reading, at: 0)
-                older = Array(older.prefix(3))
-                recalculated.append(reading)
+            if let recalculationStart {
+                guard let readings = Sibionics2CalibrationRecalculation.evaluate(
+                    in: context, sensor: sensor, stored: stored, excluded: doomedIDs.union(disabled), touched: doomed,
+                    from: recalculationStart, profile: profile
+                ) else { return }
+                recalculated = readings
             }
 
             for calibration in doomed {
@@ -588,8 +562,361 @@ enum Sibionics2CalibrationRemoval {
                 for reading in leftovers { reading.calibration = nil }
                 context.delete(calibration)
             }
-            outcome = Outcome(removedCount: doomed.count, recalculatedReadings: recalculated, earliestRemoved: earliest)
+            outcome = Outcome(removedCount: doomed.count, recalculatedReadings: recalculated, earliestRemoved: earliest,
+                              removedIDs: doomedIDs)
         }
         return outcome
+    }
+}
+
+/// What happens to the readings when the set of calibrations that apply changes: deleting, switching off and on, editing.
+enum Sibionics2CalibrationRecalculation {
+    /// Every calibration of the sensor, oldest first; nil when the fetch failed. Call it on the context's queue.
+    static func calibrations(of sensor: Sensor, in context: NSManagedObjectContext) -> [Calibration]? {
+        let request: NSFetchRequest<Calibration> = Calibration.fetchRequest()
+        request.predicate = NSPredicate(format: "sensor == %@", sensor)
+        request.sortDescriptors = [NSSortDescriptor(key: "timeStamp", ascending: true)]
+        return try? context.fetch(request)
+    }
+
+    /// Fits the curves of the calibrations made since `start` again and evaluates the readings since then, and those still
+    /// pointing at a `touched` calibration, with the calibrations that are not `excluded`. Call it on the context's queue.
+    /// - returns: the evaluated readings, oldest first; nil when a fetch failed, before anything was changed here
+    static func evaluate(
+        in context: NSManagedObjectContext, sensor: Sensor, stored: [Calibration], excluded: Set<String>,
+        touched: [Calibration], from start: Date, profile: Sibionics2CalibrationProfile
+    ) -> [BgReading]? {
+        let anchors = stored
+            .filter { !excluded.contains($0.id) && !$0.isNoCalibratorPlaceholder }
+            .sorted { $0.timeStamp < $1.timeStamp }
+
+        // Fetch everything before changing anything, so a failed fetch leaves the context untouched.
+        let readingRequest: NSFetchRequest<BgReading> = BgReading.fetchRequest()
+        readingRequest.predicate = NSPredicate(
+            format: "sensor == %@ AND (timeStamp >= %@ OR calibration IN %@)", sensor, start as NSDate, touched
+        )
+        readingRequest.sortDescriptors = [NSSortDescriptor(key: "timeStamp", ascending: true)]
+        guard let readings = try? context.fetch(readingRequest) else { return nil }
+        var older = [BgReading]()
+        if let firstReading = readings.first {
+            let seedRequest: NSFetchRequest<BgReading> = BgReading.fetchRequest()
+            seedRequest.predicate = NSPredicate(
+                format: "sensor == %@ AND timeStamp < %@", sensor, firstReading.timeStamp as NSDate
+            )
+            seedRequest.sortDescriptors = [NSSortDescriptor(key: "timeStamp", ascending: false)]
+            seedRequest.fetchLimit = 3
+            guard let seed = try? context.fetch(seedRequest) else { return nil }
+            older = seed
+        }
+
+        let historyDays = profile.mode.calibrationHistoryDays
+        let calibrator = Sibionics2XDripCalibrator()
+
+        // Calibrations made after the changed ones were fitted with them in their history: fit them again. Earlier ones
+        // cannot have depended on them, so their numbers stay as they are.
+        let untouched = anchors.filter { $0.timeStamp < start }.map {
+            (calibration: $0, slope: $0.slope, intercept: $0.intercept, possibleBad: $0.possibleBad)
+        }
+        calibrator.recalculateStoredCalibrationCurves(anchors, historyDays: historyDays)
+        for item in untouched {
+            item.calibration.slope = item.slope
+            item.calibration.intercept = item.intercept
+            item.calibration.possibleBad = item.possibleBad
+        }
+        for calibration in anchors where calibration.timeStamp >= start {
+            let oldest = calibration.timeStamp.addingTimeInterval(-Double(historyDays) * 24 * 3600)
+            let history = anchors.filter { $0.timeStamp <= calibration.timeStamp && $0.timeStamp >= oldest }
+            Sibionics2XDripCalibrator.repairDegenerateFit(of: calibration, among: history)
+        }
+
+        var recalculated = [BgReading]()
+        for reading in readings where reading.rawData.isFinite && reading.rawData > 0 {
+            if let current = reading.calibration, excluded.contains(current.id) {
+                reading.calibrationFlag = false
+            }
+            // A reading that carries a remaining calibration was made on that fingerstick: evaluate it at the
+            // calibration's own time, as `Sibionics2JugglucoCalibrator.createNewCalibration` does.
+            let evaluationTime = reading.calibrationFlag
+                ? max(reading.timeStamp, reading.calibration?.timeStamp ?? reading.timeStamp)
+                : reading.timeStamp
+            let eligible = Sibionics2CalibrationValue.applying(anchors, at: evaluationTime, profile: profile)
+            let value = Sibionics2CalibrationValue.calibrated(
+                reading.rawData, at: evaluationTime, eligible: eligible, profile: profile
+            )
+            let corrected = value.isFinite && value > 0 ? value : reading.rawData
+            reading.calculatedValue = min(
+                ConstantsCalibrationAlgorithms.maximumBgReadingCalculatedValueLimit,
+                max(ConstantsCalibrationAlgorithms.minimumBgReadingCalculatedValue, corrected)
+            )
+            if !reading.calibrationFlag { reading.calibration = eligible.last }
+            reading.ageAdjustedRawValue = reading.rawData
+            reading.adjustedValue = nil
+            reading.smoothedValue = nil
+            calibrator.refreshStoredReadingCalculations(for: reading, last3Readings: &older)
+            older.insert(reading, at: 0)
+            older = Array(older.prefix(3))
+            recalculated.append(reading)
+        }
+        return recalculated
+    }
+}
+
+// MARK: - Calibration data screen
+
+/// One fingerstick on the calibration data screen: one `Calibration` row, or the two rows a sensor's first calibration stores.
+struct CalibrationDataPoint: Identifiable, Equatable {
+    enum Status: Equatable {
+        /// The curve a new reading goes through counts this point.
+        case used
+        /// Switched off by the person.
+        case disabled
+        /// Outside the history the calibration method counts.
+        case older
+    }
+
+    /// `Calibration.id` values, oldest first.
+    let rowIDs: [String]
+    let date: Date
+    let fingerstickMgDl: Double
+    /// The sensor's own value the fingerstick was paired with.
+    let sensorMgDl: Double
+    /// What the calibration gives now for that sensor value, nil when no calibration applies.
+    let modelMgDl: Double?
+    let status: Status
+
+    var id: String { rowIDs.last ?? "" }
+    var errorMgDl: Double? { modelMgDl.map { $0 - fingerstickMgDl } }
+}
+
+/// A sensor value and the glucose the calibration makes of it.
+struct CalibrationCurvePoint: Equatable {
+    let sensorMgDl: Double
+    let mgDl: Double
+}
+
+/// The table, the fit graph and the errors of the calibration data screen.
+struct CalibrationData: Equatable {
+    /// Newest first.
+    let points: [CalibrationDataPoint]
+    /// The curve a new reading goes through, empty when no calibration applies.
+    let curve: [CalibrationCurvePoint]
+    /// Mean and largest |model - fingerstick| over the points that count, nil without any.
+    let meanErrorMgDl: Double?
+    let maximumErrorMgDl: Double?
+
+    /// A sensor's first calibration stores its value twice, five minutes apart (`Calibrator.initialCalibration`).
+    static let firstPairInterval: TimeInterval = 300
+    private static let curveSamples = 41
+    private static let minimumCurveSpanMgDl = 36.0
+
+    static func load(in context: NSManagedObjectContext, sensor: Sensor, profile: Sibionics2CalibrationProfile,
+                     disabled: Set<String> = CalibrationDisabledStore.ids(), now: Date = Date()) -> CalibrationData {
+        var data = CalibrationData(points: [], curve: [], meanErrorMgDl: nil, maximumErrorMgDl: nil)
+        context.performAndWait {
+            guard let stored = Sibionics2CalibrationRecalculation.calibrations(of: sensor, in: context) else { return }
+            data = build(stored.filter { !$0.isNoCalibratorPlaceholder }, disabled: disabled, profile: profile, now: now)
+        }
+        return data
+    }
+
+    /// `rows` are the sensor's calibrations that carry a curve, oldest first.
+    static func build(_ rows: [Calibration], disabled: Set<String>, profile: Sibionics2CalibrationProfile,
+                      now: Date) -> CalibrationData {
+        let active = rows.filter { !disabled.contains($0.id) }
+        let applying = Sibionics2CalibrationValue.applying(active, at: now, profile: profile)
+        let counted = countedIDs(active: active, applying: applying, profile: profile)
+        func model(_ sensorMgDl: Double) -> Double? {
+            guard !applying.isEmpty else { return nil }
+            return Sibionics2CalibrationValue.calibrated(sensorMgDl, at: now, eligible: applying, profile: profile)
+        }
+
+        let points: [CalibrationDataPoint] = grouped(rows).reversed().map { group in
+            let newest = group[group.count - 1]
+            let sensorMgDl = Sibionics2CalibrationValue.anchor(newest).sensorMgDl
+            let status: CalibrationDataPoint.Status
+            if group.contains(where: { disabled.contains($0.id) }) {
+                status = .disabled
+            } else {
+                status = group.contains(where: { counted.contains($0.id) }) ? .used : .older
+            }
+            return CalibrationDataPoint(
+                rowIDs: group.map { $0.id }, date: newest.timeStamp, fingerstickMgDl: newest.bg,
+                sensorMgDl: sensorMgDl, modelMgDl: model(sensorMgDl), status: status
+            )
+        }
+
+        var curve = [CalibrationCurvePoint]()
+        if let low = points.map({ $0.sensorMgDl }).min(), let high = points.map({ $0.sensorMgDl }).max() {
+            // 15 % of the span beyond the outermost points on both sides.
+            let halfWidth = max(high - low, minimumCurveSpanMgDl) * 0.65
+            let from = max((low + high) / 2 - halfWidth, 1)
+            let step = ((low + high) / 2 + halfWidth - from) / Double(curveSamples - 1)
+            for index in 0 ..< curveSamples {
+                let sensorMgDl = from + step * Double(index)
+                if let mgDl = model(sensorMgDl) { curve.append(CalibrationCurvePoint(sensorMgDl: sensorMgDl, mgDl: mgDl)) }
+            }
+        }
+
+        let errors = points.filter { $0.status == .used }.compactMap { $0.errorMgDl }.map { abs($0) }
+        return CalibrationData(
+            points: points,
+            curve: curve,
+            meanErrorMgDl: errors.isEmpty ? nil : errors.reduce(0, +) / Double(errors.count),
+            maximumErrorMgDl: errors.max()
+        )
+    }
+
+    /// Rows oldest first, the two rows of a first calibration in one group.
+    static func grouped(_ rows: [Calibration]) -> [[Calibration]] {
+        var groups = [[Calibration]]()
+        for row in rows {
+            if let group = groups.last, group.count == 1, group[0].bg == row.bg,
+               abs(row.timeStamp.timeIntervalSince(group[0].timeStamp) - firstPairInterval) < 1 {
+                groups[groups.count - 1].append(row)
+            } else {
+                groups.append([row])
+            }
+        }
+        return groups
+    }
+
+    /// The rows the current curve counts. JugglucoNG weighs every applying one; xDrip+ fitted its newest curve with the rows of
+    /// the history window before it.
+    private static func countedIDs(active: [Calibration], applying: [Calibration],
+                                   profile: Sibionics2CalibrationProfile) -> Set<String> {
+        if profile.mode.jugglucoAlgorithm != nil { return Set(applying.map { $0.id }) }
+        guard let newest = applying.last else { return [] }
+        let oldest = newest.timeStamp.addingTimeInterval(-Double(profile.mode.calibrationHistoryDays) * 24 * 3600)
+        return Set(active.filter { $0.timeStamp >= oldest && $0.timeStamp <= newest.timeStamp }.map { $0.id })
+    }
+}
+
+/// Switches points of the calibration data screen off and on and changes them. Both evaluate the readings taken since the earliest
+/// changed fingerstick again, as deleting does. The caller saves the context, rolls it back when nil or an error comes back after a
+/// change, and keeps the returned set of switched-off calibrations once the save worked.
+enum Sibionics2CalibrationEditing {
+    enum Problem: Error, Equatable {
+        /// The calibration is gone or a fetch failed.
+        case unavailable
+        /// The sensor has no reading near the new time.
+        case noReading
+    }
+
+    /// How far from the chosen time the reading that goes with a fingerstick may be.
+    static let pairingWindow: TimeInterval = 10 * 60
+    /// A reading this close to a calibration's raw time is the one it was made with.
+    private static let sampleTolerance: TimeInterval = 30
+
+    /// - parameters:
+    ///     - ids: the rows of one point
+    ///     - disabled: the switched-off calibrations before this change
+    static func setEnabled(
+        _ enabled: Bool, ids: [String], in context: NSManagedObjectContext, sensor: Sensor,
+        profile: Sibionics2CalibrationProfile, disabled: Set<String>
+    ) -> Result<(disabled: Set<String>, recalculated: [BgReading]), Problem> {
+        var result: Result<(disabled: Set<String>, recalculated: [BgReading]), Problem> = .failure(.unavailable)
+        context.performAndWait {
+            guard let stored = Sibionics2CalibrationRecalculation.calibrations(of: sensor, in: context) else { return }
+            let rows = stored.filter { ids.contains($0.id) }
+            guard !rows.isEmpty, rows.count == ids.count, let earliest = rows.map({ $0.timeStamp }).min() else { return }
+            var updated = disabled
+            if enabled { updated.subtract(ids) } else { updated.formUnion(ids) }
+            guard updated != disabled else {
+                result = .success((disabled: disabled, recalculated: []))
+                return
+            }
+            if enabled { relink(rows, sensor: sensor, in: context) }
+            guard let recalculated = Sibionics2CalibrationRecalculation.evaluate(
+                in: context, sensor: sensor, stored: stored, excluded: updated, touched: rows, from: earliest, profile: profile
+            ) else { return }
+            result = .success((disabled: updated, recalculated: recalculated))
+        }
+        return result
+    }
+
+    /// Gives a point another fingerstick value and, with `date`, another time. A new time also takes the sensor value measured then.
+    /// - parameters:
+    ///     - ids: the rows of one point, oldest first
+    static func edit(
+        ids: [String], fingerstickMgDl: Double, date: Date?, in context: NSManagedObjectContext, sensor: Sensor,
+        profile: Sibionics2CalibrationProfile, disabled: Set<String>
+    ) -> Result<[BgReading], Problem> {
+        var result: Result<[BgReading], Problem> = .failure(.unavailable)
+        context.performAndWait {
+            guard let stored = Sibionics2CalibrationRecalculation.calibrations(of: sensor, in: context) else { return }
+            let rows = ids.compactMap { id in stored.first { $0.id == id } }
+            guard !rows.isEmpty, rows.count == ids.count, var start = rows.map({ $0.timeStamp }).min() else { return }
+
+            // The readings for a new time are looked up before anything changes.
+            var newTimes = [Date]()
+            var readings = [BgReading]()
+            if let date {
+                guard let newest = reading(near: date, sensor: sensor, in: context) else {
+                    result = .failure(.noReading)
+                    return
+                }
+                for index in rows.indices {
+                    let time = date.addingTimeInterval(-Double(rows.count - 1 - index) * CalibrationData.firstPairInterval)
+                    newTimes.append(time)
+                    readings.append(reading(near: time, sensor: sensor, in: context) ?? newest)
+                }
+            }
+
+            for (index, row) in rows.enumerated() {
+                row.bg = fingerstickMgDl
+                // The confidence `Calibrator.createNewCalibration` gives a fingerstick value.
+                row.sensorConfidence = max(((-0.0018 * fingerstickMgDl * fingerstickMgDl) + (0.6657 * fingerstickMgDl) + 36.7505) / 100, 0)
+                guard date != nil else { continue }
+                // The reading this row was made with loses its mark; it is evaluated again like any other.
+                for linked in (row.bgreadings.allObjects as? [BgReading]) ?? [] where linked.calibrationFlag {
+                    linked.calibrationFlag = false
+                    linked.calibration = nil
+                    start = min(start, linked.timeStamp)
+                }
+                let paired = readings[index]
+                let sensorValue = paired.ageAdjustedRawValue > 0 ? paired.ageAdjustedRawValue : paired.rawData
+                row.timeStamp = newTimes[index]
+                row.rawTimeStamp = paired.timeStamp
+                row.rawValue = paired.rawData
+                row.adjustedRawValue = sensorValue
+                row.estimateRawAtTimeOfCalibration = sensorValue
+                if !disabled.contains(row.id), !paired.calibrationFlag {
+                    paired.calibrationFlag = true
+                    paired.calibration = row
+                }
+                start = min(start, newTimes[index], paired.timeStamp)
+            }
+
+            guard let recalculated = Sibionics2CalibrationRecalculation.evaluate(
+                in: context, sensor: sensor, stored: stored, excluded: disabled, touched: rows, from: start, profile: profile
+            ) else { return }
+            result = .success(recalculated)
+        }
+        return result
+    }
+
+    /// The sensor's reading closest to `date` within `pairingWindow`. Call it on the context's queue.
+    static func reading(near date: Date, sensor: Sensor, in context: NSManagedObjectContext,
+                        window: TimeInterval = Sibionics2CalibrationEditing.pairingWindow) -> BgReading? {
+        let request: NSFetchRequest<BgReading> = BgReading.fetchRequest()
+        request.predicate = NSPredicate(
+            format: "sensor == %@ AND rawData > 0 AND timeStamp >= %@ AND timeStamp <= %@",
+            sensor, date.addingTimeInterval(-window) as NSDate, date.addingTimeInterval(window) as NSDate
+        )
+        return (try? context.fetch(request))?.min {
+            abs($0.timeStamp.timeIntervalSince(date)) < abs($1.timeStamp.timeIntervalSince(date))
+        }
+    }
+
+    /// A switched-off calibration lost the reading it was made with. Mark that reading again when nothing else has it.
+    private static func relink(_ rows: [Calibration], sensor: Sensor, in context: NSManagedObjectContext) {
+        for row in rows {
+            let marked = ((row.bgreadings.allObjects as? [BgReading]) ?? []).contains { $0.calibrationFlag }
+            guard !marked, let rawTimeStamp = row.rawTimeStamp,
+                  let paired = reading(near: rawTimeStamp, sensor: sensor, in: context, window: sampleTolerance),
+                  !paired.calibrationFlag else { continue }
+            paired.calibrationFlag = true
+            paired.calibration = row
+        }
     }
 }

@@ -42,6 +42,8 @@ final class BackupService: @unchecked Sendable {
         MeterCalibrationStore.pendingKey, MeterCalibrationStore.handledKey, MeterCalibrationStore.outcomeKey,
         // Next sensor: the session a takeover started belongs to the sensor running on this phone.
         NextSensorStore.takeoverKey,
+        // A journal check waiting for its calibration prompt belongs to the moment on this phone.
+        JournalCalibration.pendingKey,
         UserDefaults.Key.nightscoutFollowerGapFillLastAuditEndDate.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillSite.rawValue,
         UserDefaults.Key.nightscoutFollowerGapFillCoverage.rawValue,

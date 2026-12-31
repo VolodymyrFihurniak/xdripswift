@@ -407,6 +407,9 @@ import OSLog
                 selectedDate.description
             )
             setNightscoutSyncRequiredToTrue()
+            if selectedType == .BgCheck {
+                JournalCalibration.record(date: selectedDate, mgDl: storedValue)
+            }
         }
 
         // Only a successful explicit save updates the next draft. Cancel and failed saves must

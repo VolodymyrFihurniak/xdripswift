@@ -1380,7 +1380,10 @@ public final class StatisticsManager: @unchecked Sendable {
             request.returnsObjectsAsFaults = false
 
             do {
-                calibrations = try context.fetch(request).map { SensorAccuracyCalibration(date: $0.timeStamp, mgDl: $0.bg) }
+                // A switched-off calibration no longer adjusts the readings, so its fingerstick is a fair check again.
+                let disabled = CalibrationDisabledStore.ids()
+                calibrations = try context.fetch(request).filter { !disabled.contains($0.id) }
+                    .map { SensorAccuracyCalibration(date: $0.timeStamp, mgDl: $0.bg) }
             } catch {
                 trace("in StatisticsManager.calibrationSamples, Unable to execute Calibration fetch request: %{public}@", log: OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataCalibrations), category: ConstantsLog.categoryApplicationDataCalibrations, type: .error, error.localizedDescription)
             }
@@ -1405,8 +1408,9 @@ public final class StatisticsManager: @unchecked Sendable {
             let calibrationRequest: NSFetchRequest<Calibration> = Calibration.fetchRequest()
             calibrationRequest.predicate = NSPredicate(format: "sensor.id IN %@ AND (sensorConfidence != 0 OR slopeConfidence != 0 OR slope != 0 OR intercept != 0)", ids)
             calibrationRequest.returnsObjectsAsFaults = false
+            let disabled = CalibrationDisabledStore.ids()
             do {
-                for calibration in try context.fetch(calibrationRequest) {
+                for calibration in try context.fetch(calibrationRequest) where !disabled.contains(calibration.id) {
                     calibratedSensorIDs.insert(calibration.sensor.id)
                 }
             } catch {

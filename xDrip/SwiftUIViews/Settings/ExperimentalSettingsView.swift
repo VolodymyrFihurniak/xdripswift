@@ -65,7 +65,7 @@ extension SettingsViewGroupedSettingsViewModel {
 }
 
 struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
-    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, meterCalibration, glucoMen, foodPhoto, healthActivity }
+    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, meterCalibration, glucoMen, journalCalibration, foodPhoto, healthActivity }
     let group: Group
 
     /// How the Home chart draws glucose, and what Home shows about the sensor.
@@ -92,6 +92,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                                                 rows: [ExperimentalSettingsViewModel.insulinsGroupedRow(), ExperimentalSettingsViewModel.pensGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsGlucose", "Glucose"),
                                                                 rows: [ExperimentalSettingsViewModel.metersGroupedRow(), ExperimentalSettingsViewModel.glucoMenGroupedRow()]),
+                           ExperimentalSettingsViewModel(group: .journalCalibration),
                            SettingsViewGroupedSettingsViewModel(title: "Nightscout", rows: [ExperimentalSettingsViewModel.nightscoutIobGroupedRow()]),
                            SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("treatmentsMeals", "Meals"),
                                                                 rows: [ExperimentalSettingsViewModel.foodPhotoGroupedRow()]),
@@ -525,6 +526,15 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                 MeterCalibrationStore.setMode(choices[index])
                             }))
             ]
+        case .journalCalibration:
+            return [
+                SettingsRow(id: "experimental.journalCalibration", title: ExperimentalTexts.text("journalCalibration.title", "Calibrate from journal checks"),
+                            control: .toggle(isOn: { UserDefaults.standard.bool(forKey: JournalCalibration.enabledKey) },
+                                             setIsOn: { isOn in
+                                                 UserDefaults.standard.set(isOn, forKey: JournalCalibration.enabledKey)
+                                                 if !isOn { JournalCalibration.clear() }
+                                             }))
+            ]
         case .foodPhoto:
             return [
                 SettingsRow(id: "experimental.foodPhoto.open", title: ExperimentalTexts.text("foodPhoto.open", "Food photo settings"),
@@ -874,7 +884,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
 
     func sectionTitle() -> String? {
         switch group {
-        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .glucoMen, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
+        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .glucoMen, .journalCalibration, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
         case .meterCalibration: return ExperimentalTexts.text("meterCalibration.title", "Calibrate from meter readings")
         case .chartMain: return ExperimentalTexts.text("chartSection", "Main chart")
         case .chartRibbon: return ExperimentalTexts.text("ribbonSection", "Sibionics Adaptive V2")
@@ -920,6 +930,8 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             return ExperimentalTexts.text("nightscoutIobFooter", "Upload sends the insulin on board (IOB), how much of it is acting now (eIOB) and the carbs on board (COB) every five minutes while insulin is on board or a value changes, and every ten minutes while everything is zero. They come from the treatments logged on this phone and its insulin curves, only while a rapid insulin dose of the last 24 hours is logged. Not available while xDrip follows an AID's status from Nightscout.")
                 + "\n\n" + ExperimentalTexts.text("nightscoutIobFollowFooter", "Show the main phone's IOB and COB is for a phone that follows Nightscout and has no treatments of its own to work them out from. It shows the newest upload that is under 15 minutes old, labelled Remote, on the Home screen only. A phone that has its own treatments keeps its own numbers, and remote and local values are never shown together.")
         case .restricted, .pens, .meters, .glucoMen, .foodPhoto: return nil
+        case .journalCalibration:
+            return ExperimentalTexts.text("journalCalibration.footer", "A new blood glucose check in the journal opens the calibration prompt with its value.")
         case .meterCalibration:
             return ExperimentalTexts.text("meterCalibration.footer", "Ask me: when a meter read brings a new reading, the calibration prompt opens with its value filled in. Automatic: the reading calibrates the sensor by itself, between 5 and 15 minutes after the measurement (the sensor follows the blood a little late), once the trend of the last half hour is steady and the sensor not noisy. Both use the reading as a fingerstick made now, so only a reading that is read soon after the measurement is used: at most 20 minutes for Ask me, and for Automatic within 15 minutes. A reading is not used when it is not newer than the last calibration, is outside 40 to 400 mg/dL (2.2 to 22.2 mmol/L), or, for Automatic, when the sensor has no calibration yet or the last calibration is under an hour old. Works for Sibionics, iCan, AiDex, Anytime, Ottai and CareSens Air in master mode. The meter is read when the app opens, at most every 30 minutes, or with Read now. The result of the last reading is shown on the meter screen.")
         case .healthActivity:

@@ -51,6 +51,7 @@ Under **Settings → Experimental features → Treatments and devices**.
 | Read insulin pens by NFC, or InPen and Pendiq over Bluetooth | **Insulin pens** | [NFC pens](../experimental-features.md#insulin-pens-nfc), [Bluetooth pens](../ble-pens.md) |
 | Bluetooth glucose meters | **Glucose meters (Bluetooth)** | [Meters](../experimental-features.md#glucose-meters-bluetooth) |
 | Use a meter reading as a calibration | **Glucose meters (Bluetooth) → Calibrate from meter readings** | [Meter calibration](../meter-calibration.md) |
+| Offer a calibration for a check entered in the journal | **Calibrate from journal checks** (off) | [Calibration from the journal](../calibration-data.md#calibrating-from-the-journal) |
 | GlucoMen Aero 2K meter by NFC | **GlucoMen (NFC)** | [GlucoMen](../glucomen.md) |
 | Workouts, steps and heart rate from Apple Health | **Apple Health activity** | [Apple Health activity](../experimental-features.md#apple-health-activity) |
 | Blood pressure from Apple Health in the Treatments list and on the chart | **Apple Health activity → Blood pressure in list and chart** | [Apple Health activity](../experimental-features.md#apple-health-activity) |
@@ -78,6 +79,7 @@ that only show or check more, without touching alarms or uploads.
 | Record where each sensor was worn | **Home**, sensor button, **Sensor site** | [Sensor site log](../sensor-site-log.md) |
 | Earlier sensors: how long each lasted, accuracy, wear site | **Home**, sensor button, **Sensor history** | [Sensor history](../sensor-history.md) |
 | Delete wrong calibrations | **Home**, sensor button, **Calibration History** | [Sensors](sensors.md#calibration) |
+| See how the calibrations fit, switch one off or change it | **Home**, sensor button, **Calibration data** | [Calibration data](../calibration-data.md) |
 | Start a new Libre sensor without the Libre app (cannot be undone) | **Devices**, the Libre 2, MiaoMiao or Bubble screen, **Activate a new sensor** | [Libre activation](../libre-activation.md) |
 | Libre 2 sensor status and last link problem | **Devices**, the Libre 2 screen | [Libre 2](../libre2-connection-and-status.md) |
 | Restart a Dexcom G6 session before it ends (off-label) | **Devices**, the G6 transmitter, **Session restart** | [G6 restart](../dexcom-g6-session-restart.md) |

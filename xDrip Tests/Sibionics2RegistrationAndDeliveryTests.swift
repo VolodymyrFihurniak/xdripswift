@@ -1966,6 +1966,226 @@ final class Sibionics2RegistrationAndDeliveryTests: XCTestCase {
         XCTAssertEqual(afterBoth.history.map { $0.id }, [legacy.id])
     }
 
+    // The calibration data screen. Its numbers come from `tools/calibration_data_reference.py`: with equal sensor values the
+    // weighted fit has no solution, so a fingerstick is the plain offset `bg - sensor value`.
+
+    func testSwitchingACalibrationOffAndOnRecalculatesTheReadings() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        try context.save()
+        let profile = Sibionics2CalibrationProfile(mode: .xDripPlus)
+
+        let off = Sibionics2CalibrationEditing.setEnabled(
+            false, ids: [fixture.second.id], in: context, sensor: fixture.sensor, profile: profile, disabled: []
+        )
+        let switchedOff = try off.get()
+        XCTAssertEqual(switchedOff.disabled, [fixture.second.id])
+        XCTAssertEqual(switchedOff.recalculated.count, 2)
+        try context.save()
+        XCTAssertEqual(fixture.afterFirst.calculatedValue, 110)
+        XCTAssertEqual(fixture.afterSecond.calculatedValue, 110, accuracy: 1e-9)
+        XCTAssertEqual(fixture.lastReading.calculatedValue, 120, accuracy: 1e-9)
+        XCTAssertEqual(fixture.afterSecond.calibration?.id, fixture.first.id)
+        // Switched off, not deleted.
+        XCTAssertEqual(try context.fetch(NSFetchRequest<Calibration>(entityName: "Calibration")).count, 2)
+
+        let on = Sibionics2CalibrationEditing.setEnabled(
+            true, ids: [fixture.second.id], in: context, sensor: fixture.sensor, profile: profile,
+            disabled: switchedOff.disabled
+        )
+        XCTAssertEqual(try on.get().disabled, [])
+        try context.save()
+        XCTAssertEqual(fixture.afterSecond.calculatedValue, 130, accuracy: 1e-9)
+        XCTAssertEqual(fixture.lastReading.calculatedValue, 140, accuracy: 1e-9)
+        XCTAssertEqual(fixture.afterSecond.calibration?.id, fixture.second.id)
+    }
+
+    func testSwitchingAnUnknownCalibrationChangesNothing() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        try context.save()
+
+        let result = Sibionics2CalibrationEditing.setEnabled(
+            false, ids: ["not stored"], in: context, sensor: fixture.sensor,
+            profile: Sibionics2CalibrationProfile(mode: .xDripPlus), disabled: []
+        )
+        XCTAssertEqual(result.failure, .unavailable)
+        XCTAssertFalse(context.hasChanges)
+    }
+
+    func testEditingAFingerstickValueRefitsThePointAndTheReadingsSinceThen() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        try context.save()
+
+        let result = Sibionics2CalibrationEditing.edit(
+            ids: [fixture.second.id], fingerstickMgDl: 150, date: nil, in: context, sensor: fixture.sensor,
+            profile: Sibionics2CalibrationProfile(mode: .xDripPlus), disabled: []
+        )
+        XCTAssertEqual(try result.get().count, 2)
+        try context.save()
+
+        XCTAssertEqual(fixture.second.bg, 150)
+        XCTAssertEqual(fixture.second.slope, 1, accuracy: 1e-9)
+        XCTAssertEqual(fixture.second.intercept, 50, accuracy: 1e-9)
+        XCTAssertEqual(fixture.first.intercept, 10, accuracy: 1e-9)
+        XCTAssertEqual(fixture.afterFirst.calculatedValue, 110)
+        XCTAssertEqual(fixture.afterSecond.calculatedValue, 150, accuracy: 1e-9)
+        XCTAssertEqual(fixture.lastReading.calculatedValue, 160, accuracy: 1e-9)
+    }
+
+    func testMovingAPointToAnotherTimeTakesTheSensorValueMeasuredThen() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        try context.save()
+        let base = fixture.first.timeStamp
+
+        let result = Sibionics2CalibrationEditing.edit(
+            ids: [fixture.second.id], fingerstickMgDl: 120, date: base.addingTimeInterval(60), in: context,
+            sensor: fixture.sensor, profile: Sibionics2CalibrationProfile(mode: .xDripPlus), disabled: []
+        )
+        XCTAssertEqual(try result.get().count, 3)
+        try context.save()
+
+        XCTAssertEqual(fixture.second.timeStamp, base.addingTimeInterval(60))
+        XCTAssertEqual(fixture.second.rawTimeStamp, base.addingTimeInterval(60))
+        XCTAssertEqual(fixture.second.estimateRawAtTimeOfCalibration, 100)
+        XCTAssertEqual(fixture.second.intercept, 20, accuracy: 1e-9)
+        // The reading the fingerstick was paired with keeps that calibration.
+        XCTAssertTrue(fixture.afterFirst.calibrationFlag)
+        XCTAssertEqual(fixture.afterFirst.calibration?.id, fixture.second.id)
+        XCTAssertEqual(fixture.afterFirst.calculatedValue, 120, accuracy: 1e-9)
+        XCTAssertEqual(fixture.afterSecond.calculatedValue, 120, accuracy: 1e-9)
+        XCTAssertEqual(fixture.lastReading.calculatedValue, 130, accuracy: 1e-9)
+    }
+
+    func testMovingAPointToATimeWithoutReadingsIsRefused() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        try context.save()
+
+        let result = Sibionics2CalibrationEditing.edit(
+            ids: [fixture.second.id], fingerstickMgDl: 120, date: fixture.first.timeStamp.addingTimeInterval(-3600),
+            in: context, sensor: fixture.sensor, profile: Sibionics2CalibrationProfile(mode: .xDripPlus), disabled: []
+        )
+        XCTAssertEqual(result.failure, .noReading)
+        XCTAssertFalse(context.hasChanges)
+        XCTAssertEqual(fixture.second.bg, 130)
+    }
+
+    func testCalibrationDataListsThePointsWithTheirErrorsAndTheCurve() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        try context.save()
+        let now = fixture.first.timeStamp.addingTimeInterval(7200)
+        let profile = Sibionics2CalibrationProfile(mode: .xDripPlus)
+
+        let data = CalibrationData.load(in: context, sensor: fixture.sensor, profile: profile, disabled: [], now: now)
+        XCTAssertEqual(data.points.map { $0.id }, [fixture.second.id, fixture.first.id])
+        XCTAssertEqual(data.points.map { $0.status }, [.used, .used])
+        XCTAssertEqual(data.points.map { $0.sensorMgDl }, [100, 100])
+        XCTAssertEqual(data.points.compactMap { $0.modelMgDl }, [130, 130])
+        XCTAssertEqual(data.points.compactMap { $0.errorMgDl }, [0, 20])
+        XCTAssertEqual(try XCTUnwrap(data.meanErrorMgDl), 10, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(data.maximumErrorMgDl), 20, accuracy: 1e-9)
+        XCTAssertEqual(data.curve.count, 41)
+        XCTAssertEqual(try XCTUnwrap(data.curve.first).sensorMgDl, 76.6, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(data.curve.first).mgDl, 106.6, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(data.curve.last).sensorMgDl, 123.4, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(data.curve.last).mgDl, 153.4, accuracy: 1e-9)
+
+        // A switched-off point stays in the table, but counts neither in the curve nor in the errors.
+        let without = CalibrationData.load(
+            in: context, sensor: fixture.sensor, profile: profile, disabled: [fixture.second.id], now: now
+        )
+        XCTAssertEqual(without.points.map { $0.status }, [.disabled, .used])
+        XCTAssertEqual(without.points.compactMap { $0.modelMgDl }, [110, 110])
+        XCTAssertEqual(try XCTUnwrap(without.meanErrorMgDl), 0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(without.maximumErrorMgDl), 0, accuracy: 1e-9)
+    }
+
+    func testCalibrationDataMarksPointsOutsideTheHistoryAsOlder() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let fixture = removalFixture(context)
+        let base = fixture.first.timeStamp
+        let old = calibrationRow(context, sensor: fixture.sensor, at: base.addingTimeInterval(-10 * 86_400),
+                                 bg: 90, sensorValue: 100)
+        try context.save()
+        let now = base.addingTimeInterval(7200)
+
+        let xDrip = CalibrationData.load(in: context, sensor: fixture.sensor,
+                                         profile: Sibionics2CalibrationProfile(mode: .xDripPlus), disabled: [], now: now)
+        XCTAssertEqual(xDrip.points.map { $0.id }, [fixture.second.id, fixture.first.id, old.id])
+        XCTAssertEqual(xDrip.points.map { $0.status }, [.used, .used, .older])
+        XCTAssertEqual(try XCTUnwrap(xDrip.meanErrorMgDl), 10, accuracy: 1e-9)
+
+        // JugglucoNG weighs every fingerstick of the sensor's history window.
+        let juggluco = CalibrationData.load(in: context, sensor: fixture.sensor,
+                                            profile: Sibionics2CalibrationProfile(mode: .jugglucoNG), disabled: [], now: now)
+        XCTAssertEqual(juggluco.points.map { $0.status }, [.used, .used, .used])
+    }
+
+    func testTheFirstCalibrationPairIsOnePoint() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let sensor = Sensor(startDate: sensorStartDate, nsManagedObjectContext: context)
+        let at = sensorStartDate.addingTimeInterval(7200)
+        let older = calibrationRow(context, sensor: sensor, at: at, bg: 110, sensorValue: 100)
+        let newer = calibrationRow(context, sensor: sensor, at: at.addingTimeInterval(300), bg: 110, sensorValue: 100)
+        try context.save()
+
+        let data = CalibrationData.load(
+            in: context, sensor: sensor, profile: Sibionics2CalibrationProfile(mode: .xDripPlus), disabled: [],
+            now: at.addingTimeInterval(3600)
+        )
+        XCTAssertEqual(data.points.count, 1)
+        XCTAssertEqual(data.points.first?.rowIDs, [older.id, newer.id])
+        XCTAssertEqual(data.points.first?.id, newer.id)
+    }
+
+    func testApplyingCalibrationsFollowsTheLivePipelineRule() throws {
+        let context = try inMemoryContext(model: managedObjectModel())
+        let sensor = Sensor(startDate: sensorStartDate, nsManagedObjectContext: context)
+        let base = sensorStartDate.addingTimeInterval(20 * 86_400)
+        let a = calibrationRow(context, sensor: sensor, at: base.addingTimeInterval(-10 * 86_400), bg: 105, sensorValue: 100)
+        let b = calibrationRow(context, sensor: sensor, at: base, bg: 110, sensorValue: 100)
+        let c = calibrationRow(context, sensor: sensor, at: base.addingTimeInterval(3600), bg: 130, sensorValue: 100)
+        let rows = [a, b, c]
+        func ids(_ offset: TimeInterval, _ mode: Sibionics2CalibrationMode) -> [String] {
+            Sibionics2CalibrationValue.applying(
+                rows, at: base.addingTimeInterval(offset), profile: Sibionics2CalibrationProfile(mode: mode)
+            ).map { $0.id }
+        }
+
+        // xDrip+: the newest fingerstick before the reading, however old.
+        XCTAssertEqual(ids(7200, .xDripPlus), [c.id])
+        XCTAssertEqual(ids(1800, .xDripPlus), [b.id])
+        XCTAssertEqual(ids(-5 * 86_400, .xDripPlus), [a.id])
+        XCTAssertEqual(ids(-11 * 86_400, .xDripPlus), [])
+        // JugglucoNG: those of the 23 days before the reading, and always the sensor's first one.
+        XCTAssertEqual(ids(7200, .jugglucoNG), [a.id, b.id, c.id])
+        XCTAssertEqual(ids(20 * 86_400, .jugglucoNG), [a.id, b.id, c.id])
+    }
+
+    func testDisabledCalibrationsAreKeptInTheDefaults() throws {
+        let name = "CalibrationDisabledStoreTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        XCTAssertEqual(CalibrationDisabledStore.ids(defaults: defaults), [])
+        CalibrationDisabledStore.save(["b", "a"], defaults: defaults)
+        XCTAssertEqual(CalibrationDisabledStore.ids(defaults: defaults), ["a", "b"])
+        CalibrationDisabledStore.save([], defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: CalibrationDisabledStore.key))
+    }
+
+}
+
+private extension Result {
+    var failure: Failure? {
+        guard case let .failure(error) = self else { return nil }
+        return error
+    }
 }
 
 /// `SibionicsSkinTemperatureStore`. Every expected value comes from a Python port of `merged`

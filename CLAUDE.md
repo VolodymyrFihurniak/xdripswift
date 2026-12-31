@@ -229,6 +229,15 @@ fingerstick themselves (`calibrate(calibration:)`), and so does an Anytime CT5 s
   stored sensor value (older readings are not touched), then the coordinator runs the same hand-over as a probe code replay (post-processing,
   Nightscout/HealthKit replace, charts). The list shows calibrations of the last 4 days only, but "Delete All" passes `nil` ids and removes every calibration of the sensor (otherwise an older row would still be the first/last calibration).
   Never compiled, never tried on a phone.
+- **Calibration data screen** (`docs/calibration-data.md`, Sensor management → Calibration data, same availability as deletion): points,
+  fit graph and errors (`CalibrationData`), switch off/on and edit without deleting (`Sibionics2CalibrationEditing` over
+  `Sibionics2CalibrationRecalculation`, shared with deletion). Switched-off ids live in UserDefaults `disabledCalibrationIds`
+  (`CalibrationDisabledStore`, backed up, no model change): **every new reader of calibrations that fits or applies a curve must leave them
+  out** (`CalibrationsAccessor.getLatestCalibrations` does unless `includingDisabled`, first/last too). Recalculation now evaluates a reading with
+  the calibrations the live pipeline would use (xDrip+ mode: the newest one however old; before, a reading older than the 4-day window after the
+  last calibration fell back to the sensor value). Journal offer (`JournalCalibration`, `experimentalJournalCalibrationOffer`, off): a typed,
+  dictated or Siri BG check at most 20 min old opens the calibration prompt prefilled, never calibrates by itself. Numbers:
+  `tools/calibration_data_reference.py`. Fixed with it: the delete action returned the "unavailable" warning after every successful deletion.
 
 ## Fork defaults
 
