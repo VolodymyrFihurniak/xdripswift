@@ -64,7 +64,6 @@ struct CalibrationView: View {
                 }
             }
         }
-        .colorScheme(.dark)
         .alert(item: $transientMessage) { message in
             Alert(title: Text(message.title), message: Text(message.message), dismissButton: .default(Text(Texts_Common.Ok)))
         }

@@ -19,20 +19,20 @@ enum ConstantsGlucoseChart {
     // glucose circle/dot color and sizes
     
     /// glucose colors - for values in range
-    static let glucoseInRangeColor = Color.green
+    static let glucoseInRangeColor = ThemeColor.normal
     
     /// glucose colors - for values higher than urgentHighMarkValue or lower than urgent LowMarkValue
-    static let glucoseUrgentRangeColor = Color.red
+    static let glucoseUrgentRangeColor = ThemeColor.urgent
 
     /// glucose colors - for values between highMarkValue and urgentHighMarkValue or between urgentLowMarkValue and lowMarkValue
-    static let glucoseNotUrgentRangeColor = Color.yellow
+    static let glucoseNotUrgentRangeColor = ThemeColor.warning
     
     /// glucose colors - for original values when post processing is enabled
-    static let glucoseOriginalColor = Color(white: 0.3).opacity(0.3)
-    static let glucoseOriginalPreviewColor = Color(white: 0.75).opacity(0.65)
+    static let glucoseOriginalColor = ThemeColor.ink.opacity(0.09)
+    static let glucoseOriginalPreviewColor = ThemeColor.ink.opacity(0.49)
 
     /// glucose colors - for original values when peek mode is active
-    static let glucoseOriginalPeekColor = Color(white: 0.5)
+    static let glucoseOriginalPeekColor = ThemeColor.ink.opacity(0.5)
 
     // bolus treatment marker color/sizes
     
@@ -67,7 +67,7 @@ enum ConstantsGlucoseChart {
     static let bgCheckTreatmentScaleInner: CGFloat = 1.4
 
     /// note treatment color
-    static let noteTreatmentColor = Color(white: 0.9)
+    static let noteTreatmentColor = Color("colorPrimary")
 
     // basal rate treatment color
 

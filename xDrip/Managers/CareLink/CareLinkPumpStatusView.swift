@@ -48,7 +48,6 @@ struct CareLinkPumpStatusView: View {
                 }
             }
         }
-        .colorScheme(.dark)
     }
 
     private var header: some View {

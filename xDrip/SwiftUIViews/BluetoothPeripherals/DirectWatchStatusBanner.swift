@@ -297,7 +297,7 @@ struct DirectWatchLinkStateBanner: View {
     private var tint: Color {
         switch connection?.state {
         case .connected: .green
-        case .waiting, .scanning, .reconnecting: .yellow
+        case .waiting, .scanning, .reconnecting: ThemeColor.warning
         default: .secondary
         }
     }

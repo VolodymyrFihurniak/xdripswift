@@ -384,7 +384,7 @@ struct SensorNoiseHistoryView: View {
             if let displayedPoint {
                 RuleMark(x: .value("Selected time", displayedPoint.timeStamp))
                     .lineStyle(StrokeStyle(lineWidth: 1))
-                    .foregroundStyle(Color.white.opacity(0.65))
+                    .foregroundStyle(ThemeColor.ink.opacity(0.65))
 
                 if let shortTermNoise = displayedPoint.shortTermNoise {
                     PointMark(

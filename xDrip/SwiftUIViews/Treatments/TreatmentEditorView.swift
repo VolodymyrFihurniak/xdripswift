@@ -84,7 +84,6 @@ struct TreatmentEditorContainerView: View {
                 }
             }
         }
-        .colorScheme(.dark)
     }
 }
 
@@ -401,7 +400,6 @@ struct TreatmentEditorView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .colorScheme(.dark)
         .ipadReadableContentWidth(720)
         .alert(item: $viewModel.alertMessage) { message in
             Alert(

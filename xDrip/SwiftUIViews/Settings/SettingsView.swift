@@ -91,7 +91,6 @@ struct SettingsNavigationView: View {
             SettingsTraceShareView(files: share.files)
         }
         .tint(ConstantsAppColors.navigationTint)
-        .colorScheme(.dark)
         .onAppear {
             UserDefaults.standard.showDeveloperSettings = false
             listModel.reload(.all)
@@ -1140,7 +1139,7 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
         case .active:
             return SettingsIndicator(color: .green)
         case .waiting:
-            return SettingsIndicator(color: .yellow)
+            return SettingsIndicator(color: ConstantsAppColors.warning)
         case .noData:
             return SettingsIndicator(color: .gray)
         case .stale:

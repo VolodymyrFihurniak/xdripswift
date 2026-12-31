@@ -1829,3 +1829,29 @@
 "experimental.chartNow.basal" = "Basal";
 "experimental.chartNow.insulinTitle" = "Insulin on board";
 "experimental.chartNow.curveNote" = "Units still to act. The coloured area shows how fast they act.";
+
+// Appearance
+"appearance.title" = "Appearance";
+"appearance.light" = "Light";
+"appearance.dark" = "Dark";
+"appearance.automatic" = "Automatic";
+"appearance.options" = "Options";
+"appearance.sameAsIPhone" = "Same as iPhone";
+"appearance.sameAsIPhoneToggle" = "Always like the iPhone";
+"appearance.scheduled" = "Scheduled";
+"appearance.until" = "%1$@ until %2$@";
+"appearance.widgetsFooter" = "Widgets, the Live Activity and Apple Watch stay dark.";
+"appearance.automaticFooter" = "Switches between light and dark by time.";
+"appearance.systemFooter" = "Follows Display & Brightness in the iPhone's Settings.";
+"appearance.schedule" = "Schedule";
+"appearance.sunsetToSunrise" = "Sunset to sunrise";
+"appearance.customHours" = "Custom schedule";
+"appearance.lightFrom" = "Light from";
+"appearance.darkFrom" = "Dark from";
+"appearance.sunrise" = "Sunrise";
+"appearance.sunset" = "Sunset";
+"appearance.noSunTimes" = "No sunrise or sunset today.";
+"appearance.locationDenied" = "Location access is off. The custom hours are used.";
+"appearance.openSettings" = "Open iPhone Settings";
+"appearance.locationPending" = "Looking for your location. Until then the custom hours are used.";
+"appearance.sunFooter" = "The place is used only to work out sunrise and sunset, and stays on this iPhone.";

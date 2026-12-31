@@ -227,7 +227,6 @@ struct RootHomeView: View {
             rootContent()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .colorScheme(.dark)
         .onAppear {
             chartsPaused = scenePhase == .background
             scrollCoordinator.resetToNow()
@@ -932,7 +931,6 @@ struct RootHomeView: View {
                     }
                 }
         }
-        .colorScheme(.dark)
     }
 
     @ViewBuilder private func lowerStatusContent() -> some View {

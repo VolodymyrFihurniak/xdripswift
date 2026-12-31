@@ -1253,7 +1253,7 @@ struct GlucoseChartView: View {
                         .symbol {
                             Circle()
                                 .fill(cursor.isForecast ? ConstantsGlucoseChartSwiftUI.experimentalPredictionColor : bgColor(bgValueInMgDl: mgDl))
-                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                                .overlay(Circle().stroke(ThemeColor.ink, lineWidth: 2))
                                 .frame(width: ConstantsGlucoseChartSwiftUI.cursorRingDiameter, height: ConstantsGlucoseChartSwiftUI.cursorRingDiameter)
                         }
                 }
@@ -1653,7 +1653,7 @@ struct GlucoseChartView: View {
             PointMark(x: .value("Time", date), y: .value("BG", bgReadingValues[index]))
                 .symbol {
                     Circle()
-                        .strokeBorder(Color(white: 0.96), lineWidth: strokeWidth)
+                        .strokeBorder(ThemeColor.ink.opacity(0.96), lineWidth: strokeWidth)
                         .frame(width: ringDiameter, height: ringDiameter)
                 }
         }
@@ -1971,7 +1971,7 @@ private struct ChartTreatmentSymbol: View {
             .scaledToFit()
             .foregroundStyle(color)
             .frame(width: size, height: size)
-            .shadow(color: .black, radius: GlucoseChartTreatmentStyle.symbolHaloRadius, x: 0, y: 0)
+            .shadow(color: ThemeColor.background, radius: GlucoseChartTreatmentStyle.symbolHaloRadius, x: 0, y: 0)
     }
 }
 

@@ -46,7 +46,7 @@ extension SettingsViewTraceSettingsViewModel {
             SettingsSectionModel(id: 0) {
                 SettingsSection(rows: [SettingsRow(id: "trace.warning", title: "", control: .custom {
                     AnyView(HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(ConstantsAppColors.warning)
                         Text(Texts_SettingsView.issueReportSectionFooter).font(.subheadline)
                     }
                     .listRowBackground(Color.clear))

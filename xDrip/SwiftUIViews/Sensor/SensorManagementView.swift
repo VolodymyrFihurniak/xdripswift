@@ -275,7 +275,6 @@ struct SensorManagementView: View {
                 }
             }
         }
-        .colorScheme(.dark)
         .onAppear {
             refreshSensorNoiseSensitivity()
             refreshPersistentNoise()
@@ -575,7 +574,7 @@ struct SensorManagementView: View {
         case .green:
             return .green
         case .yellow:
-            return Color(.systemYellow)
+            return ConstantsAppColors.warning
         case .orange:
             return Color(.systemOrange)
         case .red:
@@ -701,7 +700,7 @@ struct SensorManagementView: View {
             switch dexcomG7AlgorithmState {
             case .some(.SensorWarmup):
                 statusTitle = Texts_HomeView.sensorManagementStatusWarmingUp
-                statusColor = Color(.systemYellow)
+                statusColor = ConstantsAppColors.warning
             case .none, .some(.None), .some(.SessionStopped):
                 statusTitle = Texts_HomeView.sensorManagementWaitingForSensorStart
                 statusColor = Color(.systemGray)
@@ -1077,7 +1076,7 @@ private extension DexcomSensorStatusIndicatorColor {
     var color: Color {
         switch self {
         case .green: return Color(.systemGreen)
-        case .yellow: return Color(.systemYellow)
+        case .yellow: return ConstantsAppColors.warning
         case .orange: return Color(.systemOrange)
         case .red: return Color(.systemRed)
         }

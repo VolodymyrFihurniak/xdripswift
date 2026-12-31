@@ -2301,3 +2301,29 @@
 "experimental.chartNow.basal" = "Базальний";
 "experimental.chartNow.insulinTitle" = "Активний інсулін";
 "experimental.chartNow.curveNote" = "Скільки одиниць ще подіє. Кольорова площа показує, як швидко вони діють.";
+
+// Appearance
+"appearance.title" = "Оформлення";
+"appearance.light" = "Світла";
+"appearance.dark" = "Темна";
+"appearance.automatic" = "Автоматично";
+"appearance.options" = "Параметри";
+"appearance.sameAsIPhone" = "Як в iPhone";
+"appearance.sameAsIPhoneToggle" = "Завжди як в iPhone";
+"appearance.scheduled" = "За розкладом";
+"appearance.until" = "%1$@ до %2$@";
+"appearance.widgetsFooter" = "Віджети, Live Activity й Apple Watch лишаються темними.";
+"appearance.automaticFooter" = "Перемикає світлу й темну теми за часом.";
+"appearance.systemFooter" = "Тема як у «Дисплей і яскравість» в налаштуваннях iPhone.";
+"appearance.schedule" = "Розклад";
+"appearance.sunsetToSunrise" = "Від заходу до сходу сонця";
+"appearance.customHours" = "Власний розклад";
+"appearance.lightFrom" = "Світла з";
+"appearance.darkFrom" = "Темна з";
+"appearance.sunrise" = "Схід сонця";
+"appearance.sunset" = "Захід сонця";
+"appearance.noSunTimes" = "Сьогодні сонце не сходить або не заходить.";
+"appearance.locationDenied" = "Доступ до геолокації вимкнено. Діють власні години.";
+"appearance.openSettings" = "Відкрити налаштування iPhone";
+"appearance.locationPending" = "Визначаю місце. Поки що діють власні години.";
+"appearance.sunFooter" = "Місце потрібне лише, щоб визначити схід і захід сонця, і не залишає iPhone.";

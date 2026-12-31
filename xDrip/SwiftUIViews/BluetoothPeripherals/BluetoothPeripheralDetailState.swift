@@ -1097,7 +1097,7 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
                 row(id: "libre3-firmware", title: TextsLibre3.localized("Firmware"), detail: libre3.firmware),
                 row(id: "libre3-receiver", title: TextsLibre3.localized("Receiver ID"),
                     detail: receiverIDCopiedAt != nil ? TextsLibre3.localized("Copied!") : saved.map { Libre3ReceiverID($0.receiverID).littleEndianHex },
-                    detailSymbol: BluetoothPeripheralDetailSymbol(systemName: "doc.on.doc", color: .yellow, isTrailing: true),
+                    detailSymbol: BluetoothPeripheralDetailSymbol(systemName: "doc.on.doc", color: ConstantsAppColors.warning, isTrailing: true),
                     isEnabled: saved != nil,
                     action: { [weak self] in
                         guard let self, let saved else { return }
@@ -1769,7 +1769,7 @@ private extension BluetoothPeripheralDetailState {
             return BluetoothPeripheralDetailSymbol(systemName: batterySystemName(percent: 0), color: Color(.systemRed))
         }
         if percent <= BluetoothBatteryLevelPresentation.warningUpperBound {
-            return BluetoothPeripheralDetailSymbol(systemName: batterySystemName(percent: 25), color: Color(.systemYellow))
+            return BluetoothPeripheralDetailSymbol(systemName: batterySystemName(percent: 25), color: ConstantsAppColors.warning)
         }
 
         switch percent {
@@ -1791,7 +1791,7 @@ private extension BluetoothPeripheralDetailState {
         case .red:
             return BluetoothPeripheralDetailSymbol(systemName: batterySystemName(percent: 0), color: Color(.systemRed))
         case .yellow:
-            return BluetoothPeripheralDetailSymbol(systemName: batterySystemName(percent: 25), color: Color(.systemYellow))
+            return BluetoothPeripheralDetailSymbol(systemName: batterySystemName(percent: 25), color: ConstantsAppColors.warning)
         case .green:
             return BluetoothPeripheralDetailSymbol(systemName: batterySystemName(percent: 100), color: .green)
         }
@@ -2099,7 +2099,7 @@ private extension BluetoothPeripheralDetailState {
         let indicatorColor: Color
         switch status?.severity {
         case .okay: indicatorColor = .green
-        case .warmup: indicatorColor = Color(.systemYellow)
+        case .warmup: indicatorColor = ConstantsAppColors.warning
         case .warning, nil: indicatorColor = Color(.systemOrange)
         case .error: indicatorColor = Color(.systemRed)
         case .waiting: indicatorColor = Color(.systemGray)
@@ -2111,7 +2111,7 @@ private extension BluetoothPeripheralDetailState {
     func libre2SensorStatusDetailIndicator(for status: Libre2SensorStatus) -> SettingsIndicator {
         switch status.severity {
         case .okay: return SettingsIndicator(color: .green)
-        case .warmup: return SettingsIndicator(color: Color(.systemYellow))
+        case .warmup: return SettingsIndicator(color: ConstantsAppColors.warning)
         case .warning: return SettingsIndicator(color: Color(.systemOrange))
         case .error: return SettingsIndicator(color: Color(.systemRed))
         case .waiting: return SettingsIndicator(color: Color(.systemGray))
@@ -2140,7 +2140,7 @@ private extension BluetoothPeripheralDetailState {
         case .green:
             return .green
         case .yellow:
-            return Color(.systemYellow)
+            return ConstantsAppColors.warning
         case .orange:
             return Color(.systemOrange)
         case .red:
@@ -3103,7 +3103,7 @@ private extension BluetoothPeripheralDetailState {
             if successPercentage >= okSuccessPercentage {
                 return .green
             } else if successPercentage >= warningSuccessPercentage {
-                return Color(.systemYellow)
+                return ConstantsAppColors.warning
             } else {
                 return Color(.systemRed)
             }
@@ -3552,7 +3552,7 @@ private extension BluetoothPeripheralDetailState {
         let transmitterExpiryDate = dexcomG5TransmitterExpiryDate(dexcomG5: dexcomG5)
         let expiryIndicator: SettingsIndicator? = isG6 ? transmitterExpiryDate.map { expiryDate in
             let remaining = expiryDate.timeIntervalSinceNow
-            return SettingsIndicator(color: remaining <= 0 ? .red : remaining <= TimeInterval(days: 10) ? .yellow : .green)
+            return SettingsIndicator(color: remaining <= 0 ? ConstantsAppColors.urgent : remaining <= TimeInterval(days: 10) ? ConstantsAppColors.warning : ConstantsAppColors.normal)
         } : nil
 
         var rows = [

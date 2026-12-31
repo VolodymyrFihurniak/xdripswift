@@ -69,6 +69,8 @@ struct NotificationView: View {
             }
             .background(ConstantsAlerts.notificationBackgroundColor)
         }
+        // The notification is black, so it keeps the dark theme's colours.
+        .environment(\.colorScheme, .dark)
     }
     
     func alertTitleColor() -> Color {

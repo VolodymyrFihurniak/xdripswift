@@ -185,7 +185,7 @@ final class RootHomeInteractionTests: XCTestCase {
         XCTAssertEqual(expired.color, ConstantsAppColors.sensorExpired)
         XCTAssertEqual(urgent.color, ConstantsAppColors.sensorUrgent)
         XCTAssertEqual(warning.color, ConstantsAppColors.sensorWarning)
-        XCTAssertEqual(normal.color, .green)
+        XCTAssertEqual(normal.color, ConstantsAppColors.normal)
     }
 
     func testBatteryIndicatorMatchesLoopStatusBuckets() {
@@ -317,5 +317,152 @@ final class RootHomeStatisticsEasterEggTests: XCTestCase {
         XCTAssertNotEqual(original, context(now: now, calendar: utc))
         XCTAssertEqual(context(days: 7, now: now, calendar: calendar),
                        context(days: 7, now: date(9, 11), calendar: calendar))
+    }
+}
+
+// MARK: - Appearance (Settings > Appearance)
+
+/// Numbers from tools/appearance_reference.py (Europe/Kyiv; sun times agree with astral within two minutes).
+final class AppearancePolicyTests: XCTestCase {
+    private var kyiv: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Kyiv")!
+        return calendar
+    }
+
+    private func at(_ epoch: TimeInterval) -> Date { Date(timeIntervalSince1970: epoch) }
+
+    private var noon: Date { at(1_798_797_600) } // 2027-01-01 12:00
+    private var tenPM: Date { at(1_798_833_600) } // 2027-01-01 22:00
+
+    private var scheduled: AppearanceConfiguration {
+        var configuration = AppearanceConfiguration()
+        configuration.isAutomatic = true
+        return configuration
+    }
+
+    func testDarkIsTheDefaultLook() {
+        let configuration = AppearanceConfiguration()
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: noon, calendar: kyiv), .dark)
+        XCTAssertFalse(configuration.isAutomatic)
+        XCTAssertFalse(configuration.followsSystem)
+    }
+
+    func testCustomHoursAndTheNextChange() {
+        let cases: [(at: TimeInterval, theme: AppearanceTheme, next: TimeInterval, nextTheme: AppearanceTheme)] = [
+            (1_798_779_540, .dark, 1_798_779_600, .light), // 06:59
+            (1_798_779_600, .light, 1_798_830_000, .dark), // 07:00
+            (1_798_829_940, .light, 1_798_830_000, .dark), // 20:59
+            (1_798_830_000, .dark, 1_798_866_000, .light) // 21:00
+        ]
+        for entry in cases {
+            XCTAssertEqual(AppearancePolicy.theme(for: scheduled, at: at(entry.at), calendar: kyiv), entry.theme, "\(entry.at)")
+            XCTAssertEqual(AppearancePolicy.nextChange(for: scheduled, after: at(entry.at), calendar: kyiv),
+                           AppearanceChange(date: at(entry.next), theme: entry.nextTheme), "\(entry.at)")
+        }
+    }
+
+    func testLightHoursPastMidnightAndEqualHours() {
+        var configuration = scheduled
+        configuration.lightStartMinutes = 22 * 60
+        configuration.darkStartMinutes = 6 * 60
+        let halfPastEleven = at(1_798_839_000)
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: halfPastEleven, calendar: kyiv), .light)
+        XCTAssertEqual(AppearancePolicy.nextChange(for: configuration, after: halfPastEleven, calendar: kyiv),
+                       AppearanceChange(date: at(1_798_862_400), theme: .dark))
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: noon, calendar: kyiv), .dark)
+        XCTAssertEqual(AppearancePolicy.nextChange(for: configuration, after: noon, calendar: kyiv),
+                       AppearanceChange(date: tenPM, theme: .light))
+        configuration.lightStartMinutes = 8 * 60
+        configuration.darkStartMinutes = 8 * 60
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: noon, calendar: kyiv), .light)
+        XCTAssertNil(AppearancePolicy.nextChange(for: configuration, after: noon, calendar: kyiv))
+    }
+
+    func testSunriseAndSunset() {
+        let day = SolarTimes.day(containing: at(1_798_711_200), location: AppearanceLocation(latitude: 50.45, longitude: 30.52))
+        guard case .normal(let sunrise, let sunset) = day else { return XCTFail("\(day)") }
+        XCTAssertEqual(sunrise.timeIntervalSince1970, 1_798_696_780, accuracy: 2)
+        XCTAssertEqual(sunset.timeIntervalSince1970, 1_798_725_830, accuracy: 2)
+        let tromso = AppearanceLocation(latitude: 69.65, longitude: 18.96)
+        XCTAssertEqual(SolarTimes.day(containing: at(1_813_572_000), location: tromso), .alwaysUp) // 21 June
+        XCTAssertEqual(SolarTimes.day(containing: at(1_798_714_800), location: tromso), .alwaysDown) // 31 December
+    }
+
+    func testSunsetToSunrise() {
+        var configuration = scheduled
+        configuration.scheduleKind = .sunsetToSunrise
+        // Without a place the custom hours apply.
+        XCTAssertFalse(configuration.usesSunTimes)
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: at(1_798_711_200), calendar: kyiv), .light)
+        configuration.location = AppearanceLocation(latitude: 50.45, longitude: 30.52)
+        let midday = at(1_798_711_200) // 31 December 12:00
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: midday, calendar: kyiv), .light)
+        let sunset = AppearancePolicy.nextChange(for: configuration, after: midday, calendar: kyiv)
+        XCTAssertEqual(sunset?.theme, .dark)
+        XCTAssertEqual(sunset?.date.timeIntervalSince1970 ?? 0, 1_798_725_830, accuracy: 2)
+        let evening = at(1_798_740_000) // 31 December 20:00
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: evening, calendar: kyiv), .dark)
+        let sunrise = AppearancePolicy.nextChange(for: configuration, after: evening, calendar: kyiv)
+        XCTAssertEqual(sunrise?.theme, .light)
+        XCTAssertEqual(sunrise?.date.timeIntervalSince1970 ?? 0, 1_798_783_179, accuracy: 2)
+        configuration.location = AppearanceLocation(latitude: 69.65, longitude: 18.96)
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: at(1_813_572_000), calendar: kyiv), .light)
+        XCTAssertNil(AppearancePolicy.nextChange(for: configuration, after: at(1_813_572_000), calendar: kyiv))
+    }
+
+    func testATappedLookHoldsUntilTheNextChange() {
+        var configuration = scheduled
+        configuration.select(.light, at: tenPM, calendar: kyiv)
+        XCTAssertEqual(configuration.overrideTheme, .light)
+        XCTAssertEqual(configuration.overrideUntil, at(1_798_866_000)) // 07:00 on 2 January
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: at(1_798_837_200), calendar: kyiv), .light) // 23:00
+        XCTAssertEqual(AppearancePolicy.scheduledTheme(for: configuration, at: at(1_798_837_200), calendar: kyiv), .dark)
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: at(1_798_871_400), calendar: kyiv), .light) // 08:30
+        configuration.select(.dark, at: tenPM, calendar: kyiv)
+        XCTAssertNil(configuration.overrideTheme)
+        XCTAssertTrue(configuration.isAutomatic)
+    }
+
+    func testAutomaticAndSameAsIPhoneExcludeEachOther() {
+        var configuration = scheduled
+        configuration.setFollowsSystem(true, shown: .dark)
+        XCTAssertFalse(configuration.isAutomatic)
+        XCTAssertNil(AppearancePolicy.theme(for: configuration, at: noon, calendar: kyiv))
+        configuration.setFollowsSystem(false, shown: .light)
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: noon, calendar: kyiv), .light)
+        configuration.setFollowsSystem(true, shown: .light)
+        configuration.select(.dark, at: noon, calendar: kyiv)
+        XCTAssertFalse(configuration.followsSystem)
+        XCTAssertEqual(configuration.theme, .dark)
+        configuration.setFollowsSystem(true, shown: .dark)
+        configuration.setAutomatic(true, shown: .dark)
+        XCTAssertFalse(configuration.followsSystem)
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: noon, calendar: kyiv), .light)
+        configuration.setAutomatic(false, shown: .light)
+        XCTAssertEqual(AppearancePolicy.theme(for: configuration, at: tenPM, calendar: kyiv), .light)
+    }
+
+    func testSettingsSurviveARoundTrip() {
+        let suite = "AppearancePolicyTests"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppearanceStore(defaults: defaults)
+        XCTAssertEqual(store.configuration, AppearanceConfiguration())
+        var configuration = scheduled
+        configuration.scheduleKind = .sunsetToSunrise
+        configuration.lightStartMinutes = 6 * 60 + 30
+        configuration.darkStartMinutes = 20 * 60
+        configuration.location = AppearanceLocation(latitude: 49.84, longitude: 24.03)
+        configuration.select(.light, at: tenPM, calendar: kyiv)
+        store.save(configuration)
+        XCTAssertEqual(store.configuration, configuration)
+        configuration.location = nil
+        configuration.clearOverride()
+        store.save(configuration)
+        XCTAssertNil(defaults.object(forKey: AppearanceStore.Key.latitude))
+        XCTAssertNil(defaults.object(forKey: AppearanceStore.Key.overrideTheme))
+        XCTAssertEqual(store.configuration, configuration)
     }
 }

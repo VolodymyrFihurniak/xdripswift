@@ -641,7 +641,7 @@ extension TreatmentType {
         case .Basal, .AutomaticBasal:
             baseColor = ConstantsGlucoseChart.basalTreatmentColor
         case .SiteChange, .SensorStart, .PumpBatteryChange:
-            baseColor = .yellow
+            baseColor = ConstantsAppColors.warning
         case .Note:
             baseColor = ConstantsGlucoseChart.noteTreatmentColor
         }

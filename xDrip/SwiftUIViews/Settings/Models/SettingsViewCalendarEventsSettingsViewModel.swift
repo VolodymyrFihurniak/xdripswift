@@ -374,7 +374,7 @@ class SettingsViewCalendarEventsSettingsViewModel: SettingsViewModelProtocol {
         case .active:
             return .green
         case .waiting:
-            return .yellow
+            return ConstantsAppColors.warning
         case .noData:
             return .gray
         case .stale:

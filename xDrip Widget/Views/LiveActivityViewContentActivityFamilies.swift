@@ -55,6 +55,7 @@ struct LiveActivityViewContentActivityFamiliesState: View {
             }
         }
         .activityBackgroundTint(.clear)
+        .environment(\.colorScheme, .dark)
     }
 
     private var chartContent: some View {

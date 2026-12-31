@@ -1021,7 +1021,7 @@ final class RootHomeStateModel: ObservableObject {
             let signedOffset = (adjustment.intercept < 0 ? "-" : "+") + abs(adjustment.intercept).mgDlToMmolAndToString(mgDl: isMgDl)
             dataSource.adjustmentOffsetText = signedOffset
             dataSource.adjustmentSystemImage = postProcessingSystemImage(adjustment: adjustment)
-            dataSource.adjustmentOffsetColor = ConstantsBgAdjustment.offsetNeedsWarning(adjustment.intercept) ? Color(.systemYellow) : Color(.colorTertiary)
+            dataSource.adjustmentOffsetColor = ConstantsBgAdjustment.offsetNeedsWarning(adjustment.intercept) ? ConstantsAppColors.warning : Color(.colorTertiary)
             dataSource.adjustmentOffsetAccessibilityLabel = String(format: Texts_HomeView.postProcessingOffsetAccessibility, signedOffset + " " + (isMgDl ? Texts_Common.mgdl : Texts_Common.mmol))
         }
 
@@ -1091,7 +1091,7 @@ final class RootHomeStateModel: ObservableObject {
             case .active:
                 return ConstantsAppColors.normal
             case .waiting:
-                return .yellow
+                return ConstantsAppColors.warning
             case .noData, .notConfigured:
                 return .gray
             case .stale:

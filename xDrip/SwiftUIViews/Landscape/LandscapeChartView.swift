@@ -856,10 +856,10 @@ private struct LandscapeAGPComparisonChart: View {
             .font(.system(size: 17, weight: .bold))
             .foregroundStyle(ConstantsAppColors.primaryText.opacity(0.72))
             .frame(width: 34, height: 34)
-            .background(Color.white.opacity(0.2), in: Circle())
+            .background(ThemeColor.ink.opacity(0.2), in: Circle())
             .overlay {
                 Circle()
-                    .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                    .stroke(ThemeColor.ink.opacity(0.14), lineWidth: 1)
             }
     }
 
@@ -1019,7 +1019,7 @@ private struct LandscapeTIRBadge: View {
                     .fill(ConstantsAppColors.statisticsHigh)
                     .frame(width: segmentWidth(for: highPercentage, totalWidth: geometry.size.width))
             }
-            .background(Color.white.opacity(0.14))
+            .background(ThemeColor.ink.opacity(0.14))
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
         .frame(

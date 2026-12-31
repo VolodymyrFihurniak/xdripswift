@@ -1669,7 +1669,6 @@ extension View {
             .listStyle(.insetGrouped)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(titleDisplayMode)
-            .colorScheme(.dark)
     }
 
     /// Adds alert and confirmation handling for rows backed by SettingsActionPresenter.
@@ -1878,7 +1877,6 @@ struct SettingsTextEntryView: View {
 
             textEntry.cancel?()
         }
-        .colorScheme(.dark)
     }
 
     private var hasModifiedValue: Bool {

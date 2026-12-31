@@ -138,7 +138,7 @@ struct TreatmentsListView: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.title3.weight(.bold))
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(ConstantsAppColors.toolbarAction)
                             .frame(width: 48, height: 48)
                             .background(Color(.secondarySystemGroupedBackground), in: Circle())
                     }
@@ -162,7 +162,6 @@ struct TreatmentsListView: View {
             .animation(.easeInOut(duration: 0.2), value: viewModel.undoableDeletion)
             .navigationTitle(Texts_TreatmentsView.treatmentsTitle)
             .navigationBarTitleDisplayMode(.large)
-            .colorScheme(.dark)
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     OnlineHelpButton(topic: .treatments)
@@ -703,7 +702,7 @@ private struct TreatmentFilterChip: View {
             return tintColor.opacity(0.22)
         }
 
-        return Color(white: 0.14)
+        return ThemeColor.ink.opacity(0.14)
     }
 
     private var chipForegroundColor: Color {

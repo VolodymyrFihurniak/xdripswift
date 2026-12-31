@@ -49,7 +49,6 @@ struct SnoozeView: View {
                 viewModel.refresh()
             }
         }
-        .colorScheme(.dark)
         .overlay {
             // Keep the Snooze screen visually behind its duration picker.
             if viewModel.pickerData != nil {
@@ -434,7 +433,6 @@ private struct SnoozePickerSheetLayout<Content: View>: View {
             .padding(.top, 18)
             .padding(.bottom, 12)
         }
-        .colorScheme(.dark)
         .presentationDragIndicator(.visible)
     }
 
@@ -813,7 +811,6 @@ struct AlarmScreenView: View {
                 .frame(maxWidth: 560)
             }
         }
-        .colorScheme(.dark)
         .task {
             // follow new readings while the alarm stays on screen
             while !Task.isCancelled {

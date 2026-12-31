@@ -615,7 +615,6 @@ struct TreatmentDictationView: View {
             }
             .onAppear { fieldIsFocused = true }
         }
-        .colorScheme(.dark)
     }
 
     private func persist(_ treatments: [DictatedTreatment]) {

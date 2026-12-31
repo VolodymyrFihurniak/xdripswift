@@ -539,7 +539,6 @@ private extension View {
         listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(ConstantsUI.listBackGroundColor)
-            .colorScheme(.dark)
             .navigationTitle(TextsDirectWatch.title)
             .navigationBarTitleDisplayMode(.large)
             .onlineHelp(.directToWatch)
@@ -683,7 +682,6 @@ private struct DirectWatchToolsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(ConstantsUI.listBackGroundColor)
-        .colorScheme(.dark)
         .navigationTitle(TextsDirectWatch.testingLogs)
         .onAppear(perform: reload)
         .onReceive(NotificationCenter.default.publisher(for: DirectWatchSettings.changed)) { _ in reload() }
