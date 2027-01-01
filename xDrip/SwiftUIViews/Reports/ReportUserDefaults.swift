@@ -55,6 +55,15 @@ extension UserDefaults {
         }
     }
 
+    var reportKind: GlucoseReportKind {
+        get {
+            string(forKey: Key.reportKind.rawValue).flatMap(GlucoseReportKind.init(rawValue:)) ?? .doctor
+        }
+        set {
+            set(newValue.rawValue, forKey: Key.reportKind.rawValue)
+        }
+    }
+
     var reportPeriod: GlucoseReportPeriod {
         get {
             let days = integer(forKey: Key.reportPeriod.rawValue)

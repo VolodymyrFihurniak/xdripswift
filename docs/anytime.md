@@ -12,13 +12,13 @@ the behaviour of a transmitter or of iOS. Expect to find problems; the troublesh
 
 ## Where
 
-Devices → **+** → CGM → **Anytime**. A notice explains the preparation, then **Scan** lists
+Devices → **+** → More brands → **Anytime**. A notice explains the preparation, then **Scan** lists
 every advertisement whose name belongs to a supported family and connects to the one you tap. Scanning runs in the foreground
 only; once a transmitter is known the app reconnects to its address. The device screen shows the
 family, Bluetooth name, transmitter version, whether it is bound to this phone, the sensor code (when
 one is known), session start, expected end, latest record number, battery, last reading, working and
 baseline currents, temperature, counter electrode voltage, and the last link problem. The skin
-temperature of the readings also shows as a card in **Statistics → Summary**, for information only.
+temperature of the readings also shows as a card in **Statistics**, for information only.
 
 ## Families
 

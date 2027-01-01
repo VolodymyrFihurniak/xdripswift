@@ -99,18 +99,33 @@ final class SettingsViewDataSourceSettingsViewModel: NSObject, SettingsViewModel
             BLEPeripheralAccessor(coreDataManager: $0).getBLEPeripherals().isEmpty
         } ?? false
 
-        var masterFollowerRow = nativeSettingsRow(
-            id: "dataSource.masterFollower",
-            index: DataSourceSetting.masterFollower.rawValue,
-            sectionID: primarySectionID
+        // Two cards in words. Only the one that is not chosen does something.
+        func modeRow(id: String, isMaster: Bool, title: String, subtitle: String, symbolName: String) -> SettingsRow {
+            let isChosen = defaults.isMaster == isMaster
+            return SettingsRow(
+                id: id,
+                title: title,
+                subtitle: subtitle,
+                icon: SettingsIcon(symbolName: symbolName, color: isChosen ? ConstantsAppColors.accent : ConstantsAppColors.secondaryText,
+                                   backgroundColor: (isChosen ? ConstantsAppColors.accent : ConstantsAppColors.secondaryText).opacity(0.18)),
+                control: .selectionCard(isSelected: { UserDefaults.standard.isMaster == isMaster }),
+                reloadScope: .all,
+                action: isChosen ? nil : .legacy(action: { [weak self] in self?.switchMasterFollower() ?? .nothing },
+                                                 rowIndex: DataSourceSetting.masterFollower.rawValue, viewModel: self)
+            )
+        }
+        let masterRow = modeRow(
+            id: "dataSource.masterFollower", isMaster: true,
+            title: SettingsPageTexts.text("source.own", "The sensor is on me"),
+            subtitle: SettingsPageTexts.text("source.own.detail", "This phone is connected to the sensor"),
+            symbolName: "sensor.tag.radiowaves.forward"
         )
-        masterFollowerRow.accessory = .none
-        masterFollowerRow.control = .menu(options: {
-            [
-                SettingsMenuOption(title: Texts_SettingsView.master, isSelected: defaults.isMaster),
-                SettingsMenuOption(title: Texts_SettingsView.follower, isSelected: !defaults.isMaster)
-            ]
-        })
+        let followerRow = modeRow(
+            id: "dataSource.follower", isMaster: false,
+            title: SettingsPageTexts.text("source.follow", "I follow someone"),
+            subtitle: SettingsPageTexts.text("source.follow.detail", "Readings come over the internet"),
+            symbolName: "figure.2"
+        )
 
         let therapySources = defaults.dataFlowPolicy.availableTherapyDataSources
         var therapyRow = nativeSettingsRow(
@@ -201,15 +216,26 @@ final class SettingsViewDataSourceSettingsViewModel: NSObject, SettingsViewModel
 
         let statusRow = followerStatusRow(source: source, sectionID: followerSectionID, isVisible: !defaults.isMaster)
 
+        therapyRow.subtitle = SettingsPageTexts.text("source.therapy.detail", "Where treatments and the pump come from")
+        keepAliveRow.subtitle = SettingsPageTexts.text("source.keepAlive.detail", "So that alarms come with the screen off")
+
+        // The question before the change stays; this says it beforehand.
+        let stopsSensor = defaults.isMaster && (coreDataManager.map { SensorsAccessor(coreDataManager: $0).fetchActiveSensor() != nil } ?? false)
+        let modeFooter: String?
+        if defaults.isMaster, hasNoStoredDevices {
+            modeFooter = warningPrefix + Texts_SettingsView.dataSourceMasterDevicesFooter
+        } else if stopsSensor {
+            modeFooter = warningPrefix + SettingsPageTexts.text("source.stopsSensor", "Changing to \u{201C}I follow someone\u{201D} stops your own sensor. The app asks once more before that.")
+        } else {
+            modeFooter = nil
+        }
+
         return [
-            SettingsSection(
-                title: sectionTitle(),
-                footer: defaults.isMaster && hasNoStoredDevices
-                    ? warningPrefix + Texts_SettingsView.dataSourceMasterDevicesFooter
-                    : nil,
-                rows: [masterFollowerRow, therapyRow, keepAliveRow, masterUploadRow, followerUploadRow]
-            ),
-            SettingsSection(rows: [sourceRow, statusRow])
+            SettingsSection(title: sectionTitle(), footer: modeFooter, rows: [masterRow, followerRow]),
+            SettingsSection(title: SettingsPageTexts.text("source.service", "Through which service"), rows: [sourceRow, statusRow]),
+            SettingsSection(title: SettingsPageTexts.text("source.therapy", "Food, insulin and pump"), rows: [therapyRow]),
+            SettingsSection(title: defaults.isMaster ? SettingsPageTexts.text("source.sending", "Sending") : SettingsPageTexts.text("source.background", "In the background"),
+                            rows: [keepAliveRow, masterUploadRow, followerUploadRow])
         ]
     }
 
@@ -219,6 +245,10 @@ final class SettingsViewDataSourceSettingsViewModel: NSObject, SettingsViewModel
             id: "dataSource.followerStatus",
             title: Texts_SettingsView.followerServiceStatus,
             detail: presentation.title,
+            subtitle: UserDefaults.standard.timeStampOfLastFollowerConnection.flatMap {
+                // A changed account or address stores the distant past until the next contact.
+                $0 == .distantPast ? nil : String(format: SettingsPageTexts.text("source.lastConnection", "Last contact %@"), $0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened))
+            },
             detailIndicator: SettingsIndicator(color: presentation.color),
             accessory: .disclosure,
             isVisible: isVisible,

@@ -229,7 +229,7 @@ fingerstick themselves (`calibrate(calibration:)`), and so does an Anytime CT5 s
   stored sensor value (older readings are not touched), then the coordinator runs the same hand-over as a probe code replay (post-processing,
   Nightscout/HealthKit replace, charts). The list shows calibrations of the last 4 days only, but "Delete All" passes `nil` ids and removes every calibration of the sensor (otherwise an older row would still be the first/last calibration).
   Never compiled, never tried on a phone.
-- **Calibration data screen** (`docs/calibration-data.md`, Sensor management → Calibration data, same availability as deletion): points,
+- **Calibration data screen** (`docs/calibration-data.md`, Sensor management → the Calibration row, same availability as deletion; other sensors keep `CalibrationHistoryView`): points,
   fit graph and errors (`CalibrationData`), switch off/on and edit without deleting (`Sibionics2CalibrationEditing` over
   `Sibionics2CalibrationRecalculation`, shared with deletion). Switched-off ids live in UserDefaults `disabledCalibrationIds`
   (`CalibrationDisabledStore`, backed up, no model change): **every new reader of calibrations that fits or applies a curve must leave them
@@ -242,7 +242,7 @@ fingerstick themselves (`calibrate(calibration:)`), and so does an Anytime CT5 s
 ## Fork defaults
 
 - Nightscout uploads every new reading (`storeFrequentReadingsInNightscout` defaults to true;
-  toggle "Upload Every Reading" in Nightscout > Upload Options, the old developer row is hidden).
+  toggle "Upload Every Reading" in Nightscout > What to send, the old developer row is hidden).
   Off restores upstream's one reading per 5 minutes.
 - Apple Health (`storeFrequentReadingsInHealthKit`) and Dexcom Share (`dexcomShareUploadEveryReading`)
   also take every reading by default, with the same toggle in their settings.
@@ -250,7 +250,8 @@ fingerstick themselves (`calibrate(calibration:)`), and so does an Anytime CT5 s
 ## Experimental features (`docs/experimental-features.md`)
 
 Settings → Experimental features (`SettingsRootSection.experimental`,
-`xDrip/SwiftUIViews/Settings/ExperimentalSettingsView.swift`). The list is one row per theme: Recommended set (button),
+`xDrip/SwiftUIViews/Settings/ExperimentalSettingsView.swift`). The screen is `ExperimentalOverview`: what is on,
+up to four simple switches (chosen once per visit) with the recommended set, then one row per theme:
 Chart and Home, Trend, Glucose prediction, Treatments and devices (insulins, pens, meters, IOB/COB through Nightscout),
 Alarms, Restricted mode, Power saving; each opens a screen with a titled section and a footer per setting. A row's `detail` is one
 truncated line (beside a toggle it cuts after a few words), so explanations go in `ExperimentalSettingsViewModel.sectionFooter()`,
@@ -276,7 +277,8 @@ fields, the Home mini chart, the Statistics day chart, the alarm screen, the ala
 chart through `GlucoseChartExperimentalPlots.styleOnly` (line only, no overlays), the expanded alarm
 notification on iPhone and Watch through `experimentalGlucoseLine` in its userInfo
 (`AlertNotificationDictionary`), and the landscape AGP chart through
-`AGPChartView(drawsGlucoseAsLine:)`. A new glucose chart passes the style too; only the BG adjustment
+`AGPChartView(drawsGlucoseAsLine:)`. IOB, COB and doses lie under its glucose in `AGPChartView(therapyLane:)`
+(`AGPTherapyLane`, filled by `LandscapeTherapy`; every x value there is a Double). A new glucose chart passes the style too; only the BG adjustment
 preview still draws points. Chart cursor
 (`GlucoseChartCursor`, `GlucoseChartCursorGeometry` reported from the chart overlay, gesture in
 `RootHomeMainChartView`) and insulin on board (`InsulinActivityStack.remaining/onBoard`,
@@ -400,7 +402,8 @@ editor, no setting): JugglucoNG staples embedded as a `key|carbs|protein|fat|por
 custom foods and recents as UserDefaults JSON, Open Food Facts search/barcode (network only on
 request). It fills the editor's carbs/protein/fat; the foods are kept with the entry as `MealComposition` in its notes
 after the `P:`/`F:` tokens (no Core Data change), shown in the Treatments list and the editor's Meal section. Food
-keys starting `meal:` are foods rebuilt from a logged meal and never enter the recent list. Nightscout returns notes only
+keys starting `meal:` are foods rebuilt from a logged meal and never enter the recent list. `FoodLibrary.Recent.uses` counts meals
+for "You often take" (nil in older data). The amount field of `FoodIngredientRow` keeps its own text, so the total follows every digit. Nightscout returns notes only
 for `TreatmentType.notesRoundTripWithNightscout` types (insulin, basal injection, note): the matcher, the change check and
 the history import must not compare or overwrite the notes of the others, or a carb entry with tokens is duplicated.
 
@@ -422,7 +425,7 @@ Vision classifier labels + volume + hint, so it never sees the photo; cloud engi
 openRouter / gemini (chat completions) / custom https address, the user's own key per service in the Keychain (`FoodPhotoKeychainKeyStore(account:)`), the model per
 service in UserDefaults, a searchable model list `FoodPhotoCloudModelPicker` read from the service at every open: OpenRouter's public list with no key, free models first, `FoodPhotoCloudModelList.entries`) and `FoodPhotoViews.swift` (AVFoundation camera with depth, flow screen, settings screen).
 The cloud is an optional fallback only and **every photo is confirmed on a prompt** (`confirmCloud`) before it leaves the phone; the image is re-encoded without
-metadata. The result opens in `FoodPickerView(initialMeal:notice:)` and reaches the treatment only after Use. Tests (`FoodPhotoTests`) use numbers from
+metadata. The result opens in `FoodPickerView(initialMeal:photo:)` and reaches the treatment only after "To the entry"; `FoodPhotoNotice.check` is a card of its own there and must stay visible. Tests (`FoodPhotoTests`) use numbers from
 `tools/food_photo_reference.py` (Python port, synthetic depth scenes with an LCG and Float32). A vision-language engine (MLX VLM, or image attachments in a newer
 SDK) would be a new `FoodPhotoEngine`; unverified: the `anthropic-version`/fallback-beta values, depth unit/orientation on a real device, Foundation Models availability.
 Second on-device engine **vision model** (`FoodPhotoMLX.swift`, picker `experimentalFoodPhotoLocalEngine` apple/mlx, default apple; reads the photo itself, kind `.local`):
@@ -463,9 +466,21 @@ the pen step (Glucy: nearest 0.5 U, at least 0.5), nothing below the low mark or
 line on screen, not a notification. The paired insulin entry is written only with its toggle on, and an unedited amount is cleared when the suggestion goes away.
 Vectors: `tools/dose_calculator_reference/run.py <Glucy clone>` (Glucy's code and tests unchanged on the JVM against the Python port `port.py`); tests
 `ExperimentalDoseCalculatorTests` at the end of `ExperimentalFeaturesTests.swift`.
+The sum on screen is `DoseCalculation` (mock-up 17): `Suggestion.correctionUnits` already has the insulin on board taken off, so **never list
+`creditUnits` beside it as one more part**.
 
 Amount assist (`TreatmentAmountAssist`, JugglucoNG `JournalAmountAssist`, no setting): stepper step and
 usual amount in `TreatmentEditorViewModel` from xDrip-typed entries (`enteredBy` nil or the app name).
+
+Entry panel (mock-up 9 of the new-entry set, the owner's choice; `docs/experimental-features.md` "Entry panel"; **type-checked against
+stand-ins only, never seen on a phone**): `TreatmentEditorContainerView` shows `.add` and `.new(type)` as `TreatmentEntryPanel` on the iPhone
+(end of `TreatmentEditorView.swift`), so every screen that presents it in a `.sheet` gets the panel; `.edit` and the iPad keep the form. One
+`TreatmentEditorViewModel` per type (`.id(type)`) is behind both the panel and its form ("More"), so limits, rounding and saving are the form's:
+**a new field goes into `TreatmentEditorView`, a new limit into the view model**. The ruler is `TreatmentAmountRuler` (pure, no momentum). Home
+alone passes `draftChanged`: it keeps the background usable, marks the draft on the chart (`GlucoseChartView.draftMarker`, `ChartDraftMarker`),
+replaces what is under the chart with a spacer of the panel's height (`TreatmentEntryPanelLayout`) and locks the phone upright
+(`RootHomeActions.entryPanelChanged`), because turning it would replace Home and lose the draft. Tests: `TreatmentAmountRulerTests`,
+`TreatmentEntryPanelTests`.
 
 Glucose meters (`GlucoseMeterGATT`, `VerioMeterSession`, `GlucoseMeterLink` in ExperimentalTherapy.swift,
 `GlucoseMeterSettingsView`): own CBCentralManager, readings saved as BgCheck treatments
@@ -652,6 +667,13 @@ root; the index walks rows that open a child `SettingsScreen` (depth 5) when a s
 result pushes the screen chain (`SettingsActionPresenter.show(settingsScreens:)`). Rows inside custom
 SwiftUI screens (e.g. `.custom` NavigationLinks) are found only as far as their parent screen.
 
+Settings pages are drawn by the kit in `SettingsSharedUtilities.swift`, not by views of their own: `SettingsRow.subtitle` (one sentence on
+what the row does), `.segments`, `.selectionCard`, `.status`, `.buttons`, `.tiles`, and `.interactive` for own content that runs row
+actions. A shortcut to a setting that has its own place sets `isSearchable = false`; names inside a drawn row go in `searchTerms`.
+`SettingsScreen.searchPrompt` gives a screen its own search field. Help is `HelpOverview`; the last day is `ActivityDigest`
+(`TroubleshootingLogView.swift`), built only from the log's entries: a new `TroubleshootingLogKind` must be placed in `ActivityDigest.Builder.add`.
+New texts go under `settingsPage.`, `activity.`, `types.` (AlertTypesSettingsView) and `adjustment.` (HomeView) in en and uk.
+
 Settings shown for the sensor (`SettingsRelevance`, end of `DataFlowPolicy.swift`; idea from Glucy's settings screen; **uncompiled, never tried on a phone**):
 a new sensor- or source-specific setting goes through it. A setting shows while it applies or once it is set up (so it can be turned off), and Show Advanced
 shows everything. `cgmTransmitterType` is stale in follower mode: use `sensor`. Hidden rows stay in the model with `isVisible = false` (tests list row ids);
@@ -660,6 +682,7 @@ grouped parent rows use `isRelevant`, evaluated at every reload. Alarms that can
 Quick treatment logging (`AppShortcuts.swift`): `LogCarbsIntent` / `LogInsulinIntent` (Siri, Shortcuts,
 Action button; unlocked phone only) save a `TreatmentEntry` like the editor (`QuickTreatmentLog`, app's store
 when running, else `CoreDataManager.create`) and request a Nightscout sync. Strings in `Localizable.strings`.
+Every intent that saves insulin asks first (`requestConfirmation(result:confirmationActionName:)`, the form iOS 17 has; a no throws, so nothing is saved).
 
 iCan (Sinocare) i3/i6 CGM (`docs/ican.md`, JugglucoNG `drivers/icanhealth`; **uncompiled, never tried on a real sensor**):
 `xDrip/BluetoothTransmitter/CGM/ICan/ICanProtocol.swift` (pure maths: key families, AES-128-CBC frames, F3/F4/F6 handshake, live
@@ -842,8 +865,8 @@ readings. Test numbers: `tools/morning_summary_reference.py` (`MorningSummaryTes
 
 Treatment dictation (`docs/treatment-dictation.md`, Treatments tab microphone button + `LogTreatmentFromTextIntent` in AppShortcuts.swift; **uncompiled, never tried with dictation or Siri**):
 `xDrip/SwiftUIViews/Treatments/TreatmentDictation.swift`. One sentence ("30 g carbs and 4 units insulin at 14:30", English and Ukrainian) → carbs / insulin / exercise / glucose check / note entries. Uses the keyboard's own dictation (no speech permission).
-The parser never guesses: a number without a unit or keyword goes to `unrecognised` and blocks saving (sheet and intent); every entry is checked against the editor's limits (`TreatmentDictationValidator`, carbs/insulin reuse `QuickTreatmentLog` ranges).
-`TreatmentDictationSaver` writes plain `TreatmentEntry` rows like the editor (glucose stored as mg/dL, rounded as the editor rounds). Python port for the test numbers: `tools/treatment_dictation_reference.py`.
+The parser never guesses: a number without a unit or keyword, one that two words claim ("bolus for 30 carbs") or two around one keyword ("30 insulin 4") goes to `unrecognised`; the intent refuses it, the sheet asks what it is and blocks saving until then (`TreatmentDictationDraft`, a choice holds only while the text up to its number is the same). The field colours words with views behind the letters (`HighlightingTextView`), never with text attributes, which could end a dictation; every entry is checked against the editor's limits (`TreatmentDictationValidator`, carbs/insulin reuse `QuickTreatmentLog` ranges).
+`TreatmentDictationSaver` writes plain `TreatmentEntry` rows like the editor (glucose stored as mg/dL, rounded as the editor rounds). Insulin words, units and number words without an amount are `mentions` / `withoutAmount`: told, never blocking. Python port for the test numbers: `tools/treatment_dictation_reference.py` (change both together).
 
 Sensor site log (`docs/sensor-site-log.md`, Sensor management → Sensor site; xDrip+ `NewSensorLocation`): `xDrip/SwiftUIViews/Sensor/SensorSiteLog.swift`, one entry per sensor start date in UserDefaults `sensorSiteLog` (newest 30),
 local only, records and never advises where the next sensor should go.
@@ -946,6 +969,22 @@ Sensor Management, Loop, watch and the two expiry reminders, so the reminders of
   announcement (`isSessionOfTakeover`). Triggered by the next sensor's readings, the current one's own "stopped", or the button;
   a stop by the person (`handleSensorStopped`) never triggers it.
 - UI: "Next sensor" section and "Connect as next sensor" on the device screen, filtered CGM types while the slot is free.
+## Screens redrawn on 1 January 2027 (mock-ups 2 to 11)
+
+The owner chose them from pictures; **type-checked against stand-ins only, never seen on a phone**. Shared pieces: `FilterCapsule`, `DayNavigator`,
+`DayGlucoseCurve` (`TreatmentsView.swift`), `ActiveSensorStatus`, `SensorStatusLine`, `SensorFactTile` (`SensorManagementView.swift`), used by
+Devices, Sensor and the sensor's device screen. One stale age everywhere: 11 minutes.
+- Treatments and Glucose readings are one day at a time (`TreatmentListSection` / `TreatmentListCard`, `BgReadingsDay`). Deleting still asks.
+- Alarm settings: `AlarmDayLine` is the day diagram; off alarms are folded, **Low and Very low never**. `AlertKind.timesPast` is a count over past
+  readings for the editor only, no alarm uses it. Limits, snooze times and stored settings did not change.
+- Sibionics device screen: `BluetoothPeripheralDetailGroup.make(from:)` shares the rows out by id. A row it does not know goes to **Sensor data**;
+  give a new row a place in `kind(of:in:)`. The device screen and its group pages share one state: `screenAppeared()` / `screenDisappeared()` count
+  them, and `openGroup` decides which one shows alerts.
+- **Connect again** (`reconnectButtonTapped`): Libre 2 refreshes its link, a connected Sibionics drops it (the transmitter reconnects by itself),
+  anything else not connected connects; the button is hidden where a new NFC scan would be needed.
+- `Double.minutesToDaysAndHours()` writes the units in the user's language.
+Tests: the last five classes of `ExperimentalFeaturesTests.swift` (Python port of the numbers).
+
 ## Alarm screen
 
 Full screen of a fired alarm (`docs/alarm-screen.md`, after Glucy's `AlarmScreen.kt`; **uncompiled, never tried on a phone**): `AlarmScreenView` and its
@@ -979,7 +1018,7 @@ Settings → Alerts and notifications → Vehicle mode (`docs/vehicle-mode.md`, 
 updates, repeat notice, car audio route match, raised limit; numbers from `tools/vehicle_mode_reference.py`), the static facade `VehicleMode`, `VehicleModeManager`
 (Core Motion automotive activity with the "Motion & Fitness" permission, `AVAudioSession` route, notices) and the native Settings screen (`VehicleModeSettingsProvider`).
 Keys are `VehicleModeKey` strings in UserDefaults (no `UserDefaults.Key` case); `vehicleModeState` and `vehicleModeCarAudioName` are excluded from backups.
-While driving with "Raise low alarm limits": Very low, Low and Predicted low use the alarm value + 18 mg/dL (`VehicleMode.lowAlarmValueMgDl`, called by
+While driving with "Lows sound earlier" (`VehicleModeKey.raiseLow`): Very low, Low and Predicted low use the alarm value + 18 mg/dL (`VehicleMode.lowAlarmValueMgDl`, called by
 `AlertKind.alertNeeded`, the Predicted low evidence check and the snooze-ends-when-resolved rule in `AlertManager`); with "Speak readings" `BGReadingSpeaker` speaks even
 when Speak readings is off or outside its schedule. Hooks: `RootApplicationCoordinator` (`VehicleModeManager.shared.start()`, `processNewReading()` before the alerts in
 the master and the follower path, `.vehicleModeDidChange` republishes Home), `RootHomeDataSourceState.showsVehicleModeIcon` (car symbol). A stop of 5 minutes ends the
@@ -992,12 +1031,13 @@ Glucy `ui/stats` (`StatsScreen.kt`, `CalendarHeatGrid` / `tirHeatColor` in `Stat
 - Chips: Today, 7/14/30/60/90/180 days, 1 year, **Dates** (`StatisticsRange` in `StatisticsViewModel.swift`; the PDF report picker has 14 days too).
   `GlucoseReportWindow` is the one time window (`GlucoseReportConfiguration.window` overrides `period`). Today and Dates need no coverage
   (fixed periods still need 70 %); Today has no previous-period comparison; custom ranges compare with the same length before (up to 90 days).
-  Trend points are daily up to 14 days, 3-day up to 45, weekly beyond; a one-day window shows the Home chart on Trends instead of the calendar and trends.
+  Trend points are daily up to 14 days, 3-day up to 45, weekly beyond; a one-day window shows the Home chart instead of the calendar and trends.
 - Under the TIR, TITR and day-part percentages: how long that is per day (`minutesPerDay`), for Today the time so far
-  (`GlucoseReportDailySummary.measuredSeconds`: a reading covers up to the next one, at most 330 s).
-- Calendar (Trends, `StatisticsCalendarSection`, `GlucoseReportCalendarMonth`, `GlucoseReportDayHeat`): months newest first, the locale's first weekday,
+  (`GlucoseReportDailySummary.measuredSeconds`: a reading covers up to the next one, at most 330 s, or 1.1 of the interval of a slower sensor).
+- Calendar (`StatisticsCalendarSection`, `GlucoseReportCalendarMonth`, `GlucoseReportDayHeat`): months newest first, the locale's first weekday,
   Glucy's thresholds (>= 70 % good, blends between 50-70 and 25-50) in the app's in-range / high / low colours, percentages in the cells only with
-  Differentiate Without Color; a tap opens the day (TIR, average, min, max, chart with treatments).
+  Differentiate Without Color; a tap opens the day (`StatisticsDaySheet`: five ranges, min, average, max, `DayGlucoseCurve` with meals and
+  boluses under it, the day's episodes and totals, the Treatments screen on that day; arrows and a swipe change the day).
 - Test numbers: `tools/statistics_calendar_reference.py` (Europe/Kyiv); tests `StatisticsDateRangeAndCalendarTests` at the end of `GMIStatisticsTests.swift`.
 
 ## Statistics episodes, days of the week, insights and card order
@@ -1008,26 +1048,34 @@ the night drift rule is from Glucy's screen before efa1d32e8); **uncompiled, nev
   more, runs at most 15 min apart are one, more than 30 min without readings ends one, severe past 54 / 250, one median reading
   interval after the last reading), `GlucoseReportWeekday` (shown from three weekdays with data), `GlucoseReportFinding.make`
   (at most 5, in the order of the enum; the recurring lows of `GlucoseReportInsights` replace Glucy's low cluster). Cards and the
-  episode list in `StatisticsView.swift`.
+  episode screen in `StatisticsView.swift`: `StatisticsEpisodeMap` (last 14 days, an episode over midnight in both), `StatisticsMeal.before`
+  (carbs up to 3 h before a high), `StatisticsDayMark` are pure in `StatisticsViewModel.swift` (`StatisticsEpisodeScreenTests`).
 - Card order and visibility: `StatisticsCardKind` / `StatisticsCardLayout` in `StatisticsViewModel.swift` (UserDefaults
-  `statisticsCardOrder` / `statisticsHiddenCards`, in settings backups), **Arrange cards** under the last card of each page.
-  Every card draws itself in `StatisticsCardView`; a new card needs a case there, a title and a place in `summaryPage` or
-  `trendsPage`. The iPad layout draws the same cards, pairing TIR with TITR and trend with daily pattern.
+  `statisticsCardOrder` / `statisticsHiddenCards`, in settings backups), **Arrange cards** in the page's **…** menu.
+  Every card draws itself in `StatisticsCardView`; a new card needs a case there, a title and a place in `feed`. The iPad layout draws the same cards, pairing trend with daily pattern; `tightRange` is only a stored name, its card is a switch in the TIR card.
 - Test numbers: `tools/statistics_insights_reference.py`; tests `StatisticsEpisodeAndInsightTests` and `StatisticsCardLayoutTests`.
 
 ## Detailed PDF report
 
-Glucy `StatsReportExporter` / `StatsReportCharts` (section choice, a chart per day, hourly and threshold tables, daily log);
-**uncompiled, never tried on a phone**.
+Nine pages designed for the fork over upstream's report; section choice and the long sections follow Glucy `StatsReportExporter`.
+**Never run on a phone**; the pages were drawn on Linux from the same code.
+- `GlucoseReportKind` (UserDefaults `reportKind`, in backups): `.doctor` with sections, `.personal` is one page ("My 14 days").
 - Sections (`GlucoseReportSections`, UserDefaults `reportSections`, in backups): the summary page with the AGP is always there;
   last 7 days, daily summary and trends, patterns and episodes, closed loop data are on, every day and data tables off.
-- `GlucoseReportPage.plan` gives the pages (14 day charts or 42 log rows on A4, 12 and 38 on US Letter); the view switches on
-  the page, so a new one needs a case there and in the plan.
-- The figures only the longer sections need (`GlucoseReportDetail`: latest 90 days with readings, hour statistics, episodes past
-  54 / 70 / 180 / 250) come from `StatisticsManager.reportDetail(for:)` over the analytics' window, not from the cached
-  analytics. Day traces are drawn with `Canvas` (14 Swift Charts a page would be slow).
-- Text of the new pages is `GlucoseReportDetailText` (Ukrainian or English, other report languages get English); upstream's
-  `GlucoseReportText` stays as it is.
+- `GlucoseReportPage.plan` gives the pages (six calendar weeks of day charts, 35 log rows); every page is laid out in A4 points and scaled
+  to US Letter. A new page needs a case there and in `GlucoseReportPageComposer.compose`.
+- Drawing is at the end of `ReportPDFGenerator.swift` after `// MARK: - Page drawing`, plain Foundation: the composer returns
+  `GlucoseReportMark`s (text, shapes, hatching) and `GlucoseReportPDFGenerator.draw` puts them on the page, so text stays text. Text that can
+  grow takes `fit:`; `composer.bottom` must stay under `contentLimit` (`testEveryPageFitsOnItsPaper`). Never draw with `ImageRenderer` again.
+- Ranges differ without colour: lows solid, highs hatched. Percentages that belong together are allocated jointly (`wholeShares`).
+- The PDF covers whole days that end yesterday (`GlucoseReportWindow.completeDays`), the Statistics chips stay rolling. Columns of the
+  summary page are days up to 31, calendar weeks up to 190, months beyond.
+- Data capture is time covered by readings (`measuredSeconds`, gap from the sensor's own interval), not readings against 288 a day; the
+  Statistics card shows the same. AGP points stand in the middle of their half hours, also on the landscape chart and the watch.
+- `GlucoseReportDetail` (day charts of the latest 90 days with readings, thinned for a one-minute sensor; hours, limits, meals, hour grid)
+  comes from `StatisticsManager.reportDetail(for:)` and is always needed.
+- Words of the pages are written in place with `say(english, ukrainian)`; other report languages mix English with upstream's
+  `GlucoseReportText`. Upstream's `GlucoseReportClinicalPageView` is unused and stays only so that merges pass.
 - Test numbers: `tools/report_detail_reference.py`; tests `GlucoseReportDetailTests`.
 
 ## CSV export
@@ -1069,7 +1117,9 @@ treatment: an entry stays pending until the iPhone confirms its command id (ledg
 excluded from backups; resent for 3 days, applied once); `WatchTreatmentRecorder` (end of `WatchManager.swift`) saves plain
 `TreatmentEntry` rows. Snooze and calibration go live only (never queued, stale ones ignored): `AlertManager.watchAlarms` /
 `apply(_:)` (a watch snooze answers the alarm for escalation), calibration through `submitCalibrationFromManagementView`
-with the sensor screen's rules. The watch chart takes marks through `GlucoseChartView.treatmentMarks(_:)`. The pure types
+with the sensor screen's rules. Main page (mock-up 10): the target band is `GlucoseChartView.homeStyle(true)`, which keeps the urgent limit lines
+on the watch; `WatchStateModel.minutesWithoutReading()` is the 11-minute staleness of Home; `showsSourceRow` in `MainView` decides when the
+sensor's row is needed, so **anything new that row warns about must be added there**. The watch chart takes marks through `GlucoseChartView.treatmentMarks(_:)`. The pure types
 and `WatchTreatmentTests` compile and run with Swift on Linux (cut the sections out of the files, numbers from
 `tools/watch_treatment_reference.py`); `WatchTreatmentRecorderTests` (in-memory Core Data) runs only in CI.
 ## Control Center buttons (iOS 18)

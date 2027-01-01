@@ -1,6 +1,6 @@
 # Send history again (Nightscout backfill)
 
-Settings → Sharing and services → Nightscout → Upload options → **Send History Again**. Port of xDrip+
+Settings → Sharing and services → Nightscout → **Send History Again**. Port of xDrip+
 `NightscoutBackfillActivity`: the person picks a date and everything stored on this phone since then is sent to Nightscout once
 more. Use it after the Nightscout database was cleared or moved to a new site, or to fill a gap the regular upload never covered.
 

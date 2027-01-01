@@ -1,6 +1,6 @@
 # Calibrate from meter readings
 
-Settings → Experimental features → Treatments and devices → Glucose meters → **Calibrate from meter readings**.
+Devices → **Pens and meters** → **What to do with a value**, or Settings → Experimental features → Treatments and devices → Glucose meters → **Calibrate from meter readings**; both are the same setting.
 Port of xDrip+ `bluetooth_meter_for_calibrations` (Ask me) and `bluetooth_meter_for_calibrations_auto` (Automatic).
 **Never compiled, never tried with a real meter or sensor.** Code: `MeterCalibration`, `MeterCalibrationStore`
 (`xDrip/Managers/Therapy/ExperimentalTherapy.swift`), `evaluateMeterCalibration` and the meter value in

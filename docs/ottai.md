@@ -19,7 +19,7 @@ whether this reproduces the vendor's own numbers has never been compared with a 
 
 ## Where
 
-Devices → **+** → CGM → **Ottai**. The add screen has a **Sensor material** section: import the
+Devices → **+** → More brands → **Ottai**. The add screen has a **Sensor material** section: import the
 material first (see below), then tap **Scan**. A notice explains the preparation. Scanning runs in the
 foreground only and lists every advertisement whose name contains `ottai` (any case) and which has not
 been rejected before; it connects to the one you tap. Once a sensor is known the app reconnects to its address.
@@ -27,7 +27,7 @@ been rejected before; it connects to the one you tap. Once a sensor is known the
 The device screen shows the Bluetooth name, the sensor state (not activated, running, ended), the
 session start and expected end, the lifetime the sensor itself reported, the sensor temperature, the
 last reading and the last link problem, and a second section for the sensor material (import from the
-clipboard, remove). The temperature also shows as a card in **Statistics → Summary**, for information
+clipboard, remove). The temperature also shows as a card in **Statistics**, for information
 only.
 
 ## Before you scan

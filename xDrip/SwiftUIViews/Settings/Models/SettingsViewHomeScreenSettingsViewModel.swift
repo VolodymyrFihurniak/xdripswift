@@ -60,6 +60,10 @@ enum SettingsViewHomeScreenSettingsRowGroup {
     case screenLockLink
     case screenLock
     case glucoseRanges
+    /// The last day coloured with the limits above.
+    case glucoseRangesDay
+    case glucoseTarget
+    case glucoseUnit
 }
 
 /// conforms to SettingsViewModelProtocol for all general settings in the first sections screen
@@ -67,8 +71,12 @@ class SettingsViewHomeScreenSettingsViewModel: NSObject, SettingsViewModelProtoc
 
     private let rowGroup: SettingsViewHomeScreenSettingsRowGroup
 
-    init(rowGroup: SettingsViewHomeScreenSettingsRowGroup = .all) {
+    /// Only the day under the glucose limits reads it.
+    private let coreDataManager: CoreDataManager?
+
+    init(rowGroup: SettingsViewHomeScreenSettingsRowGroup = .all, coreDataManager: CoreDataManager? = nil) {
         self.rowGroup = rowGroup
+        self.coreDataManager = coreDataManager
 
         super.init()
 
@@ -181,7 +189,52 @@ class SettingsViewHomeScreenSettingsViewModel: NSObject, SettingsViewModelProtoc
             nativeSettingsRow(id: "homeScreen.urgentLowMarkValue", index: Setting.urgentLowMarkValue.rawValue, sectionID: sectionID)
         ]
 
+        let scaleRow = SettingsRow(
+            id: "homeScreen.glucoseScale",
+            title: "",
+            searchTerms: [Texts_SettingsView.labelUrgentHighValue, Texts_SettingsView.labelHighValue,
+                          Texts_SettingsView.labelLowValue, Texts_SettingsView.labelUrgentLowValue],
+            control: .interactive { perform in
+                AnyView(GlucoseLimitsScaleView(edit: { limit in
+                    let setting: Setting
+                    switch limit {
+                    case .urgentHigh: setting = .urgentHighMarkValue
+                    case .high: setting = .highMarkValue
+                    case .low: setting = .lowMarkValue
+                    case .urgentLow: setting = .urgentLowMarkValue
+                    }
+                    perform(.legacy(action: { self.onRowSelect(index: setting.rawValue) }, rowIndex: setting.rawValue, viewModel: self))
+                }))
+            }
+        )
+
+        var targetRow = nativeSettingsRow(id: "homeScreen.targetMarkValue", index: Setting.targetMarkValue.rawValue, sectionID: sectionID)
+        targetRow.subtitle = UserDefaults.standard.targetMarkValueInUserChosenUnit == 0
+            ? SettingsPageTexts.text("target.off", "Not shown on the chart now")
+            : SettingsPageTexts.text("target.on", "Drawn on the chart")
+
         switch rowGroup {
+        case .glucoseRangesDay:
+            guard let coreDataManager else { return [] }
+            return [SettingsRow(id: "homeScreen.glucoseRangesDay", title: "", control: .custom(content: {
+                AnyView(GlucoseLimitsDayView(coreDataManager: coreDataManager))
+            }))]
+        case .glucoseTarget:
+            return [targetRow]
+        case .glucoseUnit:
+            return [SettingsRow(
+                id: "homeScreen.glucoseUnit",
+                title: Texts_SettingsView.labelSelectBgUnit,
+                control: .segments(options: {
+                    [
+                        SettingsMenuOption(title: Texts_Common.mmol, isSelected: !UserDefaults.standard.bloodGlucoseUnitIsMgDl),
+                        SettingsMenuOption(title: Texts_Common.mgdl, isSelected: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
+                    ]
+                }, selectOption: { index in
+                    UserDefaults.standard.bloodGlucoseUnitIsMgDl = index == 1
+                }),
+                reloadScope: .all
+            )]
         case .all:
             return layoutRows + mainChartRows + treatmentRows + screenLockLinkRows + glucoseRangeRows
         case .homeScreen:
@@ -197,7 +250,7 @@ class SettingsViewHomeScreenSettingsViewModel: NSObject, SettingsViewModelProtoc
         case .screenLock:
             return screenLockRows
         case .glucoseRanges:
-            return glucoseRangeRows
+            return [scaleRow]
         }
     }
 
@@ -395,8 +448,12 @@ class SettingsViewHomeScreenSettingsViewModel: NSObject, SettingsViewModelProtoc
             return Texts_SettingsView.homeScreenChartDisplaySectionTitle
         case .treatments, .screenLock, .screenLockLink:
             return nil
-        case .glucoseRanges:
-            return Texts_SettingsView.glucoseRangesSectionTitle
+        case .glucoseRanges, .glucoseTarget:
+            return nil
+        case .glucoseRangesDay:
+            return SettingsPageTexts.text("day.title", "Your day with these limits")
+        case .glucoseUnit:
+            return Texts_SettingsView.labelSelectBgUnit
         case .all, .homeScreen:
             return Texts_SettingsView.sectionTitleHomeScreen
         }
@@ -408,7 +465,7 @@ class SettingsViewHomeScreenSettingsViewModel: NSObject, SettingsViewModelProtoc
             return Texts_SettingsView.homeScreenSensorLifetimeSectionFooter
         case .screenLock:
             return Texts_SettingsView.homeScreenScreenLockSectionFooter
-        case .glucoseRanges:
+        case .glucoseUnit:
             return Texts_SettingsView.glucoseRangesSectionFooter
         default:
             return nil

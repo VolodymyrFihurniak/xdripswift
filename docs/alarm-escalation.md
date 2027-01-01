@@ -16,6 +16,12 @@ the settings screen and the hooks in `AlertManager` have no test and are checked
 ## Where
 
 Settings → Alerts and notifications → **Alarm escalation** (a screen in `OutboundApiSettingsView.swift`).
+The screen is titled **If I do not answer**: a switch and an example night with times (the first alarm that is on, its
+waiting time, who gets the message), one row for each alarm with − and + for the minutes, the destinations with the day and
+result of their last message, **Send a test** and **Ask for help** (which asks for a confirmation), your name and the
+location switch. The rules in full are behind the "?" button. The glucose limits in the example are those of the alarm's
+schedule now (`AlarmLimitLookup`, connected by `RootApplicationCoordinator`).
+
 The messages go to the destinations of the Outbound API (`docs/outbound-api.md`) that have the switch
 **Send alarm escalations**. A destination can get the readings, the escalations, or both: its own
 "enabled" switch is only about the readings. A destination that gets only escalations shows
@@ -76,9 +82,9 @@ Without a name set the message says "Name not set".
 
 Two more messages:
 
-- **Send a test message** (the test says it is a test, `test: true` in the webhook body, and does not
+- **Send a test** (the test says it is a test, `test: true` in the webhook body, and does not
   count for the three hours).
-- **Ask for help now** (asks first; sends at once to every destination that gets escalations,
+- **Ask for help** (asks first; sends at once to every destination that gets escalations,
   whatever the settings say; xDrip+'s "requested assistance").
 
 Telegram: a new `sendMessage` each time (never an edit of the last message, unlike the readings).

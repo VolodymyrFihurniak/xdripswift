@@ -14,9 +14,15 @@ sound starts. The voice is heard even in Silent mode, and a sound the app plays 
   or when the alarm rings through Silent mode as a system alarm.
 - The voice uses the language of **Speak readings**. The language row shows while either switch is on.
 
+## Alarm types
+
+**Alarms → Alarm Types.** Each type names the alarms that use it, its sound, and whether it is heard while the phone is muted.
+**▶** plays it as the alarm would sound. Inside a type a few sounds can be chosen at once, and the sound plays when you pick
+it; **All sounds** has the rest. A type can be deleted only while no alarm uses it.
+
 ## Your own alarm sound
 
-**Alarms → Alarm Types → a type → Own sounds → Add from file.** Any audio file iOS can read, with one or two channels.
+**Alarms → Alarm Types → Own sounds → Add from file**, also inside each type. Any audio file iOS can read, with one or two channels.
 The first 30 seconds are converted to a sound iOS can play for a notification. It is listed above the built-in sounds in
 the **Sound** list of every alarm type. Swipe a sound to delete it; alarm types that used it then play the xDrip sound.
 

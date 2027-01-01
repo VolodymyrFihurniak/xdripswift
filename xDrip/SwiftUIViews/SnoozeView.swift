@@ -9,31 +9,38 @@
 import SwiftUI
 import UIKit
 
-/// Displays active alerts and controls individual or global snooze periods.
+/// Shows which alarms work now and which are silent, and snoozes one or all of them.
 ///
 /// Alert state and snooze actions remain in `SnoozeViewModel`. This view owns only presentation and
 /// dismissal of the picker used by configurable snooze periods.
 struct SnoozeView: View {
     @StateObject private var viewModel: SnoozeViewModel
     @Environment(\.presentationMode) private var presentationMode: Binding<PresentationMode>
-    
+
     init(viewModel: SnoozeViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
     }
-    
+
     var body: some View {
         NavigationView {
-            ZStack {
-                // Keep the all-snoozed illustration out of the List
-                contentList()
-                
-                if viewModel.showAllSnoozedImage {
-                    allSnoozedPlaceholderView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .allowsHitTesting(false)
+            List {
+                Section {
+                    Group {
+                        if let until = viewModel.allSnoozedUntil {
+                            allSnoozedCard(until: until)
+                        } else {
+                            summaryCard
+                        }
+                    }
+                    .listRowBackground(summaryBackground)
                 }
+
+                alarmSection(viewModel.allSnoozedUntil == nil ? Texts_HomeView.alarmsSilent : Texts_HomeView.alarmsSilentWithAll,
+                             rows: viewModel.rows.filter { $0.state.isSnoozed })
+                alarmSection(viewModel.quietWindowUntil == nil ? Texts_HomeView.alarmsWorking : Texts_HomeView.alarmsOnWithoutSound, rows: viewModel.rows.filter { $0.state == .working })
+                alarmSection(Texts_HomeView.alarmsOffBySchedule, rows: viewModel.rows.filter { $0.state == .offBySchedule })
             }
-            .navigationTitle(Texts_HomeView.snoozeButton)
+            .navigationTitle(Texts_HomeView.alarmsNowTitle)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     SheetCloseButton {
@@ -45,8 +52,12 @@ struct SnoozeView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .onAppear {
-                viewModel.refresh()
+            .task {
+                // Keep the remaining times true while the screen stays open.
+                while !Task.isCancelled {
+                    viewModel.refresh()
+                    try? await Task.sleep(for: .seconds(15))
+                }
             }
         }
         .overlay {
@@ -65,210 +76,324 @@ struct SnoozeView: View {
             UserDefaults.standard.updateSnoozeStatus.toggle()
         }
     }
-    
-    @ViewBuilder private func contentList() -> some View {
-        List {
-            Section {
-                // This replaces snoozeAllUISwitchAction(_:) from SnoozeViewController.
-                Toggle(Texts_HomeView.snoozeAllTitle, isOn: Binding(
-                    get: { viewModel.snoozeAllSwitchIsOn },
-                    set: { isOn in
-                        viewModel.handleSnoozeAllToggleChanged(isOn: isOn)
+
+    // MARK: - Summary
+
+    private var summaryBackground: some View {
+        Color(.secondarySystemGroupedBackground)
+            .overlay(ThemeColor.caution.opacity(viewModel.allSnoozedUntil == nil ? 0 : 0.18))
+    }
+
+    /// How many alarms work, and silence for all of them in one tap.
+    private var summaryCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: viewModel.rows.isEmpty ? "bell.slash" : "bell")
+                    .foregroundStyle(viewModel.summaryColor)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(viewModel.summaryText)
+                        .foregroundStyle(Color(.colorPrimary))
+                    if viewModel.urgentIsSnoozed {
+                        Text(Texts_HomeView.snoozeUrgentAlarms)
+                            .font(.subheadline)
+                            .foregroundStyle(ThemeColor.urgent)
                     }
-                ))
-                .tint(ConstantsAppColors.toolbarDestructiveAction)
-                .foregroundStyle(Color(.colorPrimary))
-                
-                snoozeAllStatusRow()
-                    .listRowBackground(snoozeAllStatusBackgroundColor())
-            }
-            
-            if !viewModel.showAllSnoozedImage {
-                ForEach(viewModel.rows) { row in
-                    Section(header: alarmSectionHeader(title: row.sectionTitle)) {
-                        alarmRow(for: row)
-                            .listRowBackground(row.isSnoozed ? ConstantsUI.warningSectionBackgroundColor : Color(.secondarySystemGroupedBackground))
+                    if let offText = viewModel.offText {
+                        Text(offText)
+                            .font(.subheadline)
+                            .foregroundStyle(viewModel.veryLowIsOff ? ThemeColor.urgent : Color(.colorSecondary))
                     }
                 }
             }
-        }
-    }
-    
-    @ViewBuilder private func snoozeAllStatusRow() -> some View {
-        Text(viewModel.bannerText)
-            .font(.body.weight(.semibold))
-            .foregroundStyle(viewModel.bannerTextColor)
-            .frame(maxWidth: .infinity)
-            .multilineTextAlignment(.center)
-            .padding(.vertical, 8)
-    }
-    
-    private func snoozeAllStatusBackgroundColor() -> Color {
-        // Match the shared warning tint used elsewhere when everything is snoozed.
-        if viewModel.showAllSnoozedImage {
-            return ConstantsUI.warningSectionBackgroundColor
-        }
-        
-        return viewModel.bannerBackgroundColor
-    }
-    
-    @ViewBuilder private func alarmRow(for row: SnoozeViewModel.Row) -> some View {
-        // Keep the row content focused on current snooze state. The alarm name stays
-        // in the section header so the grouped layout matches the other SwiftUI screens.
-        Toggle(isOn: Binding(
-            get: { row.isSnoozed },
-            set: { isOn in
-                viewModel.handleAlertToggleChanged(alertKind: row.alertKind, isOn: isOn)
+            .font(.headline)
+            .accessibilityElement(children: .combine)
+
+            if let until = viewModel.quietWindowUntil {
+                VStack(alignment: .leading, spacing: 8) {
+                    quietWindowText(until: until)
+                    Button(ExperimentalTexts.text("quietEnd", "End now"), action: viewModel.endQuietWindow)
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .tint(ThemeColor.caution)
+                }
             }
-        )) {
-            Text(row.statusText)
-                .foregroundStyle(row.statusTextColor)
-                .padding(.vertical, 6)
+
+            if !viewModel.rows.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { silenceAllControls }
+                    VStack(alignment: .leading, spacing: 8) { silenceAllControls }
+                }
+            }
         }
-        .tint(.green)
+        .padding(.vertical, 6)
     }
-    
-    @ViewBuilder private func alarmSectionHeader(title: String) -> some View {
-        Text(title)
-            .textCase(nil)
-            .foregroundStyle(ConstantsUI.sectionHeaderColor)
-    }
-    
-    @ViewBuilder private func allSnoozedPlaceholderView() -> some View {
-        HStack {
-            Spacer()
-            
-            Image(systemName: "speaker.slash.fill")
-                .font(.system(size: 180))
-                .foregroundStyle(Color.red.opacity(0.25))
-                .frame(minHeight: 260)
-            
-            Spacer()
+
+    /// The quiet window takes the sound from every alarm: until when, and what still gets through.
+    private func quietWindowText(until: Date) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label(String(format: Texts_HomeView.quietWindowFormat, SnoozeViewModel.untilText(until)), systemImage: "moon.zzz")
+                .foregroundStyle(ThemeColor.caution)
+            Text(viewModel.quietWindowDetail)
+                .foregroundStyle(Color(.colorSecondary))
         }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var silenceAllControls: some View {
+        Text(Texts_HomeView.silenceForAll)
+            .font(.subheadline)
+            .foregroundStyle(Color(.colorSecondary))
+            .fixedSize()
+        HStack(spacing: 8) {
+            ForEach(SnoozeViewModel.quickMinutes, id: \.self) { minutes in
+                Button(SnoozeViewModel.durationText(minutes: minutes)) {
+                    viewModel.snoozeAll(minutes: minutes)
+                }
+            }
+            Button(Texts_HomeView.otherDuration, action: viewModel.presentSnoozeAllPicker)
+        }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(ConstantsAppColors.toolbarNeutralAction)
+        .fixedSize()
+    }
+
+    /// Everything is silent: until when, that it includes the very low alarm, and the way out.
+    private func allSnoozedCard(until: Date) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(Texts_HomeView.allAlarmsSilent, systemImage: "bell.slash.fill")
+                .font(.headline)
+                .foregroundStyle(ThemeColor.caution)
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(SnoozeViewModel.untilText(until))
+                        .foregroundStyle(Color(.colorPrimary))
+                    if viewModel.rows.contains(where: { $0.alertKind == .verylow }) {
+                        Text(Texts_HomeView.veryLowIsSilentToo)
+                            .foregroundStyle(ThemeColor.caution)
+                    }
+                }
+                .font(.subheadline)
+                Spacer(minLength: 0)
+                Button(Texts_HomeView.turnAllOn, action: viewModel.unsnoozeAll)
+                    .font(.body.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(ThemeColor.caution)
+            }
+            if let until = viewModel.quietWindowUntil {
+                quietWindowText(until: until)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    // MARK: - Alarms
+
+    @ViewBuilder private func alarmSection(_ title: String, rows: [SnoozeViewModel.Row]) -> some View {
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { row in
+                    alarmRow(row)
+                }
+            } header: {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(Color(.colorPrimary))
+                    .textCase(nil)
+            }
+        }
+    }
+
+    private func alarmRow(_ row: SnoozeViewModel.Row) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: row.state.isSnoozed ? "bell.slash" : "bell")
+                .font(.system(size: 17))
+                .foregroundStyle(row.color)
+                .frame(width: 36, height: 36)
+                .background(row.color.opacity(0.18), in: Circle())
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.alertKind.shortTitle)
+                    .foregroundStyle(Color(.colorPrimary))
+                if let detail = row.detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
+                if let until = row.until, viewModel.allSnoozedUntil == nil {
+                    Text(SnoozeViewModel.untilText(until))
+                        .font(.footnote)
+                        .foregroundStyle(ThemeColor.caution)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+
+            if let until = row.until, viewModel.allSnoozedUntil != nil {
+                Text(String(format: Texts_HomeView.untilFormat, SnoozeViewModel.timeText(until)))
+                    .font(.subheadline)
+                    .foregroundStyle(ThemeColor.caution)
+            } else if row.state.isSnoozed {
+                Button(Texts_HomeView.turnAlarmOn) { viewModel.unsnooze(row.alertKind) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(ThemeColor.caution)
+            } else {
+                Button(Texts_Alerts.snooze) { viewModel.presentPicker(for: row.alertKind) }
+                    .buttonStyle(.bordered)
+                    .tint(ConstantsAppColors.toolbarNeutralAction)
+            }
+        }
+        .font(.body)
+        .buttonBorderShape(.capsule)
+        .padding(.vertical, 2)
     }
 }
 
 /// Builds active alert rows and applies snooze or unsnooze commands through `AlertManager`.
 @MainActor final class SnoozeViewModel: ObservableObject {
+    enum RowState: Equatable {
+        case working
+        case snoozed(until: Date)
+        /// The alarm is on, but the alarm type of this time of day is switched off.
+        case offBySchedule
+
+        var isSnoozed: Bool {
+            if case .snoozed = self { return true }
+            return false
+        }
+    }
+
     struct Row: Identifiable {
         let alertKind: AlertKind
-        let sectionTitle: String
-        let statusText: String
-        let statusTextColor: Color
-        
+        /// "below 3.9, urgent".
+        let detail: String?
+        let state: RowState
+
         var id: Int { alertKind.rawValue }
-        var isSnoozed: Bool
+
+        var until: Date? {
+            if case let .snoozed(until) = state { return until }
+            return nil
+        }
+
+        /// Orange is kept for what is silent, so it is never taken for a working alarm.
+        var color: Color {
+            switch state {
+            case .snoozed: return ThemeColor.caution
+            case .offBySchedule: return Color(.colorTertiary)
+            case .working:
+                switch alertKind {
+                case .verylow, .low: return ThemeColor.urgent
+                case .high, .veryhigh: return ThemeColor.warning
+                default: return Color(.colorSecondary)
+                }
+            }
+        }
     }
-    
+
+    /// The periods that silence everything with one tap. The picker has the rest.
+    static let quickMinutes = [30, 60]
+
     @Published private(set) var rows: [Row] = []
-    @Published private(set) var snoozeAllSwitchIsOn = false
-    @Published private(set) var bannerText = Texts_HomeView.snoozeAllDisabled
-    @Published private(set) var bannerTextColor = ConstantsAlerts.bannerTextColorWhenNotAllSnoozed
-    @Published private(set) var bannerBackgroundColor = ConstantsAlerts.bannerBackgroundColorWhenNotAllSnoozed
-    @Published private(set) var showAllSnoozedImage = false
+    @Published private(set) var allSnoozedUntil: Date?
+    @Published private(set) var urgentIsSnoozed = false
+    /// The end of the quiet window, which takes the sound from every alarm while it runs.
+    @Published private(set) var quietWindowUntil: Date?
+    /// Alarms of a low, a high or missing readings that are switched off in Settings.
+    @Published private(set) var offKinds: [AlertKind] = []
     @Published var pickerData: SnoozePickerData?
-    
+
     private let alertManager: AlertManager
-    
+
     init(alertManager: AlertManager) {
         self.alertManager = alertManager
     }
-    
+
     func refresh() {
-        // Apply the shared snooze-all banner text and reset rules.
+        // Apply the shared snooze-all rules.
         let snoozeStatus = alertManager.snoozeStatus()
-        
-        switch snoozeStatus {
-        case .allSnoozed:
-            if let snoozeAllAlertsUntilDate = UserDefaults.standard.snoozeAllAlertsUntilDate {
-                // Line 1 confirms all alarms are snoozed. Line 2 shows the remaining time.
-                snoozeAllSwitchIsOn = true
-                bannerText = Texts_HomeView.snoozeAllSnoozed
-                    + "\n"
-                    + snoozeAllAlertsUntilDate.daysAndHoursRemaining(appendRemaining: true)
-                bannerTextColor = Color(.colorPrimary)
-                bannerBackgroundColor = ConstantsUI.warningSectionBackgroundColor
+
+        if snoozeStatus == .allSnoozed {
+            allSnoozedUntil = UserDefaults.standard.snoozeAllAlertsUntilDate
+        } else {
+            allSnoozedUntil = nil
+            if UserDefaults.standard.snoozeAllAlertsFromDate != nil {
+                UserDefaults.standard.snoozeAllAlertsFromDate = nil
             }
-        case .urgent:
-            UserDefaults.standard.snoozeAllAlertsFromDate = nil
-            snoozeAllSwitchIsOn = false
-            bannerText = Texts_HomeView.snoozeUrgentAlarms
-            bannerTextColor = .red
-            bannerBackgroundColor = ConstantsAlerts.bannerBackgroundColorWhenNotAllSnoozed
-        case .inactive, .notUrgent:
-            UserDefaults.standard.snoozeAllAlertsFromDate = nil
-            snoozeAllSwitchIsOn = false
-            bannerText = Texts_HomeView.snoozeAllDisabled
-            bannerTextColor = ConstantsAlerts.bannerTextColorWhenNotAllSnoozed
-            bannerBackgroundColor = ConstantsAlerts.bannerBackgroundColorWhenNotAllSnoozed
         }
-        
-        showAllSnoozedImage = snoozeStatus == .allSnoozed
-        rows = showAllSnoozedImage ? [] : createRows()
+        urgentIsSnoozed = snoozeStatus == .urgent
+        quietWindowUntil = ExperimentalQuietWindow.until()
+        offKinds = alertManager.offAlertKinds()
+        rows = createRows()
     }
-    
-    func handleSnoozeAllToggleChanged(isOn: Bool) {
-        if isOn {
-            presentSnoozeAllPicker()
-        } else {
-            // User is turning Snooze All off, so clear both timestamps before refreshing.
-            UserDefaults.standard.snoozeAllAlertsFromDate = nil
-            UserDefaults.standard.snoozeAllAlertsUntilDate = nil
-            refresh()
-        }
+
+    func snoozeAll(minutes: Int) {
+        UserDefaults.standard.snoozeAllAlertsFromDate = Date()
+        UserDefaults.standard.snoozeAllAlertsUntilDate = Date().addingTimeInterval(Double(minutes) * 60)
+        refresh()
     }
-    
-    func handleAlertToggleChanged(alertKind: AlertKind, isOn: Bool) {
-        if isOn {
-            pickerData = SnoozePickerData(
-                alertManager.createPickerViewData(
-                    forAlertKind: alertKind,
-                    content: nil,
-                    actionHandler: { self.refresh() },
-                    cancelHandler: {
-                        self.alertManager.unSnooze(alertKind: alertKind)
-                        self.refresh()
-                    }
-                )
+
+    /// Every alarm sounds again, also one snoozed by itself and with the quiet window over.
+    func unsnoozeAll() {
+        alertManager.turnAllAlarmsOn()
+        refresh()
+    }
+
+    func endQuietWindow() {
+        ExperimentalQuietWindow.end()
+        QuietWindowNotice.ended()
+        refresh()
+    }
+
+    func unsnooze(_ alertKind: AlertKind) {
+        alertManager.unSnooze(alertKind: alertKind)
+        refresh()
+    }
+
+    func presentPicker(for alertKind: AlertKind) {
+        pickerData = SnoozePickerData(
+            alertManager.createPickerViewData(
+                forAlertKind: alertKind,
+                content: nil,
+                actionHandler: { self.refresh() },
+                cancelHandler: {
+                    self.alertManager.unSnooze(alertKind: alertKind)
+                    self.refresh()
+                }
             )
-        } else {
-            // Changing from on to off means user wants to unsnooze.
-            alertManager.unSnooze(alertKind: alertKind)
-            refresh()
-        }
+        )
     }
-    
+
     private func createRows() -> [Row] {
-        // This replaces the UITableView section/row building from
-        // SnoozeViewController.cellForRowAt and titleForHeaderInSection.
-        return alertManager.enabledAlertKinds().map { alertKind in
+        alertManager.enabledAlertKinds().map { alertKind in
             let snoozeValue = alertManager.getSnoozeParameters(alertKind: alertKind).getSnoozeValue()
-            
-            return Row(
-                alertKind: alertKind,
-                sectionTitle: sectionTitle(for: alertKind),
-                statusText: statusText(for: snoozeValue),
-                statusTextColor: snoozeValue.isSnoozed ? Color(.colorPrimary) : Color(.colorTertiary),
-                isSnoozed: snoozeValue.isSnoozed
-            )
+            let entry = alertManager.currentAlertEntry(forAlertKind: alertKind)
+            let ownUntil = snoozeValue.isSnoozed ? snoozeValue.remainingSeconds.map { Date(timeIntervalSinceNow: Double($0)) } : nil
+
+            let state: RowState
+            if let until = [ownUntil, allSnoozedUntil].compactMap({ $0 }).max() {
+                state = .snoozed(until: until)
+            } else {
+                state = !entry.isDisabled && entry.alertType.enabled ? .working : .offBySchedule
+            }
+
+            var detail = [alertKind.conditionText(value: Int(entry.value), triggerValue: Int(entry.triggerValue),
+                                                  limitMgDl: VehicleMode.lowAlarmValueMgDl(for: alertKind, entryValue: Double(entry.value)))]
+            if alertKind.alertUrgencyType() == .urgent { detail.append(Texts_Alerts.urgentAdjective) }
+            return Row(alertKind: alertKind, detail: detail.compactMap { $0 }.joined(separator: ", ").toNilIfLength0(), state: state)
         }
     }
-    
-    private func presentSnoozeAllPicker() {
-        // Reused from snoozeAllUISwitchAction(_:) in SnoozeViewController:
-        // default to the closest configured Snooze All duration.
-        let defaultSnoozeAllPeriodInMinutes = ConstantsAlerts.defaultSnoozeAllPeriodInMinutes
+
+    func presentSnoozeAllPicker() {
+        // Default to the closest configured Snooze All duration.
         let snoozeValueMinutes = ConstantsAlerts.snoozeValueMinutes
-        var defaultRow = 0
-        
-        for (index, _) in snoozeValueMinutes.enumerated() {
-            if snoozeValueMinutes[index] > defaultSnoozeAllPeriodInMinutes {
-                break
-            } else {
-                defaultRow = index
-            }
-        }
-        
+        let defaultRow = snoozeValueMinutes.lastIndex { $0 <= ConstantsAlerts.defaultSnoozeAllPeriodInMinutes } ?? 0
+
         pickerData = SnoozePickerData(PickerViewData(
             withMainTitle: Texts_HomeView.snoozeAllTitle,
             withSubTitle: Texts_Alerts.selectSnoozeTime,
@@ -278,37 +403,68 @@ struct SnoozeView: View {
             actionButtonText: Texts_Alerts.snooze,
             cancelButtonText: Texts_Common.Cancel,
             isFullScreen: true,
-            onActionClick: { snoozeIndex in
-                // Get the snooze period and apply both timestamps.
-                let snoozePeriod = snoozeValueMinutes[snoozeIndex]
-                
-                UserDefaults.standard.snoozeAllAlertsFromDate = Date()
-                UserDefaults.standard.snoozeAllAlertsUntilDate = Date().addingTimeInterval(Double(snoozePeriod) * 60)
-                self.refresh()
-            },
-            onCancelClick: {
-                self.refresh()
-            },
+            onActionClick: { self.snoozeAll(minutes: snoozeValueMinutes[$0]) },
+            onCancelClick: { self.refresh() },
             didSelectRowHandler: nil
         ))
     }
-    
-    private func sectionTitle(for alertKind: AlertKind) -> String {
-        return (alertKind.alertUrgencyType() == .urgent ? "\u{2757}" : "") + alertKind.configurationTitle()
-    }
-    
-    private func statusText(for snoozeValue: (isSnoozed: Bool, remainingSeconds: Int?)) -> String {
-        guard snoozeValue.isSnoozed, let remainingSeconds = snoozeValue.remainingSeconds else {
-            return TextsSnooze.not_snoozed
+
+    // MARK: - Texts
+
+    private var silentCount: Int { rows.filter { $0.state != .working }.count }
+
+    var summaryText: String {
+        switch silentCount {
+        case 0 where rows.isEmpty: return Texts_HomeView.noAlarmIsOn
+        case _ where quietWindowUntil != nil: return Texts_HomeView.alarmsWithoutSound
+        case 0: return Texts_HomeView.allAlarmsWork
+        case 1 where rows.count > 1: return Texts_HomeView.allAlarmsWorkButOne
+        default: return String(format: Texts_HomeView.alarmsSilentOfFormat, silentCount, rows.count)
         }
-        
-        let snoozedTillDate = Date(timeIntervalSinceNow: Double(remainingSeconds))
-        let showDate = snoozedTillDate.toMidnight() > Date()
-        let formattedDate = showDate
-            ? snoozedTillDate.formatted(date: .numeric, time: .shortened)
-            : snoozedTillDate.formatted(date: .omitted, time: .shortened)
-        
-        return TextsSnooze.snoozed_until + " " + formattedDate
+    }
+
+    var summaryColor: Color {
+        if urgentIsSnoozed || veryLowIsOff || rows.isEmpty { return ThemeColor.urgent }
+        return silentCount > 0 || quietWindowUntil != nil ? ThemeColor.caution : ThemeColor.normal
+    }
+
+    /// The alarms that are off in Settings or at this hour, the most important first.
+    private var kindsThatAreOff: [AlertKind] {
+        offKinds + rows.filter { $0.state == .offBySchedule }.map(\.alertKind)
+    }
+
+    var veryLowIsOff: Bool { kindsThatAreOff.contains(.verylow) }
+
+    /// "Off: Very low, High".
+    var offText: String? {
+        guard !rows.isEmpty, !kindsThatAreOff.isEmpty else { return nil }
+        return String(format: Texts_HomeView.alarmsOffFormat, kindsThatAreOff.map(\.shortTitle).joined(separator: ", "))
+    }
+
+    /// What an alarm does in the quiet window, and when a low sounds all the same.
+    var quietWindowDetail: String {
+        String(format: ExperimentalQuietWindow.mode() == .vibrateOnly ? Texts_HomeView.quietWindowVibratesFormat : Texts_HomeView.quietWindowSilentFormat,
+               ExperimentalQuietWindow.breakthroughMinutes())
+    }
+
+    /// "until 22:30, 1 hr 10 min left".
+    static func untilText(_ until: Date, now: Date = Date()) -> String {
+        // Counts a begun minute, so the last one does not read as zero.
+        let minutes = max(1, Int((until.timeIntervalSince(now) / 60).rounded(.up)))
+        return String(format: Texts_HomeView.untilWithRemainingFormat, timeText(until, now: now), durationText(minutes: minutes))
+    }
+
+    /// The time, with the date when it is not today.
+    static func timeText(_ date: Date, now: Date = Date()) -> String {
+        date.formatted(date: Calendar.current.isDate(date, inSameDayAs: now) ? .omitted : .numeric, time: .shortened)
+    }
+
+    static func durationText(minutes: Int) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .short
+        formatter.allowedUnits = [.day, .hour, .minute]
+        formatter.zeroFormattingBehavior = .dropAll
+        return formatter.string(from: Double(minutes) * 60) ?? "\(minutes) \(Texts_Common.minuteshort)"
     }
 }
 
@@ -705,6 +861,9 @@ struct AlarmScreenSnapshot {
     var glucose = RootHomeGlucoseState()
     var readingValues: [Double] = []
     var readingDates: [Date] = []
+    /// "0.8 U" of insulin still working, as Home shows it; nil where the app does not know it.
+    var insulinOnBoard: String?
+
 }
 
 /// Which way an alarm points. It sets the screen's colour and its one-tap snooze periods.
@@ -761,7 +920,10 @@ enum AlarmScreenFamily {
 struct AlarmScreenView: View {
     @ObservedObject var model: AlarmScreenModel
     let snapshot: @MainActor () -> AlarmScreenSnapshot
+    /// The carbs form that a low alarm offers; its argument closes the form. The alarm stays: writing carbs snoozes nothing.
+    var carbsEntry: ((@escaping () -> Void) -> AnyView)?
 
+    @State private var showsCarbsEntry = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -825,6 +987,9 @@ struct AlarmScreenView: View {
         .onReceive(model.$pickerViewData) { _ in
             shown = snapshot()
         }
+        .sheet(isPresented: $showsCarbsEntry) {
+            carbsEntry?({ showsCarbsEntry = false })
+        }
     }
 
     /// Title, value and chart, centred in the room the buttons leave and scrolling when it is too small.
@@ -850,13 +1015,25 @@ struct AlarmScreenView: View {
                             .multilineTextAlignment(.center)
                     }
 
-                    Text(shown.glucose.valueText)
-                        .font(.system(size: 104, weight: .bold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.3)
-                        .foregroundStyle(shown.glucose.valueColor)
-                        .strikethrough(shown.glucose.valueHasStrikethrough, color: shown.glucose.valueColor)
+                    HStack(spacing: 12) {
+                        // A low alarm shows the number and its trend apart, the others keep them in one text.
+                        Text(family == .low ? shown.glucose.numberText : shown.glucose.valueText)
+                            .font(.system(size: 104, weight: .bold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.3)
+                            .strikethrough(shown.glucose.valueHasStrikethrough, color: shown.glucose.valueColor)
+                        if family == .low, !shown.glucose.arrowSymbols.isEmpty {
+                            HStack(spacing: 2) {
+                                ForEach(Array(shown.glucose.arrowSymbols.enumerated()), id: \.offset) { _, symbol in
+                                    Image(systemName: symbol)
+                                }
+                            }
+                            .font(.system(size: 40, weight: .bold))
+                            .accessibilityHidden(true)
+                        }
+                    }
+                    .foregroundStyle(shown.glucose.valueColor)
 
                     HStack(spacing: 16) {
                         Text(joined(shown.glucose.minutesText, shown.glucose.minutesAgoText))
@@ -869,9 +1046,24 @@ struct AlarmScreenView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
 
+                    if family == .low, let insulin = shown.insulinOnBoard {
+                        HStack(spacing: 6) {
+                            Image(systemName: GlucoseChartTreatmentStyle.bolusSymbol)
+                                .font(.caption)
+                                .foregroundStyle(ThemeColor.insulinOnBoard)
+                            Text("\(Texts_SettingsView.careLinkActiveInsulin) \(insulin)")
+                                .font(.headline)
+                                .foregroundStyle(ConstantsAppColors.primaryText)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(ThemeColor.insulinOnBoard.opacity(0.22), in: Capsule())
+                        .accessibilityElement(children: .combine)
+                    }
+
                     if shown.readingValues.count > 1 {
                         // the chart takes what the title and the value leave, within sensible limits
-                        chart(height: min(220, max(120, geometry.size.height - 230)))
+                        chart(height: min(220, max(120, geometry.size.height - (shown.insulinOnBoard == nil || family != .low ? 230 : 276))))
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
@@ -889,6 +1081,19 @@ struct AlarmScreenView: View {
 
     private var actions: some View {
         VStack(spacing: 10) {
+            if family == .low, carbsEntry != nil {
+                Button {
+                    showsCarbsEntry = true
+                } label: {
+                    Label(Texts_Alerts.logCarbs, systemImage: GlucoseChartTreatmentStyle.carbsSymbol)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ConstantsGlucoseChart.carbsTreatmentColor)
+            }
+
             Button {
                 snooze(row: defaultRow)
             } label: {

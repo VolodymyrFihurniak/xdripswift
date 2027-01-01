@@ -3,9 +3,14 @@
 Settings → Alerts and notifications → Vehicle mode. A port of xDrip+ vehicle mode (see `THIRD_PARTY_NOTICES.md`).
 **Never compiled outside the CI, never tried in a car or on a phone.**
 
+The screen opens with the state now (driving or not, since when and what noticed it) and the switch of the mode. Under it are
+what changes while driving, with the alarm limits of this time of day written out (`VehicleModeFormat.raisedLimits`), and how
+the phone notices: **Movement of the phone** and **Car audio** open a screen of their own with the switch, the access and the
+car's name; CarPlay and a cable are recognised whenever car audio is on.
+
 While the phone is in a vehicle, two things can change (each has its own switch, both off by default):
 
-- **Raise low alarm limits**: the Very low, Low and Predicted low alarms go off 18 mg/dL (1 mmol/L) earlier
+- **Lows sound earlier**: the Very low, Low and Predicted low alarms go off 18 mg/dL (1 mmol/L) earlier
   (xDrip+ `vehicle_mode_adjust_mgdl`). The High alarms, the chart and every upload are unchanged. The raised limit
   is also used for the Predicted low evidence check and for ending a snooze when the alarm episode is over.
 - **Speak readings**: every new reading is spoken, even when Speak readings is off and outside its daily schedule.

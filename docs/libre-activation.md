@@ -4,7 +4,7 @@ xDrip4iOS can start a new FreeStyle Libre sensor by NFC, without the Libre app.
 
 ## Where
 
-Devices → **+** → CGM → **Libre 2/2+ EU**, **MiaoMiao** or **Bubble/Mini/Nano** →
+Devices → **+** → FreeStyle Libre → **Libre 2/2+ EU**, **MiaoMiao** or **Bubble/Mini/Nano** →
 **Sensor activation → Activate a new sensor**. The row is there while the device is being added and
 afterwards, so a replacement sensor can be started from the same screen. A Libre 2 entry that is scanned with a replacement sensor rebinds itself to
 the new sensor's Bluetooth name (see `docs/libre2-connection-and-status.md`); keep the app open until it says Connected.
@@ -16,7 +16,7 @@ the new sensor's Bluetooth name (see `docs/libre2-connection-and-status.md`); ke
      Bluetooth streaming.
    - **MiaoMiao / Bubble**: the transmitter reads the sensor after the warm-up.
 
-Libre 3 / 3 Plus sensors are started from their own setup (Add CGM → Libre 3 → Start a new sensor).
+Libre 3 / 3 Plus sensors are started from their own setup (Devices → + → FreeStyle Libre → Libre 3 → Start a new sensor).
 
 ## Which sensors
 

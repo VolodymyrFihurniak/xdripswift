@@ -303,24 +303,12 @@ class Texts_Common {
         return NSLocalizedString("common_statistics_day_chart", tableName: filename, bundle: Bundle.main, value: "Day chart", comment: "glucose chart of one day")
     }()
 
-    static let statisticsSummary = {
-        return NSLocalizedString("common_statistics_summary", tableName: filename, bundle: Bundle.main, value: "Summary", comment: "statistics summary section tab")
-    }()
-
-    static let statisticsTrends = {
-        return NSLocalizedString("common_statistics_trends", tableName: filename, bundle: Bundle.main, value: "Trends", comment: "statistics trends section tab")
-    }()
-
     static let statisticsDaily = {
         return NSLocalizedString("common_statistics_daily", tableName: filename, bundle: Bundle.main, value: "Daily", comment: "statistics daily section tab")
     }()
 
     static let statisticsReport = {
         return NSLocalizedString("common_statistics_report", tableName: filename, bundle: Bundle.main, value: "Report", comment: "statistics report section tab")
-    }()
-
-    static let statisticsSection = {
-        return NSLocalizedString("common_statistics_section", tableName: filename, bundle: Bundle.main, value: "Section", comment: "statistics content section picker title")
     }()
 
     static let statisticsTimeInRange = {
@@ -349,10 +337,6 @@ class Texts_Common {
 
     static let statisticsCGMEstimate = {
         return NSLocalizedString("common_statistics_cgmEstimate", tableName: filename, bundle: Bundle.main, value: "CGM estimate", comment: "statistics GMI detail")
-    }()
-
-    static let statisticsDataCapture = {
-        return NSLocalizedString("common_statistics_dataCapture", tableName: filename, bundle: Bundle.main, value: "Data Capture", comment: "statistics data capture title")
     }()
 
     static let statisticsTargetLessThanOrEqual = {
@@ -404,11 +388,11 @@ class Texts_Common {
     }()
 
     static let statisticsDayParts = {
-        return NSLocalizedString("common_statistics_dayParts", tableName: filename, bundle: Bundle.main, value: "Time in ranges by time of day", comment: "statistics day parts card title")
+        return NSLocalizedString("common_statistics_dayParts", tableName: filename, bundle: Bundle.main, value: "Time of day, in range", comment: "statistics day parts card title")
     }()
 
     static let statisticsInsights = {
-        return NSLocalizedString("common_statistics_insights", tableName: filename, bundle: Bundle.main, value: "Insights", comment: "statistics card title: conclusions, recurring lows/highs and the rise after meals")
+        return NSLocalizedString("common_statistics_insights", tableName: filename, bundle: Bundle.main, value: "What stands out", comment: "statistics card title: conclusions, recurring lows/highs and the rise after meals")
     }()
 
     static let statisticsInsightsFooter = {
@@ -475,20 +459,12 @@ class Texts_Common {
         return NSLocalizedString("common_statistics_episodesPerDay", tableName: filename, bundle: Bundle.main, value: "Per day", comment: "statistics episodes: average count per day")
     }()
 
-    static let statisticsEpisodesTypical = {
-        return NSLocalizedString("common_statistics_episodesTypical", tableName: filename, bundle: Bundle.main, value: "Typical", comment: "statistics episodes: median length")
-    }()
-
     static let statisticsEpisodesLongest = {
         return NSLocalizedString("common_statistics_episodesLongest", tableName: filename, bundle: Bundle.main, value: "Longest", comment: "statistics episodes: longest length")
     }()
 
     static let statisticsEpisodesTotal = {
         return NSLocalizedString("common_statistics_episodesTotal", tableName: filename, bundle: Bundle.main, value: "In total", comment: "statistics episodes: summed length")
-    }()
-
-    static let statisticsEpisodesBusiest = {
-        return NSLocalizedString("common_statistics_episodesBusiest", tableName: filename, bundle: Bundle.main, value: "Mostly %@–%@", comment: "statistics episodes: four hours in which most of them start")
     }()
 
     static let statisticsEpisodesShowAll = {
@@ -889,10 +865,6 @@ class Texts_Common {
         return NSLocalizedString("common_report_patientFooter", tableName: filename, bundle: Bundle.main, value: "Patient details are stored locally on this device and printed in the report header.", comment: "generate report patient section footer")
     }()
 
-    static let reportPeriod = {
-        return NSLocalizedString("common_report_period", tableName: filename, bundle: Bundle.main, value: "Report Period", comment: "generate report period row and screen title")
-    }()
-
     static let reportPaperSize = {
         return NSLocalizedString("common_report_paperSize", tableName: filename, bundle: Bundle.main, value: "Paper Size", comment: "generate report paper size row and screen title")
     }()
@@ -907,14 +879,6 @@ class Texts_Common {
 
     static let reportNone = {
         return NSLocalizedString("common_report_none", tableName: filename, bundle: Bundle.main, value: "None", comment: "generate report none placeholder")
-    }()
-
-    static let reportOptions = {
-        return NSLocalizedString("common_report_options", tableName: filename, bundle: Bundle.main, value: "Report Options", comment: "generate report options section title")
-    }()
-
-    static let reportSections = {
-        return NSLocalizedString("common_report_sections", tableName: filename, bundle: Bundle.main, value: "Sections", comment: "generate report: optional pages section title")
     }()
 
     static let reportSectionsFooter = {
@@ -963,10 +927,6 @@ class Texts_Common {
 
     static let reportPasswordFooter = {
         return NSLocalizedString("common_report_passwordFooter", tableName: filename, bundle: Bundle.main, value: "This password is only used for the next generated PDF and is not stored.", comment: "generate report password editor footer")
-    }()
-
-    static let reportNotEnoughData = {
-        return NSLocalizedString("common_report_notEnoughData", tableName: filename, bundle: Bundle.main, value: "Not enough data", comment: "generate report unavailable period message")
     }()
 
     static let reportUnableToPrepareTitle = {
@@ -1122,4 +1082,76 @@ class Texts_Common {
     static let jsonAddress = NSLocalizedString("common_jsonAddress", tableName: filename, bundle: .main, value: "JSON Address", comment: "Follower data source name")
 
     static let noDataAvailable = NSLocalizedString("common_noDataAvailable", tableName: filename, bundle: .main, value: "No Data Available", comment: "Widget family without content")
+
+    static let more = NSLocalizedString("common_more", tableName: filename, bundle: .main, value: "More", comment: "accessibility label of a menu with further actions")
+    static let previousDay = NSLocalizedString("common_previousDay", tableName: filename, bundle: .main, value: "Previous day", comment: "accessibility label of the button that goes a day back")
+    static let nextDay = NSLocalizedString("common_nextDay", tableName: filename, bundle: .main, value: "Next day", comment: "accessibility label of the button that goes a day forward")
+
+    static let statisticsShortDays = NSLocalizedString("common_statistics_shortDays", tableName: filename, bundle: .main, value: "%ldd", comment: "statistics period, as short as possible: 7 days")
+    static let statisticsMore = NSLocalizedString("common_statistics_more", tableName: filename, bundle: .main, value: "More", comment: "statistics: menu with arranging the cards and help")
+    static let statisticsCVTarget = NSLocalizedString("common_statistics_cvTarget", tableName: filename, bundle: .main, value: "CV, target up to %@", comment: "statistics tile: coefficient of variation and its target")
+    static let statisticsChangeFromPreviousDays = NSLocalizedString("common_statistics_changeFromPreviousDays", tableName: filename, bundle: .main, value: "%@ pp vs the %ld days before", comment: "statistics: change of the time in range in percentage points, like +5, against the same number of days before")
+    static let statisticsChangeFromPreviousPeriod = NSLocalizedString("common_statistics_changeFromPreviousPeriod", tableName: filename, bundle: .main, value: "%@ pp vs the period before", comment: "statistics: change of the time in range in percentage points, like +5, against the period before")
+
+    static let landscapeComparisonWithout = NSLocalizedString("common_landscape_comparisonWithout", tableName: filename, bundle: .main, value: "off", comment: "landscape chart, the first of the comparison periods: no typical day")
+
+    static let statisticsEpisodesTitle = NSLocalizedString("common_statistics_screen_episodes", tableName: filename, bundle: .main, value: "Episodes", comment: "statistics: title of the screen with every low and high episode")
+    static let statisticsEpisodesMap = NSLocalizedString("common_statistics_screen_map", tableName: filename, bundle: .main, value: "When they happen", comment: "statistics episodes: title of the map, a row is a day, a bar an episode at its time of day")
+    static let statisticsEpisodesLastDaysFormat = NSLocalizedString("common_statistics_screen_lastDaysFormat", tableName: filename, bundle: .main, value: "last %ld days", comment: "statistics episodes: the map shows only the last days of a longer period; %ld is the number of days")
+    static let statisticsEpisodesMapNoteFormat = NSLocalizedString("common_statistics_screen_mapNoteFormat", tableName: filename, bundle: .main, value: "A row is a day, a bar is an episode. Outlined: below %@ or above %@.", comment: "statistics episodes: note under the map; %@ are the very low and very high limits with the unit")
+    static let statisticsEpisodesAllFormat = NSLocalizedString("common_statistics_screen_allFormat", tableName: filename, bundle: .main, value: "All %ld", comment: "statistics episodes filter; %ld is the count")
+    static let statisticsEpisodesLowsFormat = NSLocalizedString("common_statistics_screen_lowsFormat", tableName: filename, bundle: .main, value: "Lows %ld", comment: "statistics episodes filter; %ld is the count")
+    static let statisticsEpisodesHighsFormat = NSLocalizedString("common_statistics_screen_highsFormat", tableName: filename, bundle: .main, value: "Highs %ld", comment: "statistics episodes filter; %ld is the count")
+    static let statisticsEpisodesLongFormat = NSLocalizedString("common_statistics_screen_longFormat", tableName: filename, bundle: .main, value: "An hour or more %ld", comment: "statistics episodes filter: episodes of an hour or more; %ld is the count")
+    static let statisticsEpisodesLowsMostlyFormat = NSLocalizedString("common_statistics_screen_lowsMostlyFormat", tableName: filename, bundle: .main, value: "Lows mostly %@", comment: "statistics episodes: most lows start in these hours; %@ is 04:00–08:00")
+    static let statisticsEpisodesHighsMostlyFormat = NSLocalizedString("common_statistics_screen_highsMostlyFormat", tableName: filename, bundle: .main, value: "Highs mostly %@", comment: "statistics episodes: most highs start in these hours; %@ is 16:00–20:00")
+    static let statisticsEpisodesCountFormat = NSLocalizedString("common_statistics_screen_countFormat", tableName: filename, bundle: .main, value: "%1$ld in %2$ld days, typically %3$@", comment: "statistics episodes: how many, in how many days, and the median length")
+    static let statisticsYesterday = NSLocalizedString("common_statistics_screen_yesterday", tableName: filename, bundle: .main, value: "Yesterday", comment: "the word yesterday, as a heading over a day's episodes")
+    static let statisticsEpisodeLowFormat = NSLocalizedString("common_statistics_screen_lowAtFormat", tableName: filename, bundle: .main, value: "%@, low", comment: "statistics: one low episode; %@ is its start time")
+    static let statisticsEpisodeHighFormat = NSLocalizedString("common_statistics_screen_highAtFormat", tableName: filename, bundle: .main, value: "%@, high", comment: "statistics: one high episode; %@ is its start time")
+    static let statisticsEpisodeAfterMealFormat = NSLocalizedString("common_statistics_screen_afterMealFormat", tableName: filename, bundle: .main, value: "after a meal of %@", comment: "statistics: a high episode that began within three hours after carbs; %@ is the amount with its unit")
+    static let statisticsDayTitle = NSLocalizedString("common_statistics_screen_day", tableName: filename, bundle: .main, value: "Day", comment: "statistics: title of the sheet with one day")
+    static let statisticsDayInRange = NSLocalizedString("common_statistics_screen_inRange", tableName: filename, bundle: .main, value: "in range", comment: "statistics day: under the big percentage of time in range")
+    static let statisticsDayEpisodes = NSLocalizedString("common_statistics_screen_dayEpisodes", tableName: filename, bundle: .main, value: "Episodes of the day", comment: "statistics day: section title")
+    static let statisticsDayTotals = NSLocalizedString("common_statistics_screen_dayTotals", tableName: filename, bundle: .main, value: "In the day", comment: "statistics day: section title over the totals of carbs, boluses and basal insulin")
+    static let statisticsDayCarbs = NSLocalizedString("common_statistics_screen_carbs", tableName: filename, bundle: .main, value: "carbs", comment: "statistics day: under the day's total of carbs")
+    static let statisticsDayBoluses = NSLocalizedString("common_statistics_screen_boluses", tableName: filename, bundle: .main, value: "boluses", comment: "statistics day: under the day's total of bolus insulin")
+    static let statisticsDayBasal = NSLocalizedString("common_statistics_screen_basal", tableName: filename, bundle: .main, value: "basal", comment: "statistics day: under the day's total of basal insulin")
+    static let statisticsDayEntries = NSLocalizedString("common_statistics_screen_entries", tableName: filename, bundle: .main, value: "Entries of this day", comment: "statistics day: button that opens the treatments of the day")
+    static let statisticsDayEmpty = NSLocalizedString("common_statistics_screen_noReadings", tableName: filename, bundle: .main, value: "No readings on this day.", comment: "statistics day: shown in place of the figures")
+
+    static let reportExplain = NSLocalizedString("common_report_screen_explain", tableName: filename, bundle: .main, value: "About the report", comment: "report setup: title of the explanation behind the question mark")
+    static let reportFor = NSLocalizedString("common_report_screen_for", tableName: filename, bundle: .main, value: "Who the report is for", comment: "report setup: accessibility name of the choice between the doctor's report and the short one")
+    static let reportForDoctor = NSLocalizedString("common_report_screen_forDoctor", tableName: filename, bundle: .main, value: "For the doctor", comment: "report setup: the full clinical report")
+    static let reportForMe = NSLocalizedString("common_report_screen_forMe", tableName: filename, bundle: .main, value: "For me", comment: "report setup: the short one-page report for the user")
+    static let reportDays = NSLocalizedString("common_report_screen_days", tableName: filename, bundle: .main, value: "How many days", comment: "report setup: title over the periods 7, 14, 30…")
+    static let reportGrayPeriods = NSLocalizedString("common_report_screen_grayPeriods", tableName: filename, bundle: .main, value: "There are not enough readings for the gray periods.", comment: "report setup: some periods cannot be chosen")
+    static let reportWhatToAdd = NSLocalizedString("common_report_screen_whatToAdd", tableName: filename, bundle: .main, value: "What to add", comment: "report setup: title over the optional sections")
+    static let reportSummaryAlways = NSLocalizedString("common_report_screen_summaryAlways", tableName: filename, bundle: .main, value: "the summary is always there", comment: "report setup: beside the title of the optional sections")
+    static let reportPagesFormat = NSLocalizedString("common_report_screen_pagesFormat", tableName: filename, bundle: .main, value: "%ld p.", comment: "report: number of pages, short; %ld is the count")
+    static let reportUpToPagesFormat = NSLocalizedString("common_report_screen_upToPagesFormat", tableName: filename, bundle: .main, value: "up to %ld p.", comment: "report: at most this many pages, short; %ld is the count")
+    static let reportDetails = NSLocalizedString("common_report_screen_details", tableName: filename, bundle: .main, value: "Name, paper, language, password", comment: "report setup: row that opens these options")
+    static let reportNoName = NSLocalizedString("common_report_screen_noName", tableName: filename, bundle: .main, value: "no name", comment: "report setup: no patient name is set")
+    static let reportWithPassword = NSLocalizedString("common_report_screen_withPassword", tableName: filename, bundle: .main, value: "with a password", comment: "report setup: the shared PDF will have a password")
+    static let reportWithoutPassword = NSLocalizedString("common_report_screen_withoutPassword", tableName: filename, bundle: .main, value: "no password", comment: "report setup: the shared PDF will have no password")
+    static let reportGeneratePagesFormat = NSLocalizedString("common_report_screen_generateFormat", tableName: filename, bundle: .main, value: "Create PDF, %@", comment: "report setup button; %@ is the number of pages")
+    static let reportPageSummary = NSLocalizedString("common_report_screen_pageSummary", tableName: filename, bundle: .main, value: "Summary, AGP", comment: "report setup: caption of a small page")
+    static let reportPageSevenDays = NSLocalizedString("common_report_screen_pageSevenDays", tableName: filename, bundle: .main, value: "7 days", comment: "report setup: caption of a small page")
+    static let reportPageDays = NSLocalizedString("common_report_screen_pageDays", tableName: filename, bundle: .main, value: "Daily summary", comment: "report setup: caption of a small page")
+    static let reportPagePatterns = NSLocalizedString("common_report_screen_pagePatterns", tableName: filename, bundle: .main, value: "Patterns", comment: "report setup: caption of a small page")
+    static let reportPageEveryDay = NSLocalizedString("common_report_screen_pageEveryDay", tableName: filename, bundle: .main, value: "Every day", comment: "report setup: caption of a small page")
+    static let reportPageTables = NSLocalizedString("common_report_screen_pageTables", tableName: filename, bundle: .main, value: "Tables", comment: "report setup: caption of a small page")
+    static let reportPageLoop = NSLocalizedString("common_report_screen_pageLoop", tableName: filename, bundle: .main, value: "Loop", comment: "report setup: caption of a small page")
+    static let reportPagePersonal = NSLocalizedString("common_report_screen_pagePersonal", tableName: filename, bundle: .main, value: "One page", comment: "report setup: caption of the short report for the user")
+    static let reportWhereItGoes = NSLocalizedString("common_report_screen_whereItGoes", tableName: filename, bundle: .main, value: "The PDF is made on this phone and goes only where you send it.", comment: "report setup: explanation")
+    static let reportReadyTitle = NSLocalizedString("common_report_screen_ready", tableName: filename, bundle: .main, value: "The report is ready", comment: "title of the screen with the finished report")
+    static let reportPageOfFormat = NSLocalizedString("common_report_screen_pageOfFormat", tableName: filename, bundle: .main, value: "page %1$ld of %2$ld", comment: "finished report: the page that shows")
+    static let reportFullScreen = NSLocalizedString("common_report_screen_fullScreen", tableName: filename, bundle: .main, value: "Full screen", comment: "finished report: opens all pages")
+    static let reportAnyoneCanOpen = NSLocalizedString("common_report_screen_anyone", tableName: filename, bundle: .main, value: "No password: anyone who gets the file can open it", comment: "finished report")
+    static let reportSharedWithPassword = NSLocalizedString("common_report_screen_sharedWithPassword", tableName: filename, bundle: .main, value: "The file you share opens with the password", comment: "finished report")
+    static let reportShare = NSLocalizedString("common_report_screen_share", tableName: filename, bundle: .main, value: "Share", comment: "finished report button")
+    static let reportPrint = NSLocalizedString("common_report_screen_print", tableName: filename, bundle: .main, value: "Print", comment: "finished report button")
+    static let reportAddPassword = NSLocalizedString("common_report_screen_addPassword", tableName: filename, bundle: .main, value: "Add a password", comment: "finished report button")
+    static let reportChangePassword = NSLocalizedString("common_report_screen_changePassword", tableName: filename, bundle: .main, value: "Change the password", comment: "finished report button")
+    static let reportChangeSections = NSLocalizedString("common_report_screen_changeSections", tableName: filename, bundle: .main, value: "Change the sections", comment: "finished report: back to the setup")
 }

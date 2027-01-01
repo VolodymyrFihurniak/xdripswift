@@ -4,6 +4,12 @@ Sensor management → **Sensor history** (also without a connected transmitter).
 how long it worked, how close it was to the glucometer and where it was worn. **Written without a compiler and never tried on a phone**:
 the first compile is the CI.
 
+## The page
+
+On top: how many sensors, how long they worked on average and their MARD. Then one bar for each sensor against its term, blue when it
+worked its term and orange when it ended over a day early, and the same numbers for each type. The term is what the sensor itself reports
+(`SensorAccuracyLabel.lifeDays`); an older sensor takes it from another one of its type, and without any the bar has no term.
+
 ## What a row shows
 
 | Value | Source |

@@ -9,11 +9,12 @@
 import Foundation
 import SwiftUI
 
-/// Supplies the Activity Log row in Troubleshooting.
+/// Supplies the Activity Log row of the Help screen.
 class SettingsViewTraceSettingsViewModel: NSObject, SettingsViewModelProtocol {
     func settingsRows(sectionID: Int) -> [SettingsRow] {
-        [SettingsRow(id: "trace.troubleshootingLog", title: Texts_SettingsView.viewActivityLog,
-                     accessory: .disclosure, action: .troubleshootingLog)]
+        [SettingsRow(id: "trace.troubleshootingLog", title: Texts_SettingsView.viewActivityLog, searchTerms: [Texts_SettingsView.activityLogSectionTitle], accessory: .disclosure,
+                     control: .interactive { perform in AnyView(ActivityLogSettingsRow { perform(.troubleshootingLog) }) },
+                     action: .troubleshootingLog)]
     }
 
     func storeRowReloadClosure(rowReloadClosure: @escaping ((Int) -> Void)) {}
@@ -41,36 +42,20 @@ class SettingsViewTraceSettingsViewModel: NSObject, SettingsViewModelProtocol {
 
 @MainActor
 extension SettingsViewTraceSettingsViewModel {
-    static func issueReportSections(presenter: SettingsActionPresenter) -> [SettingsSectionModel] {
-        return [
-            SettingsSectionModel(id: 0) {
-                SettingsSection(rows: [SettingsRow(id: "trace.warning", title: "", control: .custom {
-                    AnyView(HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(ConstantsAppColors.warning)
-                        Text(Texts_SettingsView.issueReportSectionFooter).font(.subheadline)
-                    }
-                    .listRowBackground(Color.clear))
-                })])
-            },
-            SettingsSectionModel(id: 2) {
-                SettingsSection(footer: Texts_SettingsView.reportWatchFooter, rows: [
-                    SettingsRow(id: "trace.includeWatchLogs", title: Texts_SettingsView.includeWatchLogs,
-                                control: .custom { AnyView(IssueReportWatchLogsRow(presenter: presenter)) })
-                ])
-            },
-            SettingsSectionModel(id: 3) {
-                SettingsSection(footer: Texts_SettingsView.reportSendFooter, rows: [
-                    SettingsRow(id: "trace.sendTraceFile", title: Texts_SettingsView.sendTraceFile,
-                                control: .custom { AnyView(IssueReportSendRow(presenter: presenter)) })
-                ])
-            },
-            SettingsSectionModel(id: 4) {
-                SettingsSection(footer: Texts_SettingsView.reportShareFooter, rows: [
-                    SettingsRow(id: "trace.shareReport", title: Texts_SettingsView.shareReport,
-                                control: .custom { AnyView(IssueReportSendRow(presenter: presenter, share: true)) })
-                ])
-            }
-        ]
+    /// The report for the developer on one card: when to send it, what to add, how to send it.
+    static func issueReportSection(presenter: SettingsActionPresenter) -> SettingsSection {
+        SettingsSection(title: SettingsPageTexts.text("help.report", "Report for the developer"), rows: [
+            SettingsRow(id: "trace.warning", title: "", control: .custom {
+                AnyView(Text(SettingsPageTexts.text("help.reportWhen", "Prepare it when a developer has asked for it: otherwise it stays without an answer."))
+                    .font(.subheadline)
+                    .foregroundStyle(ConstantsAppColors.primaryText))
+            }),
+            SettingsRow(id: "trace.includeWatchLogs", title: Texts_SettingsView.includeWatchLogs,
+                        control: .custom { AnyView(IssueReportWatchLogsRow(presenter: presenter)) }),
+            SettingsRow(id: "trace.send", title: Texts_SettingsView.issueReportTitle,
+                        searchTerms: [Texts_SettingsView.sendTraceFile, Texts_SettingsView.shareReport],
+                        control: .custom { AnyView(IssueReportSendRow(presenter: presenter)) })
+        ])
     }
 }
 
@@ -78,19 +63,24 @@ private struct IssueReportWatchLogsRow: View {
     @ObservedObject var presenter: SettingsActionPresenter
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(Texts_SettingsView.includeWatchLogs)
-                .foregroundStyle(presenter.traceWatchLogsAvailable ? ConstantsAppColors.rowTitleText : ConstantsAppColors.disabledText)
-                .lineLimit(1).minimumScaleFactor(0.75)
-            Spacer(minLength: 8)
-            if presenter.preparingTraceEmail {
-                ProgressView().controlSize(.small).accessibilityLabel(Texts_SettingsView.requestingWatchLogs)
+        Toggle(isOn: Binding(
+            get: { presenter.includeTraceWatchLogs }, set: { presenter.confirmTraceWatchLogs($0) }
+        )) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Texts_SettingsView.includeWatchLogs)
+                        .foregroundStyle(presenter.traceWatchLogsAvailable ? ConstantsAppColors.rowTitleText : ConstantsAppColors.disabledText)
+                    Text(SettingsPageTexts.text("help.watchLogs", "when the watch reads the sensor itself"))
+                        .font(.footnote)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
+                if presenter.preparingTraceEmail {
+                    Spacer(minLength: 8)
+                    ProgressView().controlSize(.small).accessibilityLabel(Texts_SettingsView.requestingWatchLogs)
+                }
             }
-            Toggle(Texts_SettingsView.includeWatchLogs, isOn: Binding(
-                get: { presenter.includeTraceWatchLogs }, set: { presenter.confirmTraceWatchLogs($0) }
-            ))
-            .labelsHidden().fixedSize().tint(.green)
         }
+        .tint(.green)
         .disabled(!presenter.traceWatchLogsAvailable)
         .onReceive(NotificationCenter.default.publisher(for: DirectWatchSettings.changed)) { _ in
             presenter.traceReportConfigurationChanged()
@@ -103,27 +93,34 @@ private struct IssueReportWatchLogsRow: View {
 
 private struct IssueReportSendRow: View {
     @ObservedObject var presenter: SettingsActionPresenter
-    var share = false
 
     var body: some View {
-        Button {
-            if share { presenter.requestTraceShare() } else { presenter.requestTraceEmail() }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: share ? "square.and.arrow.up" : "envelope").frame(width: 22)
-                Text(share ? Texts_SettingsView.shareReport : Texts_SettingsView.sendTraceFile)
-                Spacer(minLength: 8)
-                if presenter.preparingTraceEmail {
-                    Text(Texts_SettingsView.requestingWatchLogs).foregroundStyle(ConstantsAppColors.disabledText)
-                } else {
-                    SettingsDisclosureIndicator()
-                }
+        HStack(spacing: 10) {
+            button(presenter.preparingTraceEmail ? Texts_SettingsView.requestingWatchLogs : SettingsPageTexts.text("help.mail", "E-mail"), "envelope", isMain: true) {
+                presenter.requestTraceEmail()
             }
-            .lineLimit(1).minimumScaleFactor(0.75)
-            .foregroundStyle(presenter.preparingTraceEmail ? ConstantsAppColors.disabledText : ConstantsAppColors.navigationTint)
-            .contentShape(Rectangle())
+            .accessibilityHint(Texts_SettingsView.reportSendFooter)
+            button(SettingsPageTexts.text("help.share", "Share"), "square.and.arrow.up", isMain: false) {
+                presenter.requestTraceShare()
+            }
+            .accessibilityHint(Texts_SettingsView.reportShareFooter)
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 4)
         .disabled(presenter.preparingTraceEmail)
+    }
+
+    private func button(_ title: String, _ symbolName: String, isMain: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbolName)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(isMain ? Color.white : ConstantsAppColors.primaryText)
+                .background(isMain ? ConstantsAppColors.accent : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .opacity(presenter.preparingTraceEmail ? 0.5 : 1)
+        }
+        // Two buttons in one list row: without a style of its own, a tap anywhere would press both.
+        .buttonStyle(.plain)
     }
 }

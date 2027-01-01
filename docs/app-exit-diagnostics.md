@@ -1,7 +1,20 @@
 # Why the app stopped: gaps in readings at night
 
 iOS can stop xDrip4iOS at any moment, for example to free memory, and it does not tell the app. A gap in
-readings then has no explanation. **Settings → About xDrip4iO5 and Help → Activity Log** shows two things about it.
+readings then has no explanation. **Settings → About xDrip4iO5 and Help → What happened → The full log** shows two things about it.
+
+## What happened
+
+The screen sums up the last 24 hours from the same records as the full log, so it holds nothing the log does not:
+
+- **The day in one sentence**: how many failures there were, whether all are over, and for how much of the time readings came.
+  A day without a single reading says so instead.
+- **Topics**: everything, failures, sensor, alarms, sharing.
+- **A line for each event.** Readings that follow one another are one line. A pause of more than 11 minutes without readings is
+  a failure, and so are a service that does not answer, Bluetooth that stayed away for 5 minutes or more, notifications that
+  iOS does not show, and a run of the app that ended by itself. A failure says how long it lasted, or that it still goes on.
+- Routine events (scans, scheduled alarms, downloads that went well) are only in **The full log**, which keeps its search, copy
+  and share.
 
 ## How the previous run ended
 

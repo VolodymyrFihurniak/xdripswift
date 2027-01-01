@@ -19,6 +19,8 @@ struct RootHomeNowTherapy {
     let showsSummary: Bool
     /// Opens the pump or AID system's status, where its IOB and COB come from.
     let showAIDStatus: () -> Void
+    /// A capsule opens its details only while no entry panel is over Home: the system shows one sheet at a time.
+    var opensDetails = true
 }
 
 /// Main interactive chart with loading state and the reading shown at the panned end date.
@@ -29,6 +31,8 @@ struct RootHomeMainChartView: View {
     var allowsTherapyCharts = true
     /// nil where the chart shows no treatments: no line at "now" and no capsules.
     var nowTherapy: RootHomeNowTherapy? = nil
+    /// The entry being typed in the panel under the chart.
+    var draftMark: TreatmentDraftMark? = nil
     /// The phone's look: values beside the line, only the user's own limits, edge to edge.
     var usesHomeStyle = false
     /// Tells the row above the chart where the drawn forecast ends.
@@ -130,6 +134,11 @@ struct RootHomeMainChartView: View {
                 .nowMarker(at: capsules?.date) { marker in
                     if let capsules {
                         ChartNowMarker(geometry: marker, capsules: capsules.items, isHistorical: capsules.isHistorical) { showDetails($0, capsules) }
+                    }
+                }
+                .draftMarker(at: draftMark?.date) { plot, x in
+                    if let draftMark {
+                        ChartDraftMarker(mark: draftMark, plot: plot, x: x)
                     }
                 }
                 .transaction { transaction in
@@ -362,6 +371,7 @@ struct RootHomeMainChartView: View {
     /// A tap on a capsule: the insulin list for the curves' IOB, the calculation's details for xDrip's own or the
     /// main phone's numbers, and the pump or AID status for theirs.
     private func showDetails(_ kind: ChartNowCapsule.Kind, _ capsules: NowCapsules) {
+        guard nowTherapy?.opensDetails == true else { return }
         if kind == .iob, let onBoard = capsules.onBoard {
             nowDetails = .insulin(onBoard, isHistorical: capsules.isHistorical)
             return
@@ -824,6 +834,44 @@ struct ChartNowMarker: View {
         .background(ConstantsAppColors.homePanelBackground.opacity(0.92), in: Capsule())
         .overlay(Capsule().strokeBorder(capsule.color.opacity(0.75), lineWidth: 1))
         .contentShape(Capsule())
+    }
+}
+
+/// The entry being typed, before it is saved: a dashed line at its time with the type and amount at the top.
+struct ChartDraftMarker: View {
+    let mark: TreatmentDraftMark
+    let plot: CGRect
+    let x: CGFloat
+
+    var body: some View {
+        let color = TreatmentEntryColors.tint(for: mark.type)
+
+        ZStack(alignment: .topLeading) {
+            Path { path in
+                path.move(to: CGPoint(x: x, y: plot.minY))
+                path.addLine(to: CGPoint(x: x, y: plot.maxY))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
+
+            ChartCursorCardLayout(centerX: x, inset: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: mark.type.iconSystemName)
+                        .font(.system(size: 10, weight: .semibold))
+                    if let amount = mark.amount {
+                        Text(amount)
+                            .font(.system(size: 14, weight: .bold))
+                            .monospacedDigit()
+                    }
+                }
+                .foregroundStyle(TreatmentEntryColors.text(on: mark.type))
+                .padding(.horizontal, 11)
+                .frame(height: 28)
+                .background(color, in: Capsule())
+            }
+            .padding(.top, plot.minY + 6)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

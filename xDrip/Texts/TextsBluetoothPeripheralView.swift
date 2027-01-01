@@ -614,6 +614,35 @@ class Texts_BluetoothPeripheralView {
     static func readSuccessTimelineAccessibility(success: Double, actual: Int, expected: Int) -> String {
         return String(format: NSLocalizedString("readSuccessTimelineAccessibility", tableName: filename, bundle: Bundle.main, value: "%0.1f percent, %d of %d readings", comment: "Bluetooth peripheral Read Success screen. Accessibility label for an hourly timeline bucket"), success, actual, expected)
     }
+
+    static let lastReadingFormat = NSLocalizedString("bluetoothperipheralview_lastReadingFormat", tableName: filename, bundle: .main, value: "Last reading %1$@ at %2$@", comment: "sensor's device screen without signal: value with unit, then the time")
+    static let linkProblems = NSLocalizedString("bluetoothperipheralview_linkProblems", tableName: filename, bundle: .main, value: "Link problem", comment: "sensor's device screen: when the last link problem was")
+    static let stepBluetoothOn = NSLocalizedString("bluetoothperipheralview_stepBluetoothOn", tableName: filename, bundle: .main, value: "Bluetooth is on", comment: "sensor's device screen without signal: a check that is fine")
+    static let stepTurnBluetoothOn = NSLocalizedString("bluetoothperipheralview_stepTurnBluetoothOn", tableName: filename, bundle: .main, value: "Turn Bluetooth on", comment: "sensor's device screen without signal: a step to take")
+    static let stepMoveCloser = NSLocalizedString("bluetoothperipheralview_stepMoveCloser", tableName: filename, bundle: .main, value: "Bring the phone closer to the sensor", comment: "sensor's device screen without signal: a step to take")
+    static let stepCheckSensor = NSLocalizedString("bluetoothperipheralview_stepCheckSensor", tableName: filename, bundle: .main, value: "Check that the sensor is still in place", comment: "sensor's device screen without signal: a step to take")
+    static let connectAgain = NSLocalizedString("bluetoothperipheralview_connectAgain", tableName: filename, bundle: .main, value: "Connect again", comment: "sensor's device screen without signal: button")
+    static let linkLog = NSLocalizedString("bluetoothperipheralview_linkLog", tableName: filename, bundle: .main, value: "Log", comment: "sensor's device screen without signal: button that opens the connection log")
+    static let groupSensor = NSLocalizedString("bluetoothperipheralview_groupSensor", tableName: filename, bundle: .main, value: "Sensor and calibration", comment: "sensor's device screen: row that opens the Sensor screen")
+    static let groupSensorHint = NSLocalizedString("bluetoothperipheralview_groupSensorHint", tableName: filename, bundle: .main, value: "Time left, noise, site", comment: "sensor's device screen: what the Sensor screen holds")
+    static let groupAlgorithm = NSLocalizedString("bluetoothperipheralview_groupAlgorithm", tableName: filename, bundle: .main, value: "Algorithm", comment: "sensor's device screen: row that opens the algorithm settings")
+    static let groupCode = NSLocalizedString("bluetoothperipheralview_groupCode", tableName: filename, bundle: .main, value: "Code and sensitivity", comment: "sensor's device screen: row that opens the sensor's code")
+    static let groupData = NSLocalizedString("bluetoothperipheralview_groupData", tableName: filename, bundle: .main, value: "Sensor data", comment: "sensor's device screen: row that opens battery, temperature and firmware")
+    static let groupLog = NSLocalizedString("bluetoothperipheralview_groupLog", tableName: filename, bundle: .main, value: "Connection log", comment: "sensor's device screen: row that opens the connection log")
+    static let groupLogHint = NSLocalizedString("bluetoothperipheralview_groupLogHint", tableName: filename, bundle: .main, value: "Last: %1$@, %2$@", comment: "sensor's device screen: time and text of the newest event of the connection log")
+    static let groupReset = NSLocalizedString("bluetoothperipheralview_groupReset", tableName: filename, bundle: .main, value: "Sensor reset", comment: "sensor's device screen: row that opens the reset settings")
+
+    static let linkTitle = NSLocalizedString("link_title", tableName: filename, bundle: .main, value: "Connection", comment: "title of the screen with a device's signal, received readings and battery")
+    static let linkLastTwoMinutes = NSLocalizedString("link_lastTwoMinutes", tableName: filename, bundle: .main, value: "Last two minutes", comment: "connection screen: title over the chart of the signal")
+    static let linkOldSignal = NSLocalizedString("link_oldSignal", tableName: filename, bundle: .main, value: "No fresh signal", comment: "connection screen: the last signal is too old to judge")
+    static let linkReceived = NSLocalizedString("link_received", tableName: filename, bundle: .main, value: "Received in a day", comment: "connection screen: title over the readings of the last 24 hours")
+    static let linkReceivedFormat = NSLocalizedString("link_receivedFormat", tableName: filename, bundle: .main, value: "%ld of %ld", comment: "connection screen: received and expected readings")
+    static let linkSilenceFormat = NSLocalizedString("link_silenceFormat", tableName: filename, bundle: .main, value: "%1$@, %2$@ without readings", comment: "connection screen: start and length of the longest time without readings")
+    static let linkBatteryGood = NSLocalizedString("link_batteryGood", tableName: filename, bundle: .main, value: "good", comment: "connection screen: state of the battery")
+    static let linkBatteryLow = NSLocalizedString("link_batteryLow", tableName: filename, bundle: .main, value: "running low", comment: "connection screen: state of the battery")
+    static let linkBatteryEmpty = NSLocalizedString("link_batteryEmpty", tableName: filename, bundle: .main, value: "almost empty", comment: "connection screen: state of the battery")
+    static let linkVoltsFormat = NSLocalizedString("link_voltsFormat", tableName: filename, bundle: .main, value: "%@ V", comment: "connection screen: voltage of the battery")
+    static let linkHint = NSLocalizedString("link_hint", tableName: filename, bundle: .main, value: "If the connection keeps dropping: bring the phone closer to the sensor, with no body between them.", comment: "connection screen: advice")
 }
 
 // MARK: - iCan

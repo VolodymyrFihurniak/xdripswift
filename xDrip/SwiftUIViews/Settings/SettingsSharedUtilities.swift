@@ -128,6 +128,13 @@ enum SettingsIssueReportFiles {
     }
 }
 
+/// Texts of the drawn parts of Settings screens.
+enum SettingsPageTexts {
+    static func text(_ key: String, _ english: String) -> String {
+        NSLocalizedString("settingsPage." + key, tableName: "SettingsViews", bundle: .main, value: english, comment: "")
+    }
+}
+
 struct SettingsNavigationActions {
     let push: (_ title: String, _ content: @escaping (_ close: @escaping () -> Void) -> AnyView) -> Void
 
@@ -195,6 +202,8 @@ struct SettingsScreen {
     let title: String
     let introduction: (() -> String)?
     let onlineHelpTopic: OnlineHelpTopic?
+    /// The hint of a search field over this screen and the screens it opens. Nil for no field.
+    var searchPrompt: String? = nil
     let toolbarActions: @MainActor () -> [SettingsToolbarAction]
     let makeSections: @MainActor (SettingsActionPresenter) -> [SettingsSectionModel]
 
@@ -260,8 +269,14 @@ struct SettingsRow: Identifiable {
     let id: String
     let title: String
     var detail: String? = nil
-    /// A second line under the title. Only the short Settings root draws it.
+    /// A second line under the title that says what the row does or how it stands.
     var subtitle: String? = nil
+    /// A dot before the second line.
+    var subtitleIndicator: SettingsIndicator? = nil
+    /// Names of settings inside a drawn row, which Settings search finds as well.
+    var searchTerms: [String] = []
+    /// False for a shortcut to a setting that has its own place, so that search lists it once.
+    var isSearchable = true
     var icon: SettingsIcon? = nil
     var titleColor: Color? = nil
     var detailColor: Color? = nil
@@ -340,6 +355,46 @@ enum SettingsControl {
     case warningBanner(message: String, severity: SettingsWarningBannerSeverity = .warning)
     case statusBanner(message: String, symbolName: String, symbolColor: Color, titleColor: Color, backgroundColor: Color)
     case custom(content: () -> AnyView)
+    /// Own content whose parts run row actions (open an editor or a screen).
+    case interactive(content: (_ perform: @escaping (SettingsRowAction) -> Void) -> AnyView)
+    /// A few short values side by side. The section title names them, the row title is what VoiceOver and search read.
+    case segments(options: () -> [SettingsMenuOption], confirmation: ((Int) -> SettingsToggleConfirmationContent?)? = nil, selectOption: (Int) -> Void)
+    /// One of several rows with an explanation each. A tap runs the row's action.
+    case selectionCard(isSelected: () -> Bool)
+    /// The state of a screen's subject in words, with its switch and its actions.
+    case status(() -> SettingsStatusCard)
+    case buttons(() -> [SettingsRowButton])
+    /// Small cards, two in a line, each opening a screen.
+    case tiles(() -> [SettingsTile])
+}
+
+/// Content of a `.status` row.
+struct SettingsStatusCard {
+    let symbolName: String
+    let color: Color
+    let title: String
+    /// Nil keeps the title in the ordinary text colour.
+    var titleColor: Color? = nil
+    var lines: [String] = []
+    var toggle: (isOn: () -> Bool, setIsOn: (Bool) -> Void, confirmation: ((Bool) -> SettingsToggleConfirmationContent?)?)? = nil
+    var buttons: [SettingsRowButton] = []
+}
+
+struct SettingsRowButton: Identifiable {
+    enum Style { case prominent, bordered, plain }
+    let id: String
+    let title: String
+    var style: Style = .bordered
+    var isEnabled = true
+    let action: SettingsRowAction
+}
+
+struct SettingsTile: Identifiable {
+    let id: String
+    let title: String
+    let symbolName: String
+    var isEnabled = true
+    let action: SettingsRowAction
 }
 
 enum SettingsWarningBannerSeverity {
@@ -538,6 +593,11 @@ final class SettingsActionPresenter: ObservableObject {
     /// Replaces the Settings path with a chain of screens, root first (Settings search).
     func show(settingsScreens: [SettingsScreen]) {
         router.path = settingsScreens.map { SettingsRoute(.settingsScreen($0)) }
+    }
+
+    /// Pushes child screens on top of the one that is open.
+    func push(settingsScreens: [SettingsScreen]) {
+        router.path += settingsScreens.map { SettingsRoute(.settingsScreen($0)) }
     }
 
     /// Pushes one of the native Data Management workflows.
@@ -996,6 +1056,8 @@ struct SettingsListView: View {
 
 struct SettingsStaticRowView: View {
     let title: String
+    let subtitle: String?
+    let subtitleIndicator: SettingsIndicator?
     let detail: String?
     let isEnabled: Bool
     let showsDisclosure: Bool
@@ -1014,6 +1076,8 @@ struct SettingsStaticRowView: View {
 
     init(
         title: String,
+        subtitle: String? = nil,
+        subtitleIndicator: SettingsIndicator? = nil,
         detail: String?,
         isEnabled: Bool,
         showsDisclosure: Bool,
@@ -1029,6 +1093,8 @@ struct SettingsStaticRowView: View {
         action: @escaping () -> Void
     ) {
         self.title = title
+        self.subtitle = subtitle
+        self.subtitleIndicator = subtitleIndicator
         self.detail = detail
         self.isEnabled = isEnabled
         self.showsDisclosure = showsDisclosure
@@ -1047,6 +1113,8 @@ struct SettingsStaticRowView: View {
             HStack(spacing: 12) {
                 SettingsRowTextView(
                     title: title,
+                    subtitle: subtitle,
+                    subtitleIndicator: subtitleIndicator,
                     detail: detail,
                     isEnabled: isEnabled,
                     titleColor: titleColor,
@@ -1175,32 +1243,12 @@ private struct SettingsNativeRowView: View {
             content()
                 .disabled(!row.isEnabled)
 
+        case let .some(.interactive(content)):
+            content { perform($0) }
+                .disabled(!row.isEnabled)
+
         case let .some(.toggle(isOn, setIsOn, confirmation)):
-            Toggle(isOn: Binding(
-                get: isOn,
-                set: { newValue in
-                    if let confirmationContent = confirmation?(newValue) {
-                        presenter.confirmation = SettingsConfirmationContent(
-                            title: confirmationContent.title,
-                            message: confirmationContent.message,
-                            action: {
-                                presenter.confirmation = nil
-                                setIsOn(newValue)
-                                reload(row.reloadScope ?? .section(sectionID))
-                            },
-                            cancel: {
-                                presenter.confirmation = nil
-                                reload(row.reloadScope ?? .section(sectionID))
-                            },
-                            actionTitle: confirmationContent.actionTitle,
-                            cancelTitle: confirmationContent.cancelTitle
-                        )
-                    } else {
-                        setIsOn(newValue)
-                        reload(row.reloadScope ?? .section(sectionID))
-                    }
-                }
-            )) {
+            Toggle(isOn: toggleBinding(isOn: isOn, setIsOn: setIsOn, confirmation: confirmation)) {
                 rowText
             }
             .tint(.green)
@@ -1241,10 +1289,7 @@ private struct SettingsNativeRowView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Text(row.title)
-                        .foregroundStyle(row.titleColor ?? (row.isEnabled ? ConstantsAppColors.rowTitleText : ConstantsAppColors.disabledText))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.75)
+                    menuTitle(lineLimit: 2)
                     Spacer(minLength: 8)
                     if let selectedOption = selectedMenuOption(options()), let symbolName = selectedOption.symbolName {
                         HStack(spacing: 6) {
@@ -1293,11 +1338,7 @@ private struct SettingsNativeRowView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Text(row.title)
-                        .foregroundStyle(row.titleColor ?? (row.isEnabled ? ConstantsAppColors.rowTitleText : ConstantsAppColors.disabledText))
-                        .lineLimit(row.keepsControlLabelOnSingleLine ? 1 : 2)
-                        .minimumScaleFactor(0.75)
-                        .allowsTightening(row.keepsControlLabelOnSingleLine)
+                    menuTitle(lineLimit: row.keepsControlLabelOnSingleLine ? 1 : 2)
                     Spacer(minLength: 8)
                     Text(selectionTitle())
                         .foregroundStyle(row.isEnabled ? (row.detailColor ?? ConstantsAppColors.rowDetailText) : ConstantsAppColors.disabledText)
@@ -1311,9 +1352,81 @@ private struct SettingsNativeRowView: View {
             .buttonStyle(.plain)
             .disabled(!row.isEnabled)
 
+        case let .some(.segments(options, confirmation, selectOption)):
+            let choices = options()
+            Picker(row.title, selection: Binding(
+                get: { choices.firstIndex { $0.isSelected } ?? -1 },
+                set: { index in
+                    guard choices.indices.contains(index), !choices[index].isSelected else { return }
+                    confirmed(confirmation?(index)) { selectOption(index) }
+                }
+            )) {
+                ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
+                    Text(choice.title).tag(index)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(!row.isEnabled)
+
+        case let .some(.selectionCard(isSelected)):
+            Button(action: selectRow) {
+                HStack(spacing: 12) {
+                    rowText
+                    Image(systemName: isSelected() ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected() ? ConstantsAppColors.accent : ConstantsAppColors.tertiaryText)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!row.isEnabled)
+            .accessibilityAddTraits(isSelected() ? .isSelected : [])
+
+        case let .some(.status(card)):
+            statusCard(card())
+
+        case let .some(.buttons(buttons)):
+            buttonRow(buttons())
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+
+        case let .some(.tiles(tiles)):
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+                ForEach(tiles()) { tile in
+                    Button { perform(tile.action) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: tile.symbolName)
+                                .foregroundStyle(ConstantsAppColors.secondaryText)
+                                .frame(width: 22)
+                                .accessibilityHidden(true)
+                            Text(tile.title)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                            Spacer(minLength: 0)
+                            Image(systemName: "plus")
+                                .foregroundStyle(ConstantsAppColors.accent)
+                                .accessibilityHidden(true)
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(ConstantsAppColors.rowTitleText)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 46)
+                        .background(ConstantsAppColors.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!tile.isEnabled)
+                    .opacity(tile.isEnabled ? 1 : 0.5)
+                }
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+
         case .none:
             SettingsStaticRowView(
                 title: row.title,
+                subtitle: row.subtitle,
+                subtitleIndicator: row.subtitleIndicator,
                 detail: row.detail,
                 isEnabled: row.isEnabled,
                 showsDisclosure: showsDisclosure,
@@ -1329,9 +1442,139 @@ private struct SettingsNativeRowView: View {
         }
     }
 
+    private func toggleBinding(
+        isOn: @escaping () -> Bool,
+        setIsOn: @escaping (Bool) -> Void,
+        confirmation: ((Bool) -> SettingsToggleConfirmationContent?)?
+    ) -> Binding<Bool> {
+        Binding(
+            get: isOn,
+            set: { newValue in
+                confirmed(confirmation?(newValue)) { setIsOn(newValue) }
+            }
+        )
+    }
+
+    /// Makes a change, after the question where there is one.
+    private func confirmed(_ question: SettingsToggleConfirmationContent?, _ change: @escaping () -> Void) {
+        guard let question else {
+            change()
+            reload(row.reloadScope ?? .section(sectionID))
+            return
+        }
+        presenter.confirmation = SettingsConfirmationContent(
+            title: question.title,
+            message: question.message,
+            action: {
+                presenter.confirmation = nil
+                change()
+                reload(row.reloadScope ?? .section(sectionID))
+            },
+            cancel: {
+                presenter.confirmation = nil
+                reload(row.reloadScope ?? .section(sectionID))
+            },
+            actionTitle: question.actionTitle,
+            cancelTitle: question.cancelTitle
+        )
+    }
+
+    private func statusCard(_ card: SettingsStatusCard) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                Image(systemName: card.symbolName)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(card.color)
+                    .frame(width: 44, height: 44)
+                    .background(card.color.opacity(0.18), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(card.title)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(card.titleColor ?? ConstantsAppColors.primaryText)
+                    ForEach(Array(card.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.subheadline)
+                            .foregroundStyle(ConstantsAppColors.secondaryText)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                if let toggle = card.toggle {
+                    Toggle(row.title, isOn: toggleBinding(isOn: toggle.isOn, setIsOn: toggle.setIsOn, confirmation: toggle.confirmation))
+                        .labelsHidden()
+                        .tint(.green)
+                        .disabled(!row.isEnabled)
+                }
+            }
+            if !card.buttons.isEmpty {
+                buttonRow(card.buttons)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    /// Buttons of equal width, or plain ones at the two ends.
+    private func buttonRow(_ buttons: [SettingsRowButton]) -> some View {
+        HStack(spacing: 10) {
+            ForEach(buttons) { button in
+                buttonView(button)
+                    .disabled(!button.isEnabled)
+                if button.style == .plain, button.id != buttons.last?.id {
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func buttonView(_ button: SettingsRowButton) -> some View {
+        switch button.style {
+        case .prominent:
+            Button { perform(button.action) } label: { wideLabel(button.title) }
+                .buttonStyle(.borderedProminent)
+                .tint(ConstantsAppColors.accent)
+        case .bordered:
+            Button { perform(button.action) } label: { wideLabel(button.title) }
+                .buttonStyle(.bordered)
+        case .plain:
+            Button(button.title) { perform(button.action) }
+                .buttonStyle(.borderless)
+                .tint(ConstantsAppColors.toolbarAction)
+        }
+    }
+
+    private func wideLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, minHeight: 30)
+    }
+
+    /// Title and second line of a menu row.
+    private func menuTitle(lineLimit: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(row.title)
+                .foregroundStyle(row.titleColor ?? (row.isEnabled ? ConstantsAppColors.rowTitleText : ConstantsAppColors.disabledText))
+                .lineLimit(lineLimit)
+                .minimumScaleFactor(0.75)
+                .allowsTightening(row.keepsControlLabelOnSingleLine)
+            if let subtitle = row.subtitle {
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .multilineTextAlignment(.leading)
+    }
+
     private var rowText: some View {
         SettingsRowTextView(
             title: row.title,
+            subtitle: row.subtitle,
+            subtitleIndicator: row.subtitleIndicator,
             detail: row.detail,
             isEnabled: row.isEnabled,
             titleColor: row.titleColor,
@@ -1382,8 +1625,11 @@ private struct SettingsNativeRowView: View {
 
     private func selectRow() {
         guard row.isEnabled else { return }
+        perform(row.action)
+    }
 
-        switch row.action {
+    private func perform(_ action: SettingsRowAction?) {
+        switch action {
         case let .textEntry(textEntry):
             presenter.show(textEntry: textEntry())
         case let .selectionList(selectionList):
@@ -1539,6 +1785,8 @@ extension SettingsViewModelProtocol {
 
 struct SettingsRowTextView: View {
     let title: String
+    let subtitle: String?
+    let subtitleIndicator: SettingsIndicator?
     let detail: String?
     let isEnabled: Bool
     let titleColor: Color?
@@ -1552,6 +1800,8 @@ struct SettingsRowTextView: View {
 
     init(
         title: String,
+        subtitle: String? = nil,
+        subtitleIndicator: SettingsIndicator? = nil,
         detail: String?,
         isEnabled: Bool,
         titleColor: Color? = nil,
@@ -1564,6 +1814,8 @@ struct SettingsRowTextView: View {
         detailIndicatorColor: Color? = nil
     ) {
         self.title = title
+        self.subtitle = subtitle
+        self.subtitleIndicator = subtitleIndicator
         self.detail = detail
         self.isEnabled = isEnabled
         self.titleColor = titleColor
@@ -1583,21 +1835,35 @@ struct SettingsRowTextView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, alignment: .center)
         } else {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                HStack(alignment: .center, spacing: 7) {
+            HStack(alignment: subtitle == nil ? .firstTextBaseline : .center, spacing: 12) {
+                HStack(alignment: .center, spacing: subtitle == nil ? 7 : 12) {
                     if let icon {
-                        SettingsRowIconView(icon: icon, isEnabled: isEnabled)
+                        SettingsRowIconView(icon: icon, isEnabled: isEnabled, size: subtitle == nil ? 24 : 32)
                     }
 
                     if let indicator {
                         SettingsIndicatorView(indicator: indicator, isEnabled: isEnabled)
                     }
 
-                    Text(title)
-                        .foregroundStyle(titleColor ?? (isEnabled ? ConstantsAppColors.rowTitleText : ConstantsAppColors.disabledText))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.75)
-                        .frame(alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .foregroundStyle(titleColor ?? (isEnabled ? ConstantsAppColors.rowTitleText : ConstantsAppColors.disabledText))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.75)
+                        if let subtitle {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                if let subtitleIndicator {
+                                    SettingsIndicatorView(indicator: subtitleIndicator, isEnabled: isEnabled)
+                                }
+                                Text(subtitle)
+                                    .font(.footnote)
+                                    .foregroundStyle(ConstantsAppColors.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(alignment: .leading)
                 }
                 .layoutPriority(1)
 
@@ -1634,14 +1900,15 @@ struct SettingsDisclosureIndicator: View {
 private struct SettingsRowIconView: View {
     let icon: SettingsIcon
     let isEnabled: Bool
+    var size: CGFloat = 24
 
     var body: some View {
         Group {
             if let backgroundColor = icon.backgroundColor {
                 Image(systemName: icon.symbolName)
-                    .font(.caption.weight(.semibold))
+                    .font(size > 24 ? .subheadline.weight(.semibold) : .caption.weight(.semibold))
                     .foregroundStyle(isEnabled ? (icon.color ?? Color(.colorPrimary)) : .gray)
-                    .frame(width: 24, height: 24)
+                    .frame(width: size, height: size)
                     .background(
                         Circle()
                             .fill(isEnabled ? backgroundColor : Color.gray.opacity(0.2))

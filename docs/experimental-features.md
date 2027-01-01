@@ -1,6 +1,7 @@
 # Experimental features
 
-Settings → **Experimental features**. Everything here is off by default except the chart cursor, the
+Settings → **Experimental features**. The screen starts with what is on for you, then up to four simple switches worth trying and
+the recommended set, then every theme; the search field looks only through these screens. Everything here is off by default except the chart cursor, the
 lowest and highest values and the likely range around readings, and mostly changes the main chart on
 the Home screen; where a feature reaches widgets, the watch, alerts or Nightscout, its section says so. AID sharing never gets a different glucose value
 (the Trend engine below changes only the trend direction that goes with it). The models are
@@ -147,8 +148,31 @@ the middle of that day. **Now** returns to the current reading.
 
 ## Quick log button
 
-A **+** button on the main chart that opens a new treatment, the same entry as on the Treatments tab. On by default
-(Glucy has it off by default).
+A **+** button on Home that opens a new treatment, the same entry as on the Treatments tab. On by default
+(Glucy has it off by default). On the iPhone it opens the entry panel.
+
+## Entry panel
+
+On the iPhone a new treatment opens as a short panel at the bottom of the screen. On Home the chart stays visible above it
+and can still be moved, and the entry is marked on it with a dashed line, at its time. No setting.
+
+- **Type.** The name at the top is a menu of all seven types. It starts with a bolus. Another type starts an empty entry; a
+  time you picked stays.
+- **Amount.** Drag the ruler or tap the number and type it. The ruler moves by the step your own entries use (see
+  [Amount assist](#amount-assist)), half or whole units for a basal injection and 5 minutes for exercise. It stops where the
+  finger leaves it. It ends at 50 U, 150 U for a basal injection, 300 g and 600 minutes. A bolus, carbs or exercise above
+  that can be typed. A glucose check, ketones and a note are typed.
+- **Chips.** The time (now, 10 to 60 minutes ago, or any other), **Usual**, the insulin, **Food** and **Photo** for carbs, the
+  intensity of exercise. They move sideways when they do not fit.
+- **The line above the button** tells what to know before saving: carbs without a bolus, the dose calculator's suggestion or
+  warning, or why the amount is not accepted. A tap on the calculator's line opens the form, where its insulin can be added.
+- **Save** names the type and the amount, as in "Save bolus 3.5 U". It stays grey until the entry can be saved.
+- **The microphone** opens [dictation](treatment-dictation.md).
+- **More** opens the full form with what is already entered: protein and fat, the food list, the dose calculator, notes and
+  who entered it. The arrow at the top left goes back to the panel.
+
+An entry that exists already, the iPad, the largest text sizes and an iPhone on its side use the full form. The phone stays
+upright while the panel is open over Home.
 
 ## Chart cursor
 
@@ -211,6 +235,14 @@ Model refinements (JugglucoNG `PredictionModelProfile`, `JournalHumanProfile`, `
   after the meal and lasting 90–480 min.
 - **Exercise intensity**: the editor offers light, moderate or intense (notes `intensity:light`),
   scaling the drop by 0.35, 0.65 or 1; not set keeps 0.5.
+
+### On the screen
+
+Settings → Experimental features → Glucose prediction shows the last three hours with the forecast the Home chart draws now,
+the forecast length, and **Can you trust it**: the mean error of the drawn forecast at the longest scored time up to that length
+(15, 30, 60 or 120 minutes), once at least 36 forecasts were compared. It comes from the hourly summary of Record accuracy,
+which is now computed whenever recording is on. Under **More** are learning, body weight and times of day; predicted alerts;
+dose hints; and the Nightscout upload.
 
 ### Adaptive prediction
 
@@ -301,7 +333,7 @@ settings' ranges; **Use** writes it into the single value or that period. Nothin
 
 Settings → Alerts and Notifications → Alerts → **Predicted Low** (off by default) warns before a low: it fires when the
 forecast falls below the alarm value within the lead time (15–45 minutes, default 20, set in
-Experimental features → Glucose prediction) while glucose is still above that value. Once glucose
+Experimental features → Glucose prediction → Predicted alerts) while glucose is still above that value. Once glucose
 is below it, the ordinary Low alarm takes over. Sound, schedule and snooze work as for every alarm.
 The alert uses the prediction model even when the forecast is not drawn on the chart.
 
@@ -522,6 +554,11 @@ A new carb entry then has a **Dose calculator** section:
 - The total is rounded **down** to your pen step (the step your own insulin entries use, 0.5 U until
   the app has learned it). Glucy rounds to the nearest half unit and suggests at least 0.5 U.
 
+The section shows this as a sum: the food, the correction in full, the insulin on board taken off it, what is left of the
+correction, and the total. The food and what is left of the correction add up to the dose before rounding. The entry
+panel says the same in one line. A warning about insulin that food does not cover has a card of its own above the sum.
+Below the low value the section shows the glucose, the low value and the insulin on board, and no dose.
+
 Nothing is suggested below the low value (treat the low first), for a meal more than 15 minutes from
 now, while a pump or loop system owns insulin on board, or when the treatments cannot be read. A
 result over 50 U is refused.
@@ -550,8 +587,8 @@ unencrypted; reinstalling the app removes it.
 
 ## Amount assist
 
-In the treatment editor (bolus, basal injection, carbs), as JugglucoNG's journal does, with no
-setting: − and + buttons move the amount by the step your own entries use (1, 0.5, 0.25 or 0.1 U;
+In the treatment form (bolus, basal injection, carbs), as JugglucoNG's journal does, with no
+setting: − and + buttons, and the [entry panel](#entry-panel)'s ruler, move the amount by the step your own entries use (1, 0.5, 0.25 or 0.1 U;
 15, 10 or 5 g, learned once 85 % of at least 8 entries of the last 60 days sit on it), and a
 **Usual** button fills in what you most often log within two hours of this time of day. Only
 amounts typed in xDrip count, not pump or Nightscout entries. While adding a bolus, carbs of the last
@@ -559,10 +596,17 @@ amounts typed in xDrip count, not pump or Nightscout entries. While adding a bol
 
 ## Food library
 
-In the treatment editor, a carbs entry has a **Food library** button (it needs no setting). Pick
-foods, set their amounts in grams (or tap a portion such as "+1 piece"), and **Use** fills in the
-meal's carbs — and its protein and fat when *Protein and fat* is on. The amount last used for a
-food is remembered.
+A carbs entry has a **Food library** button in the form and **Food** in the entry panel (no setting needed). It opens
+the **Meal** screen:
+
+- One search field. **You often take** holds the foods of your most meals, and the library is listed by name with its carbs
+  per 100 g. The barcode scanner and, when Food photo is on, the camera are at the top.
+- **On the plate** has each food with its carbs. Change the amount with − and +, by typing, or with a portion such as
+  "+ piece". A tap on the name changes the food (the amount stays) or takes it off the plate; a swipe removes it too.
+- The meal's carbs, protein and fat stay at the bottom. **To the entry** fills in the carbs, and the protein and fat when
+  *Protein and fat* is on. Nothing is filled in before that.
+
+The amount last used for a food is remembered.
 
 The foods stay with the entry, each with its grams, carbs, protein and fat. The Treatments list
 shows them under the entry with the protein and fat totals, and the editor has a **Meal** section;
@@ -573,9 +617,9 @@ Nightscout gets the carbs, protein and fat totals only, and a meal logged on ano
 no food list.
 
 - **Staples**: JugglucoNG's 232 common foods with values per 100 g, named in Ukrainian or English.
-- **Your own foods**: *New food*, from a nutrition label (per 100 g, optional portion weight).
+- **Your own foods**: *New food* under the search results, from a nutrition label (per 100 g, optional portion weight).
   Swipe to delete.
-- **Open Food Facts**: packaged products by name (*Search Open Food Facts*, on a button — the
+- **Open Food Facts**: packaged products by name (*Find on the internet* under the search results, on a button — the
   project asks apps not to search on every keystroke) or by barcode (*Scan a barcode*, iOS 16
   devices that support live scanning). A product you pick is kept with your own foods, so it works
   offline next time. Products without a carbohydrate value are left out.
@@ -588,8 +632,9 @@ against the package.
 
 Settings → Experimental features → Treatments and devices → **Meals** → **Food photo** adds an **Estimate from a photo**
 button to the carbs entry of the treatment editor. The depth camera measures how much food is on the plate, a model
-says what it is, and the result opens in the meal editor (like the Food library) so every amount is checked before
-**Use** fills in the carbs. The model runs on the phone by default and you choose which: Apple Intelligence (iOS 26; it
+says what it is, and the result opens on the **Meal** screen of the Food library, so every amount is checked before
+**To the entry** fills in the carbs. The photo, what was measured and **Take again** are at the top, and the warning that
+this is an estimate stays above the amounts. The model runs on the phone by default and you choose which: Apple Intelligence (iOS 26; it
 reads the image classifier's labels, not the photo itself; when Apple cannot answer and a vision model is downloaded, that model is used) or a
 **vision model** that does look at the photo. Seven vision models are offered as cards with their download size and the memory
 they need (one is recommended, any Hugging Face MLX model id can be typed); the download runs in the background, so it goes on with the screen locked, and a model that
@@ -771,7 +816,7 @@ the treatments, only on the main chart. The pulse is the heart rate or resting h
 the measurement, and one pulse is never counted for two measurements (Glucy's rule). Values outside 40 to 300 / 20 to 200 mmHg, or a
 diastolic at or above the systolic, are ignored. Nothing is stored in the app, uploaded or used for the forecast.
 
-**Resting heart rate in Statistics** (off by default) adds a card at the end of Statistics → CGM data: the average resting heart rate
+**Resting heart rate in Statistics** (off by default) adds a card at the end of Statistics: the average resting heart rate
 of the period (one value a day; a day with several values counts as their average), the lowest and highest day, the number of days with
 a value, a chart of the days, and the change against the period of the same length before it. The change is shown only when both periods
 have at least three days with a value and the earlier one at least 60 % as many as this one. The period is as many whole days as the

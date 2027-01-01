@@ -33,8 +33,10 @@ behaves. Expect to find problems, and expect the estimate itself to be rough (se
    and the result says so. With no volume the model's own grams, or the food's first typical
    portion, are used and the result says that too. A food with no nutrition values is listed as
    "not used" instead of being guessed.
-4. **Review.** The result opens in the same meal editor as the Food library. Carbs (and protein and
-   fat when logged) reach the treatment only after you tap **Use**, so every amount can be changed.
+4. **Review.** The result opens on the same Meal screen as the Food library, with the photo, what was measured and
+   **Take again** at the top and a warning that stays. A tap on a name changes a food that was recognised wrongly. Carbs (and
+   protein and fat when logged) reach the treatment only after you tap **To the entry**, so every amount can be changed. A photo
+   taken from the Meal screen adds its foods to that meal.
 
 ## The two models
 
@@ -281,7 +283,7 @@ never dose insulin from it without checking the amounts.
   are a view of their own with their own state and no input, and the download model publishes a status only when it changed: the
   screen used to be redrawn once a second by the download poll, and an open "Service" menu flickered with every redraw.
 - `xDrip/SwiftUIViews/Treatments/FoodLibrary.swift`: `FoodPickerView` takes an initial meal and a
-  notice, which is how the result is reviewed.
+  `PhotoSource` (photo, measured or not, notes, retake), which is how the result is reviewed.
 - `xDrip Tests/FoodPhotoChatGPTTests.swift` with `tools/food_photo_chatgpt_reference.py` (PKCE vector, authorize addresses, the RS256
   token, modulus and DER of the throw-away key; `--generate` makes new ones).
 - `xDrip Tests/FoodPhotoTests.swift` and the Python references that produced the numbers of its tests:

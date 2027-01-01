@@ -9,40 +9,6 @@
 import os
 import SwiftUI
 
-// MARK: - Manage Data View
-
-/// Keeps retention policy and permanent deletion discoverable without combining their workflows.
-struct ManageDataView: View {
-    private let coreDataManager: CoreDataManager
-
-    init(coreDataManager: CoreDataManager) {
-        self.coreDataManager = coreDataManager
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                NavigationLink {
-                    DataRetentionView()
-                        .navigationTitle(Texts_SettingsView.dataManagementDataRetention)
-                        .navigationBarTitleDisplayMode(.large)
-                } label: {
-                    Text(Texts_SettingsView.dataManagementDataRetention)
-                }
-
-                NavigationLink {
-                    DataDeletionView(coreDataManager: coreDataManager)
-                        .navigationTitle(Texts_SettingsView.dataManagementDataDeletion)
-                        .navigationBarTitleDisplayMode(.large)
-                } label: {
-                    Text(Texts_SettingsView.dataManagementDataDeletion)
-                }
-            }
-        }
-        .tint(ConstantsAppColors.navigationTint)
-    }
-}
-
 // MARK: - Storage Info View
 
 struct StorageInfoView: View {
@@ -199,146 +165,67 @@ final class StorageInfoViewModel: ObservableObject {
     }
 }
 
-// MARK: - Data Retention View
+// MARK: - Storage bar
 
-struct DataRetentionView: View {
-    @StateObject private var viewModel = DataRetentionViewModel()
+/// How many records of each kind are stored, as parts of one bar, on the Data screen.
+struct StorageBarView: View {
+    @StateObject private var viewModel: StorageInfoViewModel
+
+    init(coreDataManager: CoreDataManager) {
+        _viewModel = StateObject(wrappedValue: StorageInfoViewModel(coreDataManager: coreDataManager))
+    }
 
     var body: some View {
-        Form {
-            Section {
-                Toggle(Texts_SettingsView.cleanDataAutomaticHousekeeping, isOn: $viewModel.automaticHousekeepingEnabled)
-                    .tint(.green)
-                    .onChange(of: viewModel.automaticHousekeepingEnabled) { _ in
-                        viewModel.automaticHousekeepingEnabledChanged()
-                    }
+        let parts = viewModel.inventory.map { inventory in
+            [
+                (title: Texts_SettingsView.cleanDataBgReadings, count: inventory.bgReadings.count, color: ConstantsAppColors.accent),
+                (title: Texts_SettingsView.cleanDataTreatments, count: inventory.treatments.count, color: ConstantsAppColors.normal),
+                (title: Texts_SettingsView.cleanDataDeviceStatus, count: inventory.deviceStatus.count, color: ConstantsAppColors.caution),
+                (title: Texts_SettingsView.cleanDataCalibrations, count: inventory.calibrations.count, color: ConstantsAppColors.forecast)
+            ]
+        } ?? []
+        let total = max(parts.reduce(0) { $0 + $1.count }, 1)
 
-                Menu {
-                    ForEach(viewModel.availableAutomaticRetentionDays, id: \.self) { days in
-                        Button {
-                            viewModel.automaticRetentionDays = days
-                        } label: {
-                            if viewModel.automaticRetentionDays == days {
-                                Label(Texts_SettingsView.cleanDataDays(days), systemImage: "checkmark")
-                            } else {
-                                Text(Texts_SettingsView.cleanDataDays(days))
-                            }
-                        }
+        VStack(alignment: .leading, spacing: 10) {
+            GeometryReader { geometry in
+                HStack(spacing: 2) {
+                    ForEach(parts.filter { $0.count > 0 }, id: \.title) { part in
+                        Rectangle()
+                            .fill(part.color)
+                            .frame(width: max(3, (geometry.size.width - 6) * CGFloat(part.count) / CGFloat(total) - 2))
                     }
-                } label: {
-                    conventionalMenuLabel(
-                        title: Texts_SettingsView.cleanDataKeepHistoricalData,
-                        value: Texts_SettingsView.cleanDataDays(viewModel.automaticRetentionDays),
-                        isEnabled: viewModel.automaticHousekeepingEnabled
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(!viewModel.automaticHousekeepingEnabled)
-                .onChange(of: viewModel.automaticRetentionDays) { _ in
-                    viewModel.automaticRetentionDaysChanged()
-                }
-            } header: {
-                Text(Texts_SettingsView.dataManagementDataRetention)
-            } footer: {
-                Text(viewModel.automaticHousekeepingEnabled
-                    ? Texts_SettingsView.cleanDataAutomaticHousekeepingFooter
-                    : Texts_SettingsView.cleanDataAutomaticHousekeepingDisabledFooter)
-            }
-
-            if let lastHousekeepingDate = viewModel.lastHousekeepingDate {
-                Section {
-                    LabeledContent(
-                        Texts_SettingsView.cleanDataLastHousekeepingCompleted,
-                        value: lastHousekeepingDate.formatted(date: .abbreviated, time: .shortened)
-                    )
-                    LabeledContent(
-                        Texts_SettingsView.cleanDataLastHousekeepingResult,
-                        value: viewModel.lastHousekeepingResultDescription
-                    )
-                } header: {
-                    Text(Texts_SettingsView.dataManagementLastHousekeeping)
+                    Spacer(minLength: 0)
                 }
             }
+            .frame(height: 14)
+            .background(ConstantsAppColors.tertiaryText.opacity(0.2))
+            .clipShape(Capsule())
+            .accessibilityHidden(true)
+
+            ForEach(parts, id: \.title) { part in
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(part.color)
+                        .frame(width: 9, height: 9)
+                        .accessibilityHidden(true)
+                    Text(part.title)
+                    Spacer()
+                    Text(part.count.formatted())
+                        .monospacedDigit()
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
+                .font(.subheadline)
+                .accessibilityElement(children: .combine)
+            }
+
+            if let firstDate = viewModel.firstStoredDate {
+                Text(String(format: SettingsPageTexts.text("data.oldest", "Oldest record: %@"), firstDate.formatted(date: .long, time: .omitted)))
+                    .font(.footnote)
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
         }
-        .tint(ConstantsAppColors.navigationTint)
-        .onAppear(perform: viewModel.refresh)
-    }
-
-    private func conventionalMenuLabel(title: String, value: String, isEnabled: Bool = true) -> some View {
-        let titleColor = isEnabled ? ConstantsAppColors.rowTitleText : ConstantsAppColors.disabledText
-        let detailColor = isEnabled ? ConstantsAppColors.rowDetailText : ConstantsAppColors.disabledText
-
-        return HStack(spacing: 8) {
-            Text(title)
-                .foregroundStyle(titleColor)
-            Spacer(minLength: 8)
-            Text(value)
-                .foregroundStyle(detailColor)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(detailColor)
-        }
-        .contentShape(Rectangle())
-    }
-}
-
-// MARK: - Data Retention View Model
-
-@MainActor
-final class DataRetentionViewModel: ObservableObject {
-    @Published var automaticHousekeepingEnabled = UserDefaults.standard.automaticHousekeepingEnabled
-    @Published var automaticRetentionDays = UserDefaults.standard.retentionPeriodInDays
-    @Published private(set) var lastHousekeepingDate = UserDefaults.standard.lastHousekeepingDate
-    @Published private(set) var lastHousekeepingBgReadingsDeleted = UserDefaults.standard.lastHousekeepingBgReadingsDeleted
-    @Published private(set) var lastHousekeepingTreatmentsDeleted = UserDefaults.standard.lastHousekeepingTreatmentsDeleted
-    @Published private(set) var lastHousekeepingCalibrationsDeleted = UserDefaults.standard.lastHousekeepingCalibrationsDeleted
-
-    private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryDataManagement)
-
-    var availableAutomaticRetentionDays: [Int] {
-        ConstantsHousekeeping.retentionPeriodsInDays
-    }
-
-    var lastHousekeepingResultDescription: String {
-        let totalDeleted = lastHousekeepingBgReadingsDeleted
-            + lastHousekeepingTreatmentsDeleted
-            + lastHousekeepingCalibrationsDeleted
-        guard totalDeleted > 0 else { return Texts_SettingsView.cleanDataNoHousekeepingRequired }
-        return Texts_SettingsView.cleanDataHousekeepingRecordsRemoved(totalDeleted)
-    }
-
-    func refresh() {
-        let defaults = UserDefaults.standard
-        automaticHousekeepingEnabled = defaults.automaticHousekeepingEnabled
-        automaticRetentionDays = defaults.retentionPeriodInDays
-        lastHousekeepingDate = defaults.lastHousekeepingDate
-        lastHousekeepingBgReadingsDeleted = defaults.lastHousekeepingBgReadingsDeleted
-        lastHousekeepingTreatmentsDeleted = defaults.lastHousekeepingTreatmentsDeleted
-        lastHousekeepingCalibrationsDeleted = defaults.lastHousekeepingCalibrationsDeleted
-    }
-
-    func automaticHousekeepingEnabledChanged() {
-        UserDefaults.standard.automaticHousekeepingEnabled = automaticHousekeepingEnabled
-        trace(
-            "in automaticHousekeepingEnabledChanged, enabled = %{public}@",
-            log: log,
-            category: ConstantsLog.categoryDataManagement,
-            type: .info,
-            troubleshooting: .standard(.dataManagement(.automaticCleanupChanged(enabled: automaticHousekeepingEnabled))),
-            automaticHousekeepingEnabled.description
-        )
-    }
-
-    func automaticRetentionDaysChanged() {
-        UserDefaults.standard.retentionPeriodInDays = automaticRetentionDays
-        automaticRetentionDays = UserDefaults.standard.retentionPeriodInDays
-        trace(
-            "in automaticRetentionDaysChanged, retention period = %{public}@ days",
-            log: log,
-            category: ConstantsLog.categoryDataManagement,
-            type: .info,
-            troubleshooting: .standard(.dataManagement(.retentionChanged(days: automaticRetentionDays))),
-            automaticRetentionDays.description
-        )
+        .padding(.vertical, 6)
+        // Again on each return to the screen: a deletion, an import or a restore may have changed the numbers.
+        .task { await viewModel.refreshInventory() }
     }
 }

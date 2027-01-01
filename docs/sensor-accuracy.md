@@ -1,6 +1,6 @@
 # Sensor accuracy against fingersticks
 
-Statistics → CGM data → **Sensor accuracy** (no setting, shown when the period holds at least one blood glucose check). It is a port of
+Statistics → **Sensor accuracy** (no setting, shown when the period holds at least one blood glucose check). It is a port of
 the accuracy evaluation of xDrip+ (`models/Accuracy.java`, `BloodTest.evaluateAccuracy`; GPL-3.0, see `THIRD_PARTY_NOTICES.md`), extended
 with MARD and the 15/15 and 20/20 shares. **Written without a compiler and never tried on a phone**: the first compile is the CI.
 

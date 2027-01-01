@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import UserNotifications
 import os
 
 /// Collects a calibration value and shows the checks that affect calibration quality.
@@ -23,31 +24,27 @@ struct CalibrationView: View {
     let onCalibrationSaved: () -> Void
 
     @State private var calibrationValue = ""
+    @State private var showsReminderChoices = false
+    @FocusState private var entryIsFocused: Bool
     @State private var showingLargeDifferenceConfirmation = false
     @State private var transientMessage: CalibrationViewMessage?
 
     private let log = OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryApplicationDataCalibrations)
 
+    private var unit: String { isMgDl ? Texts_Common.mgdl : Texts_Common.mmol }
+
     var body: some View {
         NavigationView {
             Form {
                 Section(footer: calibrationEntryFooter) {
-                    HStack {
-                        Text(Texts_HomeView.sensorManagementCalibrationValue)
-                        Spacer()
-                        TextField(currentBgDisplay?.rawValue ?? (isMgDl ? "---" : "-.-"), text: $calibrationValue)
-                            .keyboardType(isMgDl ? .numberPad : .decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: 96)
-                            .foregroundStyle(calibrationValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(.colorSecondary) : Color(.colorPrimary))
-                        Text(isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
-                            .foregroundStyle(Color(.colorTertiary))
-                    }
+                    valuesView
                 }
 
                 readinessSection
             }
-            .navigationTitle(Texts_HomeView.calibrationButton)
+            .navigationTitle(Texts_HomeView.sensorManagementCalibrationTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) { actionButtons }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button(Texts_Common.Cancel) {
@@ -55,14 +52,11 @@ struct CalibrationView: View {
                     }
                     .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
                 }
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     OnlineHelpButton(topic: .calibration)
-
-                    Button(Texts_HomeView.calibrationButton, action: submitCalibration)
-                        .tint(ConstantsAppColors.toolbarAction)
-                        .disabled(!canCalibrate || !isCalibrationValueInRange)
                 }
             }
+            .onAppear { entryIsFocused = true }
         }
         .alert(item: $transientMessage) { message in
             Alert(title: Text(message.title), message: Text(message.message), dismissButton: .default(Text(Texts_Common.Ok)))
@@ -77,46 +71,232 @@ struct CalibrationView: View {
         }
     }
 
+    // MARK: the two values
+
+    private var valuesView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(CalibrationTexts.text("fingerstick", "fingerstick"))
+                        .font(.footnote)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                    TextField(isMgDl ? "---" : "-.-", text: $calibrationValue)
+                        .keyboardType(isMgDl ? .numberPad : .decimalPad)
+                        .focused($entryIsFocused)
+                        .font(.system(size: 44, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ConstantsAppColors.urgent)
+                        .accessibilityLabel(Texts_HomeView.sensorManagementCalibrationValue)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(sensorCaption)
+                        .font(.footnote)
+                        .foregroundStyle(sensorValueIsOld ? ConstantsAppColors.caution : ConstantsAppColors.secondaryText)
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(currentBgDisplay?.rawValue ?? "-")
+                            .font(.system(size: 44, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ConstantsAppColors.secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        CalibrationTrendLine(readings: readiness.readings)
+                            .frame(height: 34)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Text(unit)
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+                Spacer()
+                if let differenceText {
+                    Text(String(format: CalibrationTexts.text("difference", "difference %@"), differenceText))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(largeCalibrationDifferenceWarning == nil ? ConstantsAppColors.secondaryText : ConstantsAppColors.caution)
+                }
+            }
+            .font(.footnote)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var sensorValueIsOld: Bool { currentBgDisplay?.isOld == true }
+
+    /// "sensor now", or the age of the reading when it is not from now.
+    private var sensorCaption: String {
+        guard let currentBgDisplay, currentBgDisplay.isOld else { return CalibrationTexts.text("sensorNow", "sensor now") }
+        return String(format: CalibrationTexts.text("sensorAge", "sensor, %@"), RootHomeGlucoseState.ageText(minutes: currentBgDisplay.minutesOld))
+    }
+
+    /// In the words of the adjustments screen.
+    private var oldValueNote: String? {
+        guard let currentBgDisplay, currentBgDisplay.isOld else { return nil }
+        let date = currentBgDisplay.timeStamp
+        return String(format: CalibrationTexts.text("sensorOld", "This is the reading of %@, not glucose now, so the difference from the fingerstick may be wrong."),
+                      date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened))
+    }
+
+    /// Fingerstick and sensor apart, in the unit of the person and without a sign.
+    private var differenceText: String? {
+        guard let currentBgDisplay, let enteredCalibrationValueInMgDl else { return nil }
+        return abs(enteredCalibrationValueInMgDl - currentBgDisplay.valueInMgDl).mgDlToMmolAndToString(mgDl: isMgDl)
+    }
+
+    // MARK: the verdict
+
+    /// The level shown: trend and noise alone until a value is typed. An old sensor value is never a good time.
+    private var shownLevel: CalibrationReadinessLevel {
+        let level = evaluatedReadiness?.level ?? readiness.conditionsLevel
+        return level == .good && sensorValueIsOld ? .caution : level
+    }
+
+    private var verdictTitle: String {
+        switch shownLevel {
+        case .bad, .caution:
+            return CalibrationTexts.text("wait", "Better to wait")
+        case .good:
+            return largeCalibrationDifferenceWarning == nil
+                ? CalibrationTexts.text("goodTime", "A good time")
+                : CalibrationTexts.text("checkValue", "Check the value")
+        }
+    }
+
+    private var verdictLevel: CalibrationReadinessLevel {
+        shownLevel == .good && largeCalibrationDifferenceWarning != nil ? .caution : shownLevel
+    }
+
     private var readinessSection: some View {
         Section {
-            readinessRow(title: Texts_HomeView.sensorManagementCalibrationStableTrend, check: readiness.stableTrend)
-            readinessRow(title: Texts_HomeView.sensorManagementNoiseTitle, check: readiness.sensorNoise)
-            if let evaluatedReadiness {
-                readinessRow(
-                    title: Texts_HomeView.sensorManagementCalibrationValue,
-                    check: evaluatedReadiness.calibrationValue
-                )
+            VStack(alignment: .leading, spacing: 10) {
+                Label(verdictTitle, systemImage: verdictLevel.systemImage)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(color(verdictLevel))
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 6) {
+                    readinessRow(title: CalibrationTexts.text("trend", "Trend"), detail: trendDetail, level: readiness.stableTrend.level)
+                    readinessRow(title: CalibrationTexts.text("noise", "Noise"), detail: readiness.sensorNoise.detail, level: readiness.sensorNoise.level)
+                    if let evaluatedReadiness {
+                        readinessRow(title: CalibrationTexts.text("value", "Value"), detail: evaluatedReadiness.calibrationValue.detail,
+                                     level: evaluatedReadiness.calibrationValue.level)
+                    }
+                    if let differenceText {
+                        let isLarge = largeCalibrationDifferenceWarning != nil
+                        readinessRow(title: CalibrationTexts.text("differenceTitle", "Difference"),
+                                     detail: isLarge ? CalibrationTexts.text("differenceLarge", "large") + ", " + differenceText : differenceText,
+                                     level: isLarge || sensorValueIsOld ? .caution : .good)
+                    }
+                }
+                .font(.subheadline)
+                if let note = oldValueNote ?? lagNote {
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
+                if let evaluatedReadiness, evaluatedReadiness.level != .good {
+                    Text(evaluatedReadiness.summary)
+                        .font(.footnote)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
             }
-        } footer: {
-            if let evaluatedReadiness {
-                Text(
-                    evaluatedReadiness.level == .bad
-                        ? "⚠️ \(evaluatedReadiness.summary)"
-                        : evaluatedReadiness.summary
-                )
+            .padding(.vertical, 4)
+            .overlay {
+                if verdictLevel != .good {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(color(verdictLevel).opacity(0.7), lineWidth: 1.5)
+                        .padding(.horizontal, -8)
+                        .padding(.vertical, -3)
+                        .allowsHitTesting(false)
+                }
             }
         }
     }
 
-    private func readinessRow(title: String, check: CalibrationReadinessCheck) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: check.level.systemImage)
-                .foregroundStyle(check.level.color)
-                .frame(width: 22)
+    private func readinessRow(title: String, detail: String, level: CalibrationReadinessLevel) -> some View {
+        GridRow {
             Text(title)
-            Spacer()
-            Text(check.detail)
-                .foregroundStyle(check.level.color)
-                .multilineTextAlignment(.trailing)
+                .foregroundStyle(ConstantsAppColors.primaryText)
+            Text(detail)
+                .foregroundStyle(color(level))
         }
-        .listRowBackground(readinessSectionBackgroundColor)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func color(_ level: CalibrationReadinessLevel) -> Color {
+        switch level {
+        case .good: return ConstantsAppColors.normal
+        case .caution: return ConstantsAppColors.caution
+        case .bad: return ConstantsAppColors.urgent
+        }
+    }
+
+    private var trendDetail: String {
+        let detail = readiness.stableTrend.detail
+        guard let change = readiness.recentChange else { return detail }
+        let amount = abs(change.mgDl).mgDlToMmolAndToString(mgDl: isMgDl)
+        let sign = change.mgDl < 0 ? "-" : "+"
+        return String(format: CalibrationTexts.text("trendChange", "%1$@, %2$@ in %3$d min"), detail, sign + amount, change.minutes)
+    }
+
+    /// Why a moving glucose makes a poor calibration.
+    private var lagNote: String? {
+        guard readiness.stableTrend.level != .good, let change = readiness.recentChange, change.mgDl != 0 else { return nil }
+        return change.mgDl > 0
+            ? CalibrationTexts.text("lagRising", "While glucose rises, the sensor lags behind the fingerstick.")
+            : CalibrationTexts.text("lagFalling", "While glucose falls, the sensor still shows more than the fingerstick.")
+    }
+
+    // MARK: the buttons
+
+    private var actionButtons: some View {
+        HStack(spacing: 10) {
+            if verdictLevel == .good {
+                Button(action: submitCalibration) {
+                    Text(Texts_HomeView.calibrationButton)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ConstantsAppColors.accent)
+                .disabled(!canCalibrate || !isCalibrationValueInRange)
+            } else {
+                Button { showsReminderChoices = true } label: {
+                    Text(CalibrationTexts.text("remindLater", "Remind later"))
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.bordered)
+                .confirmationDialog(CalibrationTexts.text("remindLater", "Remind later"), isPresented: $showsReminderChoices, titleVisibility: .visible) {
+                    ForEach(CalibrationReminder.choices, id: \.self) { minutes in
+                        Button(String(format: CalibrationTexts.text("remindIn", "In %d minutes"), minutes)) {
+                            CalibrationReminder.schedule(inMinutes: minutes)
+                            dismiss()
+                        }
+                    }
+                    Button(Texts_Common.Cancel, role: .cancel) {}
+                }
+                Button(action: submitCalibration) {
+                    Text(CalibrationTexts.text("anyway", "Calibrate anyway"))
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.bordered)
+                .tint(color(verdictLevel))
+                .disabled(!canCalibrate || !isCalibrationValueInRange)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(ConstantsAppColors.groupedBackground)
     }
 
     private var calibrationEntryFooter: some View {
         Group {
             if let warningMessage = largeCalibrationDifferenceWarning {
                 Text(warningMessage)
-                    .foregroundStyle(Color(.systemOrange))
+                    .foregroundStyle(ConstantsAppColors.caution)
             } else if !calibrationValue.isEmpty, !isCalibrationValueInRange {
                 Text(CalibrationInput.rangeMessage(isMgDl: isMgDl, range: allowableBgRange))
             } else {
@@ -138,19 +318,6 @@ struct CalibrationView: View {
     private var evaluatedReadiness: CalibrationReadinessEvaluation? {
         guard let enteredCalibrationValueInMgDl else { return nil }
         return readiness.evaluating(calibrationValueInMgDl: enteredCalibrationValueInMgDl)
-    }
-
-    private var readinessSectionBackgroundColor: Color {
-        guard let evaluatedReadiness else { return ConstantsUI.normalSectionBackgroundColor }
-
-        switch evaluatedReadiness.level {
-        case .good:
-            return ConstantsUI.activeRowBackgroundColor
-        case .caution:
-            return ConstantsUI.cautionSectionBackgroundColor
-        case .bad:
-            return ConstantsUI.warningSectionBackgroundColor
-        }
     }
 
     private var largeCalibrationDifferenceWarning: String? {
@@ -205,6 +372,7 @@ struct CalibrationView: View {
         if let errorMessage = onSubmitCalibration(submission) {
             transientMessage = CalibrationViewMessage(title: Texts_Common.warning, message: errorMessage)
         } else {
+            CalibrationReminder.cancel()
             onCalibrationSaved()
             dismiss()
         }
@@ -227,6 +395,19 @@ struct CalibrationView: View {
 struct SensorManagementEnteredBgValue {
     let rawValue: String
     let valueInMgDl: Double
+    let timeStamp: Date
+    let minutesOld: Int
+    /// Older than Home shows a value as current.
+    let isOld: Bool
+
+    init(rawValue: String, valueInMgDl: Double, timeStamp: Date, now: Date = Date()) {
+        let age = now.timeIntervalSince(timeStamp)
+        self.rawValue = rawValue
+        self.valueInMgDl = valueInMgDl
+        self.timeStamp = timeStamp
+        minutesOld = max(0, Int(age / 60))
+        isOld = age > ActiveSensorStatus.staleAfter
+    }
 
     func displayValueWithUnit(isMgDl: Bool) -> String {
         rawValue + " " + (isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
@@ -237,4 +418,63 @@ private struct CalibrationViewMessage: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+}
+
+/// Texts of the calibration screen.
+enum CalibrationTexts {
+    static func text(_ key: String, _ english: String) -> String {
+        NSLocalizedString("calibration." + key, tableName: "SettingsViews", bundle: .main, value: english, comment: "")
+    }
+}
+
+/// The sensor's last half hour as a small line.
+private struct CalibrationTrendLine: View {
+    let readings: [CalibrationReadinessReading]
+
+    var body: some View {
+        Canvas { context, size in
+            guard readings.count > 1, let first = readings.first, let last = readings.last else { return }
+            let span = last.timeStamp.timeIntervalSince(first.timeStamp)
+            guard span > 0 else { return }
+            let values = readings.map { $0.valueInMgDl }
+            let middle = ((values.min() ?? 0) + (values.max() ?? 0)) / 2
+            // At least 36 mg/dL (2 mmol/L) high, so that a calm line looks calm.
+            let height = max((values.max() ?? 0) - (values.min() ?? 0), 36)
+            let inset: CGFloat = 4
+            let points = readings.map { reading -> CGPoint in
+                let x = reading.timeStamp.timeIntervalSince(first.timeStamp) / span
+                let y = 0.5 - (reading.valueInMgDl - middle) / height
+                return CGPoint(x: inset + CGFloat(x) * (size.width - 2 * inset), y: inset + CGFloat(y) * (size.height - 2 * inset))
+            }
+            var path = Path()
+            path.addLines(points)
+            context.stroke(path, with: .color(ConstantsAppColors.normal), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            if let end = points.last {
+                context.fill(Path(ellipseIn: CGRect(x: end.x - 3, y: end.y - 3, width: 6, height: 6)), with: .color(ConstantsAppColors.normal))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// "Remind later" on the calibration screen: one notification, replaced by the next one and dropped by a calibration.
+enum CalibrationReminder {
+    static let identifier = "calibrationReminder"
+    static let choices = [15, 30, 60]
+
+    static func schedule(inMinutes minutes: Int) {
+        let content = UNMutableNotificationContent()
+        content.title = CalibrationTexts.text("reminderTitle", "Calibration")
+        content.body = CalibrationTexts.text("reminderBody", "Look whether the glucose is steady now. If it is, measure and calibrate.")
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(minutes * 60), repeats: false)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger),
+                                               withCompletionHandler: nil)
+    }
+
+    static func cancel() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        center.removeDeliveredNotifications(withIdentifiers: [identifier])
+    }
 }

@@ -24,7 +24,7 @@ every value against a meter.
 
 1. In **Settings → Data Source** choose **Master**.
 2. Close the manufacturer's app. A sensor talks to one phone at a time.
-3. Open **Devices**, tap **+**, choose **CGM** and then the sensor's name.
+3. Open **Devices**, tap **+** and choose the sensor: types you have worn are on top, the others are under their brand, and the search takes the name on the box.
 4. Read the notice if one appears, then tap **Scan**.
 5. Tap your sensor in the list of nearby sensors. With several in range, hold the phone close to
    yours and pick the strongest signal.
@@ -43,9 +43,11 @@ shifts the sensor's value inside the app; nothing is written to the sensor, unle
 different, see their sections.
 
 To calibrate, press and hold the sensor button at the top of **Home**. To remove a calibration, tap
-the sensor button, open the entry under **Calibration History** and swipe the calibration away
-(all Sibionics sensors, iCan, AiDex, Anytime, Ottai and CareSens Air). **Calibration data** on the same screen shows the fit
-and lets you switch a calibration off or change it instead: [Calibration data](../calibration-data.md).
+the sensor button, open the **Calibration** row and swipe the calibration away
+(all Sibionics sensors, iCan, AiDex, Anytime, Ottai and CareSens Air). The same screen shows how the calibrations fit
+and lets you switch one off or change it instead: [Calibrations](../calibration-data.md).
+
+The calibration screen says whether it is a good time. When it is better to wait, **Remind later** sends one notification.
 
 ## Next sensor
 
@@ -59,14 +61,20 @@ tried with two real sensors.** Details: [Next sensor](../next-sensor.md).
 
 ## When there are no readings
 
-- Open the sensor under **Devices** and read **Last link problem**.
+- Open the sensor under **Devices**. After 11 minutes without a reading the card at the top turns red and says what to try.
+  **Connect again** asks for the connection once more; the sensor and its settings stay as they are. For Sibionics, **Log**
+  opens the connection log.
 - Check that Bluetooth is on and the manufacturer's app is closed.
-- **Settings → About xDrip4iO5 and Help → Activity Log** shows what happened, per sensor. Include it when you
+- **Settings → About xDrip4iO5 and Help → What happened** shows the last day, and **The full log** every event, per sensor. Include it when you
   report a problem.
 
 ## Sibionics
 
 Full guide: [Sibionics troubleshooting](../sibionics2-troubleshooting.md).
+
+The sensor's screen under **Devices** has its settings in groups: **Algorithm** (**Glucose model**, calibration method),
+**Code and sensitivity** (QR code, label, factory sensitivity), **Sensor data**, **Connection log** and **Sensor reset**.
+**Disconnect** and **Delete** are at the end.
 
 - **Sibionics 2:** type the 14-character code from the sensor's QR label into **Sensor QR code**, or
   use **Scan sensor label**. The code sets the factory sensitivity.

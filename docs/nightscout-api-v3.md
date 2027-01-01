@@ -1,6 +1,6 @@
 # Nightscout API v3 for follower mode
 
-Settings → Sharing and Services → Nightscout → **Use API v3** (follower with Nightscout as the data source only; off by default,
+Settings → Sharing and Services → Nightscout → More → **Use API v3** (follower with Nightscout as the data source only; off by default,
 `UserDefaults.nightscoutFollowerUseApiV3`). Port of JugglucoNG `drivers/nightscout/NightscoutFollowerV3.kt`; the
 implementation is `NightscoutFollowerV3` at the end of `xDrip/Managers/Nightscout/Endpoint+Nightscout.swift`.
 

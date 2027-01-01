@@ -28,7 +28,8 @@ struct CalibrationReadinessEvaluator {
 
         return CalibrationReadiness(
             stableTrend: stableTrendReadiness(recentReadings: recentReadings),
-            sensorNoise: sensorNoiseReadiness(noiseState: noiseState)
+            sensorNoise: sensorNoiseReadiness(noiseState: noiseState),
+            readings: recentReadings.sorted { $0.timeStamp < $1.timeStamp }
         )
     }
 
@@ -185,6 +186,23 @@ struct CalibrationReadinessCheck {
 struct CalibrationReadiness {
     let stableTrend: CalibrationReadinessCheck
     let sensorNoise: CalibrationReadinessCheck
+    /// The readings that were judged, oldest first, for the small line on the calibration screen.
+    var readings: [CalibrationReadinessReading] = []
+
+    /// The change of the glucose over about the last quarter of an hour, nil when the readings do not span ten minutes.
+    var recentChange: (mgDl: Double, minutes: Int)? {
+        guard let newest = readings.last,
+              let earlier = readings.first(where: { newest.timeStamp.timeIntervalSince($0.timeStamp) <= 15.5 * 60 }) else { return nil }
+        let minutes = Int((newest.timeStamp.timeIntervalSince(earlier.timeStamp) / 60).rounded())
+        return minutes < 10 ? nil : (newest.valueInMgDl - earlier.valueInMgDl, minutes)
+    }
+
+    /// What the sensor itself allows now, before a glucometer value is known.
+    var conditionsLevel: CalibrationReadinessLevel {
+        let levels = [stableTrend.level, sensorNoise.level]
+        if levels.contains(.bad) { return .bad }
+        return levels.contains(.caution) ? .caution : .good
+    }
 
     func evaluating(calibrationValueInMgDl: Double) -> CalibrationReadinessEvaluation {
         CalibrationReadinessEvaluation(

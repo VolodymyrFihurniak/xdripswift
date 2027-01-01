@@ -1,6 +1,6 @@
 # Advanced glucose metrics
 
-Statistics → CGM data, below the summary card (no setting; shown when the period holds readings). A port of the analytics of JugglucoNG's
+Statistics, below the summary card (no setting; shown when the period holds readings). A port of the analytics of JugglucoNG's
 statistics screen (`ui/stats/StatsAnalytics.kt`, `StatsViewModel.kt`; GPL-3.0, see `THIRD_PARTY_NOTICES.md`). **Written without a compiler and
 never tried on a phone**: the first compile is the CI.
 
@@ -50,7 +50,7 @@ these numbers), the Watch and widgets.
 `GlucoseAdvancedAnalytics` and its value types at the end of `xDrip/SwiftUIViews/Reports/ReportModels.swift` (pure, no Core Data);
 `GlucoseReportAnalytics.advancedMetrics` is filled by `StatisticsManager.makeAdvancedMetrics`, which reads the **previous period** with a plain
 fetch (`previousPeriodValues`) so the screen's one-window sample cache is not replaced. Cards: `StatisticsAdvancedMetricsView` in
-`StatisticsView.swift` (phone: `StatisticsCGMDataPage`, iPad: the CGM data branch of `ipadContent`). Strings: `common_statistics_*` in
+`StatisticsView.swift` (card `.advanced` of `StatisticsCardKind.feed`). Strings: `common_statistics_*` in
 `Common.strings` (en and uk); the abbreviations GRI, LBGI, HBGI, GVI, PGS, MAGE and IQR are plain literals, as TIR and TITR are.
 
 ## Tests and how the numbers were made

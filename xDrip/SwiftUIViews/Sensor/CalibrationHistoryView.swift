@@ -333,15 +333,22 @@ private func calibrationDifferenceText(_ mgDl: Double?, isMgDl: Bool, signed: Bo
     return signed && value > 0 ? "+" + text : text
 }
 
-/// The calibrations of the active sensor as points: the errors, the fit graph and a table. A tap changes a point, a swipe
-/// switches it off or on again. The points stay stored, unlike the deletion on the history screen.
+/// The calibrations of the active sensor as points: the errors, the fit graph and a row for each. A tap changes a point, its
+/// switch leaves it out (it stays stored), a swipe deletes it.
 struct CalibrationDataView: View {
     let isMgDl: Bool
-    let actions: CalibrationDataActions
+    let deletion: CalibrationDeletionActions
+    /// Counted up by the sensor screen after a new calibration, so that the points are read again.
+    var newCalibrations = 0
+    /// Opens the calibration screen, nil while no calibration can be entered.
+    var onNewCalibration: (() -> Void)?
     /// Called after a change, so the sensor screen behind this one is drawn again.
     let onChanged: () -> Void
 
+    private var actions: CalibrationDataActions { deletion.data }
+
     @State private var data: CalibrationData?
+    @State private var pendingDeletion: PendingCalibrationDeletion?
     @State private var editedPoint: CalibrationDataPoint?
     @State private var failureMessage: CalibrationDataMessage?
 
@@ -356,6 +363,16 @@ struct CalibrationDataView: View {
                 errorSection(data)
                 fitSection(data)
                 pointsSection(data)
+                if deletion.isAvailable() {
+                    Section {
+                        Button(role: .destructive) {
+                            pendingDeletion = .all
+                        } label: {
+                            Text(Texts_HomeView.sensorManagementDeleteAllCalibrations)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
             } else {
                 Section {
                     Text(CalibrationDataTexts.text("empty", "This sensor has no calibrations yet."))
@@ -363,9 +380,41 @@ struct CalibrationDataView: View {
                 }
             }
         }
-        .navigationTitle(CalibrationDataTexts.text("title", "Calibration data"))
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(CalibrationDataTexts.text("title", "Calibrations"))
+        .toolbar {
+            if let onNewCalibration {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(action: onNewCalibration) {
+                        Image(systemName: "plus")
+                    }
+                    .tint(ConstantsAppColors.toolbarAction)
+                    .accessibilityLabel(Texts_HomeView.calibrationButton)
+                }
+            }
+        }
         .onAppear { data = actions.load() }
+        .onChange(of: newCalibrations) { data = actions.load() }
+        .confirmationDialog(
+            Texts_HomeView.sensorManagementDeleteCalibration,
+            isPresented: Binding(
+                get: { pendingDeletion != nil },
+                set: { if !$0 { pendingDeletion = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDeletion
+        ) { pending in
+            Button(role: .destructive) {
+                delete(pending)
+            } label: {
+                Text(pending.isAll
+                     ? Texts_HomeView.sensorManagementDeleteAllCalibrations
+                     : Texts_HomeView.sensorManagementDeleteCalibration)
+            }
+        } message: { pending in
+            Text(pending.isAll
+                 ? Texts_HomeView.sensorManagementDeleteAllCalibrationsMessage
+                 : Texts_HomeView.sensorManagementDeleteCalibrationMessage)
+        }
         .sheet(item: $editedPoint) { point in
             CalibrationPointEditor(point: point, isMgDl: isMgDl, actions: actions) {
                 reload()
@@ -378,6 +427,21 @@ struct CalibrationDataView: View {
                 dismissButton: .default(Text(Texts_Common.Ok))
             )
         }
+    }
+
+    private func delete(_ pending: PendingCalibrationDeletion) {
+        let ids: Set<String>?
+        switch pending {
+        case .single(let id):
+            ids = Set(data?.points.first { $0.id == id }?.rowIDs ?? [id])
+        case .all:
+            ids = nil
+        }
+        if let message = deletion.delete(ids) {
+            failureMessage = CalibrationDataMessage(text: message)
+            return
+        }
+        reload()
     }
 
     private func reload() {
@@ -395,34 +459,36 @@ struct CalibrationDataView: View {
     // MARK: errors
 
     private func errorSection(_ data: CalibrationData) -> some View {
-        Section {
-            summaryRow(
-                title: CalibrationDataTexts.text("pointsUsed", "Points used"),
-                value: "\(data.points.filter { $0.status == .used }.count) / \(data.points.count)"
-            )
-            summaryRow(
-                title: CalibrationDataTexts.text("meanError", "Mean error"),
-                value: errorText(data.meanErrorMgDl)
-            )
-            summaryRow(
-                title: CalibrationDataTexts.text("maximumError", "Largest error"),
-                value: errorText(data.maximumErrorMgDl)
-            )
+        let used = data.points.filter { $0.status == .used }.count
+        return Section {
+            HStack(alignment: .top, spacing: 12) {
+                figure(used == data.points.count ? used.formatted() : "\(used) / \(data.points.count)",
+                       CalibrationDataTexts.text("pointsUsed", "points used"))
+                figure(data.meanErrorMgDl == nil ? "-" : "±" + errorText(data.meanErrorMgDl), CalibrationDataTexts.text("meanError", "mean error"))
+                figure(errorText(data.maximumErrorMgDl), CalibrationDataTexts.text("maximumError", "largest"))
+            }
+            .padding(.vertical, 4)
         }
     }
 
     private func errorText(_ mgDl: Double?) -> String {
-        mgDl == nil ? "-" : calibrationDifferenceText(mgDl, isMgDl: isMgDl, signed: false) + " " + unit
+        calibrationDifferenceText(mgDl, isMgDl: isMgDl, signed: false)
     }
 
-    private func summaryRow(title: String, value: String) -> some View {
-        HStack {
-            Text(title)
-                .foregroundStyle(Color(.colorPrimary))
-            Spacer()
+    private func figure(_ value: String, _ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
             Text(value)
-                .foregroundStyle(Color(.colorSecondary))
+                .font(.title2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(ConstantsAppColors.primaryText)
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(ConstantsAppColors.secondaryText)
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: graph
@@ -448,21 +514,67 @@ struct CalibrationDataView: View {
 
     private func fitSection(_ data: CalibrationData) -> some View {
         let domain = chartDomain(data.points)
-        return Section(header: Text(CalibrationDataTexts.text("fit", "Fit"))) {
-            Chart {
-                identityLine(domain)
-                curveLine(data.curve)
-                pointMarks(data.points)
+        return Section {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(CalibrationDataTexts.text("fit", "Sensor and meter"))
+                        .font(.headline)
+                    Spacer()
+                    Text(unit)
+                        .font(.footnote)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
+                Chart {
+                    identityLine(domain)
+                    curveLine(data.curve)
+                    pointMarks(data.points)
+                }
+                .chartXScale(domain: domain)
+                .chartYScale(domain: domain)
+                .chartXAxisLabel(sensorLabel)
+                .chartYAxisLabel(fingerstickLabel)
+                .chartPlotStyle { $0.clipped() }
+                .chartLegend(.hidden)
+                .frame(height: 240)
+                fitLegend(data)
             }
-            .chartXScale(domain: domain)
-            .chartYScale(domain: domain)
-            .chartXAxisLabel(sensorLabel + ", " + unit)
-            .chartYAxisLabel(fingerstickLabel + ", " + unit)
-            .chartPlotStyle { $0.clipped() }
-            .chartLegend(.hidden)
-            .frame(height: 260)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
         }
+    }
+
+    private func fitLegend(_ data: CalibrationData) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { legendItems(data) }
+            VStack(alignment: .leading, spacing: 4) { legendItems(data) }
+        }
+        .font(.caption)
+        .foregroundStyle(ConstantsAppColors.secondaryText)
+    }
+
+    @ViewBuilder
+    private func legendItems(_ data: CalibrationData) -> some View {
+        legendItem(CalibrationDataTexts.text("legendSame", "no correction")) {
+            CalibrationLegendLine().stroke(Color(.systemGray3), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+        }
+        if !data.curve.isEmpty {
+            legendItem(CalibrationDataTexts.text("legendFit", "after calibration")) {
+                CalibrationLegendLine().stroke(ConstantsAppColors.accent, lineWidth: 2)
+            }
+            legendItem(CalibrationDataTexts.text("legendError", "error")) {
+                CalibrationLegendLine().stroke(ConstantsAppColors.caution, lineWidth: 2)
+            }
+        }
+    }
+
+    private func legendItem(_ title: String, @ViewBuilder mark: () -> some View) -> some View {
+        HStack(spacing: 5) {
+            mark()
+                .frame(width: 20, height: 8)
+            Text(title)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .accessibilityHidden(true)
     }
 
     @ChartContentBuilder
@@ -480,7 +592,7 @@ struct CalibrationDataView: View {
         ForEach(curve, id: \.sensorMgDl) { sample in
             LineMark(x: .value(sensorLabel, shown(sample.sensorMgDl)), y: .value(fingerstickLabel, shown(sample.mgDl)),
                      series: .value("Line", "fit"))
-                .foregroundStyle(Color(.systemBlue))
+                .foregroundStyle(ConstantsAppColors.accent)
         }
     }
 
@@ -491,7 +603,7 @@ struct CalibrationDataView: View {
             if point.status == .used, let model = point.modelMgDl {
                 RuleMark(x: .value(sensorLabel, shown(point.sensorMgDl)), yStart: .value(modelLabel, shown(model)),
                          yEnd: .value(fingerstickLabel, shown(point.fingerstickMgDl)))
-                    .foregroundStyle(Color(.systemBlue).opacity(0.6))
+                    .foregroundStyle(ConstantsAppColors.caution)
             }
             PointMark(x: .value(sensorLabel, shown(point.sensorMgDl)), y: .value(fingerstickLabel, shown(point.fingerstickMgDl)))
                 .symbol { pointSymbol(point.status) }
@@ -502,7 +614,7 @@ struct CalibrationDataView: View {
     private func pointSymbol(_ status: CalibrationDataPoint.Status) -> some View {
         switch status {
         case .used:
-            Circle().fill(Color(.systemBlue)).frame(width: 10, height: 10)
+            Circle().fill(ConstantsAppColors.accent).frame(width: 10, height: 10)
         case .older:
             Circle().fill(Color(.systemGray)).frame(width: 8, height: 8)
         case .disabled:
@@ -513,68 +625,65 @@ struct CalibrationDataView: View {
     // MARK: table
 
     private func pointsSection(_ data: CalibrationData) -> some View {
-        Section(
-            header: Text(CalibrationDataTexts.text("points", "Points") + ", " + unit),
-            footer: Text(CalibrationDataTexts.text("footer", "Switching a point off or changing it recalculates the readings since then."))
-        ) {
+        Section(header: Text(CalibrationDataTexts.text("points", "Points") + ", " + unit), footer: Text(pointsFooter)) {
             ForEach(data.points) { point in
-                Button {
-                    editedPoint = point
-                } label: {
-                    pointRow(point)
-                }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button {
-                        toggle(point)
-                    } label: {
-                        Text(point.status == .disabled
-                             ? CalibrationDataTexts.text("switchOn", "Switch on")
-                             : CalibrationDataTexts.text("switchOff", "Switch off"))
+                pointRow(point)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if deletion.isAvailable() {
+                            Button(role: .destructive) {
+                                pendingDeletion = .single(point.id)
+                            } label: {
+                                Label(Texts_HomeView.sensorManagementDeleteCalibration, systemImage: "trash")
+                            }
+                        }
                     }
-                    .tint(point.status == .disabled ? Color(.systemGreen) : Color(.systemOrange))
-                }
             }
         }
+    }
+
+    private var pointsFooter: String {
+        let change = CalibrationDataTexts.text("footer", "A point that is switched off does not count, and the readings since then are recalculated. Tap a point to change its value or time.")
+        guard deletion.isAvailable() else { return change }
+        return change + " " + CalibrationDataTexts.text("footerDelete", "Swipe to delete it.")
     }
 
     private func pointRow(_ point: CalibrationDataPoint) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(point.date.formatted(date: .abbreviated, time: .shortened))
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Color(.colorPrimary))
-                Spacer()
-                if let badge = badge(point.status) {
-                    Text(badge)
-                        .font(.caption)
-                        .foregroundStyle(point.status == .disabled ? Color(.systemOrange) : Color(.systemGray))
+        HStack(spacing: 12) {
+            Button {
+                editedPoint = point
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Calendar.current.isDateInToday(point.date)
+                             ? CalibrationDataTexts.text("today", "Today") + ", " + point.date.formatted(date: .omitted, time: .shortened)
+                             : point.date.formatted(.dateTime.day().month(.wide).hour().minute()))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(ConstantsAppColors.primaryText)
+                        Text(badge(point.status) ?? sensorLabel.lowercased() + " " + calibrationGlucoseText(point.sensorMgDl, isMgDl: isMgDl))
+                            .font(.footnote)
+                            .foregroundStyle(point.status == .disabled ? ConstantsAppColors.caution : ConstantsAppColors.secondaryText)
+                    }
+                    Spacer(minLength: 4)
+                    Text(calibrationGlucoseText(point.fingerstickMgDl, isMgDl: isMgDl))
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(point.status == .used ? ConstantsAppColors.urgent : ConstantsAppColors.secondaryText)
+                    Text(calibrationDifferenceText(point.errorMgDl, isMgDl: isMgDl, signed: true))
+                        .font(.subheadline)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                        .frame(minWidth: 38, alignment: .trailing)
                 }
-            }
-            HStack(spacing: 12) {
-                pointValue(fingerstickLabel, calibrationGlucoseText(point.fingerstickMgDl, isMgDl: isMgDl))
-                Spacer()
-                pointValue(sensorLabel, calibrationGlucoseText(point.sensorMgDl, isMgDl: isMgDl))
-            }
-            HStack(spacing: 12) {
-                pointValue(modelLabel, calibrationGlucoseText(point.modelMgDl, isMgDl: isMgDl))
-                Spacer()
-                pointValue(CalibrationDataTexts.text("error", "Error"),
-                           calibrationDifferenceText(point.errorMgDl, isMgDl: isMgDl, signed: true))
-            }
-        }
-        .font(.subheadline)
-        .padding(.vertical, 2)
-    }
-
-    private func pointValue(_ title: String, _ value: String) -> some View {
-        HStack(spacing: 4) {
-            Text(title)
-                .foregroundStyle(Color(.colorSecondary))
-            Text(value)
-                .foregroundStyle(Color(.colorPrimary))
                 .monospacedDigit()
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            Toggle(CalibrationDataTexts.text("usePoint", "Use this point"), isOn: Binding(
+                get: { point.status != .disabled },
+                set: { isOn in if isOn == (point.status == .disabled) { toggle(point) } }
+            ))
+            .labelsHidden()
         }
+        .padding(.vertical, 2)
     }
 
     private func badge(_ status: CalibrationDataPoint.Status) -> String? {
@@ -582,6 +691,16 @@ struct CalibrationDataView: View {
         case .used: return nil
         case .disabled: return CalibrationDataTexts.text("off", "Off")
         case .older: return CalibrationDataTexts.text("older", "Not used any more")
+        }
+    }
+}
+
+/// A short level line for the legend of the fit graph.
+private struct CalibrationLegendLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
         }
     }
 }

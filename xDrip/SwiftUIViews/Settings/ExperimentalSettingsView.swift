@@ -65,14 +65,195 @@ extension SettingsViewGroupedSettingsViewModel {
                     detail: { ExperimentalSettingsViewModel.title(for: UserDefaults.standard.experimentalPowerSavingMode) },
                     settingsScreen: { ExperimentalSettingsViewModel.powerSavingScreen }
                 )
-            ],
-            leadingRows: { [ExperimentalSettingsViewModel.recommendedSetRow()] }
+            ]
         )
     }
 }
 
+/// The Experimental screen: what is on with its state, what is easy to try, and every theme.
+@MainActor
+enum ExperimentalOverview {
+    private struct Feature {
+        /// The theme row whose screen holds it, or the feature's own screen.
+        let id: String
+        let symbolName: String
+        let color: Color
+        let title: String
+        let isOn: () -> Bool
+        let state: () -> String
+        let screen: () -> SettingsScreen
+    }
+
+    /// Simple switches that only show more or ask for less attention. The rest needs its own screen first.
+    private static let candidates: [(id: String, group: ExperimentalSettingsViewModel.Group)] = [
+        ("experimental.uncertaintyRibbon", .chartRibbon),
+        ("experimental.alerts.smartAlerting", .alerts),
+        ("experimental.chartCursor", .chartMain),
+        ("experimental.chartExtremes", .chartMain),
+        ("experimental.sensorDayCounter", .homeSensor),
+        ("experimental.homeQuickLog", .chartMain),
+        ("experimental.alerts.signalRestored", .alerts)
+    ]
+    static let maximumCandidates = 4
+
+    private static func isOn(_ row: SettingsRow) -> Bool {
+        guard case let .toggle(isOn, _, _)? = row.control else { return false }
+        return isOn()
+    }
+
+    /// The names of the switched on rows of a theme: two, then how many more.
+    private static func namesOn(_ groups: [ExperimentalSettingsViewModel.Group], extra: [String] = []) -> [String] {
+        extra + groups.flatMap { ExperimentalSettingsViewModel(group: $0).settingsRows(sectionID: 0) }
+            .filter { $0.isVisible && isOn($0) }.map { $0.title }
+    }
+
+    nonisolated static func shortList(_ names: [String]) -> String {
+        guard names.count > 2 else { return names.joined(separator: ", ") }
+        return names.prefix(2).joined(separator: ", ") + String(format: ExperimentalTexts.text("overview.more", " and %d more"), names.count - 2)
+    }
+
+    private static func chartNames() -> [String] { namesOn([.chartMain, .chartRibbon, .homeSensor]) }
+
+    private static func alarmNames() -> [String] {
+        let defaults = UserDefaults.standard
+        var extra: [String] = []
+        if ExperimentalQuietWindow.until() != nil { extra.append(ExperimentalTexts.text("quietWindow", "Quiet window")) }
+        if defaults.experimentalDeltaRunCount > 0 { extra.append(ExperimentalTexts.text("deltaRun", "Fast change over 5-minute intervals")) }
+        if defaults.experimentalSameDirectionSuppressionMinutes > 0 {
+            extra.append(ExperimentalTexts.text("sameDirection", "Fast Drop and predicted low: one alarm"))
+        }
+        return namesOn([.alerts], extra: extra)
+    }
+
+    private static func features() -> [Feature] {
+        typealias Screens = ExperimentalSettingsViewModel
+        let defaults = UserDefaults.standard
+        let insulin = ConstantsAppColors.insulinOnBoard
+        var features = [
+            Feature(id: "prediction", symbolName: "chart.line.uptrend.xyaxis", color: ConstantsAppColors.accent,
+                    title: ExperimentalTexts.text("prediction", "Glucose prediction"),
+                    isOn: { defaults.experimentalPredictionEnabled }, state: { ExperimentalPredictionVerdict.current().overviewText },
+                    screen: { Screens.predictionScreen }),
+            Feature(id: "doseCalculator", symbolName: "function", color: insulin, title: ExperimentalTexts.text("doseCalculator", "Dose calculator"),
+                    isOn: { defaults.experimentalDoseCalculatorEnabled || defaults.experimentalUncoveredInsulinWarning },
+                    state: {
+                        defaults.experimentalDoseCalculatorEnabled ? ExperimentalTexts.text("overview.doseCalculator", "under a carb entry")
+                            : ExperimentalTexts.text("uncoveredInsulinToggle", "Uncovered insulin warning")
+                    }, screen: { Screens.doseCalculatorScreen }),
+            Feature(id: "doseHints", symbolName: "lightbulb", color: insulin, title: ExperimentalTexts.text("doseHintsTitle", "Dose hints"),
+                    isOn: { defaults.experimentalDoseHintsEnabled }, state: { ExperimentalTexts.text("overview.doseHints", "a line on the Home chart") },
+                    screen: { Screens.doseHintsScreen }),
+            Feature(id: "insulins", symbolName: "drop.fill", color: insulin, title: ExperimentalTexts.text("overview.insulins", "Insulin curves"),
+                    isOn: { defaults.experimentalInsulinsEnabled }, state: { defaults.experimentalBolusInsulin.shortName },
+                    screen: { Screens.insulinScreen }),
+            Feature(id: "powerSaving", symbolName: "battery.50percent", color: ConstantsAppColors.caution,
+                    title: ExperimentalTexts.text("powerSaving", "Power saving"), isOn: { defaults.experimentalPowerSavingMode != .off },
+                    state: {
+                        defaults.experimentalPowerSavingMode == .automatic ? ExperimentalTexts.text("overview.powerAutomatic", "by itself, when the charge is low")
+                            : ExperimentalTexts.text("overview.powerOn", "always, except while charging")
+                    }, screen: { Screens.powerSavingScreen })
+        ]
+        features += [
+            Feature(id: "trend", symbolName: "arrow.up.right", color: ConstantsAppColors.accent, title: ExperimentalTexts.text("trendEngine", "Trend engine"),
+                    isOn: { defaults.experimentalTrendEngine }, state: { ExperimentalSettingsViewModel.explanation("experimental.trendEngine") ?? "" },
+                    screen: { Screens.trendScreen }),
+            Feature(id: "foodPhoto", symbolName: "camera.fill", color: ConstantsAppColors.carbsOnBoard, title: ExperimentalTexts.text("foodPhoto.title", "Food photo"),
+                    isOn: { defaults.experimentalFoodPhotoEnabled }, state: { ExperimentalTexts.text("overview.foodPhoto", "estimates carbs in a carb entry") },
+                    screen: { Screens.foodPhotoScreen }),
+            Feature(id: "pens", symbolName: "pencil.tip", color: insulin, title: ExperimentalTexts.text("pens", "Insulin pens"),
+                    isOn: { !InsulinPenStore.pens().isEmpty }, state: { count(InsulinPenStore.pens().count) }, screen: { Screens.pensScreen }),
+            Feature(id: "meters", symbolName: "drop.triangle", color: ConstantsAppColors.urgent, title: ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"),
+                    isOn: { GlucoseMeterStore.meter() != nil }, state: { GlucoseMeterStore.meter()?.name ?? "" }, screen: { Screens.metersScreen }),
+            Feature(id: "glucoMen", symbolName: "wave.3.right", color: ConstantsAppColors.urgent, title: ExperimentalTexts.text("glucoMen.title", "GlucoMen (NFC)"),
+                    isOn: { !GlucoMenStore.meters().isEmpty }, state: { count(GlucoMenStore.meters().count) }, screen: { Screens.glucoMenScreen }),
+            Feature(id: "nightscoutIob", symbolName: "cloud.fill", color: ConstantsAppColors.accent, title: ExperimentalTexts.text("nightscoutIob", "IOB and COB through Nightscout"),
+                    isOn: { defaults.experimentalNightscoutIobUpload || defaults.experimentalNightscoutIobFollow },
+                    state: { shortList(namesOn([.nightscoutIob])) }, screen: { Screens.nightscoutIobScreen }),
+            Feature(id: "healthActivity", symbolName: "figure.run", color: ConstantsAppColors.normal, title: ExperimentalTexts.text("healthActivity.title", "Apple Health activity"),
+                    isOn: { !namesOn([.healthActivity]).isEmpty }, state: { shortList(namesOn([.healthActivity])) }, screen: { Screens.healthActivityScreen })
+        ]
+        features += [
+            Feature(id: "alerts", symbolName: "bell.fill", color: ConstantsAppColors.urgent, title: ExperimentalTexts.text("alerts", "Alarms"),
+                    isOn: { !alarmNames().isEmpty }, state: { shortList(alarmNames()) }, screen: { Screens.alertsScreen }),
+            Feature(id: "chart", symbolName: "house.fill", color: ConstantsAppColors.accent, title: ExperimentalTexts.text("chartAndHome", "Chart and Home"),
+                    isOn: { !chartNames().isEmpty }, state: { shortList(chartNames()) }, screen: { Screens.chartAndHomeScreen }),
+            Feature(id: "restricted", symbolName: "lock.fill", color: ConstantsAppColors.caution, title: ExperimentalTexts.text("restricted", "Restricted mode"),
+                    isOn: { RestrictedMode.pin() != nil }, state: { ExperimentalTexts.text("overview.restricted", "Settings and Devices ask for a PIN") },
+                    screen: { Screens.restrictedScreen })
+        ]
+        return features
+    }
+
+    private static func count(_ number: Int) -> String {
+        String(format: ExperimentalTexts.text("overview.devices", "devices: %d"), number)
+    }
+
+    private static func themeIcon(_ id: String) -> (symbolName: String, color: Color) {
+        switch id {
+        case "experimental.chartAndHome": return ("house.fill", ConstantsAppColors.accent)
+        case "experimental.trend": return ("arrow.up.right", ConstantsAppColors.accent)
+        case "experimental.prediction": return ("chart.line.uptrend.xyaxis", ConstantsAppColors.accent)
+        case "experimental.treatments": return ("syringe", ConstantsAppColors.insulinOnBoard)
+        case "experimental.alerts": return ("bell.fill", ConstantsAppColors.urgent)
+        case "experimental.restricted": return ("lock.fill", ConstantsAppColors.caution)
+        default: return ("battery.50percent", ConstantsAppColors.caution)
+        }
+    }
+
+    private static func themeText(_ id: String) -> String {
+        func functions(_ groups: [ExperimentalSettingsViewModel.Group]) -> String {
+            let rows = groups.flatMap { ExperimentalSettingsViewModel(group: $0).settingsRows(sectionID: 0) }.filter { $0.isVisible }
+            return String(format: ExperimentalTexts.text("overview.functions", "Settings: %d"), rows.count)
+        }
+        switch id {
+        case "experimental.chartAndHome": return functions([.chartMain, .chartRibbon, .homeSensor])
+        case "experimental.trend": return ExperimentalTexts.text("overview.trend", "how the arrow is worked out")
+        case "experimental.prediction": return ExperimentalTexts.text("overview.prediction", "the next hours, and its warnings")
+        case "experimental.treatments": return ExperimentalTexts.text("overview.treatments", "insulins, pens, meters, food, activity")
+        case "experimental.alerts": return functions([.quietWindow, .alerts])
+        case "experimental.restricted": return ExperimentalTexts.text("overview.restrictedTheme", "a PIN for a child's phone")
+        default: return ExperimentalTexts.text("overview.powerTheme", "less battery on what can wait")
+        }
+    }
+
+    static func sections(of themes: SettingsViewGroupedSettingsViewModel, sectionIDBase: Int) -> [SettingsSectionModel] {
+        // Chosen once per visit, so a switch stays under the finger after it is turned on.
+        let offered = candidates.filter { candidate in
+            ExperimentalSettingsViewModel.row(candidate.id, in: candidate.group).map { $0.isVisible && !isOn($0) } ?? false
+        }.prefix(maximumCandidates)
+        func icon(_ symbolName: String, _ color: Color) -> SettingsIcon {
+            SettingsIcon(symbolName: symbolName, color: color, backgroundColor: color.opacity(0.18))
+        }
+        let on = SettingsSectionModel(id: sectionIDBase) {
+            SettingsSection(title: ExperimentalTexts.text("overview.on", "On for you"), rows: features().filter { $0.isOn() }.map { feature in
+                SettingsRow(id: "experimental.on." + feature.id, title: feature.title, subtitle: feature.state(), isSearchable: false,
+                            icon: icon(feature.symbolName, feature.color), accessory: .disclosure, action: .settingsScreen(feature.screen))
+            })
+        }
+        let offer = SettingsSectionModel(id: sectionIDBase + 1) {
+            let rows = offered.compactMap { candidate -> SettingsRow? in
+                guard var row = ExperimentalSettingsViewModel.row(candidate.id, in: candidate.group) else { return nil }
+                row.isSearchable = false
+                row.reloadScope = .all
+                return row
+            }
+            return SettingsSection(title: ExperimentalTexts.text("overview.try", "Worth trying"), rows: rows + [ExperimentalSettingsViewModel.recommendedSetRow()])
+        }
+        let all = SettingsSectionModel(id: sectionIDBase + 2) {
+            SettingsSection(title: ExperimentalTexts.text("overview.themes", "By theme"), rows: themes.settingsRows(sectionID: sectionIDBase).map { theme in
+                var row = theme
+                let look = themeIcon(row.id)
+                row.icon = icon(look.symbolName, look.color)
+                row.subtitle = themeText(row.id)
+                return row
+            })
+        }
+        return [on, offer, all]
+    }
+}
+
 struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
-    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, meterCalibration, glucoMen, journalCalibration, foodPhoto, healthActivity, doseCalculator, doseNumbers }
+    enum Group { case chartMain, chartRibbon, homeSensor, trend, predictionMain, predictionHorizon, predictionNumbers, predictionTrend, predictionAdaptive, predictionModel, predictionAlert, predictionAccuracy, predictionNightscout, nightscoutIob, insulins, powerSaving, alerts, quietWindow, doseHints, restricted, pens, meters, meterCalibration, glucoMen, journalCalibration, foodPhoto, healthActivity, doseCalculator, doseNumbers }
     let group: Group
 
     /// How the Home chart draws glucose, and what Home shows about the sensor.
@@ -195,14 +376,61 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         )
     }
 
+    /// The forecast itself: how it looks now, how far it reaches, how far off it is, and the person's own numbers.
+    /// What is rarely changed is on the screens the last section opens.
     static var predictionScreen: SettingsScreen {
         SettingsScreen(title: ExperimentalTexts.text("prediction", "Glucose prediction"),
-                       introduction: { ExperimentalTexts.text("predictionIntroduction", "Experimental. A forecast of the next hours, drawn as a dashed line to the right of the main chart. It continues the recent trend and adds the effect of the carbs, boluses and exercise you log. It is an estimate only: never dose insulin from it.") },
-                       providers: { [ExperimentalSettingsViewModel(group: .predictionMain), ExperimentalSettingsViewModel(group: .predictionAdaptive),
-                                     ExperimentalSettingsViewModel(group: .predictionModel),
-                                     ExperimentalSettingsViewModel(group: .predictionAlert), ExperimentalSettingsViewModel(group: .predictionAccuracy),
-                                     ExperimentalSettingsViewModel(group: .predictionNightscout),
-                                     ExperimentalSettingsViewModel(group: .doseHints)] })
+                       providers: { [ExperimentalSettingsViewModel(group: .predictionMain), ExperimentalSettingsViewModel(group: .predictionHorizon),
+                                     ExperimentalSettingsViewModel(group: .predictionAccuracy), ExperimentalSettingsViewModel(group: .predictionNumbers),
+                                     SettingsViewGroupedSettingsViewModel(title: ExperimentalTexts.text("predictionRest", "More"), rows: predictionGroupedRows())] })
+    }
+
+    private static func predictionGroupedRows() -> [SettingsGroupedRow] {
+        [
+            SettingsGroupedRow(
+                id: "experimental.prediction.more",
+                title: ExperimentalTexts.text("predictionMore", "Learning, body weight, times of day"),
+                settingsScreen: { ExperimentalSettingsViewModel.predictionMoreScreen }
+            ),
+            SettingsGroupedRow(
+                id: "experimental.prediction.alerts",
+                title: ExperimentalTexts.text("predictedAlertsTitle", "Predicted alerts"),
+                settingsScreen: { ExperimentalSettingsViewModel.predictionAlertsScreen }
+            ),
+            SettingsGroupedRow(
+                id: "experimental.prediction.doseHints",
+                title: ExperimentalTexts.text("doseHintsTitle", "Dose hints"),
+                detail: { UserDefaults.standard.experimentalDoseHintsEnabled ? Texts_Common.on : Texts_Common.off },
+                settingsScreen: { ExperimentalSettingsViewModel.doseHintsScreen }
+            ),
+            SettingsGroupedRow(
+                id: "experimental.prediction.nightscoutUpload",
+                title: "Nightscout",
+                detail: { UserDefaults.standard.experimentalNightscoutPredictionEnabled ? Texts_Common.on : Texts_Common.off },
+                settingsScreen: { ExperimentalSettingsViewModel.predictionNightscoutScreen }
+            )
+        ]
+    }
+
+    /// What the forecast takes into account beyond the three numbers.
+    static var predictionMoreScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("predictionMoreTitle", "More about the forecast"),
+                       providers: { [ExperimentalSettingsViewModel(group: .predictionTrend), ExperimentalSettingsViewModel(group: .predictionAdaptive),
+                                     ExperimentalSettingsViewModel(group: .predictionModel)] })
+    }
+
+    static var predictionAlertsScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("predictedAlertsTitle", "Predicted alerts"),
+                       providers: { [ExperimentalSettingsViewModel(group: .predictionAlert)] })
+    }
+
+    static var doseHintsScreen: SettingsScreen {
+        SettingsScreen(title: ExperimentalTexts.text("doseHintsTitle", "Dose hints"),
+                       providers: { [ExperimentalSettingsViewModel(group: .doseHints)] })
+    }
+
+    static var predictionNightscoutScreen: SettingsScreen {
+        SettingsScreen(title: "Nightscout", providers: { [ExperimentalSettingsViewModel(group: .predictionNightscout)] })
     }
 
     static var nightscoutIobScreen: SettingsScreen {
@@ -388,6 +616,19 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
     }
 
     func settingsRows(sectionID: Int) -> [SettingsRow] {
+        rows().map { row in
+            var row = row
+            row.subtitle = row.subtitle ?? Self.explanation(row.id)
+            return row
+        }
+    }
+
+    /// One row of a group, for the overview.
+    static func row(_ id: String, in group: Group) -> SettingsRow? {
+        ExperimentalSettingsViewModel(group: group).settingsRows(sectionID: 0).first { $0.id == id }
+    }
+
+    private func rows() -> [SettingsRow] {
         let defaults = UserDefaults.standard
         switch group {
         case .doseCalculator:
@@ -446,20 +687,32 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             return [Self.trendEngineRow(), Self.trendEngineCausalFilterRow()]
         case .predictionMain:
             return [
-                SettingsRow(id: "experimental.prediction.enabled", title: ExperimentalTexts.text("predictionShow", "Show prediction"),
+                SettingsRow(id: "experimental.prediction.enabled", title: ExperimentalTexts.text("predictionShow", "Show on the chart"),
                             control: .toggle(isOn: { UserDefaults.standard.experimentalPredictionEnabled },
                                              setIsOn: { UserDefaults.standard.experimentalPredictionEnabled = $0 }),
                             reloadScope: .all),
-                SettingsRow(id: "experimental.prediction.horizon", title: ExperimentalTexts.text("predictionHorizon", "Forecast length"), accessory: .none,
-                            control: .menu(options: {
+                SettingsRow(id: "experimental.prediction.preview", title: "",
+                            control: .custom(content: {
+                                let signature = ExperimentalChartInputs.settingsSignature()
+                                return AnyView(ExperimentalPredictionPreview(signature: signature))
+                            }),
+                            isVisible: defaults.experimentalPredictionEnabled)
+            ]
+        case .predictionHorizon:
+            return [
+                SettingsRow(id: "experimental.prediction.horizon", title: ExperimentalTexts.text("predictionHorizon", "Forecast length"),
+                            control: .segments(options: {
                                 let selected = UserDefaults.standard.experimentalPredictionHorizonMinutes
-                                return ExperimentalPredictionHorizon.choices.map { SettingsMenuOption(title: Self.minutesText($0), isSelected: $0 == selected) }
+                                return ExperimentalPredictionHorizon.choices.map { SettingsMenuOption(title: Self.hoursText($0), isSelected: $0 == selected) }
                             }, selectOption: { index in
                                 let choices = ExperimentalPredictionHorizon.choices
                                 guard choices.indices.contains(index) else { return }
                                 UserDefaults.standard.experimentalPredictionHorizonMinutes = choices[index]
                             }),
-                            isEnabled: defaults.experimentalPredictionEnabled),
+                            isEnabled: defaults.experimentalPredictionEnabled, reloadScope: .all)
+            ]
+        case .predictionTrend:
+            return [
                 SettingsRow(id: "experimental.prediction.momentum", title: ExperimentalTexts.text("predictionMomentum", "Follow the trend"),
                             control: .toggle(isOn: { UserDefaults.standard.experimentalPredictionTrendMomentum },
                                              setIsOn: { UserDefaults.standard.experimentalPredictionTrendMomentum = $0 }),
@@ -500,39 +753,42 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                                         })))
             }
             return rows
-        case .predictionModel:
+        case .predictionNumbers:
             let isMgDl = defaults.bloodGlucoseUnitIsMgDl
             let unit = isMgDl ? Texts_Common.mgdl : Texts_Common.mmol
             return [
-                numberRow(id: "experimental.prediction.sensitivity", title: ExperimentalTexts.text("predictionSensitivity", "Insulin sensitivity (per unit)"),
+                numberRow(id: "experimental.prediction.sensitivity", title: ExperimentalTexts.text("numbers.sensitivity", "1 U lowers glucose by"),
                           value: defaults.experimentalPredictionInsulinSensitivityMgDl.mgDlToMmol(mgDl: isMgDl),
                           unit: unit, fractionDigits: isMgDl ? 0 : 1,
                           range: ExperimentalPredictionModel.insulinSensitivityRange.lowerBound.mgDlToMmol(mgDl: isMgDl)...ExperimentalPredictionModel.insulinSensitivityRange.upperBound.mgDlToMmol(mgDl: isMgDl),
                           isEnabled: defaults.experimentalPredictionEnabled) { value in
                     UserDefaults.standard.experimentalPredictionInsulinSensitivityMgDl = isMgDl ? value : value / ConstantsBloodGlucose.mgDlToMmoll
                 },
-                numberRow(id: "experimental.prediction.carbRatio", title: ExperimentalTexts.text("predictionCarbRatio", "Carb ratio (grams per unit)"),
-                          value: defaults.experimentalPredictionCarbRatio, unit: "g", fractionDigits: 1,
+                numberRow(id: "experimental.prediction.carbRatio", title: ExperimentalTexts.text("numbers.carbRatio", "1 U covers"),
+                          value: defaults.experimentalPredictionCarbRatio, unit: ExperimentalTexts.text("chartNow.grams", "g"), fractionDigits: 1,
                           range: ExperimentalPredictionModel.carbRatioRange, isEnabled: defaults.experimentalPredictionEnabled) { value in
                     UserDefaults.standard.experimentalPredictionCarbRatio = value
                 },
-                numberRow(id: "experimental.prediction.absorption", title: ExperimentalTexts.text("predictionAbsorption", "Carb absorption (grams per hour)"),
-                          value: defaults.experimentalPredictionCarbAbsorption, unit: "g/h", fractionDigits: 0,
+                numberRow(id: "experimental.prediction.absorption", title: ExperimentalTexts.text("numbers.absorption", "Absorbed in an hour"),
+                          value: defaults.experimentalPredictionCarbAbsorption, unit: ExperimentalTexts.text("chartNow.grams", "g"), fractionDigits: 0,
                           range: ExperimentalPredictionModel.carbAbsorptionRange, isEnabled: defaults.experimentalPredictionEnabled) { value in
                     UserDefaults.standard.experimentalPredictionCarbAbsorption = value
                 },
-                Self.periodsRow(id: "experimental.prediction.periods"),
-                bodyWeightRow(),
-                bodyWeightFromHealthRow(),
-                SettingsRow(id: "experimental.prediction.macros", title: ExperimentalTexts.text("predictionMacros", "Protein and fat"),
-                            control: .toggle(isOn: { UserDefaults.standard.experimentalPredictionMacrosEnabled },
-                                             setIsOn: { UserDefaults.standard.experimentalPredictionMacrosEnabled = $0 })),
                 SettingsRow(id: "experimental.prediction.suggest", title: ExperimentalTexts.text("suggestTitle", "Suggest from history"),
                             control: .custom(content: {
                                 AnyView(NavigationLink(ExperimentalTexts.text("suggestTitle", "Suggest from history")) {
                                     ExperimentalParameterSuggestionsView()
                                 })
                             }))
+            ]
+        case .predictionModel:
+            return [
+                Self.periodsRow(id: "experimental.prediction.periods"),
+                bodyWeightRow(),
+                bodyWeightFromHealthRow(),
+                SettingsRow(id: "experimental.prediction.macros", title: ExperimentalTexts.text("predictionMacros", "Protein and fat"),
+                            control: .toggle(isOn: { UserDefaults.standard.experimentalPredictionMacrosEnabled },
+                                             setIsOn: { UserDefaults.standard.experimentalPredictionMacrosEnabled = $0 }))
             ]
         case .predictionAlert:
             return [
@@ -585,6 +841,10 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
             ]
         case .predictionAccuracy:
             return [
+                SettingsRow(id: "experimental.accuracy.show", title: ExperimentalTexts.text("accuracyShow", "Prediction accuracy"),
+                            control: .custom(content: {
+                                AnyView(NavigationLink { ExperimentalPredictionAccuracyView() } label: { ExperimentalPredictionVerdictView() })
+                            })),
                 SettingsRow(id: "experimental.accuracy.enabled", title: ExperimentalTexts.text("accuracyRecord", "Record accuracy"),
                             control: .toggle(isOn: { UserDefaults.standard.experimentalPredictionAccuracyEnabled },
                                              setIsOn: { UserDefaults.standard.experimentalPredictionAccuracyEnabled = $0 }),
@@ -592,11 +852,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
                 SettingsRow(id: "experimental.accuracy.range", title: ExperimentalTexts.text("predictionRange", "Show likely range"),
                             control: .toggle(isOn: { UserDefaults.standard.experimentalPredictionRange },
                                              setIsOn: { UserDefaults.standard.experimentalPredictionRange = $0 }),
-                            isEnabled: defaults.experimentalPredictionEnabled && defaults.experimentalPredictionAccuracyEnabled),
-                SettingsRow(id: "experimental.accuracy.show", title: ExperimentalTexts.text("accuracyShow", "Prediction accuracy"),
-                            control: .custom(content: {
-                                AnyView(NavigationLink(ExperimentalTexts.text("accuracyShow", "Prediction accuracy")) { ExperimentalPredictionAccuracyView() })
-                            }))
+                            isEnabled: defaults.experimentalPredictionEnabled && defaults.experimentalPredictionAccuracyEnabled)
             ]
         case .meters:
             return [
@@ -1001,49 +1257,90 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         }
     }
 
+    /// What a row does, in one sentence under its title. Nil for a row that says it itself.
+    static func explanation(_ id: String) -> String? {
+        func text(_ key: String, _ english: String) -> String { ExperimentalTexts.text("explain." + key, english) }
+        switch id {
+        case "experimental.chartStyle": return text("chartStyle", "dots or a line, also in widgets and on the watch")
+        case "experimental.chartCursor": return text("chartCursor", "slide a finger to read time, glucose and insulin at that moment")
+        case "experimental.chartExtremes": return text("chartExtremes", "the lowest and the highest reading on screen")
+        case "experimental.chartEvents": return text("chartEvents", "when a sensor, a site or a workout began")
+        case "experimental.chartDateJump": return text("chartDateJump", "a calendar on the Home chart")
+        case "experimental.homeQuickLog": return text("homeQuickLog", "carbs, insulin and notes from the Home chart")
+        case "experimental.uncertaintyRibbon": return text("uncertaintyRibbon", "a faint band around Sibionics Adaptive V2 readings")
+        case "experimental.sensorDayCounter": return text("sensorDayCounter", "“Day 5 / 14” on Home instead of days and hours")
+        case "experimental.trendEngine": return text("trendEngine", "the arrow from several readings, not from two")
+        case "experimental.trendEngineCausalFilter": return text("trendEngineCausalFilter", "steadier, but a little late; needs the trend engine")
+        case "experimental.prediction.enabled": return text("prediction", "a dashed line on from the last reading")
+        case "experimental.prediction.momentum": return text("momentum", "goes on with the recent rise or fall")
+        case "experimental.prediction.adaptive": return text("adaptive", "a forecast learned from your own readings")
+        case "experimental.prediction.blend": return text("blend", "the learned and the standard forecast mixed")
+        case "experimental.prediction.macros": return text("macros", "a late rise after a meal that lists them")
+        case "experimental.prediction.bodyWeightHealth": return text("bodyWeightHealth", "takes over each new weigh-in")
+        case "experimental.prediction.nightscout": return text("nightscout", "the forecast lines of Nightscout show it")
+        case "experimental.accuracy.enabled": return text("accuracy", "compares each forecast with what followed, for 14 days")
+        case "experimental.accuracy.range": return text("range", "a faint band: eight times in ten glucose ended up inside")
+        case "experimental.alerts.muteHighFalling": return text("muteHighFalling", "Very High always alarms")
+        case "experimental.alerts.smartAlerting": return text("smartAlerting", "Low and High stay quiet while glucose is already coming back; Very Low and Very High always alarm")
+        case "experimental.alerts.signalRestored": return text("signalRestored", "one silent notification when readings come back")
+        case "experimental.alerts.snoozeEndsWhenResolved": return text("snoozeEnds", "a new low or high then alarms at once")
+        case "experimental.alerts.trendOncePerEpisode": return text("trendOnce", "no repeats while the same change goes on")
+        default: return nil
+        }
+    }
+
+    /// Hours for a narrow choice: 1 h, 1½ h, 2 h.
+    static func hoursText(_ minutes: Int) -> String {
+        let whole = minutes / 60
+        let half = minutes % 60 == 30
+        return String(format: ExperimentalTexts.text("hoursShort", "%@ h"), (whole > 0 || !half ? String(whole) : "") + (half ? "½" : ""))
+    }
+
     static func minutesText(_ minutes: Int) -> String {
         DateComponentsFormatter.localizedString(from: DateComponents(minute: minutes), unitsStyle: .short) ?? "\(minutes)"
     }
 
     func sectionTitle() -> String? {
         switch group {
-        case .predictionMain, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .glucoMen, .journalCalibration, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
+        case .predictionMain, .predictionTrend, .predictionAlert, .predictionNightscout, .doseHints, .insulins, .powerSaving, .alerts, .restricted, .pens, .meters, .glucoMen, .journalCalibration, .foodPhoto, .nightscoutIob, .trend, .healthActivity: return nil
         case .meterCalibration: return ExperimentalTexts.text("meterCalibration.title", "Calibrate from meter readings")
         case .chartMain: return ExperimentalTexts.text("chartSection", "Main chart")
         case .chartRibbon: return ExperimentalTexts.text("ribbonSection", "Sibionics Adaptive V2")
         case .homeSensor: return ExperimentalTexts.text("sensorSection", "Sensor")
         case .quietWindow: return ExperimentalTexts.text("quietWindow", "Quiet window")
-        case .doseHints: return ExperimentalTexts.text("doseHintsTitle", "Dose hints")
         case .doseCalculator: return nil
         case .doseNumbers: return ExperimentalTexts.text("doseNumbersTitle", "Your numbers")
         case .predictionAdaptive: return ExperimentalTexts.text("predictionAdaptive", "Adaptive prediction")
         case .predictionModel: return ExperimentalTexts.text("predictionModel", "Model")
-        case .predictionAlert: return ExperimentalTexts.text("predictedAlertsTitle", "Predicted alerts")
-        case .predictionAccuracy: return ExperimentalTexts.text("accuracyShow", "Prediction accuracy")
-        case .predictionNightscout: return "Nightscout"
+        case .predictionHorizon: return ExperimentalTexts.text("predictionHorizonTitle", "How far ahead")
+        case .predictionNumbers: return ExperimentalTexts.text("doseNumbersTitle", "Your numbers")
+        case .predictionAccuracy: return ExperimentalTexts.text("accuracyTitle", "Can you trust it")
         }
     }
 
     func sectionFooter() -> String? {
         switch group {
         case .chartMain:
-            return ExperimentalTexts.text("chartSectionFooter", "Glucose on the chart draws each reading as a dot or joins the readings into a line; the choice also reaches the widgets, the Live Activity and the watch. Chart cursor: touch the glucose line, or hold a finger still on the chart, then slide to read the time, the glucose and the insulin on board at that moment. Lowest and highest values: the lowest and highest reading in the time range on screen, each with a dashed line to the reading.")
+            return nil
         case .chartRibbon:
             return ExperimentalTexts.text("ribbonFooter", "Draws a faint band around the readings: the model's own 90 % interval for each minute. Only readings of a Sibionics sensor on the Adaptive V2 glucose model have one. Readings, alarms and uploads are unchanged.")
         case .homeSensor:
-            return ExperimentalTexts.text("sensorFooter", "Shows the sensor's age on Home as “Day N / total” instead of days and hours.")
+            return nil
         case .trend:
             return ExperimentalTexts.text("trendFooter", "Trend engine works out the trend from a regression over the recent readings, as JugglucoNG does, instead of comparing two readings. It does nothing in follower mode. Values, uploads, the delta and the Fast Drop and Fast Rise alarms are not changed.")
                 + "\n\n" + ExperimentalTexts.text("trendCausalFooter", "Causal filter first smooths the readings with JugglucoNG's filter, which adds some lag to the trend. It never changes a shown or uploaded value and needs the trend engine.")
         case .predictionMain:
+            return ExperimentalTexts.text("predictionEstimate", "An estimate from your recent trend and the carbs, boluses and exercise you log. Never dose insulin from it.")
+        case .predictionHorizon, .predictionNumbers: return nil
+        case .predictionTrend:
             return ExperimentalTexts.text("predictionMainFooter", "Follow the trend continues the recent rise or fall that your treatments do not explain, fading over about an hour. The forecast starts only from a reading at most 15 minutes old.")
         case .predictionAdaptive:
             return ExperimentalTexts.text("predictionAdaptiveFooter", "Draws a forecast learned from your own readings instead of the standard one, dotted, up to two hours. It learns from the last four weeks, relearns once a day and needs two days of readings; it reads logged insulin and carbs only when that makes it more accurate on your own last two days. Until it is ready, after a gap or a new sensor's first hour, or while it is not better than no change, the standard forecast without the trend is drawn. The predicted low alert and Nightscout keep using the standard forecast.")
                 + "\n\n" + ExperimentalTexts.text("predictionBlendFooter", "Combine by accuracy mixes the adaptive and the standard forecast, horizon by horizon, giving more weight to the one whose recorded error has been smaller. It needs Record accuracy and at least 36 compared forecasts of each at 15, 30, 60 and 120 minutes; until then the adaptive forecast alone is drawn.")
         case .predictionModel:
-            return ExperimentalTexts.text("predictionModelFooter", "Insulin sensitivity: how far one unit lowers glucose. Carb ratio: grams covered by one unit. Absorption sets how long carbs take to act. Periods change these by time of day; each treatment uses the values in force when it was logged. Body weight sharpens the curves of Fiasp and Levemir, which are measured per kilogram. Weight from Apple Health replaces it with each new weigh-in of the last 30 days; if nothing appears, allow Weight for xDrip in Settings > Health > Data Access & Devices. Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.")
+            return ExperimentalTexts.text("predictionMoreFooter", "Periods change your numbers by time of day; each treatment uses the values in force when it was logged. Body weight sharpens the curves of Fiasp and Levemir, which are measured per kilogram. Weight from Apple Health replaces it with each new weigh-in of the last 30 days; if nothing appears, allow Weight for xDrip in Settings > Health > Data Access & Devices. Protein and fat add a late rise for carb entries that list them. Basal and premixed insulins are not part of the forecast, as in JugglucoNG.")
         case .predictionAlert:
-            return ExperimentalTexts.text("predictedLowFooter", "Warns when the forecast falls below the alarm value within this time while glucose is still above it. Turn it on and set the value, sound and snooze in Settings > Alerts > Predicted Low. It uses the model above even when the prediction is not drawn.")
+            return ExperimentalTexts.text("predictedLowFooter", "Warns when the forecast falls below the alarm value within this time while glucose is still above it. Turn it on and set the value, sound and snooze in Settings > Alerts > Predicted Low. It uses the numbers of the Glucose prediction screen even when the prediction is not drawn.")
                 + "\n\n" + ExperimentalTexts.text("predictedHighFooter", "Predicted High warns when the forecast rises above its value within its own time while glucose is still below it; set it in Settings > Alerts > Predicted High. Quiet while insulin covers the rise keeps it silent while the insulin still to act (all of it, including a bolus that has not started working) times the sensitivity is at least the rise above the value: what it would announce is already treated. This never applies to Predicted Low, where insulin makes a low more likely.")
                 + "\n\n" + ExperimentalTexts.text("predictedLowEvidenceFooter", "Consider IOB and recent glucose cuts false warnings: the alert then needs a falling trend and carbs on board that do not cover the drop. It warns at once when glucose is within 15 mg/dL (0.8 mmol/L) of the value, would reach it within 10 minutes, or insulin acting in the next 30 minutes explains the drop. With no insulin on board, a fall that only returns from a recent rise waits. Otherwise a second reading must confirm it. The Low and Very Low alarms are not affected.")
         case .predictionNightscout:
@@ -1070,7 +1367,7 @@ struct ExperimentalSettingsViewModel: SettingsNativeSectionProvider {
         case .doseNumbers:
             return ExperimentalTexts.text("doseNumbersFooter", "The forecast and the dose hints use the same numbers.")
         case .doseHints:
-            return ExperimentalTexts.text("doseHintsFooter", "NOT MEDICAL ADVICE. A line on the Home chart with arithmetic from your logged treatments and the model above: carbs when glucose is falling with insulin on board and would pass below the dose target within 45 minutes (rounded up, at least 5 g), or a correction when glucose is above the range and not coming down (the gap to the target divided by sensitivity, minus all insulin on board, rounded down to 0.5 U). Nothing is hinted within 20 mg/dL (1.1 mmol/L) of the target. It knows nothing about unlogged food, illness or exercise, and a wrong sensitivity or carb ratio makes it wrong. Decide doses with your own rules and your care team's.")
+            return ExperimentalTexts.text("doseHintsFooter", "NOT MEDICAL ADVICE. A line on the Home chart with arithmetic from your logged treatments and the numbers of the Glucose prediction screen: carbs when glucose is falling with insulin on board and would pass below the dose target within 45 minutes (rounded up, at least 5 g), or a correction when glucose is above the range and not coming down (the gap to the target divided by sensitivity, minus all insulin on board, rounded down to 0.5 U). Nothing is hinted within 20 mg/dL (1.1 mmol/L) of the target. It knows nothing about unlogged food, illness or exercise, and a wrong sensitivity or carb ratio makes it wrong. Decide doses with your own rules and your care team's.")
         case .alerts:
             // An array, not a chain of `+`: five long texts would be slow for the type checker.
             let paragraphs: [String] = [
@@ -1300,6 +1597,179 @@ struct ExperimentalBodyWeightSettingsRefresh: ViewModifier {
     func body(content: Content) -> some View {
         content.onChange(of: bodyWeightKg) {
             if isRelevant { refresh() }
+        }
+    }
+}
+
+/// How far off the shown forecast has been, from the hourly summary of the recorded ones.
+struct ExperimentalPredictionVerdict: Equatable {
+    let horizonMinutes: Int
+    /// The length the chart draws.
+    let shownMinutes: Int
+    let count: Int
+    let meanAbsoluteErrorMgDl: Double?
+    let isRecording: Bool
+
+    static func current(defaults: UserDefaults = .standard) -> ExperimentalPredictionVerdict {
+        let shown = defaults.experimentalPredictionHorizonMinutes
+        let horizon = PredictionAccuracy.horizons.last { $0 <= shown } ?? shown
+        let models = PredictionAccuracySummary.stored(defaults: defaults)?.models ?? [:]
+        // The forecast that the chart draws, as far as its records say; the standard one until then.
+        var keys = [RecordedForecast.standardModel]
+        if defaults.experimentalPredictionAdaptive {
+            keys.insert(RecordedForecast.adaptiveModel, at: 0)
+            if defaults.experimentalPredictionBlend { keys.insert(RecordedForecast.blendModel, at: 0) }
+        }
+        let score = keys.lazy.compactMap { models[$0]?.first { $0.minutes == horizon } }.first
+        return ExperimentalPredictionVerdict(horizonMinutes: horizon, shownMinutes: shown, count: score?.count ?? 0, meanAbsoluteErrorMgDl: score?.meanAbsoluteError,
+                                             isRecording: defaults.experimentalPredictionAccuracyEnabled)
+    }
+
+    var isReliable: Bool { count >= PredictionAccuracy.minimumReliableCount }
+
+    var errorText: String? {
+        guard isReliable, let error = meanAbsoluteErrorMgDl else { return nil }
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+        return ExperimentalSettingsViewModel.numberText(error.mgDlToMmol(mgDl: isMgDl), fractionDigits: isMgDl ? 0 : 1)
+            + " " + (isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
+    }
+
+    /// One line for the overview: how far it reaches and how far off it is.
+    var overviewText: String {
+        let ahead = String(format: ExperimentalTexts.text("verdict.ahead", "%@ ahead"), ExperimentalSettingsViewModel.hoursText(shownMinutes))
+        return errorText.map { ahead + ", " + String(format: ExperimentalTexts.text("verdict.offBy", "off by %@"), $0) } ?? ahead
+    }
+
+    var title: String {
+        if let errorText { return String(format: ExperimentalTexts.text("verdict.title", "Off by %@ on average"), errorText) }
+        return isRecording ? ExperimentalTexts.text("verdict.soon", "Too early to say") : ExperimentalTexts.text("accuracyShow", "Prediction accuracy")
+    }
+
+    var detail: String {
+        if errorText != nil {
+            return String(format: ExperimentalTexts.text("verdict.detail", "%@ after the forecast, over the last 14 days"), ExperimentalSettingsViewModel.hoursText(horizonMinutes))
+        }
+        guard isRecording else { return ExperimentalTexts.text("verdict.off", "Turn on Record accuracy to find out.") }
+        return String(format: ExperimentalTexts.text("verdict.counted", "Compared forecasts: %ld of %ld"), min(count, PredictionAccuracy.minimumReliableCount),
+                      PredictionAccuracy.minimumReliableCount)
+    }
+}
+
+struct ExperimentalPredictionVerdictView: View {
+    var body: some View {
+        let verdict = ExperimentalPredictionVerdict.current()
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verdict.title)
+                .font(.headline)
+                .foregroundStyle(ConstantsAppColors.primaryText)
+            Text(verdict.detail)
+                .font(.subheadline)
+                .foregroundStyle(ConstantsAppColors.secondaryText)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// The last three hours and the forecast the Home chart draws right now.
+struct ExperimentalPredictionPreview: View {
+    /// Changes with every setting that changes the forecast.
+    let signature: String
+
+    @State private var readings: [(date: Date, mgDl: Double)] = []
+    @State private var plots = GlucoseChartExperimentalPlots()
+    @State private var isLoaded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(ExperimentalTexts.text("preview.title", "How it looks now"))
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+                Spacer(minLength: 8)
+                if let end = plots.prediction.last {
+                    Text(endText(end))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(ConstantsAppColors.accent)
+                }
+            }
+            .font(.subheadline)
+            if let first = readings.first, let last = readings.last, readings.count > 1 {
+                let end = plots.prediction.last?.date ?? last.date
+                Canvas { context, size in draw(context, size, start: first.date, end: max(end, last.date)) }
+                    .frame(height: 110)
+                    .accessibilityHidden(true)
+                HStack {
+                    Text(first.date.formatted(date: .omitted, time: .shortened))
+                    Spacer()
+                    Text(max(end, last.date).formatted(date: .omitted, time: .shortened))
+                }
+                .font(.caption)
+                .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+            if isLoaded, plots.prediction.isEmpty {
+                Text(ExperimentalTexts.text("preview.empty", "There is no forecast now. It starts from a reading at most 15 minutes old."))
+                    .font(.subheadline)
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+        }
+        .padding(.vertical, 6)
+        .task(id: signature) { await load() }
+    }
+
+    private func endText(_ point: GlucoseChartExperimentalPlots.PredictionPoint) -> String {
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+        return String(format: ExperimentalTexts.text("preview.end", "about %@ at %@"),
+                      ExperimentalSettingsViewModel.numberText(point.mgDl.mgDlToMmol(mgDl: isMgDl), fractionDigits: isMgDl ? 0 : 1),
+                      point.date.formatted(date: .omitted, time: .shortened))
+    }
+
+    @MainActor
+    private func load() async {
+        defer { isLoaded = true }
+        guard let coreDataManager = TherapyMetricsManager.shared.configuredCoreDataManager else { return }
+        let now = Date()
+        let start = now.addingTimeInterval(-3 * 3600)
+        readings = BgReadingsAccessor(coreDataManager: coreDataManager)
+            .getLatestBgReadingSnapshots(limit: nil, fromDate: start, forSensor: nil, ignoreRawData: true, ignoreCalculatedValue: false)
+            .map { (date: $0.timeStamp, mgDl: $0.finalValue) }.filter { $0.mgDl > 0 }.sorted { $0.date < $1.date }
+        var state = GlucoseChartState.empty(startDate: start, endDate: now)
+        state.bgReadingDates = readings.map { $0.date }
+        state.bgReadingValues = readings.map { $0.mgDl }
+        let computed = await ExperimentalChartInputs.plots(chartState: state, dataStart: start, dataEnd: now, showsInsulin: false)
+        guard !Task.isCancelled else { return }
+        plots = computed
+    }
+
+    private func draw(_ context: GraphicsContext, _ size: CGSize, start: Date, end: Date) {
+        let defaults = UserDefaults.standard
+        let low = defaults.lowMarkValue, high = defaults.highMarkValue
+        let values = readings.map { $0.mgDl } + plots.prediction.map { $0.mgDl } + [low, high]
+        let bottom = (values.min() ?? low) - 8, top = (values.max() ?? high) + 8
+        let span = max(end.timeIntervalSince(start), 1)
+        func point(_ date: Date, _ mgDl: Double) -> CGPoint {
+            CGPoint(x: size.width * date.timeIntervalSince(start) / span, y: size.height * (top - min(max(mgDl, bottom), top)) / (top - bottom))
+        }
+        let palette = GlucoseRangePalette.current()
+        if high > low {
+            let upper = point(start, high).y, lower = point(start, low).y
+            context.fill(Path(CGRect(x: 0, y: upper, width: size.width, height: lower - upper)),
+                         with: .color(palette.color(GlucoseRangeBand.inRange).opacity(0.14)))
+        }
+        if plots.predictionRange.count > 1 {
+            var band = Path()
+            band.addLines(plots.predictionRange.map { point($0.date, $0.upper) } + plots.predictionRange.reversed().map { point($0.date, $0.lower) })
+            band.closeSubpath()
+            context.fill(band, with: .color(ConstantsAppColors.accent.opacity(0.18)))
+        }
+        for index in readings.indices.dropFirst() where readings[index].date.timeIntervalSince(readings[index - 1].date) < 16 * 60 {
+            var line = Path()
+            line.move(to: point(readings[index - 1].date, readings[index - 1].mgDl))
+            line.addLine(to: point(readings[index].date, readings[index].mgDl))
+            context.stroke(line, with: .color(palette.color(GlucoseRangeBand.of(mgDl: readings[index].mgDl))), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+        }
+        if plots.prediction.count > 1 {
+            var line = Path()
+            line.addLines(plots.prediction.map { point($0.date, $0.mgDl) })
+            context.stroke(line, with: .color(ConstantsAppColors.accent), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [5, 5]))
         }
     }
 }

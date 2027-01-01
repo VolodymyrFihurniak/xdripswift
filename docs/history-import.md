@@ -29,7 +29,7 @@ Columns are found by their names in the first row, so their order does not matte
 
 - Times: Unix seconds or milliseconds, `2026-12-29 07:30` or `29.12.2026 07:30`, with or without a zone. `01/02/2026` is refused
   because it can mean two days.
-- This app's own readings export (Statistics → Generate Report → Export to CSV) is read; its treatments export is not.
+- This app's own readings export (Statistics → the report icon → Export to CSV) is read; its treatments export is not.
 - Blood pressure and temporary basal rows are counted and left out. Values outside 10 to 1000 mg/dL are counted as invalid.
 - Insulin from a Glucy journal is basal when its preset names a basal or premixed insulin, or a custom preset does not count toward
   insulin on board. Current Glucy writes its preset rows one column to the left of the header (since it added
@@ -41,7 +41,7 @@ Columns are found by their names in the first row, so their order does not matte
   already covers (readings at most 15 minutes apart). Importing the same files again adds nothing.
 - **Treatments:** an entry of the same type within one minute and with the same amount is skipped (bolus and basal insulin count as
   one type; notes must have the same text). Deleted entries count too, so they do not come back.
-- With automatic deletion on (Manage Data), data older than the retention period is skipped and counted, because it would be deleted
+- With automatic deletion on (Settings → Data Management), data older than the retention period is skipped and counted, because it would be deleted
   at the next start.
 
 ## Where it goes

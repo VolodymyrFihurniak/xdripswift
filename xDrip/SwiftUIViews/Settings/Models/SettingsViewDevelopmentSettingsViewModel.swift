@@ -111,21 +111,6 @@ class SettingsViewDevelopmentSettingsViewModel: NSObject, SettingsViewModelProto
 
         let advancedRows = [
             nativeSettingsRow(id: "developer.showDeveloperSettings", index: Setting.showDeveloperSettings.rawValue, sectionID: sectionID),
-            SettingsRow(
-                id: "developer.issueReport",
-                title: Texts_SettingsView.shareIssueReport,
-                accessory: .disclosure,
-                isVisible: developerRowsVisible,
-                action: .settingsScreen {
-                    SettingsScreen(
-                        title: Texts_SettingsView.issueReportTitle,
-                        onlineHelpTopic: .issueReporting,
-                        makeSections: { presenter in
-                            SettingsViewTraceSettingsViewModel.issueReportSections(presenter: presenter)
-                        }
-                    )
-                }
-            ),
             nativeSettingsRow(id: "developer.translateOnlineHelp", index: Setting.translateOnlineHelp.rawValue, sectionID: sectionID, isVisible: developerRowsVisible),
             // Shown in Nightscout > Upload Options instead ("Upload every reading").
             nativeSettingsRow(id: "developer.storeFrequentReadingsInNightscout", index: Setting.storeFrequentReadingsInNightscout.rawValue, sectionID: sectionID, isVisible: false),
@@ -166,9 +151,9 @@ class SettingsViewDevelopmentSettingsViewModel: NSObject, SettingsViewModelProto
                                            isOn: { UserDefaults.standard.addDebugLevelLogsInTraceFileAndNSLog },
                                            setIsOn: { UserDefaults.standard.addDebugLevelLogsInTraceFileAndNSLog = $0 }
                                        ), isVisible: developerRowsVisible)
-            return [debugRow, advancedRows[1]]
+            return [debugRow]
         case .advancedOptions:
-            return Array(advancedRows.dropFirst(2))
+            return Array(advancedRows.dropFirst())
         case .osAidLoopShare:
             return osAidLoopShareRows
         case .osAidLoopShareWarning:

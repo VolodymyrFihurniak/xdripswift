@@ -17,7 +17,7 @@ including activating a new sensor and the older V2 path, is not confirmed there.
 
 ## Where
 
-Devices → **+** → CGM → **Sibionics GS3 China**. A notice explains the preparation, then **Scan**
+Devices → **+** → Sibionics → **Sibionics GS3 China**. A notice explains the preparation, then **Scan**
 lists the nearby sensors with their signal strength and connects to the one you tap. A Sibionics 1 or
 an international GS3 advertises the same Bluetooth service, so it can appear in the list too: pick
 the sensor you just applied. Another sensor picked by mistake ends with a refused authentication or a

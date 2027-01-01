@@ -7,18 +7,19 @@
 //
 
 import Charts
+import CoreData
 import SwiftUI
 
 /// Presents CGM, AGP and trend statistics for the selected period, today or chosen dates.
 struct StatisticsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.openURL) private var openURL
     @StateObject private var viewModel: StatisticsViewModel
     @State private var isShowingReportGenerator = false
     @State private var isShowingDatePicker = false
     @State private var isArrangingCards = false
-    @State private var selectedPage: StatisticsPage = .cgmData
     /// The day of the calendar that was tapped.
-    @State private var openedDay: GlucoseReportDailySummary?
+    @State private var openedDay: StatisticsOpenedDay?
     private let statisticsManager: StatisticsManager
     private let coreDataManager: CoreDataManager
     private let nightscoutSyncManager: NightscoutSyncManager
@@ -43,15 +44,28 @@ struct StatisticsView: View {
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                OnlineHelpButton(topic: .statistics)
-
                 Button {
                     isShowingReportGenerator = true
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: StatisticsReportButton.systemImage)
-                        Text(Texts_Common.reportGenerateTitle)
+                    Label(Texts_Common.reportGenerateTitle, systemImage: StatisticsReportButton.systemImage)
+                        .labelStyle(.iconOnly)
+                }
+                .tint(ConstantsAppColors.toolbarAction)
+
+                Menu {
+                    Button {
+                        isArrangingCards = true
+                    } label: {
+                        Label(Texts_Common.statisticsArrangeCards, systemImage: "slider.horizontal.3")
                     }
+                    Button {
+                        OnlineHelp.open(.statistics) { openURL($0) }
+                    } label: {
+                        Label(Texts_SettingsView.showOnlineHelp, systemImage: "questionmark.circle")
+                    }
+                } label: {
+                    Label(Texts_Common.statisticsMore, systemImage: "ellipsis")
+                        .labelStyle(.iconOnly)
                 }
                 .tint(ConstantsAppColors.toolbarAction)
             }
@@ -68,9 +82,7 @@ struct StatisticsView: View {
         .sheet(isPresented: $isArrangingCards) {
             StatisticsCardsSheet(layout: $viewModel.cardLayout)
         }
-        .sheet(item: $openedDay) { day in
-            StatisticsDaySheet(day: day, usesMgDl: viewModel.analytics?.usesMgDl ?? UserDefaults.standard.bloodGlucoseUnitIsMgDl, source: chartSource)
-        }
+        .statisticsDaySheet($openedDay, episodes: viewModel.analytics?.episodes ?? [], source: chartSource)
         .task(id: refreshRevision) {
             // The manager invalidates cached calculations after Core Data changes. Re-run the view
             // request as well so a Statistics tab that remains open cannot retain the old result.
@@ -108,40 +120,24 @@ struct StatisticsView: View {
     }
 
     private var chartSource: StatisticsChartSource {
-        StatisticsChartSource(coreDataManager: coreDataManager, nightscoutSyncManager: nightscoutSyncManager, refreshRevision: refreshRevision)
+        StatisticsChartSource(coreDataManager: coreDataManager, nightscoutSyncManager: nightscoutSyncManager, statisticsManager: statisticsManager, refreshRevision: refreshRevision)
     }
 
     private func phoneContent(analytics: GlucoseReportAnalytics) -> some View {
-        TabView(selection: $selectedPage) {
-            ForEach(StatisticsPage.allCases) { page in
-                StatisticsPageScrollView {
-                    pagePicker
-                    pageContent(page, analytics: analytics)
-                }
-                .tag(page)
+        ScrollView {
+            LazyVStack(spacing: 10) {
+                feed(analytics: analytics, columnCount: 2, isWide: false)
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func ipadContent(analytics: GlucoseReportAnalytics, width: CGFloat) -> some View {
         ScrollView {
             VStack(spacing: 14) {
-                pagePicker
-                    .frame(maxWidth: 520)
-
-                if selectedPage == .cgmData {
-                    cardRows(viewModel.cardLayout.shown(StatisticsCardKind.summaryPage), analytics: analytics, columnCount: width >= 980 ? 4 : 2)
-                    StatisticsArrangeButton { isArrangingCards = true }
-                } else if let day = analytics.singleDay {
-                    StatisticsDayChartSection(day: day.date, source: chartSource)
-                } else {
-                    cardRows(viewModel.cardLayout.shown(StatisticsCardKind.trendsPage), analytics: analytics, columnCount: width >= 980 ? 4 : 2)
-                    StatisticsArrangeButton { isArrangingCards = true }
-                }
+                feed(analytics: analytics, columnCount: width >= 980 ? 4 : 2, isWide: true)
             }
             .frame(maxWidth: 1240)
             .padding(.horizontal, 24)
@@ -151,41 +147,36 @@ struct StatisticsView: View {
         }
     }
 
-    private func cardRows(_ cards: [StatisticsCardKind], analytics: GlucoseReportAnalytics, columnCount: Int) -> some View {
-        ForEach(StatisticsCardKind.rows(cards), id: \.self) { row in
+    /// Every card in the person's order. One day shows its chart after the first cards, in place of the cards that
+    /// compare days.
+    @ViewBuilder private func feed(analytics: GlucoseReportAnalytics, columnCount: Int, isWide: Bool) -> some View {
+        let cards = viewModel.cardLayout.shown(StatisticsCardKind.feed)
+        if let day = analytics.singleDay {
+            let dayCards = cards.filter { !StatisticsCardKind.acrossDays.contains($0) }
+            cardRows(Array(dayCards.prefix(2)), analytics: analytics, columnCount: columnCount, isWide: isWide)
+            StatisticsDayChartSection(day: day.date, source: chartSource)
+                .id(day.date)
+            cardRows(Array(dayCards.dropFirst(2)), analytics: analytics, columnCount: columnCount, isWide: isWide)
+        } else {
+            cardRows(cards, analytics: analytics, columnCount: columnCount, isWide: isWide)
+        }
+    }
+
+    private func cardRows(_ cards: [StatisticsCardKind], analytics: GlucoseReportAnalytics, columnCount: Int, isWide: Bool) -> some View {
+        ForEach(isWide ? StatisticsCardKind.rows(cards) : cards.map { [$0] }, id: \.self) { row in
             if row.count == 1 {
-                StatisticsCardView(card: row[0], analytics: analytics, columnCount: columnCount, open: { openedDay = $0 })
+                StatisticsCardView(card: row[0], analytics: analytics, columnCount: columnCount, source: chartSource,
+                                   open: { openedDay = StatisticsOpenedDay(date: $0.date) })
             } else {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(row) { card in
-                        StatisticsCardView(card: card, analytics: analytics, columnCount: columnCount, open: { openedDay = $0 })
+                        StatisticsCardView(card: card, analytics: analytics, columnCount: columnCount, source: chartSource,
+                                   open: { openedDay = StatisticsOpenedDay(date: $0.date) })
                             .frame(maxWidth: .infinity)
                     }
                 }
             }
         }
-    }
-
-    @ViewBuilder private func pageContent(_ page: StatisticsPage, analytics: GlucoseReportAnalytics) -> some View {
-        switch page {
-        case .cgmData:
-            StatisticsCGMDataPage(analytics: analytics, cards: viewModel.cardLayout.shown(StatisticsCardKind.summaryPage),
-                                  arrange: { isArrangingCards = true })
-        case .cgmStatistics:
-            StatisticsCGMStatisticsPage(analytics: analytics, chartSource: chartSource,
-                                        cards: viewModel.cardLayout.shown(StatisticsCardKind.trendsPage),
-                                        open: { openedDay = $0 }, arrange: { isArrangingCards = true })
-        }
-    }
-
-    private var pagePicker: some View {
-        Picker(Texts_Common.statisticsSection, selection: $selectedPage) {
-            ForEach(StatisticsPage.allCases) { page in
-                Text(page.title)
-                    .tag(page)
-            }
-        }
-        .pickerStyle(.segmented)
     }
 
     /// Today, the periods with enough readings, and chosen dates, in one row that scrolls.
@@ -270,22 +261,6 @@ struct StatisticsView: View {
 
 }
 
-private enum StatisticsPage: String, CaseIterable, Identifiable {
-    case cgmData
-    case cgmStatistics
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .cgmData:
-            return Texts_Common.statisticsSummary
-        case .cgmStatistics:
-            return Texts_Common.statisticsTrends
-        }
-    }
-}
-
 private enum StatisticsReportButton {
     static let systemImage = "chart.line.text.clipboard"
 }
@@ -332,60 +307,19 @@ private enum StatisticsDuration {
     }
 }
 
-private struct StatisticsPageScrollView<Content: View>: View {
-    let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 10) {
-                content
-            }
-            .padding(.bottom, 12)
-        }
-    }
-}
-
-private struct StatisticsCGMDataPage: View {
-    let analytics: GlucoseReportAnalytics
-    let cards: [StatisticsCardKind]
-    let arrange: () -> Void
-
-    var body: some View {
-        ForEach(cards) { card in
-            StatisticsCardView(card: card, analytics: analytics)
-        }
-        StatisticsArrangeButton(action: arrange)
-    }
-}
-
 /// One card of the Statistics screen; a card without data draws nothing.
 private struct StatisticsCardView: View {
     let card: StatisticsCardKind
     let analytics: GlucoseReportAnalytics
     var columnCount = 2
+    let source: StatisticsChartSource
     var open: (GlucoseReportDailySummary) -> Void = { _ in }
     @AppStorage(HealthActivityKey.restingHeartRate) private var showsRestingHeartRate = false
 
     @ViewBuilder var body: some View {
         switch card {
-        case .timeInRange:
-            StatisticsSection(title: card.title, detail: "TIR") {
-                StatisticsRangeCard(
-                    buckets: analytics.rangeDistribution.timeInRangeBuckets(usesMgDl: analytics.usesMgDl, totalMinutes: analytics.measuredMinutesSoFar ?? 24 * 60),
-                    timeNote: StatisticsDuration.note(for: analytics)
-                )
-            }
-        case .tightRange:
-            StatisticsSection(title: card.title, detail: "TITR") {
-                StatisticsRangeCard(
-                    buckets: analytics.tightRangeDistribution.tightRangeBuckets(usesMgDl: analytics.usesMgDl, totalMinutes: analytics.measuredMinutesSoFar ?? 24 * 60),
-                    timeNote: StatisticsDuration.note(for: analytics)
-                )
-            }
+        case .timeInRange, .tightRange:
+            StatisticsTimeInRangeCard(analytics: analytics)
         case .dayParts:
             if analytics.hourlyRanges.count == 24, analytics.hourlyRanges.contains(where: { $0.total > 0 }) {
                 StatisticsSection(title: card.title) {
@@ -401,7 +335,7 @@ private struct StatisticsCardView: View {
             }
         case .episodes:
             StatisticsSection(title: card.title) {
-                StatisticsEpisodesCard(analytics: analytics)
+                StatisticsEpisodesCard(analytics: analytics, source: source)
             }
         case .insights:
             if !analytics.findings.isEmpty || !analytics.insights.isEmpty {
@@ -424,7 +358,7 @@ private struct StatisticsCardView: View {
                 }
             }
         case .summary:
-            StatisticsSummaryView(analytics: analytics, columnCount: columnCount)
+            StatisticsSummaryView(analytics: analytics)
         case .advanced:
             if let metrics = analytics.advancedMetrics, metrics.readingCount > 0 {
                 StatisticsAdvancedMetricsView(analytics: analytics, metrics: metrics, columnCount: columnCount)
@@ -470,21 +404,7 @@ private extension StatisticsCardKind {
     }
 }
 
-private struct StatisticsArrangeButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(Texts_Common.statisticsArrangeCards, systemImage: "slider.horizontal.3")
-                .font(.subheadline)
-        }
-        .buttonStyle(.bordered)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 4)
-    }
-}
-
-/// The order of the cards of both pages and which of them show.
+/// The order of the cards and which of them show.
 private struct StatisticsCardsSheet: View {
     @Binding var layout: StatisticsCardLayout
     @Environment(\.dismiss) private var dismiss
@@ -492,8 +412,17 @@ private struct StatisticsCardsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                pageSection(Texts_Common.statisticsSummary, StatisticsCardKind.summaryPage)
-                pageSection(Texts_Common.statisticsTrends, StatisticsCardKind.trendsPage)
+                Section {
+                    ForEach(layout.arranged(StatisticsCardKind.feed)) { card in
+                        Toggle(card.title, isOn: Binding(get: { !layout.hidden.contains(card.rawValue) },
+                                                         set: { layout.setShown($0, card) }))
+                    }
+                    .onMove { source, destination in
+                        var cards = layout.arranged(StatisticsCardKind.feed)
+                        cards.move(fromOffsets: source, toOffset: destination)
+                        layout.setOrder(cards)
+                    }
+                }
                 Section {
                     Button(Texts_Common.statisticsCardsReset) { layout = StatisticsCardLayout() }
                 } footer: {
@@ -511,20 +440,6 @@ private struct StatisticsCardsSheet: View {
         }
     }
 
-    private func pageSection(_ title: String, _ page: [StatisticsCardKind]) -> some View {
-        Section(title) {
-            ForEach(layout.arranged(page)) { card in
-                Toggle(card.title, isOn: Binding(get: { !layout.hidden.contains(card.rawValue) },
-                                                 set: { layout.setShown($0, card) }))
-            }
-            .onMove { source, destination in
-                var cards = layout.arranged(page)
-                cards.move(fromOffsets: source, toOffset: destination)
-                layout.setOrder(cards)
-            }
-        }
-
-    }
 }
 
 /// JugglucoNG's Statistics temperature card: the latest skin temperature, its last 48 hours and
@@ -1080,77 +995,258 @@ private struct StatisticsWeekdaysCard: View {
     }
 }
 
-/// Glucy's low and high episodes: how many, how long and when most of them start, and the list.
+/// Glucy's low and high episodes: when they happen, how many and how long, and the way to all of them.
 private struct StatisticsEpisodesCard: View {
     let analytics: GlucoseReportAnalytics
-    @State private var isShowingList = false
+    let source: StatisticsChartSource
 
     var body: some View {
         StatisticsCard {
-            HStack(alignment: .top, spacing: 12) {
-                column(Texts_Common.statisticsEpisodesLows, ConstantsAppColors.statisticsLow, analytics.lowEpisodes,
-                       severe: String(format: Texts_Common.statisticsEpisodesBelow, analytics.lowEpisodes.severeCount,
-                                      glucose(GlucoseReportClinicalConstants.veryLowMgDl)))
-                column(Texts_Common.statisticsEpisodesHighs, ConstantsAppColors.statisticsHigh, analytics.highEpisodes,
-                       severe: String(format: Texts_Common.statisticsEpisodesAbove, analytics.highEpisodes.severeCount,
-                                      glucose(GlucoseReportClinicalConstants.veryHighMgDl)))
-            }
             if !analytics.episodes.isEmpty {
-                Button(String(format: Texts_Common.statisticsEpisodesShowAll, analytics.episodes.count)) {
-                    isShowingList = true
-                }
-                .font(.subheadline)
-                .frame(maxWidth: .infinity)
+                StatisticsEpisodeMapView(analytics: analytics, filter: .all)
             }
-            Text(String(format: Texts_Common.statisticsEpisodesFooter,
-                        glucose(GlucoseReportClinicalConstants.timeInRangeLowMgDl),
-                        glucose(GlucoseReportClinicalConstants.timeInRangeHighMgDl)))
-                .font(.footnote)
-                .foregroundStyle(Color(.colorSecondary))
+            StatisticsEpisodeFindings(analytics: analytics)
+            if !analytics.episodes.isEmpty {
+                NavigationLink {
+                    StatisticsEpisodesView(analytics: analytics, source: source)
+                } label: {
+                    Text(String(format: Texts_Common.statisticsEpisodesShowAll, analytics.episodes.count))
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+            }
+            StatisticsEpisodesFootnote(usesMgDl: analytics.usesMgDl)
         }
-        .sheet(isPresented: $isShowingList) {
-            StatisticsEpisodesSheet(episodes: analytics.episodes, usesMgDl: analytics.usesMgDl)
+    }
+}
+
+/// What an episode is.
+private struct StatisticsEpisodesFootnote: View {
+    let usesMgDl: Bool
+
+    var body: some View {
+        Text(String(format: Texts_Common.statisticsEpisodesFooter,
+                    StatisticsEpisodeText.glucose(GlucoseReportClinicalConstants.timeInRangeLowMgDl, usesMgDl: usesMgDl),
+                    StatisticsEpisodeText.glucose(GlucoseReportClinicalConstants.timeInRangeHighMgDl, usesMgDl: usesMgDl)))
+            .font(.footnote)
+            .foregroundStyle(Color(.colorSecondary))
+    }
+}
+
+private enum StatisticsEpisodeFilter: CaseIterable {
+    case all, low, high, long
+
+    func includes(_ episode: GlucoseReportEpisode) -> Bool {
+        switch self {
+        case .all: return true
+        case .low: return episode.kind == .low
+        case .high: return episode.kind == .high
+        case .long: return episode.durationMinutes >= StatisticsEpisodeMap.longMinutes
         }
     }
 
-    private func column(_ title: String, _ color: Color, _ summary: GlucoseReportEpisodeSummary, severe: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(color)
-                    .frame(width: 8, height: 8)
-                Text(title)
+    var titleFormat: String {
+        switch self {
+        case .all: return Texts_Common.statisticsEpisodesAllFormat
+        case .low: return Texts_Common.statisticsEpisodesLowsFormat
+        case .high: return Texts_Common.statisticsEpisodesHighsFormat
+        case .long: return Texts_Common.statisticsEpisodesLongFormat
+        }
+    }
+}
+
+private enum StatisticsEpisodeText {
+    static func glucose(_ mgDl: Double, usesMgDl: Bool) -> String {
+        GlucoseReportFormatting.axisGlucose(mgDl, usesMgDl: usesMgDl) + " " + (usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
+    }
+
+    /// "04:00–08:00", the hours in which most of them start; nil when they do not cluster.
+    static func busiestHours(_ summary: GlucoseReportEpisodeSummary) -> String? {
+        guard summary.busiestBlockCount >= 2 else { return nil }
+        let end = (summary.busiestBlockStartHour + GlucoseReportEpisodes.blockHours) % 24
+        return String(format: "%02d:00–%02d:00", summary.busiestBlockStartHour, end)
+    }
+
+    static func day(_ day: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(day) { return Texts_Common.today }
+        if calendar.isDateInYesterday(day) { return Texts_Common.statisticsYesterday }
+        let text = day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    static func color(_ kind: GlucoseReportEpisode.Kind) -> Color {
+        kind == .low ? ConstantsAppColors.statisticsLow : ConstantsAppColors.statisticsHigh
+    }
+}
+
+/// The last days as rows, with every episode at its time of day and the hours in which most of them start.
+private struct StatisticsEpisodeMapView: View {
+    let analytics: GlucoseReportAnalytics
+    let filter: StatisticsEpisodeFilter
+
+    private enum Layout {
+        static let rowHeight: CGFloat = 17
+        static let labelWidth: CGFloat = 50
+        static let axisHeight: CGFloat = 18
+        static let barHeight: CGFloat = 8
+    }
+
+    var body: some View {
+        let days = Array(analytics.dailySummaries.suffix(StatisticsEpisodeMap.maximumDays).reversed().map(\.date))
+        let rows = StatisticsEpisodeMap.rows(analytics.episodes.filter { filter.includes($0) }, days: days)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(Texts_Common.statisticsEpisodesMap)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color(.colorPrimary))
+                Spacer(minLength: 8)
+                if analytics.dailySummaries.count > days.count {
+                    Text(String(format: Texts_Common.statisticsEpisodesLastDaysFormat, days.count))
+                        .font(.footnote)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
             }
-            if summary.count == 0 {
-                Text(Texts_Common.statisticsEpisodesNone)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(Color(.colorPrimary))
-            } else {
-                Text(String(summary.count))
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(Color(.colorPrimary))
-                    .monospacedDigit()
-                if summary.severeCount > 0 {
-                    Text(severe)
-                        .font(.caption)
-                        .foregroundStyle(Color(.colorSecondary))
-                }
-                figure(Texts_Common.statisticsEpisodesPerDay, GlucoseReportFormatting.number(summary.perDay, decimalPlaces: 1))
-                figure(Texts_Common.statisticsEpisodesTypical, StatisticsDuration.text(minutes: summary.medianDurationMinutes))
-                figure(Texts_Common.statisticsEpisodesLongest, StatisticsDuration.text(minutes: summary.longestDurationMinutes))
-                figure(Texts_Common.statisticsEpisodesTotal, StatisticsDuration.text(minutes: summary.totalMinutes))
-                if summary.busiestBlockCount >= 2 {
-                    Text(String(format: Texts_Common.statisticsEpisodesBusiest, hour(summary.busiestBlockStartHour),
-                                hour((summary.busiestBlockStartHour + GlucoseReportEpisodes.blockHours) % 24)))
-                        .font(.caption)
-                        .foregroundStyle(Color(.colorSecondary))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            Canvas { context, size in
+                draw(rows, in: &context, size: size)
+            }
+            .frame(height: CGFloat(rows.count) * Layout.rowHeight + Layout.axisHeight)
+            .accessibilityHidden(true)
+            Text(String(format: Texts_Common.statisticsEpisodesMapNoteFormat,
+                        StatisticsEpisodeText.glucose(GlucoseReportClinicalConstants.veryLowMgDl, usesMgDl: analytics.usesMgDl),
+                        StatisticsEpisodeText.glucose(GlucoseReportClinicalConstants.veryHighMgDl, usesMgDl: analytics.usesMgDl)))
+                .font(.caption)
+                .foregroundStyle(Color(.colorSecondary))
+        }
+    }
+
+    private func draw(_ rows: [StatisticsEpisodeMap.Row], in context: inout GraphicsContext, size: CGSize) {
+        let plotWidth = size.width - Layout.labelWidth
+        let plotHeight = CGFloat(rows.count) * Layout.rowHeight
+        func x(_ minute: Double) -> CGFloat { Layout.labelWidth + plotWidth * CGFloat(minute / (24 * 60)) }
+
+        for (kind, summary) in [(GlucoseReportEpisode.Kind.low, analytics.lowEpisodes), (.high, analytics.highEpisodes)] {
+            guard summary.busiestBlockCount >= 2, filter == .all || filter == (kind == .low ? .low : .high) else { continue }
+            let start = Double(summary.busiestBlockStartHour * 60)
+            let end = start + Double(GlucoseReportEpisodes.blockHours * 60)
+            let band = CGRect(x: x(start), y: 0, width: x(end) - x(start), height: plotHeight)
+            context.fill(Path(roundedRect: band, cornerRadius: 4), with: .color(StatisticsEpisodeText.color(kind).opacity(0.18)))
+        }
+
+        for (index, row) in rows.enumerated() {
+            let middle = (CGFloat(index) + 0.5) * Layout.rowHeight
+            var line = Path()
+            line.move(to: CGPoint(x: Layout.labelWidth, y: middle))
+            line.addLine(to: CGPoint(x: size.width, y: middle))
+            context.stroke(line, with: .color(Color(.separator).opacity(0.5)), lineWidth: 1)
+            if index.isMultiple(of: 2) {
+                let label = Text(row.day.formatted(.dateTime.day().month(.abbreviated))).font(.caption2).foregroundColor(Color(.colorSecondary))
+                context.draw(label, at: CGPoint(x: 0, y: middle), anchor: .leading)
+            }
+            for bar in row.bars {
+                let width = max(Layout.barHeight, x(bar.end) - x(bar.start))
+                let left = min(x(bar.start), size.width - width)
+                let shape = Path(roundedRect: CGRect(x: left, y: middle - Layout.barHeight / 2, width: width, height: Layout.barHeight),
+                                 cornerRadius: Layout.barHeight / 2)
+                context.fill(shape, with: .color(StatisticsEpisodeText.color(bar.kind)))
+                if bar.isSevere { context.stroke(shape, with: .color(Color(.colorPrimary)), lineWidth: 1.5) }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+
+        for hour in [0, 6, 12, 18, 24] {
+            let label = Text(String(format: "%02d", hour)).font(.caption2).foregroundColor(Color(.colorSecondary))
+            let anchor: UnitPoint = hour == 0 ? .bottomLeading : (hour == 24 ? .bottomTrailing : .bottom)
+            context.draw(label, at: CGPoint(x: x(Double(hour * 60)), y: size.height), anchor: anchor)
+        }
+    }
+}
+
+/// Lows and highs in a line each; a tap opens the other figures.
+private struct StatisticsEpisodeFindings: View {
+    let analytics: GlucoseReportAnalytics
+    @State private var opened: Set<Bool> = []
+
+    var body: some View {
+        VStack(spacing: 8) {
+            finding(isLow: true, analytics.lowEpisodes)
+            finding(isLow: false, analytics.highEpisodes)
+        }
+    }
+
+    private func finding(isLow: Bool, _ summary: GlucoseReportEpisodeSummary) -> some View {
+        let isOpen = opened.contains(isLow)
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    if isOpen { opened.remove(isLow) } else { opened.insert(isLow) }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Capsule()
+                        .fill(StatisticsEpisodeText.color(isLow ? .low : .high))
+                        .frame(width: 4, height: 34)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title(isLow: isLow, summary))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color(.colorPrimary))
+                        Text(detail(summary))
+                            .font(.footnote)
+                            .foregroundStyle(Color(.colorSecondary))
+                    }
+                    Spacer(minLength: 8)
+                    if summary.count > 0 {
+                        Image(systemName: "chevron.down")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color(.colorTertiary))
+                            .rotationEffect(.degrees(isOpen ? 180 : 0))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(summary.count == 0)
+            // Never behind a tap: these are the episodes to act on.
+            if summary.severeCount > 0 {
+                Label(severeText(isLow: isLow, summary), systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(ConstantsAppColors.urgent)
+                    .padding(.leading, 14)
+            }
+            if isOpen { figures(summary) }
+        }
+        .padding(12)
+        .background(Color(.tertiarySystemFill).opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func title(isLow: Bool, _ summary: GlucoseReportEpisodeSummary) -> String {
+        guard let hours = StatisticsEpisodeText.busiestHours(summary) else {
+            return isLow ? Texts_Common.statisticsEpisodesLows : Texts_Common.statisticsEpisodesHighs
+        }
+        return String(format: isLow ? Texts_Common.statisticsEpisodesLowsMostlyFormat : Texts_Common.statisticsEpisodesHighsMostlyFormat, hours)
+    }
+
+    private func detail(_ summary: GlucoseReportEpisodeSummary) -> String {
+        guard summary.count > 0 else { return Texts_Common.statisticsEpisodesNone }
+        return String(format: Texts_Common.statisticsEpisodesCountFormat, summary.count, analytics.dailySummaries.count,
+                      StatisticsDuration.text(minutes: summary.medianDurationMinutes))
+    }
+
+    /// How many went below 3.0 mmol/L or above 13.9 mmol/L.
+    private func severeText(isLow: Bool, _ summary: GlucoseReportEpisodeSummary) -> String {
+        let limit = StatisticsEpisodeText.glucose(isLow ? GlucoseReportClinicalConstants.veryLowMgDl : GlucoseReportClinicalConstants.veryHighMgDl,
+                                                  usesMgDl: analytics.usesMgDl)
+        return String(format: isLow ? Texts_Common.statisticsEpisodesBelow : Texts_Common.statisticsEpisodesAbove, summary.severeCount, limit)
+    }
+
+    private func figures(_ summary: GlucoseReportEpisodeSummary) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            figure(Texts_Common.statisticsEpisodesPerDay, GlucoseReportFormatting.number(summary.perDay, decimalPlaces: 1))
+            figure(Texts_Common.statisticsEpisodesLongest, StatisticsDuration.text(minutes: summary.longestDurationMinutes))
+            figure(Texts_Common.statisticsEpisodesTotal, StatisticsDuration.text(minutes: summary.totalMinutes))
+        }
+        .padding(.leading, 14)
     }
 
     private func figure(_ title: String, _ value: String) -> some View {
@@ -1163,63 +1259,165 @@ private struct StatisticsEpisodesCard: View {
                 .foregroundStyle(Color(.colorPrimary))
                 .monospacedDigit()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-    }
-
-    private func hour(_ value: Int) -> String {
-        String(format: "%02d:00", value)
-    }
-
-    private func glucose(_ mgDl: Double) -> String {
-        GlucoseReportFormatting.axisGlucose(mgDl, usesMgDl: analytics.usesMgDl) + " " + (analytics.usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
     }
 }
 
-/// Every episode of the period, newest first.
-private struct StatisticsEpisodesSheet: View {
-    let episodes: [GlucoseReportEpisode]
-    let usesMgDl: Bool
-    @Environment(\.dismiss) private var dismiss
+/// Every episode of the period, newest first, under the map. A tap opens its day.
+private struct StatisticsEpisodesView: View {
+    let analytics: GlucoseReportAnalytics
+    let source: StatisticsChartSource
+    @State private var filter = StatisticsEpisodeFilter.all
+    @State private var carbs: [StatisticsMeal] = []
+    @State private var openedDay: StatisticsOpenedDay?
+
+    private struct Day: Identifiable {
+        let id: Date
+        let episodes: [GlucoseReportEpisode]
+    }
+
+    private var days: [Day] {
+        let shown = analytics.episodes.filter { filter.includes($0) }
+        return Dictionary(grouping: shown) { Calendar.current.startOfDay(for: $0.start) }
+            .map { Day(id: $0.key, episodes: $0.value.sorted { $0.start > $1.start }) }
+            .sorted { $0.id > $1.id }
+    }
 
     var body: some View {
-        NavigationStack {
-            List(Array(episodes.reversed())) { episode in
-                row(episode)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                filters
+                StatisticsCard { StatisticsEpisodeMapView(analytics: analytics, filter: filter) }
+                StatisticsCard {
+                    StatisticsEpisodeFindings(analytics: analytics)
+                    StatisticsEpisodesFootnote(usesMgDl: analytics.usesMgDl)
+                }
+                ForEach(days) { day in
+                    Text(StatisticsEpisodeText.day(day.id))
+                        .font(.headline)
+                        .foregroundStyle(Color(.colorPrimary))
+                        .padding(.top, 8)
+                        .padding(.horizontal, 16)
+                    StatisticsCard {
+                        ForEach(day.episodes) { episode in
+                            if episode.id != day.episodes.first?.id { Divider() }
+                            Button { openedDay = StatisticsOpenedDay(date: day.id) } label: {
+                                StatisticsEpisodeRow(episode: episode, meal: StatisticsMeal.before(episode, carbs: carbs), usesMgDl: analytics.usesMgDl, showsChevron: true)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
             }
-            .navigationTitle(Texts_Common.statisticsEpisodes)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(Texts_Common.Ok) { dismiss() }
+            .frame(maxWidth: 760)
+            .padding(16)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .navigationTitle(Texts_Common.statisticsEpisodesTitle)
+        .statisticsDaySheet($openedDay, episodes: analytics.episodes, source: source)
+        .task { carbs = await StatisticsMealLoader.carbs(from: analytics.periodStart, to: analytics.periodEnd, coreDataManager: source.coreDataManager) }
+    }
+
+    private var filters: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(StatisticsEpisodeFilter.allCases, id: \.self) { item in
+                    let count = analytics.episodes.filter { item.includes($0) }.count
+                    Button { filter = item } label: {
+                        Text(String(format: item.titleFormat, count))
+                            .font(.subheadline.weight(filter == item ? .semibold : .regular))
+                            .foregroundStyle(filter == item ? Color.white : Color(.colorPrimary))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(Capsule().fill(filter == item ? ConstantsAppColors.accent : Color(.secondarySystemGroupedBackground)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(filter == item ? .isSelected : [])
                 }
             }
         }
     }
+}
 
-    private func row(_ episode: GlucoseReportEpisode) -> some View {
-        let isLow = episode.kind == .low
-        return HStack(spacing: 10) {
-            Image(systemName: isLow ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                .foregroundStyle(isLow ? ConstantsAppColors.statisticsLow : ConstantsAppColors.statisticsHigh)
-                .accessibilityLabel(isLow ? Texts_Common.lowStatistics : Texts_Common.highStatistics)
+private struct StatisticsEpisodeRow: View {
+    let episode: GlucoseReportEpisode
+    let meal: StatisticsMeal?
+    let usesMgDl: Bool
+    var showsChevron = false
+
+    private var color: Color { StatisticsEpisodeText.color(episode.kind) }
+
+    private var title: String {
+        String(format: episode.kind == .low ? Texts_Common.statisticsEpisodeLowFormat : Texts_Common.statisticsEpisodeHighFormat,
+               episode.start.formatted(date: .omitted, time: .shortened))
+    }
+
+    private var detail: String {
+        let duration = StatisticsDuration.text(minutes: episode.durationMinutes)
+        guard let meal else { return duration }
+        return duration + ", " + String(format: Texts_Common.statisticsEpisodeAfterMealFormat, TreatmentTotals.amount(meal.grams) + " " + Texts_TreatmentsView.carbsUnit)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: episode.kind == .low ? "arrowtriangle.down.fill" : "arrowtriangle.up.fill")
+                .font(.footnote)
+                .foregroundStyle(color)
+                .frame(width: 34, height: 34)
+                .background(color.opacity(0.2), in: Circle())
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(episode.start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
+                Text(title)
                     .font(.subheadline)
-                Text(StatisticsDuration.text(minutes: episode.durationMinutes))
+                    .foregroundStyle(Color(.colorPrimary))
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorSecondary))
+            }
+            Spacer(minLength: 8)
+            if episode.isSevere {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(ConstantsAppColors.urgent)
+                    .accessibilityLabel(episode.kind == .low ? Texts_Common.statisticsVeryLow : Texts_Common.statisticsVeryHigh)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(GlucoseReportFormatting.axisGlucose(episode.extremeMgDl, usesMgDl: usesMgDl))
+                    .font(.headline)
+                    .foregroundStyle(episode.isSevere ? ConstantsAppColors.urgent : color)
+                    .monospacedDigit()
+                Text(usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
                     .font(.caption)
                     .foregroundStyle(Color(.colorSecondary))
             }
-            Spacer()
-            if episode.isSevere {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(ConstantsAppColors.urgent)
-                    .accessibilityLabel(isLow ? Texts_Common.statisticsVeryLow : Texts_Common.statisticsVeryHigh)
+            .fixedSize()
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(.colorTertiary))
+                    .accessibilityHidden(true)
             }
-            Text(GlucoseReportFormatting.axisGlucose(episode.extremeMgDl, usesMgDl: usesMgDl) + " " + (usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol))
-                .font(.subheadline.weight(.semibold))
-                .monospacedDigit()
         }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+private enum StatisticsMealLoader {
+    /// The carbs entered in the period and just before it.
+    static func carbs(from start: Date, to end: Date, coreDataManager: CoreDataManager) async -> [StatisticsMeal] {
+        let context = coreDataManager.privateManagedObjectContext
+        let first = start.addingTimeInterval(-StatisticsMeal.interval)
+        return await context.perform {
+            let request: NSFetchRequest<TreatmentEntry> = TreatmentEntry.fetchRequest()
+            request.predicate = NSPredicate(format: "date >= %@ AND date <= %@ AND treatmentType == %d AND (treatmentdeleted == NO OR treatmentdeleted == nil)",
+                                            first as NSDate, end as NSDate, Int(TreatmentType.Carbs.rawValue))
+            request.returnsObjectsAsFaults = false
+            let entries = (try? context.fetch(request)) ?? []
+            return entries.map { StatisticsMeal(date: $0.date, grams: $0.value) }
+        }
     }
 }
 
@@ -1272,8 +1470,17 @@ private struct StatisticsDayPartsCard: View {
 
     var body: some View {
         StatisticsCard {
-            let bands = bands
-            if bands.isEmpty {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(GlucoseReportDayPart.allCases) { part in
+                    partColumn(part)
+                }
+            }
+
+            // A part that is tapped shows its zones; several add up.
+            let bands = hourMask == 0 ? [] : bands
+            if hourMask == 0 {
+                EmptyView()
+            } else if bands.isEmpty {
                 Text(Texts_Common.statisticsDayPartsNoData)
                     .font(.footnote)
                     .foregroundStyle(Color(.colorSecondary))
@@ -1331,38 +1538,45 @@ private struct StatisticsDayPartsCard: View {
                     .font(.footnote)
                     .foregroundStyle(Color(.colorSecondary))
             }
-
-            HStack(spacing: 6) {
-                ForEach(GlucoseReportDayPart.allCases) { part in
-                    let chosen = hourMask != 0 && hourMask & part.hourMask == part.hourMask
-                    let partRanges = GlucoseReportHourRanges.combined(hourlyRanges, mask: part.hourMask)
-                    Button {
-                        hourMask = GlucoseReportDayPart.toggled(part, in: hourMask)
-                    } label: {
-                        VStack(spacing: 2) {
-                            Image(systemName: part.symbol)
-                                .font(.caption)
-                            Text(part.title)
-                                .font(.caption2)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                            Text(partRanges.distribution.map { GlucoseReportFormatting.percentage($0.target) } ?? "–")
-                                .font(.caption.weight(.semibold))
-                                .monospacedDigit()
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 8)
-                            .fill(ConstantsAppColors.statisticsInRange.opacity(chosen ? 0.35 : 0.10)))
-                        .overlay(RoundedRectangle(cornerRadius: 8)
-                            .stroke(chosen ? ConstantsAppColors.statisticsInRange : Color.clear, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color(.colorPrimary))
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
-                }
-            }
         }
+    }
+
+    private func partColumn(_ part: GlucoseReportDayPart) -> some View {
+        let chosen = hourMask != 0 && hourMask & part.hourMask == part.hourMask
+        let percent = GlucoseReportHourRanges.combined(hourlyRanges, mask: part.hourMask).distribution?.target
+        // 70% is the target that the calendar and the findings use.
+        let color = (percent ?? 0) >= GlucoseReportFinding.goodDayPercent ? ConstantsAppColors.statisticsInRange : ConstantsAppColors.statisticsHigh
+        return Button {
+            withAnimation { hourMask = GlucoseReportDayPart.toggled(part, in: hourMask) }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: part.symbol)
+                        .font(.caption)
+                    Text(part.title)
+                        .font(.subheadline)
+                }
+                .foregroundStyle(chosen ? Color(.systemBlue) : Color(.colorSecondary))
+                Text(percent.map { GlucoseReportFormatting.percentage($0) } ?? "–")
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(.colorPrimary))
+                GeometryReader { geometry in
+                    Capsule()
+                        .fill(color)
+                        .frame(width: geometry.size.width * (percent ?? 0) / 100)
+                }
+                .frame(height: 8)
+                .background(Color(.tertiarySystemFill), in: Capsule())
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
     }
 
     private func format(_ mgDl: Double) -> String {
@@ -1370,7 +1584,7 @@ private struct StatisticsDayPartsCard: View {
     }
 }
 
-private extension GlucoseReportDayPart {
+extension GlucoseReportDayPart {
     var symbol: String {
         switch self {
         case .night: return "moon.zzz.fill"
@@ -1390,86 +1604,54 @@ private extension GlucoseReportDayPart {
     }
 }
 
-private struct StatisticsCGMStatisticsPage: View {
-    let analytics: GlucoseReportAnalytics
-    let chartSource: StatisticsChartSource
-    let cards: [StatisticsCardKind]
-    let open: (GlucoseReportDailySummary) -> Void
-    let arrange: () -> Void
-
-    var body: some View {
-        if let day = analytics.singleDay {
-            StatisticsDayChartSection(day: day.date, source: chartSource)
-        } else {
-            ForEach(cards) { card in
-                StatisticsCardView(card: card, analytics: analytics, open: open)
-            }
-            StatisticsArrangeButton(action: arrange)
-        }
-    }
-}
-
+/// The average, the GMI or the estimated HbA1c, and the variation against its target.
 private struct StatisticsSummaryView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("useIFCCA1C") private var usesIFCC = false
     @AppStorage("statisticsUseHbA1c") private var useHbA1c = false
     let analytics: GlucoseReportAnalytics
-    var columnCount = 2
-
-    private let tileSpacing: CGFloat = 10
-    private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: tileSpacing), count: columnCount)
-    }
 
     var body: some View {
-        LazyVGrid(columns: columns, spacing: tileSpacing) {
-            tile(Texts_Common.averageStatistics, GlucoseReportFormatting.glucose(analytics.averageMgDl, usesMgDl: analytics.usesMgDl), Texts_Common.statisticsAverageGlucose)
+        let target = GlucoseReportClinicalConstants.coefficientOfVariationTargetPercentage
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            tile(Texts_Common.averageStatistics, GlucoseReportFormatting.axisGlucose(analytics.averageMgDl, usesMgDl: analytics.usesMgDl),
+                 unit: analytics.usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
             tile(useHbA1c ? Texts_Common.a1cStatistics : Texts_Common.statisticsGMI,
-                GlucoseReportFormatting.gmi(GlucoseReportClinicalMath.statisticsPercentage(forAverageMgDl: analytics.averageMgDl, useHbA1c: useHbA1c), usesIFCC: usesIFCC),
-                useHbA1c ? Texts_Common.statisticsEstimatedA1c : Texts_Common.statisticsCGMEstimate)
-            tile(
-                Texts_Common.cvStatistics,
-                GlucoseReportFormatting.percentage(analytics.coefficientOfVariation),
-                String(format: Texts_Common.statisticsTargetLessThanOrEqual, GlucoseReportFormatting.percentage(GlucoseReportClinicalConstants.coefficientOfVariationTargetPercentage)),
-                gauge: StatisticsGauge(
-                    value: analytics.coefficientOfVariation,
-                    target: GlucoseReportClinicalConstants.coefficientOfVariationTargetPercentage,
-                    upperBound: 50,
-                    isLowerBetter: true
-                )
-            )
-            tile(
-                Texts_Common.statisticsDataCapture,
-                GlucoseReportFormatting.percentage(analytics.dataCapturePercentage),
-                String(format: Texts_Common.statisticsTargetGreaterThanOrEqual, GlucoseReportFormatting.percentage(GlucoseReportClinicalConstants.minimumDataCapturePercentage)),
-                gauge: StatisticsGauge(
-                    value: analytics.dataCapturePercentage,
-                    target: GlucoseReportClinicalConstants.minimumDataCapturePercentage,
-                    upperBound: 100,
-                    isLowerBetter: false
-                )
-            )
+                 GlucoseReportFormatting.gmi(GlucoseReportClinicalMath.statisticsPercentage(forAverageMgDl: analytics.averageMgDl, useHbA1c: useHbA1c), usesIFCC: usesIFCC))
+                .accessibilityHint(useHbA1c ? Texts_Common.statisticsEstimatedA1c : Texts_Common.statisticsCGMEstimate)
+            tile(String(format: Texts_Common.statisticsCVTarget, GlucoseReportFormatting.percentage(target)),
+                 GlucoseReportFormatting.percentage(analytics.coefficientOfVariation),
+                 color: analytics.coefficientOfVariation <= target ? ConstantsAppColors.statisticsInRange : ConstantsAppColors.statisticsHigh)
         }
     }
 
-    private func tile(_ title: String, _ value: String, _ detail: String, gauge: StatisticsGauge? = nil) -> some View {
+    private func tile(_ title: String, _ value: String, unit: String? = nil, color: Color = Color(.colorPrimary)) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title.uppercased())
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color(.colorSecondary))
-            Text(value)
-                .font(.title3.weight(.bold))
-                .monospacedDigit()
-                .foregroundStyle(Color(.colorPrimary))
-            Text(detail)
-                .font(.caption2)
-                .foregroundStyle(Color(.colorTertiary))
-            if let gauge {
-                StatisticsTargetGauge(gauge: gauge)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(value)
+                    .font(.title2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(color)
+                    .layoutPriority(1)
+                if let unit {
+                    Text(unit)
+                        .font(.caption)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
             }
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(Color(.colorSecondary))
         }
-        .padding(10)
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1516,7 +1698,7 @@ private struct StatisticsMetricTile: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -1834,148 +2016,181 @@ private struct StatisticsAdvancedMetricsView: View {
     }
 }
 
-private struct StatisticsGauge {
-    let value: Double
-    let target: Double
-    let upperBound: Double
-    let isLowerBetter: Bool
+/// Time in range: the percentage, the five zones, the change from the period before and how much of the day the
+/// readings cover. The switch shows the tight range instead.
+private struct StatisticsTimeInRangeCard: View {
+    let analytics: GlucoseReportAnalytics
+    @AppStorage("statisticsShowsTightRange") private var showsTightRange = false
+    @ScaledMetric(relativeTo: .largeTitle) private var percentSize: CGFloat = 54
 
-    var valueFraction: CGFloat {
-        fraction(for: value)
+    private struct Zone: Identifiable {
+        let id: Int
+        let range: String
+        let color: Color
+        let value: GlucoseReportZone
     }
 
-    var targetFraction: CGFloat {
-        fraction(for: target)
-    }
-
-    var color: Color {
-        isOnTarget ? ConstantsAppColors.statisticsInRange : ConstantsAppColors.warning
-    }
-
-    private var isOnTarget: Bool {
-        isLowerBetter ? value <= target : value >= target
-    }
-
-    private func fraction(for value: Double) -> CGFloat {
-        guard upperBound > 0 else { return 0 }
-        return min(max(CGFloat(value / upperBound), 0), 1)
-    }
-}
-
-private struct StatisticsTargetGauge: View {
-    let gauge: StatisticsGauge
-
-    var body: some View {
-        GeometryReader { geometry in
-            let barHeight: CGFloat = 5
-            let targetX = geometry.size.width * gauge.targetFraction
-            let markerSize = CGSize(width: 9, height: 11)
-
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color(.tertiarySystemFill))
-                    .frame(height: barHeight)
-
-                Capsule()
-                    .fill(gauge.color)
-                    .frame(width: max(barHeight, geometry.size.width * gauge.valueFraction), height: barHeight)
-
-                Image(systemName: gauge.isLowerBetter ? "arrowtriangle.left.fill" : "arrowtriangle.right.fill")
-                    .font(.system(size: markerSize.height, weight: .bold))
-                    .foregroundStyle(Color(.colorPrimary))
-                    .scaleEffect(x: 0.72, y: 1)
-                    .frame(width: markerSize.width, height: markerSize.height)
-                    .offset(
-                        x: min(max(targetX - markerSize.width / 2, 0), geometry.size.width - markerSize.width)
-                    )
-            }
+    private var zones: [Zone] {
+        let minutes = analytics.measuredMinutesSoFar ?? 24 * 60
+        let low = limit(GlucoseReportClinicalConstants.timeInRangeLowMgDl)
+        if showsTightRange {
+            let high = limit(GlucoseReportClinicalConstants.timeInTightRangeHighMgDl)
+            return make(analytics.tightRangeDistribution.zones(totalMinutes: minutes, splitsEnds: false), [
+                ("< \(low)", ConstantsAppColors.statisticsLow), ("\(low)–\(high)", ConstantsAppColors.statisticsInRange),
+                ("> \(high)", ConstantsAppColors.statisticsHigh)
+            ])
         }
-        .frame(height: 11)
-        .padding(.top, 5)
+        let veryLow = limit(GlucoseReportClinicalConstants.veryLowMgDl)
+        let high = limit(GlucoseReportClinicalConstants.timeInRangeHighMgDl)
+        let veryHigh = limit(GlucoseReportClinicalConstants.veryHighMgDl)
+        return make(analytics.rangeDistribution.zones(totalMinutes: minutes, splitsEnds: true), [
+            ("< \(veryLow)", ConstantsAppColors.urgent), ("\(veryLow)–\(low)", ConstantsAppColors.statisticsLow),
+            ("\(low)–\(high)", ConstantsAppColors.statisticsInRange), ("\(high)–\(veryHigh)", ConstantsAppColors.statisticsHigh),
+            ("> \(veryHigh)", ConstantsAppColors.urgent)
+        ])
     }
-}
 
-private struct StatisticsRangeCard: View {
-    let buckets: [GlucoseReportRangeBucket]
-    /// What the durations under the percentages stand for.
-    let timeNote: String
+    private func make(_ values: [GlucoseReportZone], _ looks: [(String, Color)]) -> [Zone] {
+        zip(values, looks).enumerated().map { Zone(id: $0.offset, range: $0.element.1.0, color: $0.element.1.1, value: $0.element.0) }
+    }
 
     var body: some View {
+        let zones = zones
+        let inRange = zones[zones.count / 2]
         StatisticsCard {
-            GeometryReader { geometry in
-                // Exact normalized widths already fill the complete bar. Adding inter-segment
-                // spacing would make the rendered distribution wider than 100%.
-                HStack(spacing: 0) {
-                    ForEach(buckets) { bucket in
-                        Rectangle()
-                            .fill(bucket.color)
-                            .frame(width: segmentWidth(for: bucket, totalWidth: geometry.size.width))
+            HStack(spacing: 8) {
+                Text(Texts_Common.statisticsTimeInRange)
+                    .font(.headline)
+                    .foregroundStyle(Color(.colorPrimary))
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Picker(Texts_Common.statisticsTimeInRange, selection: $showsTightRange) {
+                    Text(rangeTitle(GlucoseReportClinicalConstants.timeInRangeHighMgDl)).tag(false)
+                    Text(rangeTitle(GlucoseReportClinicalConstants.timeInTightRangeHighMgDl)).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 180)
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text("\(inRange.value.percent)")
+                        .font(.system(size: percentSize, weight: .semibold))
+                        .monospacedDigit()
+                    Text("%")
+                        .font(.title2.weight(.semibold))
+                }
+                .foregroundStyle(ConstantsAppColors.statisticsInRange)
+                .layoutPriority(1)
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(StatisticsDuration.text(minutes: inRange.value.minutes))
+                        .font(.headline)
+                        .foregroundStyle(Color(.colorPrimary))
+                    Text(StatisticsDuration.note(for: analytics))
+                        .font(.footnote)
+                        .foregroundStyle(Color(.colorSecondary))
+                    if !showsTightRange, let comparison = analytics.advancedMetrics?.comparison {
+                        change(comparison.inRangeDelta)
                     }
                 }
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
             }
-            .frame(height: 14)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
 
-            HStack(alignment: .top, spacing: 6) {
-                ForEach(buckets) { bucket in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Circle()
-                                .fill(bucket.color)
-                                .frame(width: 7, height: 7)
-                            Text(title(for: bucket))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color(.colorPrimary))
-                                .lineLimit(1)
-                            if shouldShowRangeDetail(for: bucket) {
-                                Text("(\(bucket.detail))")
-                                    .font(.caption2)
-                                    .foregroundStyle(Color(.colorSecondary))
-                                    .lineLimit(1)
-                            }
-                        }
-                        Text(GlucoseReportFormatting.percentage(bucket.wholePercentage))
-                            .font(.callout.weight(.bold))
-                            .foregroundStyle(Color(.colorPrimary))
-                            .monospacedDigit()
-                        Text(StatisticsDuration.text(minutes: bucket.minutesPerDay))
+            StatisticsZoneBar(zones: zones.map { ($0.value.percentage, $0.color) })
+                .frame(height: 20)
+                .accessibilityHidden(true)
+
+            HStack(alignment: .top, spacing: 4) {
+                ForEach(zones) { zone in
+                    VStack(spacing: 2) {
+                        Text(zone.value.percentText)
+                            .font(.headline)
+                            .foregroundStyle(zone.color)
+                        Text(zone.range)
                             .font(.caption)
+                            .foregroundStyle(Color(.colorPrimary))
+                        Text(StatisticsDuration.text(minutes: zone.value.minutes))
+                            .font(.caption2)
                             .foregroundStyle(Color(.colorSecondary))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
                 }
             }
 
-            Text(timeNote)
-                .font(.footnote)
-                .foregroundStyle(Color(.colorSecondary))
+            Divider()
+
+            let isCovered = analytics.dataCapturePercentage >= GlucoseReportClinicalConstants.minimumDataCapturePercentage
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(format: Texts_Common.statisticsReadingsCover, GlucoseReportFormatting.percentage(analytics.dataCapturePercentage)))
+                    if !isCovered {
+                        Text(String(format: Texts_Common.statisticsTargetGreaterThanOrEqual,
+                                    GlucoseReportFormatting.percentage(GlucoseReportClinicalConstants.minimumDataCapturePercentage)))
+                            .foregroundStyle(ConstantsAppColors.statisticsHigh)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: isCovered ? "checkmark" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(isCovered ? ConstantsAppColors.statisticsInRange : ConstantsAppColors.statisticsHigh)
+                    .accessibilityHidden(true)
+            }
+            .font(.footnote)
+            .foregroundStyle(Color(.colorSecondary))
         }
     }
 
-    private func segmentWidth(for bucket: GlucoseReportRangeBucket, totalWidth: CGFloat) -> CGFloat {
-        totalWidth * CGFloat(max(0, min(100, bucket.percentage)) / 100)
+    private func change(_ delta: Double) -> some View {
+        let points = Int(delta.rounded())
+        let days = Int((analytics.periodEnd.timeIntervalSince(analytics.periodStart) / 86_400).rounded())
+        let value = points > 0 ? "+\(points)" : points < 0 ? "−\(-points)" : "0"
+        let text = GlucoseReportPeriod(rawValue: days) == nil
+            ? String(format: Texts_Common.statisticsChangeFromPreviousPeriod, value)
+            : String(format: Texts_Common.statisticsChangeFromPreviousDays, value, days)
+        return Text(text)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(points > 0 ? ConstantsAppColors.statisticsInRange : points < 0 ? ConstantsAppColors.statisticsHigh : Color(.colorSecondary))
     }
 
-    private func shouldShowRangeDetail(for bucket: GlucoseReportRangeBucket) -> Bool {
-        bucket.key == .low || bucket.key == .high
+    private func rangeTitle(_ high: Double) -> String {
+        "\(limit(GlucoseReportClinicalConstants.timeInRangeLowMgDl))–\(limit(high))"
     }
 
-    private func title(for bucket: GlucoseReportRangeBucket) -> String {
-        switch bucket.key {
-        case .low:
-            return Texts_Common.lowStatistics
-        case .inRange:
-            return Texts_Common.inRangeStatistics
-        case .tightRange:
-            return Texts_Common.inTightRangeStatistics
-        case .high:
-            return Texts_Common.highStatistics
-        default:
-            return bucket.title(language: .english)
+    /// A limit without an empty decimal: 3.9, 10.
+    private func limit(_ mgDl: Double) -> String {
+        let text = GlucoseReportFormatting.axisGlucose(mgDl, usesMgDl: analytics.usesMgDl)
+        guard !analytics.usesMgDl, text.count > 2, text.hasSuffix("0") else { return text }
+        return String(text.dropLast(2))
+    }
+}
+
+/// The zones side by side, low on the left; a zone with any time keeps a visible sliver.
+private struct StatisticsZoneBar: View {
+    let zones: [(percentage: Double, color: Color)]
+
+    var body: some View {
+        let shown = zones.filter { $0.percentage > 0 }
+        GeometryReader { geometry in
+            let gap: CGFloat = 2
+            let width = max(0, geometry.size.width - gap * CGFloat(max(0, shown.count - 1)))
+            let slivers = shown.map { max(3, width * CGFloat($0.percentage / 100)) }
+            let scale = width / max(1, slivers.reduce(0, +))
+            HStack(spacing: gap) {
+                ForEach(shown.indices, id: \.self) { index in
+                    Rectangle()
+                        .fill(shown[index].color)
+                        .frame(width: slivers[index] * scale)
+                }
+            }
         }
+        .background(shown.isEmpty ? Color(.tertiarySystemFill) : Color.clear)
+        .clipShape(Capsule())
     }
 }
 
@@ -2346,6 +2561,7 @@ private struct StatisticsDailyPatternCard: View {
 private struct StatisticsChartSource {
     let coreDataManager: CoreDataManager
     let nightscoutSyncManager: NightscoutSyncManager
+    let statisticsManager: StatisticsManager
     let refreshRevision: Int
 }
 
@@ -2549,57 +2765,326 @@ private struct StatisticsHeatSquare: View {
     }
 }
 
-/// One day of the calendar: its ranges, average, lowest and highest value, and its chart.
+/// A day to show in a sheet.
+private struct StatisticsOpenedDay: Identifiable {
+    let date: Date
+    var id: Date { date }
+}
+
+private extension View {
+    func statisticsDaySheet(_ day: Binding<StatisticsOpenedDay?>, episodes: [GlucoseReportEpisode], source: StatisticsChartSource) -> some View {
+        // A blood glucose check entered in the day's list may be offered as a calibration, once no sheet is in the way.
+        sheet(item: day, onDismiss: { NotificationCenter.default.post(name: .journalCalibrationCandidateAvailable, object: nil) }) { opened in
+            StatisticsDaySheet(day: opened.date, periodEpisodes: episodes, source: source)
+        }
+    }
+}
+
+/// One day: its ranges and values, the curve with food and doses under it, its episodes and totals. The arrows and a
+/// swipe go to the next day.
 private struct StatisticsDaySheet: View {
-    let day: GlucoseReportDailySummary
-    let usesMgDl: Bool
+    /// The episodes of the period on the screen behind. They are whole where the day alone would cut them at midnight.
+    let periodEpisodes: [GlucoseReportEpisode]
     let source: StatisticsChartSource
+    @State private var day: Date
+    @State private var analytics: GlucoseReportAnalytics?
+    @State private var selected: GlucoseReportEpisode?
+    @State private var carbs: [StatisticsMeal] = []
+    @StateObject private var entries: TreatmentsViewModel
     @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .largeTitle) private var percentSize: CGFloat = 48
+
+    init(day: Date, periodEpisodes: [GlucoseReportEpisode], source: StatisticsChartSource) {
+        self.periodEpisodes = periodEpisodes
+        self.source = source
+        _day = State(initialValue: Calendar.current.startOfDay(for: day))
+        _entries = StateObject(wrappedValue: TreatmentsViewModel(coreDataManager: source.coreDataManager, day: day))
+    }
+
+    private var usesMgDl: Bool { UserDefaults.standard.bloodGlucoseUnitIsMgDl }
+    private var interval: DateInterval { DayGlucoseCurve.interval(of: day) }
+
+    /// The day's episodes, newest first.
+    private var episodes: [GlucoseReportEpisode] {
+        let interval = interval
+        let ofPeriod = periodEpisodes.filter { $0.start < interval.end && $0.end > interval.start }
+        return (ofPeriod.isEmpty ? analytics?.episodes ?? [] : ofPeriod).sorted { $0.start > $1.start }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 10) {
-                    StatisticsSection(title: Texts_Common.statisticsTimeInRange, detail: "TIR") {
-                        StatisticsRangeCard(
-                            buckets: GlucoseReportRangeDistribution(veryLow: 0, low: day.lowPercentage, target: day.targetPercentage, high: day.highPercentage, veryHigh: 0)
-                                .timeInRangeBuckets(usesMgDl: usesMgDl, totalMinutes: day.measuredMinutes),
-                            timeNote: String(format: Texts_Common.statisticsReadingsCover, StatisticsDuration.text(minutes: day.measuredMinutes))
-                        )
+                    DayNavigator(day: $day)
+                    summaryCard
+                    chartCard
+                    if !episodes.isEmpty { episodesCard }
+                    if entries.dayTotals != TreatmentTotals() { totalsCard }
+                    NavigationLink {
+                        StatisticsDayEntriesView(coreDataManager: source.coreDataManager, day: day)
+                    } label: {
+                        Label(Texts_Common.statisticsDayEntries, systemImage: "list.bullet.rectangle")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
                     }
-                    StatisticsCard {
-                        HStack(alignment: .top) {
-                            column(Texts_Common.averageStatistics, day.averageMgDl)
-                            column(Texts_Common.statisticsMinimum, day.minimumMgDl)
-                            column(Texts_Common.statisticsMaximum, day.maximumMgDl)
-                        }
-                    }
-                    StatisticsDayChartSection(day: day.date, source: source)
                 }
                 .padding(16)
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
-            .navigationTitle(day.date.formatted(.dateTime.weekday(.abbreviated).day().month(.wide)))
+            .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
+                // Sideways only, so that scrolling does not change the day.
+                guard abs(value.translation.width) > 80, abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
+                move(by: value.translation.width < 0 ? 1 : -1)
+            })
+            // On the root of the stack, so that it also runs on the way back from the day's list.
+            .task(id: "\(day.timeIntervalSince1970)-\(source.refreshRevision)") { await load() }
+            .navigationTitle(Texts_Common.statisticsDayTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(Texts_Common.Ok) { dismiss() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(Texts_Common.close)
                 }
             }
         }
     }
 
-    private func column(_ title: String, _ mgDl: Double) -> some View {
-        VStack(spacing: 2) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(Color(.colorSecondary))
-            Text(GlucoseReportFormatting.glucose(mgDl, usesMgDl: usesMgDl))
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(Color(.colorPrimary))
-                .monospacedDigit()
+    private func move(by days: Int) {
+        guard let other = Calendar.current.date(byAdding: .day, value: days, to: day), other <= Date() else { return }
+        day = Calendar.current.startOfDay(for: other)
+    }
+
+    @MainActor private func load() async {
+        let requested = day
+        selected = nil
+        if entries.selectedDate != requested {
+            analytics = nil
+            entries.selectedDateChanged(requested)
+        } else {
+            entries.reloadTreatments()
         }
-        .frame(maxWidth: .infinity)
+        var configuration = GlucoseReportConfiguration(
+            patientName: "", patientID: "", period: .seven, aidPeriod: .notIncluded,
+            paperSize: UserDefaults.standard.reportPaperSize, language: UserDefaults.standard.reportLanguage)
+        configuration.window = GlucoseReportWindow.days(from: requested, to: requested, now: Date())
+        let result = await source.statisticsManager.reportAnalytics(for: configuration)
+        let interval = DayGlucoseCurve.interval(of: requested)
+        let eaten = await StatisticsMealLoader.carbs(from: interval.start, to: interval.end, coreDataManager: source.coreDataManager)
+        guard !Task.isCancelled, day == requested else { return }
+        analytics = result
+        carbs = eaten
+    }
+
+    // MARK: cards
+
+    private var summaryCard: some View {
+        StatisticsCard {
+            if let analytics, analytics.hasData, let summary = analytics.dailySummaries.last {
+                let zones = analytics.rangeDistribution.zones(totalMinutes: summary.measuredMinutes, splitsEnds: true)
+                HStack(alignment: .center, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        Text("\(zones[2].percent)")
+                            .font(.system(size: percentSize, weight: .semibold))
+                        Text("%")
+                            .font(.title3.weight(.semibold))
+                    }
+                    .foregroundStyle(ConstantsAppColors.statisticsInRange)
+                    .layoutPriority(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Texts_Common.statisticsDayInRange)
+                        Text(StatisticsDuration.text(minutes: zones[2].minutes))
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorSecondary))
+                    Spacer(minLength: 4)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        HStack(alignment: .top, spacing: 12) {
+                            column(Texts_Common.statisticsMinimum, summary.minimumMgDl)
+                            column(Texts_Common.averageStatistics, summary.averageMgDl)
+                            column(Texts_Common.statisticsMaximum, summary.maximumMgDl)
+                        }
+                        // Once for the three; VoiceOver reads it with each.
+                        Text(usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
+                            .font(.caption2)
+                            .foregroundStyle(Color(.colorSecondary))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                StatisticsZoneBar(zones: zip(zones, Self.colors).map { ($0.percentage, $1) })
+                    .frame(height: 12)
+                    .accessibilityHidden(true)
+                Text(Self.zoneText(zones))
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorSecondary))
+            } else if analytics == nil {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 60)
+            } else {
+                Text(Texts_Common.statisticsDayEmpty)
+                    .foregroundStyle(Color(.colorSecondary))
+            }
+        }
+    }
+
+    private static var colors: [Color] {
+        [ConstantsAppColors.urgent, ConstantsAppColors.statisticsLow, ConstantsAppColors.statisticsInRange, ConstantsAppColors.statisticsHigh, ConstantsAppColors.urgent]
+    }
+
+    /// "high 12%, very high 3%, low 0%"; the very high and the very low only when there was any.
+    private static func zoneText(_ zones: [GlucoseReportZone]) -> String {
+        var parts = [Texts_Common.highStatistics + " " + zones[3].percentText]
+        if zones[4].percentage > 0 { parts.append(Texts_Common.statisticsVeryHigh + " " + zones[4].percentText) }
+        parts.append(Texts_Common.lowStatistics + " " + zones[1].percentText)
+        if zones[0].percentage > 0 { parts.append(Texts_Common.statisticsVeryLow + " " + zones[0].percentText) }
+        return parts.map { $0.lowercased() }.joined(separator: ", ")
+    }
+
+    private func column(_ title: String, _ mgDl: Double) -> some View {
+        let isVeryLow = mgDl < GlucoseReportClinicalConstants.veryLowMgDl
+        let isSevere = isVeryLow || mgDl > GlucoseReportClinicalConstants.veryHighMgDl
+        return VStack(spacing: 2) {
+            HStack(spacing: 3) {
+                if isSevere {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                        .accessibilityLabel(isVeryLow ? Texts_Common.statisticsVeryLow : Texts_Common.statisticsVeryHigh)
+                }
+                Text(GlucoseReportFormatting.axisGlucose(mgDl, usesMgDl: usesMgDl))
+                    .font(.headline)
+                    .accessibilityLabel(StatisticsEpisodeText.glucose(mgDl, usesMgDl: usesMgDl))
+            }
+            .foregroundStyle(isSevere ? ConstantsAppColors.urgent : Color(.colorPrimary))
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(Color(.colorSecondary))
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var chartCard: some View {
+        StatisticsCard {
+            VStack(spacing: 6) {
+                DayGlucoseCurve(points: entries.dayGlucose, interval: interval, cursor: cursor,
+                                highlights: (selected.map { [$0] } ?? episodes).map { DateInterval(start: $0.start, end: max($0.start, $0.end)) },
+                                showsLimits: true)
+                    .frame(height: 200)
+                VStack(spacing: 6) {
+                    StatisticsDayMarksRow(marks: marks, interval: interval)
+                    DayHourLabels()
+                }
+                .padding(.trailing, DayGlucoseCurve.limitsWidth)
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var marks: [StatisticsDayMark] {
+        StatisticsDayMark.make(entries.dayMarks.compactMap { entry in
+            switch entry.treatmentType {
+            case .Carbs: return (date: entry.date, carbs: entry.rawValue, bolus: 0)
+            // A loop's many small doses would hide the meals; they are in the totals.
+            case .Insulin where !entry.isSmallBolus: return (date: entry.date, carbs: 0, bolus: entry.rawValue)
+            default: return nil
+            }
+        })
+    }
+
+    /// The lowest or highest reading of the chosen episode.
+    private var cursor: DayGlucosePoint? {
+        guard let selected else { return nil }
+        let points = entries.dayGlucose.filter { $0.date >= selected.start && $0.date <= selected.end }
+        return selected.kind == .low ? points.min { $0.mgDl < $1.mgDl } : points.max { $0.mgDl < $1.mgDl }
+    }
+
+    private var episodesCard: some View {
+        StatisticsSection(title: Texts_Common.statisticsDayEpisodes, detail: String(episodes.count)) {
+            StatisticsCard {
+                ForEach(episodes) { episode in
+                    if episode.id != episodes.first?.id { Divider() }
+                    Button { selected = selected == episode ? nil : episode } label: {
+                        StatisticsEpisodeRow(episode: episode, meal: StatisticsMeal.before(episode, carbs: carbs), usesMgDl: usesMgDl)
+                            .opacity(selected == nil || selected == episode ? 1 : 0.5)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var totalsCard: some View {
+        StatisticsSection(title: Texts_Common.statisticsDayTotals) {
+            StatisticsCard {
+                HStack(alignment: .top, spacing: 8) {
+                    total(entries.dayTotals.carbs, Texts_TreatmentsView.carbsUnit, Texts_Common.statisticsDayCarbs, ThemeColor.carbsOnBoard)
+                    total(entries.dayTotals.bolus, Texts_TreatmentsView.insulinUnit, Texts_Common.statisticsDayBoluses, ThemeColor.insulinOnBoard)
+                    total(entries.dayTotals.basal, Texts_TreatmentsView.insulinUnit, Texts_Common.statisticsDayBasal, ConstantsGlucoseChart.basalInjectionTreatmentColor)
+                }
+            }
+        }
+    }
+
+    private func total(_ value: Double, _ unit: String, _ title: String, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(TreatmentTotals.amount(value) + " " + unit)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(color)
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(Color(.colorSecondary))
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Meals and boluses at their time, with the amounts, under the day's curve.
+private struct StatisticsDayMarksRow: View {
+    let marks: [StatisticsDayMark]
+    let interval: DateInterval
+
+    var body: some View {
+        GeometryReader { geometry in
+            ForEach(marks) { mark in
+                VStack(spacing: 1) {
+                    Image(systemName: "arrowtriangle.up.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(mark.carbs > 0 ? ThemeColor.carbsOnBoard : ThemeColor.insulinOnBoard)
+                    if mark.carbs > 0 {
+                        Text(TreatmentTotals.amount(mark.carbs) + " " + Texts_TreatmentsView.carbsUnit)
+                            .foregroundStyle(ThemeColor.carbsOnBoard)
+                    }
+                    if mark.bolus > 0 {
+                        Text(TreatmentTotals.amount(mark.bolus) + " " + Texts_TreatmentsView.insulinUnit)
+                            .foregroundStyle(ThemeColor.insulinOnBoard)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 10, weight: .medium))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(height: geometry.size.height, alignment: .top)
+                .position(x: min(max(geometry.size.width * interval.fraction(of: mark.date), 18), max(18, geometry.size.width - 18)),
+                          y: geometry.size.height / 2)
+            }
+        }
+        .frame(height: marks.isEmpty ? 0 : 40)
+    }
+}
+
+/// The Treatments screen on the day of the sheet.
+private struct StatisticsDayEntriesView: View {
+    let coreDataManager: CoreDataManager
+    let day: Date
+    @StateObject private var novoPenDevices = NovoPenDevicesModel()
+
+    var body: some View {
+        TreatmentsView(coreDataManager: coreDataManager, novoPenDevices: novoPenDevices, day: day)
     }
 }
 
@@ -2679,6 +3164,7 @@ private struct StatisticsDayChart: View {
     }
 }
 
+/// A titled card. The cards inside it draw no background of their own.
 private struct StatisticsSection<Content: View>: View {
     let title: String
     let detail: String?
@@ -2691,49 +3177,63 @@ private struct StatisticsSection<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
-                    .font(.system(size: ConstantsStatistics.chartAxisLabelFontSize + 5, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(Color(.colorPrimary))
 
                 Spacer()
 
                 if let detail {
                     Text(detail)
-                        .font(.system(size: ConstantsStatistics.chartAxisLabelFontSize + 2, weight: .semibold))
+                        .font(.subheadline)
                         .foregroundStyle(Color(.colorSecondary))
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, 10)
 
             content
+                .environment(\.isInStatisticsSection, true)
         }
+        .statisticsCardBackground()
+    }
+}
+
+private struct StatisticsSectionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var isInStatisticsSection: Bool {
+        get { self[StatisticsSectionKey.self] }
+        set { self[StatisticsSectionKey.self] = newValue }
+    }
+}
+
+private extension View {
+    func statisticsCardBackground() -> some View {
+        padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }
 
 private struct StatisticsCard<Content: View>: View {
-    let title: String?
     @ViewBuilder let content: Content
+    @Environment(\.isInStatisticsSection) private var isInSection
 
-    init(title: String? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title
+    init(@ViewBuilder content: () -> Content) {
         self.content = content()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let title {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color(.colorPrimary))
-            }
-            content
+        let stack = VStack(alignment: .leading, spacing: 12) { content }
+        if isInSection {
+            stack.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            stack.statisticsCardBackground()
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -2753,6 +3253,6 @@ private struct StatisticsEmptyStateView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, minHeight: 220)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }

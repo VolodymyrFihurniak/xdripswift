@@ -116,6 +116,98 @@ final class TimeScheduleViewModel: ObservableObject {
     }
 }
 
+/// A day from midnight to midnight with the hours a schedule is on. The edges can be dragged.
+struct DayScheduleStrip: View {
+    let timeSchedule: TimeSchedule
+
+    /// Minutes at which the schedule changes. It is on from midnight to the first one.
+    @State private var entries: [Int] = []
+
+    /// Dragged edges stop at these steps and keep one of them from their neighbours.
+    private static let step = 5
+    private static let day = 24 * 60
+
+    /// The place an edge may take between its neighbours.
+    static func moved(_ entries: [Int], index: Int, to minute: Int) -> Int {
+        let lower = (index == 0 ? 0 : entries[index - 1]) + 1
+        let upper = (index == entries.count - 1 ? day : entries[index + 1]) - 1
+        let rounded = Int((Double(minute) / Double(step)).rounded()) * step
+        return min(max(rounded, lower), max(upper, lower))
+    }
+
+    /// The parts of the day when the schedule is on.
+    static func ranges(_ entries: [Int]) -> [Range<Int>] {
+        let edges = [0] + entries.map { min(max($0, 0), day) } + [day]
+        return stride(from: 0, to: edges.count - 1, by: 2).compactMap { edges[$0] < edges[$0 + 1] ? edges[$0] ..< edges[$0 + 1] : nil }
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            GeometryReader { geometry in
+                let width = geometry.size.width - 24
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(ConstantsAppColors.tertiaryText.opacity(0.25))
+                        .frame(height: 12)
+                        .padding(.horizontal, 12)
+                    ForEach(Self.ranges(entries), id: \.lowerBound) { range in
+                        Capsule()
+                            .fill(ConstantsAppColors.accent)
+                            .frame(width: max(width * CGFloat(range.count) / CGFloat(Self.day), 3), height: 12)
+                            .offset(x: 12 + width * CGFloat(range.lowerBound) / CGFloat(Self.day))
+                    }
+                    ForEach(entries.indices, id: \.self) { index in
+                        Circle()
+                            .fill(Color.white)
+                            .overlay(Circle().strokeBorder(ConstantsAppColors.accent, lineWidth: 3))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle().inset(by: -10))
+                            .offset(x: width * CGFloat(entries[index]) / CGFloat(Self.day))
+                            .highPriorityGesture(
+                                DragGesture(minimumDistance: 1, coordinateSpace: .named("dayStrip"))
+                                    .onChanged { value in
+                                        let minute = Int((value.location.x - 12) / max(width, 1) * CGFloat(Self.day))
+                                        entries[index] = Self.moved(entries, index: index, to: minute)
+                                    }
+                                    .onEnded { _ in timeSchedule.storeSchedule(schedule: entries) }
+                            )
+                            .accessibilityElement()
+                            .accessibilityLabel(index % 2 == 0 ? Texts_Common.off : Texts_Common.on)
+                            .accessibilityValue(entries[index].convertMinutesToTimeAsString())
+                            .accessibilityAdjustableAction { direction in
+                                let change = direction == .increment ? 15 : -15
+                                entries[index] = Self.moved(entries, index: index, to: entries[index] + change)
+                                timeSchedule.storeSchedule(schedule: entries)
+                            }
+                    }
+                }
+                .frame(maxHeight: .infinity)
+                .coordinateSpace(name: "dayStrip")
+            }
+            .frame(height: 34)
+            HStack {
+                ForEach([0, 6, 12, 18, 24], id: \.self) { hour in
+                    Text("\(hour):00")
+                    if hour != 24 { Spacer(minLength: 0) }
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(ConstantsAppColors.secondaryText)
+            .accessibilityHidden(true)
+            Text(entries.isEmpty
+                 ? SettingsPageTexts.text("schedule.allDay", "All day. Add the times when it switches below.")
+                 : Self.ranges(entries).map { $0.lowerBound.convertMinutesToTimeAsString() + "–" + ($0.upperBound % Self.day).convertMinutesToTimeAsString() }
+                    .joined(separator: ", "))
+                .font(.footnote)
+                .foregroundStyle(ConstantsAppColors.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 2)
+        }
+        .padding(.vertical, 4)
+        .onAppear { entries = timeSchedule.getSchedule() }
+    }
+}
+
 struct TimeScheduleDeleteConfirmation: Identifiable {
     let id = UUID()
     let index: Int

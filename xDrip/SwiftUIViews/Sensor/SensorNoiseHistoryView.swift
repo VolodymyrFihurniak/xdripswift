@@ -24,14 +24,18 @@ struct SensorNoiseHistoryView: View {
     private let sensorStartDate: Date
     private let isMgDl: Bool
     private let currentMeasurementsDetail: String?
+    /// Stores a new sensitivity for this screen's parent too.
+    private let sensitivityChanged: (SensorNoiseSensitivity) -> Void
 
     init(
         sensorID: String,
         sensorStartDate: Date,
         sensorNoiseManager: SensorNoiseManager,
         isMgDl: Bool,
-        currentMeasurementsDetail: String? = nil
+        currentMeasurementsDetail: String? = nil,
+        sensitivityChanged: @escaping (SensorNoiseSensitivity) -> Void
     ) {
+        self.sensitivityChanged = sensitivityChanged
         self.sensorID = sensorID
         self.sensorStartDate = sensorStartDate
         self.isMgDl = isMgDl
@@ -56,61 +60,71 @@ struct SensorNoiseHistoryView: View {
     // MARK: - view
 
     var body: some View {
-        GeometryReader { geometry in
-            List {
-                if let snapshot = viewModel.snapshot {
+        List {
+            if let snapshot = viewModel.snapshot {
+                let ranges = SensorNoiseHistoryRange.availableRanges(sensorStartDate: snapshot.sensorStartDate, sensorEndDate: snapshot.sensorEndDate)
+                // The picker hides ranges that are not useful for the current sensor age. If the old state
+                // points at a hidden range, use the widest currently available range until the user picks another one.
+                let range = ranges.contains(selectedRange) ? selectedRange : (ranges.last ?? .day)
+
+                Section {
+                    stateCard(snapshot: snapshot)
+                }
+
+                if ranges.count > 1 {
                     Section {
-                        currentStateRow(snapshot: snapshot)
-
-                        SensorNoiseGaugeRow(
-                            title: Texts_HomeView.sensorManagementNoiseShortTerm,
-                            noiseInMgDl: snapshot.shortTermNoise,
-                            coverage: snapshot.shortTermCoverage,
-                            isMgDl: isMgDl,
-                            sensitivity: sensorNoiseSensitivity
-                        )
-
-                        SensorNoiseGaugeRow(
-                            title: Texts_HomeView.sensorManagementNoiseLongTerm,
-                            noiseInMgDl: snapshot.longTermNoise,
-                            coverage: snapshot.longTermCoverage,
-                            isMgDl: isMgDl,
-                            sensitivity: sensorNoiseSensitivity
-                        )
-
-                        SensorNoiseGaugeRow(
-                            title: Texts_HomeView.sensorManagementNoisePersistent,
-                            noiseInMgDl: snapshot.persistentNoise,
-                            coverage: snapshot.persistentCoverage,
-                            isMgDl: isMgDl,
-                            sensitivity: sensorNoiseSensitivity
-                        )
-                    } header: {
-                        Text(Texts_HomeView.sensorNoiseHistoryCurrentTitle)
+                        rangePicker(ranges, selected: range, snapshot: snapshot)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
                     }
+                }
 
-                    Section {
-                        noiseHistoryChart(
-                            snapshot: snapshot,
-                            chartHeight: max(110, (geometry.size.height - 430) * 0.55)
-                        )
-                        .listRowInsets(EdgeInsets(top: 14, leading: 12, bottom: 16, trailing: 12))
-                    } header: {
-                        Text(Texts_HomeView.sensorNoiseHistoryChartTitle)
-                    } footer: {
-                        Text(Texts_HomeView.sensorNoiseHistoryFooter)
+                Section {
+                    noiseHistoryChart(snapshot: snapshot, range: range)
+                        .padding(.vertical, 6)
+                }
+
+                Section {
+                    HStack(alignment: .top, spacing: 12) {
+                        average(snapshot.shortTermNoise, title: Texts_HomeView.sensorNoiseHistoryShortCompact)
+                        average(snapshot.longTermNoise, title: Texts_HomeView.sensorNoiseHistoryLongCompact)
+                        average(snapshot.persistentNoise, title: Texts_HomeView.sensorNoiseHistoryPersistentCompact)
                     }
-                } else {
-                    Section {
-                        ProgressView(Texts_HomeView.sensorNoiseHistoryLoading)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 28)
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("\(Texts_HomeView.noiseAverages), \(unit)")
+                        .font(.headline)
+                        .foregroundStyle(Color(.colorPrimary))
+                        .textCase(nil)
+                } footer: {
+                    Text(Texts_HomeView.noiseFooter)
+                }
+
+                Section {
+                    NavigationLink {
+                        SensorNoiseSensitivitySelectionView(selectedSensitivity: sensorNoiseSensitivity) { sensitivity in
+                            sensorNoiseSensitivity = sensitivity
+                            sensitivityChanged(sensitivity)
+                        }
+                    } label: {
+                        LabeledContent {
+                            Text(sensorNoiseSensitivity.description)
+                        } label: {
+                            Text(Texts_SettingsView.sensorNoiseSensitivity)
+                        }
                     }
+                }
+            } else {
+                Section {
+                    ProgressView(Texts_HomeView.sensorNoiseHistoryLoading)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 28)
                 }
             }
         }
-        .navigationTitle(Texts_HomeView.sensorNoiseHistoryTitle)
-        .navigationBarTitleDisplayMode(.inline)
+        .listSectionSpacing(14)
+        .navigationTitle(Texts_HomeView.sensorManagementNoiseTitle)
+        .navigationBarTitleDisplayMode(.large)
         .onlineHelp(.sensorNoise)
         .onAppear {
             viewModel.load()
@@ -127,30 +141,55 @@ struct SensorNoiseHistoryView: View {
 
     // MARK: - current measurements
 
-    private func currentStateRow(snapshot: SensorNoiseHistorySnapshot) -> some View {
+    /// The word, what it means and the number behind it.
+    private func stateCard(snapshot: SensorNoiseHistorySnapshot) -> some View {
         let state = displayState(snapshot: snapshot)
-
-        return HStack(spacing: 10) {
-            SensorNoiseIndicatorView(
-                color: state.displayColor,
-                size: 22
-            )
-            .accessibilityHidden(true)
-
-            Text(state.localizedTitle)
-                .font(.body)
+        return HStack(spacing: 14) {
+            Image(systemName: "waveform.path.ecg")
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(state.displayColor)
-
-            Spacer()
-
-            if let currentMeasurementsDetail {
-                Text(currentMeasurementsDetail)
-                    .foregroundStyle(Color(.colorSecondary))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+                .frame(width: 50, height: 50)
+                .background(state.displayColor.opacity(0.2), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(state.localizedTitle)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(state.displayColor)
+                Text(state.meaning)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(.colorPrimary))
+                if let noise = snapshot.shortTermNoise {
+                    Text(String(format: Texts_HomeView.noiseLastHalfHourFormat, displayNoiseValue(noise) + " " + unit))
+                        .font(.footnote)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
+                if let currentMeasurementsDetail {
+                    Text(currentMeasurementsDetail)
+                        .font(.footnote)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var unit: String { isMgDl ? Texts_Common.mgdl : Texts_Common.mmol }
+
+    private func average(_ noise: Double?, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(noise.map(displayNoiseValue) ?? "–")
+                .font(.title2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(noise.map { ConstantsSensorNoise.state(for: $0, sensitivity: sensorNoiseSensitivity).displayColor } ?? Color(.colorSecondary))
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(Color(.colorSecondary))
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     /// Keeps the local display state aligned with the persisted app-wide setting.
@@ -169,286 +208,121 @@ struct SensorNoiseHistoryView: View {
 
     // MARK: - history chart
 
-    /// Builds the selected range and falls back to its newest point until the user touches the chart.
-    private func noiseHistoryChart(snapshot: SensorNoiseHistorySnapshot, chartHeight: CGFloat) -> some View {
-        let availableRanges = SensorNoiseHistoryRange.availableRanges(sensorStartDate: snapshot.sensorStartDate, sensorEndDate: snapshot.sensorEndDate)
-        // The picker hides ranges that are not useful for the current sensor age. If the old state
-        // points at a hidden range, use the widest currently available range until the user picks another one.
-        let effectiveRange = availableRanges.contains(selectedRange) ? selectedRange : (availableRanges.last ?? .day)
-        let chartData = SensorNoiseChartData(
-            snapshot: snapshot,
-            range: effectiveRange,
-            isMgDl: isMgDl
-        )
-        let displayedPoint = selectedPoint ?? chartData.points.last
-
-        return VStack(alignment: .leading, spacing: 14) {
-            if let displayedPoint {
-                Text(displayedPoint.timeStamp.formatted(date: .abbreviated, time: .shortened))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(Color(.colorSecondary))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 6) {
-                    noiseValuePill(
-                        label: Texts_HomeView.sensorNoiseHistoryShortCompact,
-                        value: displayedPoint.shortTermNoise
-                    )
-                    noiseValuePill(
-                        label: Texts_HomeView.sensorNoiseHistoryLongCompact,
-                        value: displayedPoint.longTermNoise
-                    )
-                    noiseValuePill(
-                        label: Texts_HomeView.sensorNoiseHistoryPersistentCompact,
-                        value: displayedPoint.persistentNoise
-                    )
-                }
+    private func rangePicker(_ ranges: [SensorNoiseHistoryRange], selected: SensorNoiseHistoryRange, snapshot: SensorNoiseHistorySnapshot) -> some View {
+        Picker(Texts_HomeView.sensorNoiseHistoryRangeTitle, selection: Binding(get: { selected }, set: { selectedRange = $0 })) {
+            ForEach(ranges) { range in
+                Text(range.localizedTitle(sensorStartDate: snapshot.sensorStartDate, sensorEndDate: snapshot.sensorEndDate)).tag(range)
             }
+        }
+        .pickerStyle(.segmented)
+    }
 
-            Group {
-                if chartData.points.isEmpty {
-                    VStack(spacing: 9) {
-                        if viewModel.isBuildingHistory {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "waveform.path.ecg.rectangle")
-                                .font(.system(size: 26, weight: .medium))
-                                .foregroundStyle(Color(.systemGray))
-                        }
+    /// The noise of the preceding half hour at each moment, over the zones of the chosen sensitivity.
+    private func noiseHistoryChart(snapshot: SensorNoiseHistorySnapshot, range: SensorNoiseHistoryRange) -> some View {
+        let chartData = SensorNoiseChartData(snapshot: snapshot, range: range, isMgDl: isMgDl, sensitivity: sensorNoiseSensitivity)
 
-                        Text(
-                            viewModel.isBuildingHistory
-                                ? Texts_HomeView.sensorNoiseHistoryLoading
-                                : Texts_HomeView.sensorNoiseHistoryNoDataTitle
-                        )
+        return VStack(alignment: .leading, spacing: 10) {
+            if chartData.points.isEmpty {
+                VStack(spacing: 9) {
+                    if viewModel.isBuildingHistory {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "waveform.path.ecg.rectangle")
+                            .font(.system(size: 26, weight: .medium))
+                            .foregroundStyle(Color(.systemGray))
+                    }
+
+                    Text(viewModel.isBuildingHistory ? Texts_HomeView.sensorNoiseHistoryLoading : Texts_HomeView.sensorNoiseHistoryNoDataTitle)
                         .font(.subheadline)
                         .fontWeight(.semibold)
 
-                        Text(Texts_HomeView.sensorNoiseHistoryNoDataMessage)
-                            .font(.caption)
-                            .foregroundStyle(Color(.colorSecondary))
-                            .multilineTextAlignment(.center)
+                    Text(Texts_HomeView.sensorNoiseHistoryNoDataMessage)
+                        .font(.caption)
+                        .foregroundStyle(Color(.colorSecondary))
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 220)
+            } else {
+                chart(chartData: chartData)
+                // The finger's moment replaces the explanation of the line.
+                Text(selectedPoint.map(selectedText) ?? Texts_HomeView.noiseLineCaption)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(selectedPoint == nil ? Color(.colorSecondary) : Color(.colorPrimary))
+            }
+        }
+    }
+
+    /// "31 Dec 2026 at 07:50 · 0.35 mmol/L".
+    private func selectedText(_ point: SensorNoiseHistoryPoint) -> String {
+        let noise = point.shortTermNoise.map { displayNoiseValue($0) + " " + unit } ?? Texts_Common.notAvailable
+        return point.timeStamp.formatted(date: .abbreviated, time: .shortened) + " · " + noise
+    }
+
+    private func chart(chartData: SensorNoiseChartData) -> some View {
+        // Without a finger on the chart, the newest value.
+        let marked = selectedPoint ?? chartData.points.last
+        return Chart {
+            ForEach(chartData.zones) { zone in
+                RectangleMark(
+                    xStart: .value("Start", chartData.domain.lowerBound),
+                    xEnd: .value("End", chartData.domain.upperBound),
+                    yStart: .value("Zone start", zone.start),
+                    yEnd: .value("Zone end", zone.end)
+                )
+                .foregroundStyle(zone.state.displayColor.opacity(0.18))
+                .annotation(position: .overlay, alignment: .bottomLeading) {
+                    Text(zone.state.localizedTitle.lowercased())
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(zone.state.displayColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                }
+                .accessibilityHidden(true)
+            }
+
+            ForEach(chartData.segments) { segment in
+                LineMark(x: .value("Time", segment.startDate), y: .value("Noise", segment.startValue), series: .value("Segment", segment.id))
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(segment.isFlatline ? ConstantsAppColors.urgent : ThemeColor.ink)
+
+                LineMark(x: .value("Time", segment.endDate), y: .value("Noise", segment.endValue), series: .value("Segment", segment.id))
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(segment.isFlatline ? ConstantsAppColors.urgent : ThemeColor.ink)
+            }
+
+            if selectedPoint == nil, let peak = chartData.peak, let noise = peak.shortTermNoise {
+                PointMark(x: .value("Time", peak.timeStamp), y: .value("Noise", chartData.displayValue(noise)))
+                    .symbolSize(60)
+                    .foregroundStyle(ConstantsSensorNoise.state(for: noise, sensitivity: sensorNoiseSensitivity).displayColor)
+                    .annotation(position: .top, spacing: 2, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                        Text(String(format: Texts_HomeView.noisePeakFormat, chartData.peakTimeText(peak.timeStamp)))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color(.colorPrimary))
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: chartHeight)
-                } else {
-                    chart(
-                        chartData: chartData,
-                        displayedPoint: displayedPoint,
-                        chartHeight: chartHeight
-                    )
-                }
             }
 
-            Picker(
-                Texts_HomeView.sensorNoiseHistoryRangeTitle,
-                selection: Binding(
-                    get: { effectiveRange },
-                    set: { selectedRange = $0 }
-                )
-            ) {
-                ForEach(availableRanges) { range in
-                    Text(range.localizedTitle(sensorStartDate: snapshot.sensorStartDate, sensorEndDate: snapshot.sensorEndDate)).tag(range)
-                }
-            }
-            .pickerStyle(.segmented)
-        }
-    }
-
-    private func noiseValuePill(label: String, value: Double?) -> some View {
-        HStack(spacing: 4) {
-            Text(label + ":")
-                .foregroundStyle(Color(.colorSecondary))
-            Text(value.map(displayNoiseValue) ?? "-")
-                .foregroundStyle(
-                    value.map { ConstantsSensorNoise.state(for: $0, sensitivity: sensorNoiseSensitivity).displayColor }
-                        ?? Color(.colorSecondary)
-                )
-        }
-        .font(.subheadline.monospacedDigit())
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(Color(.systemGray6), in: Capsule())
-        .frame(maxWidth: .infinity)
-        .accessibilityLabel(label + " " + (value.map(displayNoiseValue) ?? Texts_Common.notAvailable))
-    }
-
-    /// Draws both noise windows, threshold bands and the currently selected reading.
-    private func chart(
-        chartData: SensorNoiseChartData,
-        displayedPoint: SensorNoiseHistoryPoint?,
-        chartHeight: CGFloat
-    ) -> some View {
-        Chart {
-            RectangleMark(
-                xStart: .value("Start", chartData.domain.lowerBound),
-                xEnd: .value("End", chartData.domain.upperBound),
-                yStart: .value("Low start", 0),
-                yEnd: .value("Low end", chartData.elevatedThreshold)
-            )
-            .foregroundStyle(ConstantsAppColors.normal.opacity(0.08))
-
-            RectangleMark(
-                xStart: .value("Start", chartData.domain.lowerBound),
-                xEnd: .value("End", chartData.domain.upperBound),
-                yStart: .value("Elevated start", chartData.elevatedThreshold),
-                yEnd: .value("Elevated end", chartData.veryHighThreshold)
-            )
-            .foregroundStyle(ConstantsAppColors.warning.opacity(0.09))
-
-            RectangleMark(
-                xStart: .value("Start", chartData.domain.lowerBound),
-                xEnd: .value("End", chartData.domain.upperBound),
-                yStart: .value("Very high start", chartData.veryHighThreshold),
-                yEnd: .value("Very high end", chartData.extremeThreshold)
-            )
-            .foregroundStyle(ConstantsAppColors.caution.opacity(0.10))
-
-            RectangleMark(
-                xStart: .value("Start", chartData.domain.lowerBound),
-                xEnd: .value("End", chartData.domain.upperBound),
-                yStart: .value("Extreme start", chartData.extremeThreshold),
-                yEnd: .value("Extreme end", chartData.yMaximum)
-            )
-            .foregroundStyle(ConstantsAppColors.urgent.opacity(0.10))
-
-            ForEach(chartData.thresholds, id: \.self) { threshold in
-                RuleMark(y: .value("Noise threshold", threshold))
-                    .lineStyle(StrokeStyle(lineWidth: 0.7, dash: [3, 4]))
-                    .foregroundStyle(Color(.systemGray2).opacity(0.35))
-            }
-
-            ForEach(chartData.shortSegments) { segment in
-                LineMark(
-                    x: .value("Time", segment.startDate),
-                    y: .value("Noise", segment.startValue),
-                    series: .value("Segment", segment.id)
-                )
-                .lineStyle(StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
-                .foregroundStyle(segment.color.opacity(chartData.shortLineOpacity))
-
-                LineMark(
-                    x: .value("Time", segment.endDate),
-                    y: .value("Noise", segment.endValue),
-                    series: .value("Segment", segment.id)
-                )
-                .lineStyle(StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
-                .foregroundStyle(segment.color.opacity(chartData.shortLineOpacity))
-            }
-
-            ForEach(chartData.longSegments) { segment in
-                LineMark(
-                    x: .value("Time", segment.startDate),
-                    y: .value("Noise", segment.startValue),
-                    series: .value("Segment", segment.id)
-                )
-                .lineStyle(StrokeStyle(lineWidth: 2.75, lineCap: .round, lineJoin: .round, dash: [7, 4]))
-                .foregroundStyle(segment.color.opacity(chartData.longLineOpacity))
-
-                LineMark(
-                    x: .value("Time", segment.endDate),
-                    y: .value("Noise", segment.endValue),
-                    series: .value("Segment", segment.id)
-                )
-                .lineStyle(StrokeStyle(lineWidth: 2.75, lineCap: .round, lineJoin: .round, dash: [7, 4]))
-                .foregroundStyle(segment.color.opacity(chartData.longLineOpacity))
-            }
-
-            ForEach(chartData.persistentSegments) { segment in
-                LineMark(
-                    x: .value("Time", segment.startDate),
-                    y: .value("Noise", segment.startValue),
-                    series: .value("Segment", segment.id)
-                )
-                .lineStyle(StrokeStyle(lineWidth: 3.25, lineCap: .round, lineJoin: .round, dash: [2, 4]))
-                .foregroundStyle(segment.color.opacity(0.9))
-
-                LineMark(
-                    x: .value("Time", segment.endDate),
-                    y: .value("Noise", segment.endValue),
-                    series: .value("Segment", segment.id)
-                )
-                .lineStyle(StrokeStyle(lineWidth: 3.25, lineCap: .round, lineJoin: .round, dash: [2, 4]))
-                .foregroundStyle(segment.color.opacity(0.9))
-            }
-
-            ForEach(chartData.trendPoints) { point in
-                LineMark(
-                    x: .value("Time", point.date),
-                    y: .value("Trend", point.value)
-                )
-                .lineStyle(StrokeStyle(lineWidth: 3.75, lineCap: .round, lineJoin: .round))
-                .foregroundStyle(Color.cyan)
-            }
-
-            if let displayedPoint {
-                RuleMark(x: .value("Selected time", displayedPoint.timeStamp))
+            if selectedPoint != nil, let marked {
+                RuleMark(x: .value("Time", marked.timeStamp))
                     .lineStyle(StrokeStyle(lineWidth: 1))
                     .foregroundStyle(ThemeColor.ink.opacity(0.65))
-
-                if let shortTermNoise = displayedPoint.shortTermNoise {
-                    PointMark(
-                        x: .value("Selected time", displayedPoint.timeStamp),
-                        y: .value("Short noise", chartData.displayValue(shortTermNoise))
-                    )
-                    .symbolSize(48)
-                    .foregroundStyle(ConstantsSensorNoise.state(for: shortTermNoise, sensitivity: sensorNoiseSensitivity).displayColor)
-                }
-
-                if let longTermNoise = displayedPoint.longTermNoise {
-                    PointMark(
-                        x: .value("Selected time", displayedPoint.timeStamp),
-                        y: .value("Long noise", chartData.displayValue(longTermNoise))
-                    )
-                    .symbolSize(35)
-                    .foregroundStyle(ConstantsSensorNoise.state(for: longTermNoise, sensitivity: sensorNoiseSensitivity).displayColor)
-                }
-
-                if let persistentNoise = displayedPoint.persistentNoise {
-                    PointMark(
-                        x: .value("Selected time", displayedPoint.timeStamp),
-                        y: .value("Persistent noise", chartData.displayValue(persistentNoise))
-                    )
-                    .symbolSize(58)
-                    .foregroundStyle(ConstantsSensorNoise.state(for: persistentNoise, sensitivity: sensorNoiseSensitivity).displayColor)
-                }
+            }
+            if let marked, let noise = marked.shortTermNoise {
+                PointMark(x: .value("Time", marked.timeStamp), y: .value("Noise", chartData.displayValue(noise)))
+                    .symbolSize(60)
+                    .foregroundStyle(ConstantsSensorNoise.state(for: noise, sensitivity: sensorNoiseSensitivity).displayColor)
             }
         }
         .chartXAxis {
             if let xAxisDates = chartData.xAxisDates {
-                AxisMarks(values: xAxisDates) { value in
-                    AxisGridLine()
-                        .foregroundStyle(Color(.systemGray3).opacity(0.18))
-                    AxisTick()
-                        .foregroundStyle(Color(.systemGray2))
-                    AxisValueLabel {
-                        if let date = value.as(Date.self) {
-                            Text(chartData.xAxisLabel(for: date))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(Color(.colorSecondary))
-                        }
-                    }
-                }
+                AxisMarks(values: xAxisDates) { value in timeMark(value, chartData: chartData) }
             } else {
-                AxisMarks(values: .automatic(desiredCount: chartData.xAxisMarkCount)) { value in
-                    AxisGridLine()
-                        .foregroundStyle(Color(.systemGray3).opacity(0.18))
-                    AxisTick()
-                        .foregroundStyle(Color(.systemGray2))
-                    AxisValueLabel {
-                        if let date = value.as(Date.self) {
-                            Text(chartData.xAxisLabel(for: date))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(Color(.colorSecondary))
-                        }
-                    }
-                }
+                AxisMarks(values: .automatic(desiredCount: chartData.xAxisMarkCount)) { value in timeMark(value, chartData: chartData) }
             }
         }
         .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: 5)) { value in
-                AxisGridLine()
-                    .foregroundStyle(Color(.systemGray3).opacity(0.16))
+            AxisMarks(position: .trailing, values: chartData.zones.dropFirst().map(\.start)) { value in
                 AxisValueLabel {
                     if let noise = value.as(Double.self) {
                         Text(chartData.yAxisLabel(for: noise))
@@ -480,9 +354,18 @@ struct SensorNoiseHistoryView: View {
                     )
             }
         }
-        .frame(height: chartHeight)
-        .padding(.top, 2)
+        .frame(height: 220)
         .accessibilityLabel(Texts_HomeView.sensorNoiseHistoryChartAccessibility)
+    }
+
+    private func timeMark(_ value: AxisValue, chartData: SensorNoiseChartData) -> some AxisMark {
+        AxisValueLabel {
+            if let date = value.as(Date.self) {
+                Text(chartData.xAxisLabel(for: date))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color(.colorSecondary))
+            }
+        }
     }
 
     private func displayNoiseValue(_ noiseInMgDl: Double) -> String {
@@ -528,127 +411,6 @@ struct SensorNoiseHistoryView: View {
     }
 }
 
-// MARK: - sensor management summary
-
-/// Compact current noise indicator used by the parent sensor management screen.
-struct SensorNoiseSummaryRow: View {
-    let shortTermNoise: Double?
-    let longTermNoise: Double?
-    let persistentNoise: Double?
-    let state: SensorNoiseState
-    let isMgDl: Bool
-
-    var body: some View {
-        HStack(spacing: 11) {
-            SensorNoiseIndicatorView(
-                color: state.displayColor,
-                size: 26
-            )
-            .accessibilityHidden(true)
-
-            Text(state.localizedTitle)
-                .font(.body)
-                .foregroundStyle(state.displayColor)
-
-            Spacer()
-
-            compactNoiseValues
-        }
-        .padding(.vertical, 3)
-    }
-
-    private var compactNoiseValues: some View {
-        HStack(spacing: 5) {
-            Text(displayValue(shortTermNoise))
-                .foregroundStyle(
-                    shortTermNoise.map { ConstantsSensorNoise.state(for: $0, sensitivity: UserDefaults.standard.sensorNoiseSensitivity).displayColor }
-                        ?? Color(.colorSecondary)
-                )
-            Text("/")
-                .foregroundStyle(Color(.colorSecondary))
-            Text(displayValue(longTermNoise))
-                .foregroundStyle(
-                    longTermNoise.map { ConstantsSensorNoise.state(for: $0, sensitivity: UserDefaults.standard.sensorNoiseSensitivity).displayColor }
-                        ?? Color(.colorSecondary)
-                )
-            Text("/")
-                .foregroundStyle(Color(.colorSecondary))
-            Text(displayValue(persistentNoise))
-                .foregroundStyle(
-                    persistentNoise.map { ConstantsSensorNoise.state(for: $0, sensitivity: UserDefaults.standard.sensorNoiseSensitivity).displayColor }
-                        ?? Color(.colorSecondary)
-                )
-        }
-        .font(.body.monospacedDigit())
-    }
-
-    private func displayValue(_ value: Double?) -> String {
-        value.map(displayValue) ?? "-"
-    }
-
-    private func displayValue(_ value: Double) -> String {
-        let displayValue = value.mgDlToMmol(mgDl: isMgDl)
-        return isMgDl
-            ? displayValue.formatted(.number.precision(.fractionLength(1)))
-            : displayValue.formatted(.number.precision(.fractionLength(2)))
-    }
-}
-
-/// Lower-is-better gauge for one persisted noise window.
-private struct SensorNoiseGaugeRow: View {
-    let title: String
-    let noiseInMgDl: Double?
-    let coverage: Double
-    let isMgDl: Bool
-    let sensitivity: SensorNoiseSensitivity
-
-    private var maximumGaugeValue: Double {
-        ConstantsSensorNoise.extremeNoiseStandardDeviation * 1.25
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(title)
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-
-                Spacer()
-
-                if let noiseInMgDl {
-                    Text(displayValue(noiseInMgDl))
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(ConstantsSensorNoise.state(for: noiseInMgDl, sensitivity: sensitivity).displayColor)
-                } else {
-                    Text(Texts_HomeView.sensorManagementNoiseCollecting)
-                        .font(.caption)
-                        .foregroundStyle(Color(.colorSecondary))
-                }
-            }
-
-            if let noiseInMgDl {
-                Gauge(value: min(max(noiseInMgDl, 0), maximumGaugeValue), in: 0 ... maximumGaugeValue) {
-                    EmptyView()
-                }
-                .gaugeStyle(.accessoryLinear)
-                .tint(ConstantsSensorNoise.state(for: noiseInMgDl, sensitivity: sensitivity).displayColor)
-            } else {
-                ProgressView(value: min(max(coverage, 0), 1))
-                    .tint(Color(.systemGray))
-            }
-        }
-        .padding(.vertical, 3)
-    }
-
-    private func displayValue(_ noiseInMgDl: Double) -> String {
-        let displayNoise = noiseInMgDl.mgDlToMmol(mgDl: isMgDl)
-        let value = isMgDl
-            ? displayNoise.formatted(.number.precision(.fractionLength(1)))
-            : displayNoise.formatted(.number.precision(.fractionLength(2)))
-        return value + " " + (isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
-    }
-}
-
 // MARK: - chart models
 
 private enum SensorNoiseHistoryRange: String, CaseIterable, Identifiable {
@@ -661,19 +423,6 @@ private enum SensorNoiseHistoryRange: String, CaseIterable, Identifiable {
     private static let minimumDistinctRangeDifference: TimeInterval = 60 * 60
 
     var id: String { rawValue }
-
-    var chartOrder: Int {
-        switch self {
-        case .day:
-            return 0
-        case .threeDays:
-            return 1
-        case .week:
-            return 2
-        case .all:
-            return 3
-        }
-    }
 
     var duration: TimeInterval? {
         switch self {
@@ -750,58 +499,45 @@ private enum SensorNoiseHistoryRange: String, CaseIterable, Identifiable {
         // The selector is a chart-width label, so keep it rounded to complete hours. The general
         // Nightscout-style helper can show minutes for short durations, which is too noisy here.
         if days > 0 {
-            return "\(days)d\(hours)h"
+            return "\(days)\(Texts_Common.dayshort) \(hours)\(Texts_Common.hourshort)"
         }
 
-        return "\(max(hours, 1))h"
+        return "\(max(hours, 1))\(Texts_Common.hourshort)"
     }
 }
 
 private struct SensorNoiseChartSegment: Identifiable {
-    let id: String
+    let id: Int
     let startDate: Date
     let endDate: Date
     let startValue: Double
     let endValue: Double
-    let color: Color
+    let isFlatline: Bool
 }
 
-private struct SensorNoiseChartTrendPoint: Identifiable {
-    let date: Date
-    let value: Double
-
-    var id: TimeInterval { date.timeIntervalSince1970 }
+/// A band of the chart between two limits of `ConstantsSensorNoise`.
+private struct SensorNoiseChartZone: Identifiable {
+    let state: SensorNoiseState
+    let start: Double
+    let end: Double
+    var id: Int16 { state.rawValue }
 }
 
 private struct SensorNoiseChartData {
-    private static let trendMinimumRange: SensorNoiseHistoryRange = .day
-    private static let trendBucketDuration: TimeInterval = 6 * 60 * 60
-    private static let trendRenderPointCount = 40
-    private static let shortLineStandardOpacity = 0.2
-    private static let shortLineTrendOpacity = shortLineStandardOpacity
-    private static let shortLineWideTrendOpacity = shortLineTrendOpacity
-    private static let longLineStandardOpacity = 0.5
-    private static let longLineTrendOpacity = longLineStandardOpacity
-    private static let longLineWideTrendOpacity = longLineTrendOpacity
-
     let points: [SensorNoiseHistoryPoint]
-    let range: SensorNoiseHistoryRange
     let domain: ClosedRange<Date>
     let yMaximum: Double
-    let elevatedThreshold: Double
-    let veryHighThreshold: Double
-    let extremeThreshold: Double
+    /// From low up, as far as the chart reaches.
+    let zones: [SensorNoiseChartZone]
     let isMgDl: Bool
-    let shortSegments: [SensorNoiseChartSegment]
-    let longSegments: [SensorNoiseChartSegment]
-    let persistentSegments: [SensorNoiseChartSegment]
+    let segments: [SensorNoiseChartSegment]
     let xAxisDates: [Date]?
-    let trendPoints: [SensorNoiseChartTrendPoint]
+    /// The noisiest moment, when it left the low zone.
+    let peak: SensorNoiseHistoryPoint?
 
     /// Prepares only the selected time range and reduces its render cost without bridging data gaps.
-    init(snapshot: SensorNoiseHistorySnapshot, range: SensorNoiseHistoryRange, isMgDl: Bool) {
+    init(snapshot: SensorNoiseHistorySnapshot, range: SensorNoiseHistoryRange, isMgDl: Bool, sensitivity: SensorNoiseSensitivity) {
         self.isMgDl = isMgDl
-        self.range = range
 
         let latestPointDate = snapshot.points.last?.timeStamp ?? snapshot.sensorStartDate
         let proposedEndDate = snapshot.sensorEndDate ?? max(Date(), latestPointDate)
@@ -817,54 +553,43 @@ private struct SensorNoiseChartData {
         case .week, .all:
             xAxisDates = nil
         }
-        let sensitivity = UserDefaults.standard.sensorNoiseSensitivity
 
         let visiblePoints = snapshot.points.filter { $0.timeStamp >= startDate && $0.timeStamp <= endDate }
         let contiguousGroups = Self.contiguousGroups(visiblePoints)
         let bucketsPerGroup = max(12, 180 / max(contiguousGroups.count, 1))
         let displayGroups = contiguousGroups.map { Self.downsample($0, maximumBuckets: bucketsPerGroup) }
         points = displayGroups.flatMap { $0 }
+        segments = Self.segments(pointGroups: displayGroups, isMgDl: isMgDl)
 
-        elevatedThreshold = ConstantsSensorNoise.threshold(ConstantsSensorNoise.elevatedNoiseStandardDeviation, sensitivity: sensitivity).mgDlToMmol(mgDl: isMgDl)
-        veryHighThreshold = ConstantsSensorNoise.threshold(ConstantsSensorNoise.veryHighNoiseStandardDeviation, sensitivity: sensitivity).mgDlToMmol(mgDl: isMgDl)
-        extremeThreshold = ConstantsSensorNoise.threshold(ConstantsSensorNoise.extremeNoiseStandardDeviation, sensitivity: sensitivity).mgDlToMmol(mgDl: isMgDl)
-
-        shortSegments = Self.segments(pointGroups: displayGroups, metric: .short, isMgDl: isMgDl, sensitivity: sensitivity)
-        longSegments = Self.segments(pointGroups: displayGroups, metric: .long, isMgDl: isMgDl, sensitivity: sensitivity)
-        persistentSegments = Self.segments(pointGroups: displayGroups, metric: .persistent, isMgDl: isMgDl, sensitivity: sensitivity)
-        trendPoints = Self.trendPoints(points: visiblePoints, range: range, isMgDl: isMgDl)
-
-        let largestObservedValue = points.flatMap { point in
-            [point.shortTermNoise, point.longTermNoise, point.persistentNoise].compactMap { $0 }
+        func limit(_ standardDeviation: Double) -> Double {
+            ConstantsSensorNoise.threshold(standardDeviation, sensitivity: sensitivity).mgDlToMmol(mgDl: isMgDl)
         }
-        .max()?
-        .mgDlToMmol(mgDl: isMgDl) ?? 0
-        let largestTrendValue = trendPoints.map(\.value).max() ?? 0
-        yMaximum = max(extremeThreshold * 1.16, largestObservedValue * 1.12, largestTrendValue * 1.12)
-    }
+        let elevated = limit(ConstantsSensorNoise.elevatedNoiseStandardDeviation)
+        let veryHigh = limit(ConstantsSensorNoise.veryHighNoiseStandardDeviation)
+        let extreme = limit(ConstantsSensorNoise.extremeNoiseStandardDeviation)
 
-    var thresholds: [Double] {
-        [elevatedThreshold, veryHighThreshold, extremeThreshold]
+        let noisiest = points.filter { $0.shortTermNoise != nil }.max { ($0.shortTermNoise ?? 0) < ($1.shortTermNoise ?? 0) }
+        let largest = (noisiest?.shortTermNoise ?? 0).mgDlToMmol(mgDl: isMgDl)
+        peak = largest > elevated ? noisiest : nil
+        // Room for the third zone, and above the peak for its time.
+        let top = max(veryHigh * 1.25, largest * 1.2)
+        yMaximum = top
+        let starts: [(SensorNoiseState, Double)] = [(.low, 0), (.elevated, elevated), (.veryHigh, veryHigh), (.extreme, extreme)]
+        zones = starts.enumerated().compactMap { index, zone in
+            guard zone.1 < top else { return nil }
+            return SensorNoiseChartZone(state: zone.0, start: zone.1, end: index + 1 < starts.count ? min(top, starts[index + 1].1) : top)
+        }
     }
 
     var xAxisMarkCount: Int {
         domain.upperBound.timeIntervalSince(domain.lowerBound) > 3 * 24 * 60 * 60 ? 4 : 5
     }
 
-    var shortLineOpacity: Double {
-        guard !trendPoints.isEmpty else { return Self.shortLineStandardOpacity }
-
-        return range.chartOrder >= SensorNoiseHistoryRange.week.chartOrder
-            ? Self.shortLineWideTrendOpacity
-            : Self.shortLineTrendOpacity
-    }
-
-    var longLineOpacity: Double {
-        guard !trendPoints.isEmpty else { return Self.longLineStandardOpacity }
-
-        return range.chartOrder >= SensorNoiseHistoryRange.week.chartOrder
-            ? Self.longLineWideTrendOpacity
-            : Self.longLineTrendOpacity
+    /// "07:50" on a chart of a day, with the date on a longer one.
+    func peakTimeText(_ date: Date) -> String {
+        domain.upperBound.timeIntervalSince(domain.lowerBound) <= 24 * 60 * 60
+            ? date.toStringInUserLocale(timeStyle: .short, dateStyle: .none)
+            : date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
     }
 
     func displayValue(_ noiseInMgDl: Double) -> Double {
@@ -893,7 +618,7 @@ private struct SensorNoiseChartData {
     func yAxisLabel(for value: Double) -> String {
         isMgDl
             ? value.formatted(.number.precision(.fractionLength(0)))
-            : value.formatted(.number.precision(.fractionLength(1)))
+            : value.formatted(.number.precision(.fractionLength(0...2)))
     }
 
     /// Returns stable four-hour marks for the 24-hour view instead of shifting automatic labels.
@@ -944,173 +669,20 @@ private struct SensorNoiseChartData {
         return dates
     }
 
-    /// Builds independently colored line segments for one measurement window.
-    private enum Metric {
-        case short
-        case long
-        case persistent
-    }
-
-    private static func segments(
-        pointGroups: [[SensorNoiseHistoryPoint]],
-        metric: Metric,
-        isMgDl: Bool,
-        sensitivity: SensorNoiseSensitivity
-    ) -> [SensorNoiseChartSegment] {
-        var segmentIndex = 0
+    /// The line in pieces, so that a flatline stands out and a missing value leaves a gap.
+    private static func segments(pointGroups: [[SensorNoiseHistoryPoint]], isMgDl: Bool) -> [SensorNoiseChartSegment] {
         var result = [SensorNoiseChartSegment]()
-
         for points in pointGroups where points.count > 1 {
             for pair in zip(points, points.dropFirst()) {
-                defer { segmentIndex += 1 }
-
-                let startNoise: Double?
-                let endNoise: Double?
-
-                switch metric {
-                case .short:
-                    startNoise = pair.0.shortTermNoise
-                    endNoise = pair.1.shortTermNoise
-                case .long:
-                    startNoise = pair.0.longTermNoise
-                    endNoise = pair.1.longTermNoise
-                case .persistent:
-                    startNoise = pair.0.persistentNoise
-                    endNoise = pair.1.persistentNoise
-                }
-                guard let startNoise, let endNoise else { continue }
-
-                let state: SensorNoiseState
-                if pair.0.state == .flatlineSuspected || pair.1.state == .flatlineSuspected {
-                    state = .flatlineSuspected
-                } else {
-                    state = ConstantsSensorNoise.state(for: max(startNoise, endNoise), sensitivity: sensitivity)
-                }
-
-                result.append(
-                    SensorNoiseChartSegment(
-                        id: String(describing: metric) + "-" + String(segmentIndex),
-                        startDate: pair.0.timeStamp,
-                        endDate: pair.1.timeStamp,
-                        startValue: startNoise.mgDlToMmol(mgDl: isMgDl),
-                        endValue: endNoise.mgDlToMmol(mgDl: isMgDl),
-                        color: state.displayColor
-                    )
-                )
+                guard let start = pair.0.shortTermNoise, let end = pair.1.shortTermNoise else { continue }
+                result.append(SensorNoiseChartSegment(
+                    id: result.count, startDate: pair.0.timeStamp, endDate: pair.1.timeStamp,
+                    startValue: start.mgDlToMmol(mgDl: isMgDl), endValue: end.mgDlToMmol(mgDl: isMgDl),
+                    isFlatline: pair.0.state == .flatlineSuspected || pair.1.state == .flatlineSuspected
+                ))
             }
         }
-
         return result
-    }
-
-    /// Builds a lifecycle trend curve from bucketed four-hour noise values.
-    ///
-    /// Six-hour median buckets avoid individual spikes controlling the fit. The quadratic fit allows
-    /// the normal sensor pattern of noisy start, quieter middle and possible noisier end, while
-    /// keeping the line too constrained to become a wavy moving average.
-    ///
-    /// NIST describes least-squares polynomial fitting as useful for estimating response shape, and
-    /// a simple ln-style response transform as a common way to reduce uneven variance before fitting:
-    /// https://www.itl.nist.gov/div898/handbook/ppc/section4/ppc431.htm
-    /// https://www.itl.nist.gov/div898/handbook/pmd/section6/pmd624.htm
-    private static func trendPoints(points: [SensorNoiseHistoryPoint], range: SensorNoiseHistoryRange, isMgDl: Bool) -> [SensorNoiseChartTrendPoint] {
-        guard range.chartOrder >= Self.trendMinimumRange.chartOrder else { return [] }
-
-        let sourcePoints = points.compactMap { point -> (date: Date, value: Double)? in
-            guard let noise = point.longTermNoise else { return nil }
-
-            return (point.timeStamp, noise)
-        }
-
-        let buckets = trendBuckets(from: sourcePoints)
-
-        guard buckets.count >= 3,
-              let firstDate = buckets.first?.date,
-              let lastDate = buckets.last?.date,
-              lastDate > firstDate else {
-            return []
-        }
-
-        let duration = lastDate.timeIntervalSince(firstDate)
-        let samples = buckets.map { bucket in
-            let x = bucket.date.timeIntervalSince(firstDate) / duration
-
-            return (x: x, y: log1p(max(bucket.value, 0)))
-        }
-
-        guard let coefficients = quadraticCoefficients(samples: samples) else { return [] }
-        let pointCount = max(2, min(Self.trendRenderPointCount, Int(duration / ConstantsSensorNoise.measurementInterval)))
-
-        return (0 ..< pointCount).map { index in
-            let ratio = Double(index) / Double(pointCount - 1)
-            let date = firstDate.addingTimeInterval(duration * ratio)
-            let fittedLogValue = coefficients.a + (coefficients.b * ratio) + (coefficients.c * ratio * ratio)
-            let fittedValue = max(expm1(fittedLogValue), 0)
-
-            return SensorNoiseChartTrendPoint(date: date, value: fittedValue.mgDlToMmol(mgDl: isMgDl))
-        }
-    }
-
-    /// Reduces raw history to one median four-hour noise value per six-hour bucket.
-    private static func trendBuckets(from points: [(date: Date, value: Double)]) -> [(date: Date, value: Double)] {
-        guard let firstDate = points.first?.date else { return [] }
-
-        let groupedValues = Dictionary(grouping: points) { point in
-            Int(point.date.timeIntervalSince(firstDate) / Self.trendBucketDuration)
-        }
-
-        return groupedValues.keys.sorted().compactMap { bucketIndex in
-            guard let bucketPoints = groupedValues[bucketIndex], !bucketPoints.isEmpty else { return nil }
-
-            let bucketDate = firstDate.addingTimeInterval((Double(bucketIndex) + 0.5) * Self.trendBucketDuration)
-            return (date: bucketDate, value: median(bucketPoints.map(\.value)))
-        }
-    }
-
-    /// Solves the normal equations for y = a + bx + cx².
-    private static func quadraticCoefficients(samples: [(x: Double, y: Double)]) -> (a: Double, b: Double, c: Double)? {
-        let count = Double(samples.count)
-        let sumX = samples.reduce(0.0) { $0 + $1.x }
-        let sumX2 = samples.reduce(0.0) { $0 + ($1.x * $1.x) }
-        let sumX3 = samples.reduce(0.0) { $0 + ($1.x * $1.x * $1.x) }
-        let sumX4 = samples.reduce(0.0) { $0 + ($1.x * $1.x * $1.x * $1.x) }
-        let sumY = samples.reduce(0.0) { $0 + $1.y }
-        let sumXY = samples.reduce(0.0) { $0 + ($1.x * $1.y) }
-        let sumX2Y = samples.reduce(0.0) { $0 + ($1.x * $1.x * $1.y) }
-
-        let determinant = count * ((sumX2 * sumX4) - (sumX3 * sumX3))
-            - sumX * ((sumX * sumX4) - (sumX3 * sumX2))
-            + sumX2 * ((sumX * sumX3) - (sumX2 * sumX2))
-
-        guard abs(determinant) > 0.000001 else { return nil }
-
-        let determinantA = sumY * ((sumX2 * sumX4) - (sumX3 * sumX3))
-            - sumX * ((sumXY * sumX4) - (sumX3 * sumX2Y))
-            + sumX2 * ((sumXY * sumX3) - (sumX2 * sumX2Y))
-        let determinantB = count * ((sumXY * sumX4) - (sumX3 * sumX2Y))
-            - sumY * ((sumX * sumX4) - (sumX3 * sumX2))
-            + sumX2 * ((sumX * sumX2Y) - (sumXY * sumX2))
-        let determinantC = count * ((sumX2 * sumX2Y) - (sumXY * sumX3))
-            - sumX * ((sumX * sumX2Y) - (sumXY * sumX2))
-            + sumY * ((sumX * sumX3) - (sumX2 * sumX2))
-
-        return (
-            a: determinantA / determinant,
-            b: determinantB / determinant,
-            c: determinantC / determinant
-        )
-    }
-
-    /// Returns the middle value, or the average of the two middle values for even-sized buckets.
-    private static func median(_ values: [Double]) -> Double {
-        let sortedValues = values.sorted()
-        let middleIndex = sortedValues.count / 2
-
-        if sortedValues.count.isMultiple(of: 2) {
-            return (sortedValues[middleIndex - 1] + sortedValues[middleIndex]) / 2
-        }
-
-        return sortedValues[middleIndex]
     }
 
     /// Splits points at missing-reading gaps so the chart never draws a misleading connecting line.
@@ -1132,7 +704,7 @@ private struct SensorNoiseChartData {
         return groups
     }
 
-    /// Reduces rendering cost while preserving endpoints and the largest value for each plotted metric.
+    /// Reduces rendering cost while preserving endpoints and the largest value.
     private static func downsample(
         _ points: [SensorNoiseHistoryPoint],
         maximumBuckets: Int
@@ -1141,15 +713,13 @@ private struct SensorNoiseChartData {
 
         let bucketSize = Int(ceil(Double(points.count) / Double(maximumBuckets)))
         var reduced = [SensorNoiseHistoryPoint]()
-        reduced.reserveCapacity(maximumBuckets * 5)
+        reduced.reserveCapacity(maximumBuckets * 3)
 
         for bucketStart in stride(from: 0, to: points.count, by: bucketSize) {
             let bucketEnd = min(bucketStart + bucketSize, points.count)
             let bucket = Array(points[bucketStart ..< bucketEnd])
             var candidates = [bucket.first, bucket.last]
             candidates.append(bucket.max { ($0.shortTermNoise ?? -1) < ($1.shortTermNoise ?? -1) })
-            candidates.append(bucket.max { ($0.longTermNoise ?? -1) < ($1.longTermNoise ?? -1) })
-            candidates.append(bucket.max { ($0.persistentNoise ?? -1) < ($1.persistentNoise ?? -1) })
 
             let uniqueCandidates = candidates.compactMap { $0 }.reduce(into: [String: SensorNoiseHistoryPoint]()) {
                 $0[$1.id] = $1
@@ -1178,6 +748,17 @@ extension SensorNoiseState {
             return Texts_HomeView.sensorManagementNoiseExtreme
         case .flatlineSuspected:
             return Texts_HomeView.sensorNoiseWarningFlatlineTitle
+        }
+    }
+
+    /// What the state says about the signal. Noise is not accuracy, so it promises nothing about the values.
+    var meaning: String {
+        switch self {
+        case .collecting: return Texts_HomeView.noiseMeaningCollecting
+        case .low: return Texts_HomeView.noiseMeaningLow
+        case .elevated: return Texts_HomeView.noiseMeaningElevated
+        case .veryHigh, .extreme: return Texts_HomeView.noiseMeaningHigh
+        case .flatlineSuspected: return Texts_HomeView.noiseMeaningFlatline
         }
     }
 

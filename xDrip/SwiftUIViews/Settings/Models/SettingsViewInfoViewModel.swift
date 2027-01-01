@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 fileprivate enum Setting:Int, CaseIterable {
     
@@ -27,6 +28,40 @@ struct SettingsViewInfoViewModel:SettingsViewModelProtocol {
             nativeSettingsRow(id: "info.licenseInfo", index: Setting.licenseInfo.rawValue, sectionID: sectionID),
             nativeSettingsRow(id: "info.showGitHub", index: Setting.showGitHub.rawValue, sectionID: sectionID)
         ]
+    }
+
+    /// The version, build and installation date on one card, which opens the release notes.
+    func versionRow(sectionID: Int) -> SettingsRow {
+        var row = nativeSettingsRow(id: "info.versionNumber", index: Setting.versionNumber.rawValue, sectionID: sectionID)
+        let detail = String(format: SettingsPageTexts.text("help.build", "build %@, installed on %@"),
+                            Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?", installDate.formatted(date: .long, time: .omitted))
+        let action = row.action
+        row.searchTerms = [Texts_SettingsView.installedSince]
+        row.control = .interactive { perform in
+            AnyView(Button {
+                if let action { perform(action) }
+            } label: {
+                SettingsAppBannerView(detail: detail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(SettingsPageTexts.text("help.releaseNotes", "Opens what is new in this version")))
+        }
+        return row
+    }
+
+    /// The licence and the code.
+    func linkRows(sectionID: Int, icon: (String, Color) -> SettingsIcon) -> [SettingsRow] {
+        var license = nativeSettingsRow(id: "info.licenseInfo", index: Setting.licenseInfo.rawValue, sectionID: sectionID)
+        license.subtitle = String(format: SettingsPageTexts.text("help.license", "free software, %@"), ConstantsHomeView.licenseType)
+        license.detail = nil
+        license.icon = icon("doc.text", ConstantsAppColors.secondaryText)
+        var gitHub = nativeSettingsRow(id: "info.showGitHub", index: Setting.showGitHub.rawValue, sectionID: sectionID)
+        gitHub.subtitle = SettingsPageTexts.text("help.gitHub", "the code, the list of changes and questions")
+        gitHub.detail = nil
+        gitHub.icon = icon("chevron.left.forwardslash.chevron.right", ConstantsAppColors.secondaryText)
+        return [license, gitHub]
     }
 
     func storeRowReloadClosure(rowReloadClosure: @escaping ((Int) -> Void)) {}

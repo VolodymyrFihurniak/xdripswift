@@ -35,13 +35,16 @@ enum StatisticsCardKind: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    static let summaryPage: [StatisticsCardKind] = [.timeInRange, .tightRange, .dayParts, .weekdays, .episodes, .insights,
-                                                    .skinTemperature, .sensorAccuracy, .summary, .advanced, .restingHeartRate]
-    static let trendsPage: [StatisticsCardKind] = [.agp, .calendar, .trend, .dailyPattern]
+    /// The screen from top to bottom. `tightRange` is a stored name from when it had a card of its own; the time in
+    /// range card shows it now.
+    static let feed: [StatisticsCardKind] = [.timeInRange, .summary, .insights, .dayParts, .agp, .weekdays, .episodes, .calendar,
+                                             .trend, .dailyPattern, .sensorAccuracy, .advanced, .skinTemperature, .restingHeartRate]
+    /// Cards that compare days, so one day alone has nothing for them.
+    static let acrossDays: Set<StatisticsCardKind> = [.agp, .calendar, .trend, .dailyPattern]
 
     /// Cards in the rows of a wide screen: these pairs stand side by side when they are next to each other.
     static func rows(_ cards: [StatisticsCardKind]) -> [[StatisticsCardKind]] {
-        let pairs: [Set<StatisticsCardKind>] = [[.timeInRange, .tightRange], [.trend, .dailyPattern]]
+        let pairs: [Set<StatisticsCardKind>] = [[.trend, .dailyPattern]]
         var rows: [[StatisticsCardKind]] = []
         for card in cards {
             if let row = rows.last, row.count == 1, pairs.contains([row[0], card]) {
@@ -78,7 +81,7 @@ struct StatisticsCardLayout: Equatable {
         defaults.set(hidden.sorted(), forKey: Self.hiddenKey)
     }
 
-    /// Every card of a page in the person's order.
+    /// The given cards in the person's order.
     func arranged(_ page: [StatisticsCardKind]) -> [StatisticsCardKind] {
         var seen = Set<StatisticsCardKind>()
         let known = order.compactMap(StatisticsCardKind.init(rawValue:)).filter { page.contains($0) && seen.insert($0).inserted }
@@ -89,7 +92,7 @@ struct StatisticsCardLayout: Equatable {
         arranged(page).filter { !hidden.contains($0.rawValue) }
     }
 
-    /// Keeps a new order of one page's cards; the other page's order stays.
+    /// Keeps a new order of the given cards; the order of the others stays.
     mutating func setOrder(_ cards: [StatisticsCardKind]) {
         let moved = Set(cards.map(\.rawValue))
         order = order.filter { !moved.contains($0) } + cards.map(\.rawValue)
@@ -101,6 +104,127 @@ struct StatisticsCardLayout: Equatable {
         } else {
             hidden.insert(card.rawValue)
         }
+    }
+}
+
+/// One zone of the time in range card.
+struct GlucoseReportZone: Equatable {
+    /// Exact, for the bar.
+    let percentage: Double
+    /// Whole percent; all zones together are 100.
+    let percent: Int
+    let minutes: Int
+
+    /// Time that rounds to nothing is still time.
+    var percentText: String { percent == 0 && percentage > 0 ? "<1%" : "\(percent)%" }
+}
+
+extension GlucoseReportRangeDistribution {
+    /// The zones from low to high. The whole numbers of low, in range and high are the ones that the report and Home
+    /// show; each end is then shared between its two zones.
+    func zones(totalMinutes: Int, splitsEnds: Bool) -> [GlucoseReportZone] {
+        let sides = GlucoseRangeDistribution(below: veryLow + low, inRange: target, above: high + veryHigh)
+        let percents = sides.wholePercentages, minutes = sides.allocatedUnits(total: totalMinutes)
+        guard splitsEnds else {
+            return zip(sides.percentages, zip(percents, minutes)).map { GlucoseReportZone(percentage: $0, percent: $1.0, minutes: $1.1) }
+        }
+        func split(_ values: [Double], side: Int) -> [GlucoseReportZone] {
+            let whole = ProportionalIntegerAllocator.allocate(values, total: percents[side])
+            let time = ProportionalIntegerAllocator.allocate(values, total: minutes[side])
+            return values.indices.map { GlucoseReportZone(percentage: values[$0], percent: whole[$0], minutes: time[$0]) }
+        }
+        return split([veryLow, low], side: 0)
+            + [GlucoseReportZone(percentage: target, percent: percents[1], minutes: minutes[1])]
+            + split([high, veryHigh], side: 2)
+    }
+}
+
+// MARK: - Episodes and the day
+
+/// The episodes of the last days on a grid: a row is a day, a bar an episode at its time of day.
+struct StatisticsEpisodeMap {
+    /// Rows of the map; a longer period shows its last days.
+    static let maximumDays = 14
+    /// An episode from this length on counts as a long one.
+    static let longMinutes = 60
+
+    struct Bar: Equatable {
+        /// Minutes after midnight.
+        let start: Double
+        let end: Double
+        let kind: GlucoseReportEpisode.Kind
+        let isSevere: Bool
+    }
+
+    struct Row: Equatable, Identifiable {
+        let day: Date
+        let bars: [Bar]
+        var id: Date { day }
+    }
+
+    /// The days in the order given. An episode over midnight is in both of its days.
+    static func rows(_ episodes: [GlucoseReportEpisode], days: [Date], calendar: Calendar = .current) -> [Row] {
+        days.map { date in
+            let start = calendar.startOfDay(for: date)
+            let following = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
+            func minute(_ date: Date) -> Double {
+                if date <= start { return 0 }
+                if date >= following { return 24 * 60 }
+                let parts = calendar.dateComponents([.hour, .minute], from: date)
+                return Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0))
+            }
+            let bars = episodes.filter { $0.start < following && $0.end > start }.map {
+                Bar(start: minute($0.start), end: minute($0.end), kind: $0.kind, isSevere: $0.isSevere)
+            }
+            return Row(day: start, bars: bars)
+        }
+    }
+}
+
+/// Carbs eaten at one time.
+struct StatisticsMeal: Equatable {
+    /// How long before a high a meal may be to be named beside it.
+    static let interval: TimeInterval = 3 * 3600
+    /// Entries this close together are one meal.
+    static let mergeInterval: TimeInterval = 45 * 60
+
+    let date: Date
+    let grams: Double
+
+    /// The last meal before a high began; nothing for a low, and nothing when none was entered. `carbs` in any order.
+    static func before(_ episode: GlucoseReportEpisode, carbs: [StatisticsMeal]) -> StatisticsMeal? {
+        guard episode.kind == .high else { return nil }
+        let earlier = carbs.filter {
+            $0.grams > 0 && $0.date <= episode.start && episode.start.timeIntervalSince($0.date) <= interval
+        }
+        guard let last = earlier.map(\.date).max() else { return nil }
+        let meal = earlier.filter { last.timeIntervalSince($0.date) <= mergeInterval }
+        return StatisticsMeal(date: meal.map(\.date).min() ?? last, grams: meal.reduce(0) { $0 + $1.grams })
+    }
+}
+
+/// Carbs and boluses taken together, with their amounts under the day's curve.
+struct StatisticsDayMark: Equatable, Identifiable {
+    /// Entries this close together share one mark, so that the amounts do not cover each other.
+    static let mergeInterval: TimeInterval = 75 * 60
+
+    var date: Date
+    var carbs: Double
+    var bolus: Double
+    var id: Date { date }
+
+    /// `entries` in any order: when, grams of carbs, units of bolus.
+    static func make(_ entries: [(date: Date, carbs: Double, bolus: Double)]) -> [StatisticsDayMark] {
+        var marks: [StatisticsDayMark] = []
+        for entry in entries.sorted(by: { $0.date < $1.date }) where entry.carbs > 0 || entry.bolus > 0 {
+            if let last = marks.last, entry.date.timeIntervalSince(last.date) <= mergeInterval {
+                marks[marks.count - 1].carbs += entry.carbs
+                marks[marks.count - 1].bolus += entry.bolus
+            } else {
+                marks.append(StatisticsDayMark(date: entry.date, carbs: entry.carbs, bolus: entry.bolus))
+            }
+        }
+        return marks
     }
 }
 

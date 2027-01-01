@@ -506,28 +506,30 @@ struct AlarmEscalationSettingsView: View {
     @State private var settings = AlarmEscalationStore.shared.settings
     @State private var destinations = OutboundApiStore.shared.destinations
     @State private var state = AlarmEscalationStore.shared.state
-    @State private var locationAuthorized = false
     @State private var locationDenied = false
     @State private var busy = false
     @State private var resultText: String?
     @State private var confirmHelp = false
+    @State private var showsExplanation = false
 
     var body: some View {
         Form {
-            Section(footer: Text(AlarmEscalationTexts.text("enabledFooter", "When a low or high alarm goes off and nobody snoozes it or opens the app for the time set below, one message goes to the destinations chosen further down, at most once in three hours for low alarms and once for high alarms. Glucose coming back in range ends the wait."))) {
-                Toggle(AlarmEscalationTexts.text("enabled", "Escalate unanswered alarms"), isOn: $settings.enabled)
-                TextField(AlarmEscalationTexts.text("name", "Your name"), text: $settings.userName)
-                    .autocorrectionDisabled()
-            }
+            Section { hero }
             if settings.enabled {
                 alarmsSection
-                locationSection
                 destinationsSection
                 actionsSection
-                statusSection
+                messageSection
             }
         }
-        .navigationTitle(AlarmEscalationTexts.text("title", "Alarm escalation"))
+        .navigationTitle(AlarmEscalationTexts.text("screen.title", "If I do not answer"))
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { showsExplanation = true } label: { Image(systemName: "questionmark") }
+                    .accessibilityLabel(AlarmEscalationTexts.text("screen.explain", "How it works"))
+            }
+        }
+        .sheet(isPresented: $showsExplanation) { explanation }
         .onChange(of: settings) {
             AlarmEscalationStore.shared.updateSettings { $0 = settings }
             state = AlarmEscalationStore.shared.state
@@ -546,63 +548,134 @@ struct AlarmEscalationSettingsView: View {
         }
     }
 
-    // MARK: Sections
+    // MARK: What will happen
 
-    private var alarmsSection: some View {
-        Section(header: Text(AlarmEscalationTexts.text("sendWhen", "Send when")),
-                footer: Text(AlarmEscalationTexts.text("sendWhenFooter", "The time runs from the first time the alarm went off. Snoozing the alarm, tapping its notification, opening the app or snoozing all alarms answers it; swiping the notification away does not."))) {
-            reasonRows(AlarmEscalationTexts.text("lowest", "An urgent low alarm is not answered"), isOn: $settings.lowestEnabled,
-                       minutes: $settings.lowestMinutes, range: AlarmEscalationSettings.lowRange)
-            reasonRows(AlarmEscalationTexts.text("low", "A low alarm is not answered"), isOn: $settings.lowEnabled,
-                       minutes: $settings.lowMinutes, range: AlarmEscalationSettings.lowRange)
-            reasonRows(AlarmEscalationTexts.text("high", "A high alarm is not answered"), isOn: $settings.highEnabled,
-                       minutes: $settings.highMinutes, range: AlarmEscalationSettings.highRange)
-        }
-    }
-
-    @ViewBuilder private func reasonRows(_ title: String, isOn: Binding<Bool>, minutes: Binding<Int>, range: ClosedRange<Int>) -> some View {
-        Toggle(title, isOn: isOn)
-        if isOn.wrappedValue {
-            Stepper(value: minutes, in: range, step: 5) {
-                Text(AlarmEscalationTexts.text("after", "After") + " " + OutboundApiDestinationEditor.minutesText(minutes.wrappedValue))
-            }
-        }
-    }
-
-    private var locationSection: some View {
-        Section(footer: Text(locationFooter)) {
-            Toggle(AlarmEscalationTexts.text("location", "Include the location of this iPhone"), isOn: locationBinding)
-            if settings.includeLocation, locationDenied {
-                Button(AlarmEscalationTexts.text("openSettings", "Open the iPhone settings")) {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle(isOn: $settings.enabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(settings.enabled ? Texts_Common.enabled : Texts_Common.disabled)
+                        .font(.headline)
+                        .foregroundStyle(settings.enabled ? ConstantsAppColors.normal : ConstantsAppColors.primaryText)
+                    Text(settings.enabled
+                         ? String(format: AlarmEscalationTexts.text("screen.onBehalfFormat", "a message about: %@"), settings.resolvedName)
+                         : AlarmEscalationTexts.text("screen.offDetail", "nobody is told when you do not answer an alarm"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
+            if let waiting = state.episodes.values.map({ $0.startedAt }).min() {
+                Label(String(format: AlarmEscalationTexts.text("waiting", "An alarm has not been answered since %@."), waiting.formatted(date: .omitted, time: .shortened)),
+                      systemImage: "clock.badge.exclamationmark")
+                    .font(.subheadline)
+                    .foregroundStyle(ConstantsAppColors.caution)
+            }
+            if let example = AlarmEscalationExample(settings: settings) {
+                timeline(example)
+                    .opacity(settings.enabled ? 1 : 0.5)
+                Text(AlarmEscalationTexts.text("screen.exampleNote", "An example night. The time is checked with each new reading, so the message can go a few minutes later."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if settings.enabled {
+                Label(AlarmEscalationTexts.text("screen.noAlarm", "No alarm is chosen, so nothing is sent."), systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .foregroundStyle(ConstantsAppColors.caution)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func timeline(_ example: AlarmEscalationExample) -> some View {
+        let receivers = receiverNames
+        return VStack(alignment: .leading, spacing: 0) {
+            AlarmEscalationStep(symbol: "bell.fill", color: Self.color(example.reason),
+                                title: String(format: AlarmEscalationTexts.text("screen.alarmFormat", "“%@” goes off"), Self.name(example.reason)),
+                                detail: limitText(example.reason), time: Self.clock(AlarmEscalationExample.alarmMinute), isLast: false)
+            AlarmEscalationStep(symbol: "clock", color: ConstantsAppColors.caution,
+                                title: String(format: AlarmEscalationTexts.text("screen.waitFormat", "%@ without an answer"), OutboundApiDestinationEditor.minutesText(example.waitingMinutes)),
+                                detail: AlarmEscalationTexts.text("screen.waitDetail", "nobody snoozed it or opened the app"),
+                                time: Self.clock(example.messageMinute), isLast: false)
+            AlarmEscalationStep(symbol: "paperplane.fill", color: receivers.isEmpty ? ConstantsAppColors.caution : ConstantsAppColors.accent,
+                                title: AlarmEscalationTexts.text("screen.message", "One message goes out"),
+                                detail: receivers.isEmpty
+                                    ? AlarmEscalationTexts.text("screen.messageNobody", "to nobody yet: choose below who gets it")
+                                    : receivers.joined(separator: ", ") + (settings.includeLocation ? ", " + AlarmEscalationTexts.text("screen.withPlace", "with the place on a map") : ""),
+                                time: Self.clock(example.messageMinute), isLast: true)
         }
     }
 
-    private var locationFooter: String {
-        if settings.includeLocation, locationDenied {
-            return AlarmEscalationTexts.text("locationDenied", "Location access is off for this app. Allow it in the iPhone settings, otherwise the message has no place.")
-        }
-        return AlarmEscalationTexts.text("locationFooter", "Adds the address and a map link. The permission is \"while using the app\": a message sent while the app is in the background may have no fresh fix, then the last place seen with the app open is used (at most six hours old) and its time is written in the message. Only on a phone in master mode, not in follower mode.")
+    /// The destinations a message would reach now.
+    private var receiverNames: [String] {
+        destinations.filter { $0.receivesEscalations && $0.preset != .influxDB && configIssue(of: $0) == nil }.map(\.resolvedName)
     }
 
-    private var locationBinding: Binding<Bool> {
-        Binding(get: { settings.includeLocation },
-                set: { newValue in
-                    settings.includeLocation = newValue
-                    if newValue {
-                        Task { @MainActor in
-                            AlarmEscalationLocator.shared.requestPermission()
-                            refreshLocationStatus()
-                        }
-                    }
-                })
+    private func configIssue(of destination: OutboundApiDestination) -> OutboundApiConfigIssue? {
+        OutboundApiValidation.issue(for: destination, secrets: OutboundApiStore.shared.secrets(id: destination.id))
     }
+
+    private static func clock(_ minuteOfDay: Int) -> String {
+        let date = Calendar.current.date(bySettingHour: minuteOfDay / 60, minute: minuteOfDay % 60, second: 0, of: Date()) ?? Date()
+        return date.formatted(date: .omitted, time: .shortened)
+    }
+
+    private static func name(_ reason: AlarmEscalationReason) -> String {
+        switch reason {
+        case .lowestNotAcknowledged: return AlarmEscalationTexts.text("screen.lowest", "Urgent low")
+        case .highNotAcknowledged: return AlarmEscalationTexts.text("screen.high", "High")
+        default: return AlarmEscalationTexts.text("screen.low", "Low")
+        }
+    }
+
+    private static func color(_ reason: AlarmEscalationReason) -> Color {
+        reason == .highNotAcknowledged ? ConstantsAppColors.warning : ConstantsAppColors.urgent
+    }
+
+    /// "glucose below 3.0", with the limit of this time of day; nil while that alarm is off.
+    private func limitText(_ reason: AlarmEscalationReason) -> String? {
+        let kind: AlertKind = reason == .lowestNotAcknowledged ? .verylow : reason == .lowNotAcknowledged ? .low : .high
+        guard let limit = AlarmLimitLookup.currentMgDl(kind) else { return nil }
+        let value = limit.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
+        return String(format: kind == .high ? AlarmEscalationTexts.text("screen.aboveFormat", "glucose above %@") : AlarmEscalationTexts.text("screen.belowFormat", "glucose below %@"), value)
+    }
+
+    // MARK: After which alarms
+
+    private var alarmsSection: some View {
+        Section(header: Text(AlarmEscalationTexts.text("screen.alarms", "After which alarms"))) {
+            alarmRow(.lowestNotAcknowledged, isOn: $settings.lowestEnabled, minutes: $settings.lowestMinutes, range: AlarmEscalationSettings.lowRange)
+            alarmRow(.lowNotAcknowledged, isOn: $settings.lowEnabled, minutes: $settings.lowMinutes, range: AlarmEscalationSettings.lowRange)
+            alarmRow(.highNotAcknowledged, isOn: $settings.highEnabled, minutes: $settings.highMinutes, range: AlarmEscalationSettings.highRange)
+        }
+    }
+
+    /// Name, minutes and switch in one row; the minutes go under the name when the text is large.
+    private func alarmRow(_ reason: AlarmEscalationReason, isOn: Binding<Bool>, minutes: Binding<Int>, range: ClosedRange<Int>) -> some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(isOn.wrappedValue ? Self.color(reason) : ConstantsAppColors.disabledText)
+                .frame(width: 9, height: 9)
+                .accessibilityHidden(true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Text(Self.name(reason)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if isOn.wrappedValue { AlarmEscalationMinutes(name: Self.name(reason), minutes: minutes, range: range) }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(Self.name(reason))
+                    if isOn.wrappedValue { AlarmEscalationMinutes(name: Self.name(reason), minutes: minutes, range: range) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Toggle(Self.name(reason), isOn: isOn)
+                .labelsHidden()
+        }
+    }
+
+    // MARK: To whom
 
     private var destinationsSection: some View {
-        Section(header: Text(AlarmEscalationTexts.text("sendTo", "Send to")),
-                footer: Text(AlarmEscalationTexts.text("sendToFooter", "Telegram bots and webhooks of the Outbound API. A destination can get alarm escalations without getting the readings."))) {
+        Section(header: Text(AlarmEscalationTexts.text("screen.toWhom", "To whom"))) {
             if destinations.allSatisfy({ $0.preset == .influxDB }) {
                 Text(OutboundApiTexts.text("none", "No destination yet."))
                     .foregroundStyle(.secondary)
@@ -611,9 +684,8 @@ struct AlarmEscalationSettingsView: View {
                 Toggle(isOn: destinationBinding(id: destination.id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(destination.resolvedName)
-                        if let issue = OutboundApiValidation.issue(for: destination, secrets: OutboundApiStore.shared.secrets(id: destination.id)) {
-                            Text(OutboundApiDestinationEditor.text(for: issue)).font(.footnote).foregroundStyle(Color.orange)
-                        }
+                        checkText(destination)
+                            .font(.footnote)
                     }
                 }
             }
@@ -621,6 +693,26 @@ struct AlarmEscalationSettingsView: View {
                 OutboundApiDestinationsView()
             }
         }
+    }
+
+    /// When a message last went to it and whether it arrived.
+    private func checkText(_ destination: OutboundApiDestination) -> Text {
+        if let problem = configIssue(of: destination) {
+            return Text(OutboundApiDestinationEditor.text(for: problem)).foregroundColor(ConstantsAppColors.caution)
+        }
+        switch AlarmEscalationCheck(OutboundApiStore.shared.state(id: destination.id)) {
+        case .never:
+            return Text(AlarmEscalationTexts.text("screen.neverChecked", "not checked yet: send a test")).foregroundColor(ConstantsAppColors.secondaryText)
+        case .reached(let date):
+            return Text(String(format: AlarmEscalationTexts.text("screen.reachedFormat", "last message %@, it arrived"), Self.day(date))).foregroundColor(ConstantsAppColors.normal)
+        case .failed(let date, let error):
+            let text = String(format: AlarmEscalationTexts.text("screen.failedFormat", "last message %@, it did not arrive"), Self.day(date))
+            return Text(error.isEmpty ? text : text + ". " + error).foregroundColor(ConstantsAppColors.urgent)
+        }
+    }
+
+    private static func day(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened) : date.formatted(.dateTime.day().month(.wide))
     }
 
     private func destinationBinding(id: String) -> Binding<Bool> {
@@ -637,41 +729,113 @@ struct AlarmEscalationSettingsView: View {
         destinations.contains { $0.receivesEscalations && $0.preset != .influxDB }
     }
 
-    private var actionsSection: some View {
-        Section(footer: Text(resultText ?? AlarmEscalationTexts.text("actionsFooter", "The test message says it is a test. Asking for help sends the message at once, whatever the settings say."))) {
-            Button {
-                runTest()
-            } label: {
-                HStack {
-                    Text(AlarmEscalationTexts.text("test", "Send a test message"))
-                    if busy {
-                        Spacer()
-                        ProgressView()
-                    }
-                }
-            }
-            .disabled(busy || !hasDestination)
-            Button(AlarmEscalationTexts.text("help", "Ask for help now"), role: .destructive) { confirmHelp = true }
-                .disabled(busy || !hasDestination)
+    private var showsFailure: Bool {
+        destinations.contains { destination in
+            if case .failed = AlarmEscalationCheck(OutboundApiStore.shared.state(id: destination.id)) { return true }
+            return false
         }
     }
 
-    private var statusSection: some View {
-        Section(header: Text(AlarmEscalationTexts.text("status", "Status"))) {
-            if let waiting = state.episodes.values.map({ $0.startedAt }).min() {
-                Text(String(format: AlarmEscalationTexts.text("waiting", "An alarm has not been answered since %@."), waiting.formatted(date: .omitted, time: .shortened)))
-                    .foregroundStyle(Color.orange)
+    // MARK: Test and help
+
+    private var actionsSection: some View {
+        Section {
+            HStack(spacing: 10) {
+                actionButton(AlarmEscalationTexts.text("screen.test", "Send a test"), color: ConstantsAppColors.accent, action: runTest)
+                actionButton(AlarmEscalationTexts.text("screen.help", "Ask for help"), color: ConstantsAppColors.urgent) { confirmHelp = true }
             }
-            if let outcome = state.lastOutcome {
-                LabeledContent(AlarmEscalationTexts.text("lastMessage", "Last message"), value: outcome.at.formatted(date: .abbreviated, time: .shortened))
-                LabeledContent(AlarmEscalationTexts.text("deliveredTo", "Reached"),
-                               value: String(format: AlarmEscalationTexts.text("deliveredCount", "%d of %d"), outcome.delivered, outcome.total))
-                if let error = outcome.error, !error.isEmpty {
-                    Text(error).foregroundStyle(Color.red).font(.footnote)
+            .disabled(busy || !hasDestination)
+            .opacity(busy || !hasDestination ? 0.5 : 1)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if busy {
+                    ProgressView()
+                } else if let resultText {
+                    Text(resultText).foregroundStyle(ConstantsAppColors.primaryText)
+                } else if let outcome = state.lastOutcome {
+                    Text(String(format: AlarmEscalationTexts.text("screen.lastFormat", "Last message %1$@, reached %2$d of %3$d."),
+                                outcome.at.formatted(date: .abbreviated, time: .shortened), outcome.delivered, outcome.total))
+                    // A destination that is still here shows its own error above.
+                    if let error = outcome.error, !error.isEmpty, !showsFailure {
+                        Text(error).foregroundStyle(ConstantsAppColors.urgent)
+                    }
                 }
-            } else {
-                Text(AlarmEscalationTexts.text("noMessage", "No message has been sent yet."))
-                    .foregroundStyle(.secondary)
+                if !hasDestination {
+                    Text(AlarmEscalationTexts.text("noDestination", "Choose at least one destination first.")).foregroundStyle(ConstantsAppColors.caution)
+                }
+                Text(AlarmEscalationTexts.text("screen.helpNote", "Help is asked for at once, whatever is set above. The app asks you to confirm first."))
+            }
+        }
+    }
+
+    private func actionButton(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 48)
+                .background(color.opacity(0.15), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.borderless)
+    }
+
+    // MARK: The message
+
+    private var messageSection: some View {
+        Section(header: Text(AlarmEscalationTexts.text("screen.inMessage", "In the message"))) {
+            LabeledContent(AlarmEscalationTexts.text("name", "Your name")) {
+                TextField(AlarmEscalationTexts.text("nameNotSet", "Name not set"), text: $settings.userName)
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+            }
+            Toggle(AlarmEscalationTexts.text("location", "Include the location of this iPhone"), isOn: locationBinding)
+            if settings.includeLocation, locationDenied {
+                Text(AlarmEscalationTexts.text("locationDenied", "Location access is off for this app. Allow it in the iPhone settings, otherwise the message has no place."))
+                    .font(.footnote)
+                    .foregroundStyle(ConstantsAppColors.caution)
+                Button(AlarmEscalationTexts.text("openSettings", "Open the iPhone settings")) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            }
+        }
+    }
+
+    private var locationBinding: Binding<Bool> {
+        Binding(get: { settings.includeLocation },
+                set: { newValue in
+                    settings.includeLocation = newValue
+                    if newValue {
+                        Task { @MainActor in
+                            AlarmEscalationLocator.shared.requestPermission()
+                            refreshLocationStatus()
+                        }
+                    }
+                })
+    }
+
+    // MARK: The rules in full
+
+    private var explanation: some View {
+        NavigationStack {
+            List {
+                Text(AlarmEscalationTexts.text("enabledFooter", "When a low or high alarm goes off and nobody snoozes it or opens the app for the time you set, one message goes to the destinations you chose, at most once in three hours for low alarms and once for high alarms. Glucose coming back in range ends the wait."))
+                Text(AlarmEscalationTexts.text("sendWhenFooter", "The time runs from the first time the alarm went off. Snoozing the alarm, tapping its notification, opening the app or snoozing all alarms answers it; swiping the notification away does not."))
+                Text(AlarmEscalationTexts.text("sendToFooter", "Telegram bots and webhooks of the Outbound API. A destination can get alarm escalations without getting the readings."))
+                Text(AlarmEscalationTexts.text("actionsFooter", "The test message says it is a test. Asking for help sends the message at once, whatever the settings say."))
+                Text(AlarmEscalationTexts.text("locationFooter", "Adds the address and a map link. The permission is \"while using the app\": a message sent while the app is in the background may have no fresh fix, then the last place seen with the app open is used (at most six hours old) and its time is written in the message. Only on a phone in master mode, not in follower mode."))
+            }
+            .navigationTitle(AlarmEscalationTexts.text("screen.explain", "How it works"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Texts_Common.Ok) { showsExplanation = false }
+                }
             }
         }
     }
@@ -679,7 +843,6 @@ struct AlarmEscalationSettingsView: View {
     // MARK: Actions
 
     @MainActor private func refreshLocationStatus() {
-        locationAuthorized = AlarmEscalationLocator.shared.isAuthorized
         locationDenied = AlarmEscalationLocator.shared.isDenied
     }
 
@@ -717,5 +880,96 @@ struct AlarmEscalationSettingsView: View {
         case .failed(let message):
             return message.isEmpty ? AlarmEscalationTexts.text("failed", "The message could not be sent.") : message
         }
+    }
+}
+
+/// One step of the course of an unanswered alarm.
+private struct AlarmEscalationStep: View {
+    let symbol: String
+    let color: Color
+    let title: String
+    let detail: String?
+    let time: String
+    let isLast: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(color)
+                    .frame(width: 34, height: 34)
+                    .background(color.opacity(0.2), in: Circle())
+                if !isLast {
+                    Rectangle()
+                        .fill(ConstantsAppColors.tertiaryText.opacity(0.5))
+                        .frame(width: 2)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                if let detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, 2)
+            .padding(.bottom, isLast ? 0 : 16)
+            Spacer(minLength: 4)
+            Text(time)
+                .font(.footnote)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The waiting time of one alarm between a minus and a plus, in steps of five minutes.
+private struct AlarmEscalationMinutes: View {
+    let name: String
+    @Binding var minutes: Int
+    let range: ClosedRange<Int>
+
+    var body: some View {
+        HStack(spacing: 6) {
+            button("minus", by: -5)
+            Text(OutboundApiDestinationEditor.minutesText(minutes))
+                .monospacedDigit()
+                .lineLimit(1)
+                .frame(minWidth: 52)
+            button("plus", by: 5)
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(OutboundApiDestinationEditor.minutesText(minutes))
+        .accessibilityAdjustableAction { direction in
+            change(by: direction == .increment ? 5 : -5)
+        }
+    }
+
+    private func change(by step: Int) {
+        minutes = min(max(minutes + step, range.lowerBound), range.upperBound)
+    }
+
+    private func button(_ symbol: String, by step: Int) -> some View {
+        Button { change(by: step) } label: {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(ConstantsAppColors.primaryText)
+                .frame(width: 32, height: 32)
+                .background(ConstantsAppColors.secondCard, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.borderless)
+        .buttonRepeatBehavior(.enabled)
+        .disabled(step < 0 ? minutes <= range.lowerBound : minutes >= range.upperBound)
     }
 }

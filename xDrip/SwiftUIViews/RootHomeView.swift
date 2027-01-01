@@ -85,7 +85,13 @@ struct RootHomeView: View {
     @State private var oldestReadingDate = Date()
     // Glucy's quick log button on the chart (Experimental > Chart and Home), on by default.
     @AppStorage("experimentalHomeQuickLogEnabled") private var showsQuickLogButton = true
-    @State private var isAddingTreatment = false
+    /// The entry panel's sheet: with its usual first type, or with one from the plus button's menu.
+    @State private var newEntry: TreatmentEditorState?
+    /// The last entry typed in the app, for that menu.
+    @State private var lastEntry: RootHomeLastEntry?
+    /// The entry being typed in the panel, marked on the chart.
+    @State private var draftMark: TreatmentDraftMark?
+    @ScaledMetric(relativeTo: .body) private var entryPanelHeight = TreatmentEntryPanelLayout.height
     /// Where the forecast drawn on the phone's chart ends, for the glucose row.
     @State private var forecastEnd: GlucoseChartExperimentalPlots.PredictionPoint?
     @AppStorage(UserDefaults.KeysCharts.chartWidthInHours.rawValue) private var chartWidthInHours = ConstantsGlucoseChart.defaultChartWidthInHours
@@ -190,6 +196,8 @@ struct RootHomeView: View {
             let forceReset = chartsPaused
             chartsPaused = false
             resetChartsToNow(forceReset: forceReset)
+            // Siri or Shortcuts may have added one meanwhile.
+            refreshLastEntry()
             if state.visibility.showsClock { stateModel.updateClock() }
         }
         .sheet(isPresented: $isChoosingChartDate) {
@@ -202,23 +210,46 @@ struct RootHomeView: View {
                 showNow: { resetChartsToNow(forceReset: true) }
             )
         }
-        .sheet(isPresented: $isAddingTreatment) {
-            TreatmentEditorContainerView(
-                coreDataManager: coreDataManager,
-                editorState: .add,
-                onSave: {
-                    isAddingTreatment = false
-                    historicalDataCache.reset()
-                    requestChartState(forceReset: true, showsLoading: false, refreshCachedData: true)
-                },
-                onCancel: {
-                    isAddingTreatment = false
-                }
-            )
+        .sheet(item: $newEntry, onDismiss: closeEntry) { entry in
+            entrySheet(entry)
         }
         .fullScreenCover(isPresented: $showsExpandedIPadChart) {
             expandedIPadChart
         }
+    }
+
+    private func entrySheet(_ entry: TreatmentEditorState) -> some View {
+        TreatmentEditorContainerView(
+            coreDataManager: coreDataManager,
+            editorState: entry,
+            onSave: {
+                closeEntry()
+                historicalDataCache.reset()
+                requestChartState(forceReset: true, showsLoading: false, refreshCachedData: true)
+            },
+            onCancel: closeEntry,
+            draftChanged: { draftMark = $0 }
+        )
+    }
+
+    private var isAddingTreatment: Bool { newEntry != nil }
+
+    private func openEntry(_ entry: TreatmentEditorState = .add) {
+        newEntry = entry
+        actions.entryPanelChanged(true)
+    }
+
+    /// Also after a swipe down, once the panel is gone.
+    private func closeEntry() {
+        newEntry = nil
+        draftMark = nil
+        actions.entryPanelChanged(false)
+        refreshLastEntry()
+    }
+
+    private func refreshLastEntry() {
+        guard showsQuickLogButton, UIDevice.current.userInterfaceIdiom == .phone else { return }
+        lastEntry = RootHomeLastEntry.latest(coreDataManager: coreDataManager)
     }
 
     /// The Home content with its data subscriptions. `body` adds the setting observers and the screens it presents,
@@ -243,6 +274,7 @@ struct RootHomeView: View {
             requestChartState(forceReset: true)
             requestMiniChartState(forceReset: true)
             stateModel.refreshWatchCollectorStatus()
+            refreshLastEntry()
         }
         .onDisappear {
             scrollCoordinator.stopDeceleration()
@@ -498,13 +530,17 @@ struct RootHomeView: View {
         // Resolve once so an asynchronous cache completion cannot disagree with row contents.
         let loop = loopDisplayState
         return VStack(spacing: Layout.phoneSectionSpacing) {
-            phoneHeader
-            sensorHealthBanner
-            phoneGlucoseRow
+            Group {
+                phoneHeader
+                sensorHealthBanner
+                phoneGlucoseRow
 
-            if showsTherapyRow(loop) {
-                RootHomeLoopView(state: statusOnly(loop), actions: actions)
+                if showsTherapyRow(loop) {
+                    RootHomeLoopView(state: statusOnly(loop), actions: actions)
+                }
             }
+            // These open sheets, and the entry panel already is one. The chart can still be moved.
+            .allowsHitTesting(!showsEntryPanel)
 
             configuredMainChart(chartState: visibleChartState, showsTreatments: showTreatments, usesHomeStyle: true)
                 // Out of the screen's margins: the chart uses the whole width.
@@ -512,16 +548,28 @@ struct RootHomeView: View {
                 .frame(maxHeight: .infinity)
                 .layoutPriority(1)
 
-            if state.visibility.showsMiniChart {
-                miniChart(usesHomeStyle: true)
-            }
+            if showsEntryPanel {
+                // The chart ends above the panel, which covers the rest and the tab bar.
+                Color.clear
+                    .frame(height: max(entryPanelHeight - TreatmentEntryPanelLayout.tabBarOverlap, 0))
+            } else {
+                if state.visibility.showsMiniChart {
+                    miniChart(usesHomeStyle: true)
+                }
 
-            phoneLowerContent
+                phoneLowerContent
+            }
         }
         .padding(.horizontal, Layout.screenHorizontalMargin)
         .padding(.bottom, Layout.phoneSectionSpacing)
         .frame(maxHeight: .infinity, alignment: .top)
         .animation(.easeOut(duration: 0.22), value: sensorHealthIssueManager.visibleIssue?.id)
+        .animation(.easeOut(duration: 0.22), value: showsEntryPanel)
+    }
+
+    /// The iPad adds an entry in a sheet of its own. Accessibility text sizes open the form, which covers Home.
+    private var showsEntryPanel: Bool {
+        isAddingTreatment && UIDevice.current.userInterfaceIdiom == .phone && !dynamicTypeSize.isAccessibilitySize
     }
 
     private var phoneHeader: some View {
@@ -529,7 +577,10 @@ struct RootHomeView: View {
             state: state,
             actions: actions,
             goToDate: showsDateJumpButton ? { chooseChartDate() } : nil,
-            addTreatment: showsQuickLogButton ? { isAddingTreatment = true } : nil,
+            addTreatment: showsQuickLogButton ? { openEntry() } : nil,
+            addTreatmentOfType: { openEntry(.new($0)) },
+            lastEntry: lastEntry,
+            isAddingTreatment: showsEntryPanel,
             peekAtOriginalGlucose: peekAtOriginalGlucose
         )
     }
@@ -844,6 +895,7 @@ struct RootHomeView: View {
             showsTreatments: showsTreatments,
             allowsTherapyCharts: !state.isScreenLocked,
             nowTherapy: showsTreatments && !state.usesScreenLockNightLayout ? nowTherapy : nil,
+            draftMark: usesHomeStyle ? draftMark : nil,
             usesHomeStyle: usesHomeStyle,
             forecastEndChanged: { end in
                 if usesHomeStyle { forecastEnd = end }
@@ -887,9 +939,7 @@ struct RootHomeView: View {
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 8) {
                     if showsQuickLogButton {
-                        chartCornerButton("plus", label: Texts_TreatmentsView.addTreatmentTitle) {
-                            isAddingTreatment = true
-                        }
+                        chartCornerButton("plus", label: Texts_TreatmentsView.addTreatmentTitle) { openEntry() }
                     }
                     if showsDateJumpButton {
                         chartCornerButton("calendar", label: ExperimentalTexts.text("chartDateJump.title", "Go to date"),
@@ -1104,7 +1154,8 @@ struct RootHomeView: View {
     private var nowTherapy: RootHomeNowTherapy {
         RootHomeNowTherapy(loop: loopDisplayState,
                            referenceDate: scrollCoordinator.isShowingCurrentTimeRange ? nil : historicalReferenceDate,
-                           showsSummary: showTherapySummary, showAIDStatus: actions.showAIDStatus)
+                           showsSummary: showTherapySummary, showAIDStatus: actions.showAIDStatus,
+                           opensDetails: !isAddingTreatment)
     }
 
     private var loopDisplayState: RootHomeLoopState {

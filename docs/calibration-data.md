@@ -4,27 +4,40 @@ Two things from Glucy's "what else to port" list: a screen with the calibration 
 calibration when a blood glucose check is entered in the journal. **Never compiled by Xcode, never tried on a phone or a sensor.**
 The logic (not the screens) was type-checked and its tests run with Swift on Linux against stand-ins for Core Data.
 
-## Calibration data screen
+## New calibration
 
-**Home**, sensor button, **Calibration data**. It exists where the app applies calibrations itself: Sibionics 1 and 2 (both
-calibration methods), Sibionics GS3 China, iCan, AiDex, Anytime, Ottai and CareSens Air. MQ and SmartGuide take a fingerstick
-in the sensor driver, so they have no screen, like the deletion on the history screen.
+Press and hold the sensor button on **Home**, or open the sensor screen and tap **Calibrate** there. The screen shows the fingerstick and
+the sensor next to each other, how far apart they are and the sensor's last half hour. Under them stands the verdict:
 
-- **Points used**: how many points count now, out of all of them. **Mean error** and **Largest error**: how far the current
-  calibration is from the fingersticks of the used points (the calibrated value of each point's sensor value, minus the fingerstick).
-- **Fit**: sensor value against fingerstick. The dashed line is "no correction", the blue curve is what a new reading goes through,
-  and the thin lines show how far the curve misses each used point. A hollow point is switched off, a grey one is no longer used.
-- **Points**: date, fingerstick, sensor value, calibrated value and error of each. **Not used any more** = older than the history the
-  calibration method counts (xDrip+ fits its newest curve with the fingersticks of the four days before it). The first calibration of
-  a sensor is one point (it is stored as two rows five minutes apart).
+- **A good time**, or **Better to wait** with the reasons: trend (with the change over about 15 minutes), noise, the value itself and the
+  difference. The rules and limits are those of `CalibrationReadinessEvaluator`, unchanged. **Check the value** = everything is steady
+  but the difference is above the recommended limit; the question before such a calibration is the same as before.
+- While it is better to wait, **Remind later** (15, 30 or 60 minutes) stands next to **Calibrate anyway**. The reminder is one
+  ordinary notification (`CalibrationReminder`); a new one replaces it and a calibration removes it.
 
-**Switch off** (swipe a point) leaves it stored but out of every curve and reading; **Switch on** brings it back. **Tap** a point to
-switch it off, change the fingerstick value, or change the time (the sensor value measured then is shown, and saving needs a reading
-within ten minutes of it). A change recalculates the readings since the earliest changed point from their stored sensor value and
-replaces them in Nightscout and Apple Health, as deleting does. Calibrations already uploaded are not sent again. Sensor accuracy
-(Statistics, Sensor history) counts a switched-off point's fingerstick as an ordinary check again.
+## Calibrations screen
 
-Deleting stays where it was (**Calibration History**, swipe or Delete All). The list there shows a switched-off point as **Off**.
+**Home**, sensor button, the **Calibration** row. One screen for the list and the fit, where the app applies
+calibrations itself: Sibionics 1 and 2 (both calibration methods), Sibionics GS3 China, iCan, AiDex, Anytime, Ottai and CareSens Air.
+The other sensors keep the plain list with slope and intercept (`CalibrationHistoryView`). MQ and SmartGuide take a fingerstick in
+the sensor driver and have neither.
+
+- **Points used** (out of all when they differ), **mean error** and **largest**: how far the current calibration is from the
+  fingersticks of the used points (the calibrated value of each point's sensor value, minus the fingerstick).
+- **Sensor and meter**: sensor value against fingerstick. The dashed line is "no correction", the blue curve is what a new reading
+  goes through, and the orange lines show how far the curve misses each used point. A hollow point is switched off, a grey one is no
+  longer used.
+- **Points**: one row each with the date, sensor value, fingerstick, error and a switch. **Not used any more** = older than the
+  history the calibration method counts (xDrip+ fits its newest curve with the fingersticks of the four days before it). The first
+  calibration of a sensor is one point (it is stored as two rows five minutes apart, and both go when the point is deleted).
+
+**The switch** leaves a point stored but out of every curve and reading. **Tap** a point to change the fingerstick value or the time
+(the sensor value measured then is shown, and saving needs a reading within ten minutes of it). A change recalculates the readings
+since the earliest changed point from their stored sensor value and replaces them in Nightscout and Apple Health, as deleting does.
+Calibrations already uploaded are not sent again. Sensor accuracy (Statistics, Sensor history) counts a switched-off point's
+fingerstick as an ordinary check again.
+
+**Swipe** a point to delete it, or use **Delete All Calibrations** at the bottom; both ask first. **+** enters a new calibration.
 
 The switched-off points are kept in UserDefaults (`disabledCalibrationIds`, backed up), so there is no Core Data model change.
 Calibrations made while a point is off are fitted without it.

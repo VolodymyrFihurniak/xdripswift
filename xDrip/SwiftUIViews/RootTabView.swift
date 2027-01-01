@@ -106,6 +106,29 @@ struct RootTabDependencies {
 
         _ = updateScreenLock(false, true)
     }
+
+    /// The Sensor screen, opened from Home and from Devices.
+    /// - parameter prepareNextSensor: opens Devices, where the next sensor is added; used while one can wait beside the current sensor
+    @MainActor func sensorManagementView(showsCalibration: Bool, prepareNextSensor: (() -> Void)? = nil) -> SensorManagementView {
+        let canPrepare = BluetoothPeripheralType.allCases.contains { bluetoothPeripheralManager.canUseAsNextSensor($0) }
+        return SensorManagementView(
+            activeSensorProvider: activeSensorProvider,
+            transmitterProvider: transmitterProvider,
+            dexcomG7Provider: {
+                guard let transmitter = transmitterProvider() as? BluetoothTransmitter else { return nil }
+                return bluetoothPeripheralManager.getBluetoothPeripheral(for: transmitter) as? DexcomG7
+            },
+            calibrationsAccessor: calibrationsAccessor,
+            bgReadingsAccessor: bgReadingsAccessor,
+            sensorNoiseManager: sensorNoiseManager,
+            onStartSensor: startSensor,
+            onStopSensor: stopSensor,
+            onSubmitCalibration: submitCalibration,
+            calibrationDeletion: calibrationDeletion,
+            initiallyShowsCalibration: showsCalibration,
+            prepareNextSensor: canPrepare ? prepareNextSensor : nil
+        )
+    }
 }
 
 /// Publishes existing application services to the SwiftUI tab hierarchy.
@@ -248,10 +271,14 @@ struct RootTabDependencies {
             ignoreCalculatedValue: false
         )
 
+        // Counted for now: Home's own number belongs to the moment its chart shows, which may be a past one.
+        let insulin = TherapyMetricsManager.shared.snapshot(at: .now, external: nil, historical: false, includesRemoteIob: true).iob
+
         return AlarmScreenSnapshot(
             glucose: dependencies.rootHomeStateModel.landscapeGlucoseState(),
             readingValues: readings.map(\.finalValue),
-            readingDates: readings.map(\.timeStamp)
+            readingDates: readings.map(\.timeStamp),
+            insulinOnBoard: insulin.value() == nil ? nil : "\(insulin.number(isIOB: true)) \(Texts_TreatmentsView.insulinUnit)"
         )
     }
 
@@ -554,8 +581,24 @@ struct RootTabView: View {
             }
         }
         .fullScreenCover(item: $stateModel.alarmScreen) { alarmScreen in
-            AlarmScreenView(model: alarmScreen, snapshot: { stateModel.alarmScreenSnapshot() })
+            AlarmScreenView(model: alarmScreen, snapshot: { stateModel.alarmScreenSnapshot() }, carbsEntry: alarmCarbsEntry)
         }
+    }
+
+    /// The carbs form over a low alarm. Nothing here touches the alarm: it sounds on until it is snoozed or closed.
+    private func alarmCarbsEntry(close: @escaping () -> Void) -> AnyView {
+        guard let dependencies = stateModel.dependencies else { return AnyView(EmptyView()) }
+        return AnyView(
+            TreatmentEditorContainerView(
+                coreDataManager: dependencies.coreDataManager,
+                editorState: .new(.Carbs),
+                onSave: {
+                    UserDefaults.standard.nightscoutTreatmentsUpdateCounter += 1
+                    close()
+                },
+                onCancel: close
+            )
+        )
     }
 
     /// Uses the modern iPad top-tab presentation, which can expand into a sidebar. The existing
@@ -622,7 +665,8 @@ struct RootTabView: View {
                             sensorProvider: stateModel.sensorProvider,
                             novoPenDevices: novoPenDevices,
                             careSens: careSens,
-                            sensorHealthDetailRequest: bluetoothDetailNavigationRequest
+                            sensorHealthDetailRequest: bluetoothDetailNavigationRequest,
+                            sensorManagement: { dependencies.sensorManagementView(showsCalibration: $0, prepareNextSensor: $1) }
                         )
                         .modifier(RestrictedModeGate())
                     }
@@ -754,6 +798,7 @@ private struct RootHomeTabView: View {
     }
 
     @State private var presentedView: PresentedView?
+    @State private var showsEntryPanel = false
     @State private var showsScreenLockInformation = false
 
     let applicationCoordinator: RootApplicationCoordinator
@@ -808,6 +853,10 @@ private struct RootHomeTabView: View {
 
             updatePresentedViewOrientationLock()
         }
+        .onChange(of: showsEntryPanel) { _ in
+            // Turning the phone replaces Home with the landscape chart, and the entry being typed would be lost.
+            updatePresentedViewOrientationLock()
+        }
         .onChange(of: snoozeDismissalRequest) { _ in
             dismissSnoozeIfNeeded()
         }
@@ -851,6 +900,7 @@ private struct RootHomeTabView: View {
                 : .aidStatus
         }
         actions.showBluetooth = showBluetooth
+        actions.entryPanelChanged = { showsEntryPanel = $0 }
         actions.toggleScreenLock = { updateScreenLock(using: dependencies, overrideCurrentState: false, nightMode: true) }
         actions.keepScreenAwake = { updateScreenLock(using: dependencies, overrideCurrentState: true, nightMode: false) }
         return actions
@@ -869,25 +919,10 @@ private struct RootHomeTabView: View {
                     .environmentObject(dependencies.nightscoutSyncManager)
                     .ipadSheetMinimumSize(width: 720, height: 720)
             case .sensorManagement, .sensorCalibration:
-                SensorManagementView(
-                    activeSensorProvider: dependencies.activeSensorProvider,
-                    transmitterProvider: dependencies.transmitterProvider,
-                    dexcomG7Provider: {
-                        guard let transmitter = dependencies.transmitterProvider() as? BluetoothTransmitter,
-                              let dexcomG7 = dependencies.bluetoothPeripheralManager.getBluetoothPeripheral(for: transmitter) as? DexcomG7
-                        else { return nil }
-
-                        return dexcomG7
-                    },
-                    calibrationsAccessor: dependencies.calibrationsAccessor,
-                    bgReadingsAccessor: dependencies.bgReadingsAccessor,
-                    sensorNoiseManager: dependencies.sensorNoiseManager,
-                    onStartSensor: dependencies.startSensor,
-                    onStopSensor: dependencies.stopSensor,
-                    onSubmitCalibration: dependencies.submitCalibration,
-                    calibrationDeletion: dependencies.calibrationDeletion,
-                    initiallyShowsCalibration: presentedView == .sensorCalibration
-                )
+                dependencies.sensorManagementView(showsCalibration: presentedView == .sensorCalibration, prepareNextSensor: {
+                    self.presentedView = nil
+                    showBluetooth()
+                })
                 .ipadSheetMinimumSize(width: 680, height: 720)
             case .bgAdjustments:
                 BgAdjustmentsView(
@@ -921,10 +956,11 @@ private struct RootHomeTabView: View {
     /// restore the Home policy when it closes.
     private func updatePresentedViewOrientationLock() {
         let supportedOrientations: UIInterfaceOrientationMask
+        let isHome = presentedView == nil && !showsEntryPanel
 
         supportedOrientations = RootOrientationPolicy.supportedOrientations(
             isPad: UIDevice.current.userInterfaceIdiom == .pad,
-            isHome: presentedView == nil,
+            isHome: isHome,
             allowsHomeRotation: UserDefaults.standard.allowScreenRotation
         )
 
@@ -940,7 +976,7 @@ private struct RootHomeTabView: View {
 
         rootController.setNeedsUpdateOfSupportedInterfaceOrientations()
 
-        if UIDevice.current.userInterfaceIdiom != .pad && presentedView != nil {
+        if UIDevice.current.userInterfaceIdiom != .pad && !isHome {
             windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
         }
     }

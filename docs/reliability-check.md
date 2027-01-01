@@ -51,6 +51,21 @@ opens, when the app becomes active, and once at start) and `AlarmReliabilityEval
 judges them. A change in the findings that need attention goes to the trace file once. The Alerts and notifications row shows
 the number of findings and a red/orange/green dot from the last check (`AlarmReliabilityCache`).
 
+The screen answers one question first: does an alarm get through? From the top:
+
+- The headline names the first problem on the way, or "No obstacles found", with how many of the checks need attention.
+- The way of an alarm: sensor (only when the phone reads it itself), phone, alerts, Focus, sound
+  (`AlarmReliabilityEvaluator.path`). A red part stops the alarm, and what lies behind it is not reached. Focus always reads
+  "look yourself", since iOS gives no API for it. So does sound, unless alarms were chosen that ring through Silent mode.
+- What the app itself keeps silent counts too: an urgent low that is off, has a switched-off alarm type at this hour or is
+  snoozed (`AlertManager.urgentLowState`), the quiet window and "Snooze all". The test alarm rings all the same, so the
+  screen says under the button and after the tap that a real one would not (`testNote`).
+- **What to fix**: numbered steps, the worst first, each with what it changes and a button to the iOS setting where there is one.
+- The checks that are in order and the tips are folded; a tap shows the full text.
+- **Real test in 15 seconds**: raises a test alarm of the kind urgent low with the alarm type it has now, through the same
+  path as "Test alarm" on an alarm's schedule (`AlarmTestRequest`). It works before iOS 26 too. Nothing is snoozed, recorded or
+  escalated, a real alarm takes its place, and the quiet window holds it back as it would a real one.
+
 | Finding | Status |
 |---|---|
 | Notifications denied / not asked yet | problem (Allow button asks, or opens the notification settings) |

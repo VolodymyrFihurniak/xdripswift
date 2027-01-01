@@ -176,6 +176,34 @@ struct RootHomeToolbarView: View {
 
 // MARK: - Phone header
 
+/// The last treatment typed in the app, for the menu of Home's plus button. It offers the type only.
+struct RootHomeLastEntry: Equatable {
+    let type: TreatmentType
+    /// "last entry: 4.5 U, 19:12".
+    let detail: String
+
+    /// How far back the last entry is looked for.
+    static let lookBack: TimeInterval = 30 * 24 * 60 * 60
+
+    /// The newest entry that the entry panel could have made. Pump, loop and Nightscout entries do not count.
+    @MainActor static func latest(coreDataManager: CoreDataManager, now: Date = Date()) -> RootHomeLastEntry? {
+        TreatmentEntryAccessor(coreDataManager: coreDataManager)
+            .getLatestTreatments(limit: 100, howOld: lookBack)
+            .first { entry in
+                !entry.treatmentdeleted && entry.date <= now
+                    && (entry.enteredBy == nil || entry.enteredBy == ConstantsHomeView.applicationName)
+                    && TreatmentEditorViewModel.supportedTreatmentTypes.contains(entry.treatmentType)
+            }
+            .map { entry in
+                let snapshot = TreatmentSnapshot(treatmentEntry: entry)
+                let amount = [snapshot.valueText, snapshot.unitText].compactMap { $0 }.joined(separator: " ")
+                let time = SnoozeViewModel.timeText(entry.date, now: now)
+                return RootHomeLastEntry(type: entry.treatmentType,
+                                         detail: entry.treatmentType == .Note || amount.isEmpty ? time : String(format: Texts_TreatmentsView.entryLastFormat, amount, time))
+            }
+    }
+}
+
 /// The phone's header: the sensor and alarm pills, the date and quick log buttons, and a menu with the actions that
 /// were toolbar icons. The night layouts and the iPad keep `RootHomeToolbarView`.
 struct RootHomePhoneHeaderView: View {
@@ -184,6 +212,12 @@ struct RootHomePhoneHeaderView: View {
     /// nil hides the button.
     let goToDate: (() -> Void)?
     let addTreatment: (() -> Void)?
+    /// Opens the entry panel with a type chosen from the button's menu.
+    var addTreatmentOfType: (TreatmentType) -> Void = { _ in }
+    /// The last entry made in the app, first in that menu.
+    var lastEntry: RootHomeLastEntry?
+    /// The entry panel is open: its button stands out.
+    var isAddingTreatment = false
     let peekAtOriginalGlucose: () -> Void
 
     private enum Layout {
@@ -203,11 +237,42 @@ struct RootHomePhoneHeaderView: View {
                 circleButton("calendar", label: ExperimentalTexts.text("chartDateJump.title", "Go to date"), action: goToDate)
             }
             if let addTreatment {
-                circleButton("plus", label: Texts_TreatmentsView.addTreatmentTitle, action: addTreatment)
+                addButton(addTreatment)
             }
             moreMenu
         }
         .frame(height: Layout.height)
+    }
+
+    /// A tap opens the entry panel. A long press offers the type of the last entry and all the others; no amount is
+    /// filled in.
+    private func addButton(_ addTreatment: @escaping () -> Void) -> some View {
+        Menu {
+            if let lastEntry {
+                Button {
+                    addTreatmentOfType(lastEntry.type)
+                } label: {
+                    Text(lastEntry.type.asString())
+                    Text(lastEntry.detail)
+                    Image(systemName: lastEntry.type.iconSystemName)
+                }
+            }
+            Menu {
+                ForEach(TreatmentEditorViewModel.supportedTreatmentTypes, id: \.rawValue) { type in
+                    menuButton(type.asString(), type.iconSystemName) { addTreatmentOfType(type) }
+                }
+            } label: {
+                Label(Texts_TreatmentsView.entryAllTypes, systemImage: "ellipsis")
+            }
+        } label: {
+            circleLabel("plus", color: isAddingTreatment ? .white : ConstantsAppColors.primaryText,
+                        background: isAddingTreatment ? ConstantsAppColors.accent : ConstantsAppColors.card)
+        } primaryAction: {
+            addTreatment()
+        }
+        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .accessibilityLabel(Texts_TreatmentsView.addTreatmentTitle)
     }
 
     // MARK: Pills
@@ -218,7 +283,8 @@ struct RootHomePhoneHeaderView: View {
         let isEnabled = state.controls.sensorButtonEnabled
 
         return pillLabel(title: pill.title, detail: pill.detail, titleColor: ConstantsAppColors.primaryText,
-                         detailColor: pill.detailColor, background: ConstantsAppColors.card) {
+                         detailColor: pill.detailColor,
+                         background: pill.isHighlighted ? ConstantsAppColors.caution.opacity(Layout.snoozedOpacity) : ConstantsAppColors.card) {
             ZStack {
                 Circle().fill(pill.dotColor.opacity(0.27)).frame(width: 16, height: 16)
                 Circle().fill(pill.dotColor).frame(width: 9, height: 9)
@@ -263,8 +329,11 @@ struct RootHomePhoneHeaderView: View {
         let detailColor = isSnoozed ? ConstantsAppColors.caution : ConstantsAppColors.secondaryText
         let background = isSnoozed ? ConstantsAppColors.caution.opacity(Layout.snoozedOpacity) : ConstantsAppColors.card
 
+        let pill = RootHomeAlarmPill(status: state.controls.snoozeStatus, snoozed: state.controls.snoozedAlarms,
+                                     allUntil: state.controls.allAlarmsSnoozedUntil, time: { SnoozeViewModel.timeText($0) })
+
         return Button(action: actions.showSnooze) {
-            pillLabel(title: Texts_HomeView.alarms, detail: alarmDetail, titleColor: color,
+            pillLabel(title: pill.title, detail: pill.detail, titleColor: color,
                       detailColor: detailColor, background: background) {
                 Image(systemName: isSnoozed ? "bell.slash" : "bell")
                     .font(.system(size: 14, weight: .medium))
@@ -281,15 +350,7 @@ struct RootHomePhoneHeaderView: View {
             }
         }
         .accessibilityLabel(Texts_HomeView.alarms)
-        .accessibilityValue(alarmDetail)
-    }
-
-    private var alarmDetail: String {
-        switch state.controls.snoozeStatus {
-        case .inactive: return Texts_HomeView.alarmsNotSnoozed
-        case .urgent, .notUrgent: return Texts_HomeView.alarmsSomeSnoozed
-        case .allSnoozed: return Texts_HomeView.alarmsAllSnoozed
-        }
+        .accessibilityValue(pill.spokenDetail)
     }
 
     private func pillLabel<Icon: View>(title: String, detail: String, titleColor: Color, detailColor: Color,
@@ -326,12 +387,12 @@ struct RootHomePhoneHeaderView: View {
         .accessibilityLabel(label)
     }
 
-    private func circleLabel(_ systemImage: String, color: Color) -> some View {
+    private func circleLabel(_ systemImage: String, color: Color, background: Color = ConstantsAppColors.card) -> some View {
         Image(systemName: systemImage)
             .font(.system(size: 15, weight: .medium))
             .foregroundStyle(color)
             .frame(width: Layout.height, height: Layout.height)
-            .background(ConstantsAppColors.card, in: Circle())
+            .background(background, in: Circle())
             .contentShape(Circle())
     }
 

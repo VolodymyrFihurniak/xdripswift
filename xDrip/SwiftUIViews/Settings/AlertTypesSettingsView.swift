@@ -8,7 +8,9 @@
 
 import SwiftUI
 import AudioToolbox
+import CoreData
 import UniformTypeIdentifiers
+import Combine
 
 // Alert-type Core Data and validation behavior is owned by the list and editor models.
 @MainActor
@@ -17,6 +19,9 @@ final class AlertTypesSettingsViewModel: ObservableObject {
 
     private let coreDataManager: CoreDataManager
     private let alertTypesAccessor: AlertTypesAccessor
+    /// The type being listened to, played by the same code as in its editor.
+    private var preview: (id: NSManagedObjectID, player: AlertTypeEditorViewModel)?
+    private var previewChanges: AnyCancellable?
 
     /// Keeps the Core Data accessor inside the SwiftUI list model so the list can
     /// reload itself after child editors make changes.
@@ -34,7 +39,163 @@ final class AlertTypesSettingsViewModel: ObservableObject {
     /// Refreshes the SwiftUI list after an alert type is added, edited or deleted.
     /// The list reads directly from Core Data through AlertTypesAccessor.
     func reload() {
+        stopPreview()
         reloadToken = UUID()
+    }
+
+    func isPlaying(_ alertType: AlertType) -> Bool {
+        preview?.id == alertType.objectID && preview?.player.isPreviewPlaying == true
+    }
+
+    /// Plays the type as it would sound, or stops it.
+    func togglePreview(_ alertType: AlertType) {
+        let wasPlaying = isPlaying(alertType)
+        stopPreview()
+        guard !wasPlaying else { return }
+        let player = AlertTypeEditorViewModel(alertType: alertType, coreDataManager: coreDataManager, close: {})
+        previewChanges = player.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        preview = (alertType.objectID, player)
+        player.togglePreview()
+    }
+
+    func stopPreview() {
+        preview?.player.stopSoundPlayerIfPlaying()
+        previewChanges = nil
+        preview = nil
+        objectWillChange.send()
+    }
+}
+
+/// Texts of the alarm types (AlertTypesSettingsView table, `types.` keys).
+enum AlertTypeTexts {
+    static func text(_ key: String, _ english: String) -> String {
+        NSLocalizedString("types." + key, tableName: "AlertTypesSettingsView", bundle: .main, value: english, comment: "")
+    }
+}
+
+/// What an alarm type means, in a few words: who uses it, how it sounds, whether the mute switch silences it.
+struct AlertTypeSummary {
+    struct Chip: Hashable {
+        enum Look { case plain, good, caution, faint }
+        let text: String
+        var look = Look.plain
+    }
+
+    let usage: String
+    let chips: [Chip]
+
+    init(_ alertType: AlertType) {
+        self.init(kinds: (alertType.alertEntries?.allObjects ?? []).compactMap { AlertKind(rawValue: Int(($0 as? AlertEntry)?.alertkind ?? -1)) },
+                  enabled: alertType.enabled, soundName: alertType.soundname, vibrate: alertType.vibrate,
+                  overrideMute: alertType.overridemute, repeatSound: alertType.repeatSound)
+    }
+
+    init(kinds: [AlertKind], enabled: Bool, soundName: String?, vibrate: Bool, overrideMute: Bool, repeatSound: Bool) {
+        usage = Self.usage(kinds)
+        guard enabled else {
+            chips = [Chip(text: AlertTypeTexts.text("off", "off"), look: .faint)]
+            return
+        }
+        var chips: [Chip] = []
+        let hasSound = soundName != ""
+        chips.append(hasSound ? Chip(text: soundName ?? Texts_AlertTypeSettingsView.alertTypeDefaultIOSSound)
+                     : Chip(text: AlertTypeTexts.text("silent", "no sound"), look: .faint))
+        if vibrate { chips.append(Chip(text: AlertTypeTexts.text("vibrates", "vibration"))) }
+        if hasSound {
+            if overrideMute && repeatSound { chips.append(Chip(text: AlertTypeTexts.text("repeats", "repeats"))) }
+            chips.append(overrideMute ? Chip(text: AlertTypeTexts.text("always", "heard when muted"), look: .good)
+                         : Chip(text: AlertTypeTexts.text("muted", "silent when muted"), look: .caution))
+        }
+        self.chips = chips
+    }
+
+    /// The alarms of the type by name; an alarm with several times of day is named once.
+    static func usage(_ kinds: [AlertKind]) -> String {
+        let names = Set(kinds).sorted { $0.rawValue < $1.rawValue }.map { $0.alertTitle() }
+        guard !names.isEmpty else { return AlertTypeTexts.text("unused", "no alarm uses it") }
+        return String(format: AlertTypeTexts.text("usedBy", "for: %@"), ExperimentalOverview.shortList(names))
+    }
+}
+
+private struct AlertTypeCard: View {
+    let alertType: AlertType
+    let isPlaying: Bool
+    let open: () -> Void
+    let play: () -> Void
+
+    var body: some View {
+        let summary = AlertTypeSummary(alertType)
+        let canPlay = alertType.enabled && (alertType.soundname != "" || alertType.vibrate)
+        let isSilent = !alertType.enabled || alertType.soundname == ""
+        let color = isSilent ? ConstantsAppColors.secondaryText : alertType.overridemute ? ConstantsAppColors.urgent : ConstantsAppColors.accent
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Button(action: open) {
+                    HStack(spacing: 12) {
+                        Image(systemName: isSilent ? "bell.slash" : "bell.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(color)
+                            .frame(width: 36, height: 36)
+                            .background(color.opacity(0.18), in: Circle())
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(alertType.name)
+                                .font(.headline)
+                                .foregroundStyle(alertType.enabled ? ConstantsAppColors.primaryText : ConstantsAppColors.secondaryText)
+                            Text(summary.usage)
+                                .font(.footnote)
+                                .foregroundStyle(ConstantsAppColors.secondaryText)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Button(action: play) {
+                    Image(systemName: isPlaying ? "stop.fill" : "play.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(canPlay ? ConstantsAppColors.accent : ConstantsAppColors.disabledText)
+                        .frame(width: 44, height: 44)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canPlay)
+                .accessibilityLabel(Texts_AlertTypeSettingsView.previewAlert)
+            }
+            Button(action: open) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { chips(summary) }
+                    VStack(alignment: .leading, spacing: 6) { chips(summary) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func chips(_ summary: AlertTypeSummary) -> some View {
+        ForEach(summary.chips, id: \.self) { chip in
+            Text(chip.text)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(color(chip.look))
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                .fixedSize()
+        }
+    }
+
+    private func color(_ look: AlertTypeSummary.Chip.Look) -> Color {
+        switch look {
+        case .plain: return ConstantsAppColors.primaryText
+        case .good: return ConstantsAppColors.normal
+        case .caution: return ConstantsAppColors.caution
+        case .faint: return ConstantsAppColors.secondaryText
+        }
     }
 }
 
@@ -42,23 +203,35 @@ struct AlertTypesSettingsView: View {
     @ObservedObject var viewModel: AlertTypesSettingsViewModel
 
     let openAlertType: (AlertType?) -> Void
+    @State private var showsOwnSounds = false
 
     var body: some View {
         List {
-            Section {
-                ForEach(Array(viewModel.alertTypes.enumerated()), id: \.element.objectID) { _, alertType in
-                    SettingsStaticRowView(
-                        title: alertType.name,
-                        detail: alertType.enabled ? nil : ConstantsAlerts.disabledAlertSymbol,
-                        isEnabled: true,
-                        showsDisclosure: true,
-                        action: { openAlertType(alertType) }
-                    )
+            ForEach(viewModel.alertTypes, id: \.objectID) { alertType in
+                Section {
+                    AlertTypeCard(alertType: alertType, isPlaying: viewModel.isPlaying(alertType), open: { openAlertType(alertType) }, play: { viewModel.togglePreview(alertType) })
                 }
             }
+            Section(header: Text(AlertTypeTexts.text("sounds", "Sounds"))) {
+                SettingsStaticRowView(
+                    title: Texts_AlertTypeSettingsView.ownSounds,
+                    subtitle: String(format: AlertTypeTexts.text("ownSoundCount", "files: %d; the first 30 seconds are played"), CustomAlarmSounds.names().count),
+                    detail: nil, isEnabled: true, showsDisclosure: true,
+                    icon: SettingsIcon(symbolName: "speaker.wave.2.fill", color: ConstantsAppColors.accent, backgroundColor: ConstantsAppColors.accent.opacity(0.18)),
+                    action: {
+                        viewModel.stopPreview()
+                        showsOwnSounds = true
+                    }
+                )
+            }
         }
+        .listSectionSpacing(.compact)
         .id(viewModel.reloadToken)
-        .settingsListStyle(title: Texts_AlertTypeSettingsView.alertTypesScreenTitle, titleDisplayMode: .inline)
+        .settingsListStyle(title: Texts_AlertTypeSettingsView.alertTypesScreenTitle, titleDisplayMode: .large)
+        .onDisappear(perform: viewModel.stopPreview)
+        .sheet(isPresented: $showsOwnSounds, onDismiss: viewModel.reload) {
+            AlarmOwnSoundsView()
+        }
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
@@ -67,6 +240,7 @@ struct AlertTypesSettingsView: View {
                     Image(systemName: "plus")
                 }
                 .tint(ConstantsAppColors.toolbarAction)
+                .accessibilityLabel(AlertTypeTexts.text("add", "New alarm type"))
             }
         }
     }
@@ -168,6 +342,58 @@ final class AlertTypeEditorViewModel: ObservableObject {
             soundName = alertType.soundname
         }
         original = snapshot
+        quickSounds = Self.quickSounds(opened: soundName)
+    }
+
+    /// A few sounds to choose right on the screen: the one in use, the xDrip sound, and the first others. Nil is the iOS sound.
+    private(set) var quickSounds: [String?] = []
+    static let quickSoundCount = 3
+
+    static func quickSounds(opened: String?) -> [String?] {
+        var sounds: [String?] = []
+        let candidates: [String?] = [ConstantsSounds.getSoundName(forSound: .xdripalert), opened] + ConstantsSounds.allSoundsBySoundNameAndFileName().soundNames
+        for sound in candidates where sound != "" && !sounds.contains(sound) && sounds.count < quickSoundCount {
+            sounds.append(sound)
+        }
+        return sounds
+    }
+
+    /// The quick sounds and, in front of them, a sound chosen from the full list; "no sound" has a row of its own.
+    var shownSounds: [String?] {
+        soundName == "" || quickSounds.contains(soundName) ? quickSounds : [soundName] + quickSounds
+    }
+
+    /// How many sounds the full list has beyond the ones shown.
+    var otherSoundCount: Int {
+        max(ConstantsSounds.allCases.count + CustomAlarmSounds.names().count - shownSounds.count, 0)
+    }
+
+    func soundTitle(_ sound: String?) -> String {
+        guard let sound else { return Texts_AlertTypeSettingsView.alertTypeDefaultIOSSound }
+        return sound.isEmpty ? Texts_AlertTypeSettingsView.alertTypeNoSound : sound
+    }
+
+    /// Chooses a sound and lets it be heard, as the full list does.
+    func chooseSound(_ sound: String?) {
+        stopSoundPlayerIfPlaying()
+        soundName = sound
+        guard let sound, !sound.isEmpty else { return }
+        soundPlayer.playSound(soundFileName: AlarmSoundFiles.fileName(forSoundName: sound))
+    }
+
+    /// The alarms that use the type, or nil for a new one.
+    var usage: String? {
+        alertType.map { AlertTypeSummary($0).usage }
+    }
+
+    var isNew: Bool { alertType == nil }
+
+    /// What the play button will let be heard.
+    var previewText: String {
+        var parts = [soundTitle(soundName)]
+        if vibrate { parts.append(AlertTypeTexts.text("vibrates", "vibration")) }
+        if overrideMute && repeatSound && soundName != "" { parts.append(AlertTypeTexts.text("repeats", "repeats")) }
+        return parts.joined(separator: ", ")
     }
 
     /// Hides advanced rows when the alert type is disabled.
@@ -486,23 +712,40 @@ struct AlertTypeEditorView: View {
     var body: some View {
         List {
             Section {
-                row(for: .enabled)
                 row(for: .name)
+                row(for: .enabled)
+            } footer: {
+                if let usage = viewModel.usage { Text(usage) }
             }
             if viewModel.enabled {
-                Section(header: Text(Texts_AlertTypeSettingsView.alertTypeSound)) {
-                    ForEach(viewModel.rows.filter { [.vibrate, .soundName, .ownSounds, .overrideMute, .repeatSound, .previewAlert].contains($0) }, id: \.rawValue) { setting in
+                Section { previewCard }
+                Section(header: Text(Texts_AlertTypeSettingsView.alertTypeSound)) { soundRows }
+                Section(header: Text(AlertTypeTexts.text("how", "How it sounds"))) {
+                    ForEach(viewModel.rows.filter { [.vibrate, .overrideMute, .repeatSound].contains($0) }, id: \.rawValue) { setting in
                         row(for: setting)
                     }
                 }
                 Section(header: Text(Texts_Alerts.snooze)) {
                     row(for: .snoozeViaNotification)
-                    row(for: .defaultSnoozePeriod)
+                    snoozeChoices
+                }
+            }
+            if !viewModel.isNew {
+                Section {
+                    Button(role: .destructive, action: viewModel.requestDelete) {
+                        Text(AlertTypeTexts.text("delete", "Delete the type"))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(!viewModel.canDelete)
+                } footer: {
+                    if !viewModel.canDelete {
+                        Text(AlertTypeTexts.text("cannotDelete", "Only a type that no alarm uses can be deleted."))
+                    }
                 }
             }
         }
         .onDisappear { viewModel.stopSoundPlayerIfPlaying() }
-        .settingsListStyle(title: Texts_AlertTypeSettingsView.editAlertTypeScreenTitle, titleDisplayMode: .inline)
+        .settingsListStyle(title: viewModel.isNew ? AlertTypeTexts.text("add", "New alarm type") : viewModel.name, titleDisplayMode: .large)
         // Replace Back while there are unsaved changes so swiping cannot discard the draft.
         .navigationBarBackButtonHidden(viewModel.hasChanges)
         .toolbar {
@@ -525,16 +768,13 @@ struct AlertTypeEditorView: View {
                         )
                     }
                 }
-                Button(role: .destructive, action: viewModel.requestDelete) {
-                    Image(systemName: "trash")
-                }
-                .tint(ConstantsAppColors.toolbarDestructiveAction)
-                .disabled(!viewModel.canDelete)
             }
 
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button(Texts_Common.save, action: viewModel.save)
-                    .tint(ConstantsAppColors.toolbarAction)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(ConstantsAppColors.accent)
                     .disabled(!viewModel.hasChanges)
             }
         }
@@ -566,6 +806,107 @@ struct AlertTypeEditorView: View {
         }
     }
 
+    private var previewCard: some View {
+        Button(action: viewModel.togglePreview) {
+            HStack(spacing: 14) {
+                Image(systemName: viewModel.isPreviewPlaying ? "pause.fill" : "play.fill")
+                    .font(.title2)
+                    .foregroundStyle(.white)
+                    .frame(width: 54, height: 54)
+                    .background(viewModel.canPreview ? ConstantsAppColors.accent : ConstantsAppColors.disabledText, in: Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(AlertTypeTexts.text("listen", "Hear how it sounds"))
+                        .font(.headline)
+                        .foregroundStyle(ConstantsAppColors.primaryText)
+                    Text(viewModel.previewText)
+                        .font(.subheadline)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!viewModel.canPreview)
+    }
+
+    @ViewBuilder private var soundRows: some View {
+        ForEach(viewModel.shownSounds, id: \.self) { sound in soundRow(sound) }
+        soundRow("")
+        Button { viewModel.select(.soundName) } label: {
+            HStack {
+                Text(String(format: AlertTypeTexts.text("moreSounds", "All sounds, %d more"), viewModel.otherSoundCount))
+                    .foregroundStyle(ConstantsAppColors.accent)
+                Spacer()
+                SettingsDisclosureIndicator()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        row(for: .ownSounds)
+    }
+
+    private func soundRow(_ sound: String?) -> some View {
+        let isSelected = viewModel.soundName == sound
+        return Button { viewModel.chooseSound(sound) } label: {
+            HStack {
+                Text(viewModel.soundTitle(sound))
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(ConstantsAppColors.primaryText)
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(ConstantsAppColors.accent)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// The usual times at once, every other one in a menu.
+    private var snoozeChoices: some View {
+        let usual = [15, 30, 60, 120].compactMap { ConstantsAlerts.snoozeValueMinutes.firstIndex(of: $0) }
+        let selected = viewModel.snoozePeriodPickerIndex
+        let isUsual = usual.contains(selected)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(viewModel.title(for: .defaultSnoozePeriod))
+                .foregroundStyle(ConstantsAppColors.rowTitleText)
+            HStack(spacing: 4) {
+                ForEach(usual, id: \.self) { index in
+                    Button { viewModel.snoozePeriodPickerIndex = index } label: {
+                        snoozeChip(ConstantsAlerts.snoozeValueStrings[index], isSelected: index == selected)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(index == selected ? .isSelected : [])
+                }
+                Menu {
+                    Picker(viewModel.title(for: .defaultSnoozePeriod), selection: $viewModel.snoozePeriodPickerIndex) {
+                        ForEach(ConstantsAlerts.snoozeValueStrings.indices, id: \.self) { index in
+                            Text(ConstantsAlerts.snoozeValueStrings[index]).tag(index)
+                        }
+                    }
+                } label: {
+                    snoozeChip(isUsual ? AlertTypeTexts.text("otherTime", "other") : ConstantsAlerts.snoozeValueStrings[selected], isSelected: !isUsual)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func snoozeChip(_ title: String, isSelected: Bool) -> some View {
+        Text(title)
+            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+            .foregroundStyle(isSelected ? Color.white : ConstantsAppColors.primaryText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background(isSelected ? ConstantsAppColors.accent : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
     /// Builds the SwiftUI row for each alert type editor setting.
     /// Toggle rows bind directly to editor state. Value rows use the pushed Settings
     /// editors so all Settings value rows use the same navigation behavior.
@@ -586,7 +927,9 @@ struct AlertTypeEditorView: View {
 
         case .overrideMute:
             Toggle(isOn: $viewModel.overrideMute) {
-                SettingsRowTextView(title: viewModel.title(for: setting), detail: nil, isEnabled: true)
+                SettingsRowTextView(title: viewModel.title(for: setting), subtitle: viewModel.overrideMute
+                                    ? AlertTypeTexts.text("overrideOn", "the switch on the side does not silence it")
+                                    : AlertTypeTexts.text("overrideOff", "the switch on the side silences it"), detail: nil, isEnabled: true)
             }
             .tint(.green)
 
@@ -596,52 +939,13 @@ struct AlertTypeEditorView: View {
             }
             .tint(.green)
 
-        case .previewAlert:
-            SettingsStaticRowView(
-                title: viewModel.title(for: setting),
-                detail: nil,
-                isEnabled: viewModel.canPreview,
-                showsDisclosure: false,
-                titleColor: .accentColor,
-                icon: SettingsIcon(symbolName: viewModel.isPreviewPlaying ? "pause.fill" : "play.fill", color: .accentColor),
-                action: viewModel.togglePreview
-            )
-
         case .snoozeViaNotification:
             Toggle(isOn: $viewModel.snooze) {
                 SettingsRowTextView(title: viewModel.title(for: setting), detail: nil, isEnabled: true)
             }
             .tint(.green)
 
-        case .defaultSnoozePeriod:
-            Menu {
-                ForEach(ConstantsAlerts.snoozeValueStrings.indices, id: \.self) { index in
-                    Button {
-                        viewModel.snoozePeriodPickerIndex = index
-                    } label: {
-                        if viewModel.snoozePeriodPickerIndex == index {
-                            Label(ConstantsAlerts.snoozeValueStrings[index], systemImage: "checkmark")
-                        } else {
-                            Text(ConstantsAlerts.snoozeValueStrings[index])
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(viewModel.title(for: setting))
-                        .foregroundStyle(ConstantsAppColors.rowTitleText)
-                    Spacer(minLength: 8)
-                    Text(ConstantsAlerts.snoozeValueStrings[viewModel.snoozePeriodPickerIndex])
-                        .foregroundStyle(ConstantsAppColors.rowDetailText)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(ConstantsAppColors.rowDetailText)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-        case .name, .soundName, .ownSounds:
+        case .name, .soundName, .ownSounds, .previewAlert, .defaultSnoozePeriod:
             SettingsStaticRowView(
                 title: viewModel.title(for: setting),
                 detail: viewModel.detail(for: setting),

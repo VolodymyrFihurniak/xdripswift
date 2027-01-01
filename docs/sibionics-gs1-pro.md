@@ -13,7 +13,7 @@ fifth one.
 
 ## Where
 
-Devices → **+** → CGM → **Sibionics GS1 Pro**. A notice explains the preparation, then **Scan** lists the
+Devices → **+** → Sibionics → **Sibionics GS1 Pro**. A notice explains the preparation, then **Scan** lists the
 nearby sensors with their signal strength and connects to the one you tap. A GS1, a GS3 China and other
 devices with the same Bluetooth service can appear too (Sibionics 2 transmitters are left out), so pick the
 sensor you just applied. A wrong pick ends with "The device is not a GS1 Pro sensor" or a refused

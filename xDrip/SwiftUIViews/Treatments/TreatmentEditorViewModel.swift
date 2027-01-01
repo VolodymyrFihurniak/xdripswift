@@ -52,6 +52,8 @@ import OSLog
     @Published private(set) var uncoveredCarbs: Double?
     /// Dose calculator under a new carb entry (`ExperimentalDoseCalculator`); nil when it is off.
     @Published private(set) var doseAdvice: ExperimentalDoseCalculator.Advice?
+    /// The numbers `doseAdvice` was worked out from, to show them beside it.
+    private(set) var doseRequest: ExperimentalDoseCalculator.Request?
     /// Insulin already on board that food does not cover, when that warning is on too.
     @Published private(set) var doseWarning: ExperimentalIobCobRisk.Warning?
     /// Logs the insulin next to the carbs on Save.
@@ -198,6 +200,8 @@ import OSLog
             sensitivityMgDl: parameters.insulinSensitivityMgDl, targetMgDl: defaults.experimentalDoseTargetMgDl, lowMgDl: marks.low,
             stepUnits: inputs.stepUnits, hasOwnValues: defaults.experimentalHasOwnDoseValues, externalInsulin: externalInsulin)
         let advice = ExperimentalDoseCalculator.advice(request, now: now)
+        // Before the published advice, which the views read it with.
+        doseRequest = request
         doseAdvice = advice
 
         if defaults.experimentalUncoveredInsulinWarning, !externalInsulin, let treatments = inputs.treatments, let reading {
@@ -216,6 +220,12 @@ import OSLog
                 suggestedInsulinAmount = ""
             }
         }
+    }
+
+    /// The suggestion as a sum, nil without one.
+    var doseCalculation: DoseCalculation? {
+        guard case .suggestion(let suggestion)? = doseAdvice, let doseRequest else { return nil }
+        return DoseCalculation(suggestion, request: doseRequest)
     }
 
     func editSuggestedInsulinAmount(_ text: String) {
@@ -287,6 +297,30 @@ import OSLog
     func useUsualAmount() {
         guard let usual = amountHabit?.usual else { return }
         enteredValue = usual.stringWithoutTrailingZeroes
+    }
+
+    /// An amount from the entry panel's ruler, as if it had been typed. Zero empties the field.
+    func enterAmount(_ amount: Double) {
+        enteredValue = amount > 0 ? TreatmentAmountRuler.text(amount) : ""
+    }
+
+    /// The number in the amount field, for the ruler; zero while there is none.
+    var enteredAmount: Double { typedNumber(enteredValue) ?? 0 }
+
+    /// The amount Save would store, as the treatments list shows it afterwards; nil while it is not valid.
+    var amountToSaveText: String? {
+        guard showsNumericValueEditor, let value = normalizedValue() else { return nil }
+        let stored = storedValueForCurrentType(value)
+        if selectedType == .BgCheck {
+            return stored.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
+        }
+        return TreatmentAmountRuler.text(stored)
+    }
+
+    /// The insulin Save would store next to the carbs; nil when it stores none.
+    var pairedInsulinText: String? {
+        guard logsSuggestedInsulin, showsDoseCalculator else { return nil }
+        return suggestedInsulinUnits.map { TreatmentAmountRuler.text($0) }
     }
 
     // MARK: - meal
@@ -776,4 +810,94 @@ struct TreatmentEditorAlertMessage: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+}
+
+/// What Home draws on its chart while an entry is being typed.
+struct TreatmentDraftMark: Equatable {
+    let type: TreatmentType
+    let date: Date
+    /// The amount with its unit; nil while there is no valid one.
+    let amount: String?
+}
+
+// MARK: - Amount ruler
+
+/// The ruler of the entry panel: an amount is read under a fixed needle while the scale moves beneath it. Only the
+/// arithmetic is here. The amount lands on the step's grid where the finger leaves it, with no momentum, so that a
+/// dose never runs on by itself.
+enum TreatmentAmountRuler {
+    /// The distance between two marks, in points.
+    static let markSpacing = 17.0
+
+    struct Mark: Equatable {
+        /// How many marks away from the needle, negative on the left.
+        let offset: Double
+        /// The amount written under every few marks.
+        let label: String?
+    }
+
+    /// Where the scale stands, between two marks too, once the finger has moved `translation` points from `start`.
+    /// A drag to the left brings larger amounts under the needle.
+    static func position(from start: Double, translation: Double, step: Double, maximum: Double) -> Double {
+        min(max(start - translation / markSpacing * step, 0), maximum)
+    }
+
+    /// The mark nearest the needle. Rounded to hundredths, the finest step being 0.1, so that 3 x 0.1 reads 0.3.
+    static func amount(at position: Double, step: Double, maximum: Double) -> Double {
+        let nearest = (position / step).rounded() * step
+        return min((nearest * 100).rounded() / 100, maximum)
+    }
+
+    /// One step more or less, for VoiceOver's swipe up and down.
+    static func stepped(_ amount: Double, direction: Int, step: Double, maximum: Double) -> Double {
+        let next = TreatmentAmountAssist.stepped(min(amount, maximum), direction: direction, step: step)
+        return min((next * 100).rounded() / 100, maximum)
+    }
+
+    /// Whole units where the step is a fraction, every fifth unit for single units, every other mark for the rest.
+    static func marksPerLabel(step: Double) -> Int {
+        if step < 1 { return max(Int((1 / step).rounded()), 1) }
+        return step == 1 ? 5 : 2
+    }
+
+    /// The marks on `reach` spacings either side of the needle.
+    static func marks(around position: Double, step: Double, maximum: Double, reach: Double) -> [Mark] {
+        let place = position / step
+        let first = max(Int((place - reach).rounded(.up)), 0)
+        let last = Int(min(place + reach, maximum / step + 1e-6).rounded(.down))
+        guard first <= last else { return [] }
+        let perLabel = marksPerLabel(step: step)
+        return (first ... last).map { index in
+            let label: String? = index % perLabel == 0 ? text((Double(index) * step * 100).rounded() / 100) : nil
+            return Mark(offset: Double(index) - place, label: label)
+        }
+    }
+
+    /// The step of the ruler for a type; nil for what is read off a device or written, which the keyboard enters.
+    static func step(for type: TreatmentType, habitStep: Double?) -> Double? {
+        switch type {
+        case .Insulin: return habitStep ?? TreatmentAmountAssist.defaultInsulinStep
+        // The editor takes basal injections in steps of half a unit only.
+        case .BasalInjection: return max(habitStep ?? TreatmentAmountAssist.defaultInsulinStep, 0.5)
+        case .Carbs: return habitStep ?? TreatmentAmountAssist.defaultCarbStep
+        case .Exercise: return 5
+        default: return nil
+        }
+    }
+
+    /// Where the scale ends. Larger amounts can still be typed, as far as the editor takes them.
+    static func maximum(for type: TreatmentType) -> Double {
+        switch type {
+        case .BasalInjection: return 150
+        case .Carbs: return 300
+        case .Exercise: return 600
+        default: return 50
+        }
+    }
+
+    /// An amount with the decimal separator of the person's keyboard. `String.toDouble()` reads both separators.
+    static func text(_ amount: Double, locale: Locale = .current) -> String {
+        let text = amount.stringWithoutTrailingZeroes
+        return locale.decimalSeparator == "," ? text.replacingOccurrences(of: ".", with: ",") : text
+    }
 }

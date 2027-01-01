@@ -10,6 +10,7 @@ import UIKit
 final class TroubleshootingLogViewModel: ObservableObject {
     @Published private(set) var report: TroubleshootingLogReportBuilder
     @Published private(set) var reportText: String?
+    @Published private(set) var digest = ActivityDigest()
 
     private let reportQueue = DispatchQueue(label: "com.faifly.xdrip.troubleshooting-report", qos: .userInitiated)
     private var reloadInProgress = false
@@ -71,10 +72,12 @@ final class TroubleshootingLogViewModel: ObservableObject {
                 generatedAt: Date(), timeZone: timeZone
             )
             let text = report.reportText
+            let digest = ActivityDigest(entries: report.entries, now: report.generatedAt, usesMgDl: usesMgDl, otherText: report.message(for:))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.report = report
                 self.reportText = text
+                self.digest = digest
                 self.reloadInProgress = false
                 if self.reloadRequested {
                     self.reloadRequested = false
@@ -96,10 +99,7 @@ final class TroubleshootingLogViewModel: ObservableObject {
 struct TroubleshootingLogView: View {
     @StateObject private var viewModel: TroubleshootingLogViewModel
     @State private var copied = false
-    @State private var reportShare: SettingsReportShare?
-    @State private var reportShareDirectory: URL?
-    @State private var sharePreparation: Task<Void, Never>?
-    @State private var shareFailed = false
+    @StateObject private var sharing = ActivityLogSharing()
     @State private var filterText = ""
     @State private var appliedFilterText = ""
     @FocusState private var filterFieldIsFocused: Bool
@@ -108,13 +108,18 @@ struct TroubleshootingLogView: View {
         store: TroubleshootingLogStore = .shared,
         coreDataManager: CoreDataManager? = nil
     ) {
+        _viewModel = StateObject(wrappedValue: Self.makeViewModel(store: store, coreDataManager: coreDataManager))
+    }
+
+    /// The model of this log and of the summary that opens it.
+    static func makeViewModel(store: TroubleshootingLogStore = .shared, coreDataManager: CoreDataManager?) -> TroubleshootingLogViewModel {
         // Reuse the production cadence detector instead of guessing from a source name. This
         // manager instance is read-only in this view: the report asks it only for recent cadence,
         // so opening Activity Log cannot reprocess or otherwise modify glucose history.
         let bgPostProcessingManager = coreDataManager.map {
             BgPostProcessingManager(coreDataManager: $0, nightscoutSyncManager: nil, healthKitManager: nil)
         }
-        _viewModel = StateObject(wrappedValue: TroubleshootingLogViewModel(
+        return TroubleshootingLogViewModel(
             store: store,
             appInfoProvider: {
                 // Read the complete active Dexcom context for each report snapshot. Both channel
@@ -157,7 +162,7 @@ struct TroubleshootingLogView: View {
                     dexcomContext: dexcomContext
                 )
             }
-        ))
+        )
     }
 
     var body: some View {
@@ -203,24 +208,17 @@ struct TroubleshootingLogView: View {
                 .accessibilityLabel(copied ? "Copied" : "Copy Troubleshooting Log")
                 .disabled(viewModel.reportText == nil)
 
-                Button(action: shareReport) {
+                Button { sharing.share(viewModel.reportText) } label: {
                     Image(systemName: "square.and.arrow.up")
                 }
                 .tint(ConstantsAppColors.toolbarAction)
                 .accessibilityLabel("Share Troubleshooting Log")
-                .disabled(viewModel.reportText == nil || sharePreparation != nil || reportShare != nil)
+                .disabled(viewModel.reportText == nil || sharing.isBusy)
             }
         }
-        .sheet(item: $reportShare, onDismiss: clearReportShare) { share in
-            SettingsTraceShareView(files: share.files)
-        }
-        .alert(Texts_Common.warning, isPresented: $shareFailed) {
-            Button(Texts_Common.Ok, role: .cancel) {}
-        } message: {
-            Text(Texts_SettingsView.reportShareFailed)
-        }
+        .modifier(ActivityLogSharePresentation(sharing: sharing))
         .onAppear(perform: viewModel.reload)
-        .onDisappear { sharePreparation?.cancel() }
+        .onDisappear { sharing.cancel() }
     }
 
     /// Lives outside the `ScrollView` so the user can always refine or clear the query, including
@@ -549,30 +547,6 @@ struct TroubleshootingLogView: View {
         }
     }
 
-    private func shareReport() {
-        guard let text = viewModel.reportText, sharePreparation == nil else { return }
-        sharePreparation = Task {
-            defer { sharePreparation = nil }
-            let share = await Task.detached(priority: .utility) {
-                let attachment = SettingsReportAttachment(name: ConstantsTrace.activityLogFileName, data: Data(text.utf8))
-                return try? SettingsIssueReportFiles.createShare([attachment])
-            }.value
-            if Task.isCancelled {
-                if let share { try? FileManager.default.removeItem(at: share.directory) }
-            } else if let share {
-                reportShareDirectory = share.directory
-                reportShare = share
-            } else {
-                shareFailed = true
-            }
-        }
-    }
-
-    private func clearReportShare() {
-        if let reportShareDirectory { try? FileManager.default.removeItem(at: reportShareDirectory) }
-        reportShareDirectory = nil
-    }
-
     private func copyReport() {
         // Copy and Share use the same complete text prepared with the visible snapshot. Neither
         // action should format thousands of retained entries synchronously on the main thread.
@@ -591,4 +565,678 @@ private struct TroubleshootingLogDayGroup: Identifiable {
     var entries: [TroubleshootingLogEntry]
 
     var id: Date { day }
+}
+
+/// Hands the complete log to the system share sheet, from the log and from its summary.
+@MainActor
+final class ActivityLogSharing: ObservableObject {
+    @Published var reportShare: SettingsReportShare?
+    @Published var hasFailed = false
+    @Published private var preparation: Task<Void, Never>?
+    private var directory: URL?
+
+    var isBusy: Bool { preparation != nil || reportShare != nil }
+
+    func share(_ text: String?) {
+        guard let text, preparation == nil else { return }
+        preparation = Task {
+            defer { preparation = nil }
+            let share = await Task.detached(priority: .utility) {
+                let attachment = SettingsReportAttachment(name: ConstantsTrace.activityLogFileName, data: Data(text.utf8))
+                return try? SettingsIssueReportFiles.createShare([attachment])
+            }.value
+            if Task.isCancelled {
+                if let share { try? FileManager.default.removeItem(at: share.directory) }
+            } else if let share {
+                directory = share.directory
+                reportShare = share
+            } else {
+                hasFailed = true
+            }
+        }
+    }
+
+    func cancel() { preparation?.cancel() }
+
+    func clear() {
+        if let directory { try? FileManager.default.removeItem(at: directory) }
+        directory = nil
+    }
+}
+
+private struct ActivityLogSharePresentation: ViewModifier {
+    @ObservedObject var sharing: ActivityLogSharing
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $sharing.reportShare, onDismiss: sharing.clear) { share in
+                SettingsTraceShareView(files: share.files)
+            }
+            .alert(Texts_Common.warning, isPresented: $sharing.hasFailed) {
+                Button(Texts_Common.Ok, role: .cancel) {}
+            } message: {
+                Text(Texts_SettingsView.reportShareFailed)
+            }
+    }
+}
+
+// MARK: - What happened
+
+/// The texts of the summary of the last day (SettingsViews table, `activity.` keys).
+enum ActivityTexts {
+    static func text(_ key: String, _ english: String) -> String {
+        NSLocalizedString("activity." + key, tableName: "SettingsViews", bundle: .main, value: english, comment: "")
+    }
+}
+
+enum ActivityTopic: CaseIterable {
+    case all, failures, sensor, alarms, exchange
+
+    var title: String {
+        switch self {
+        case .all: return ActivityTexts.text("topic.all", "All")
+        case .failures: return ActivityTexts.text("topic.failures", "Failures")
+        case .sensor: return ActivityTexts.text("topic.sensor", "Sensor")
+        case .alarms: return ActivityTexts.text("topic.alarms", "Alarms")
+        case .exchange: return ActivityTexts.text("topic.exchange", "Sharing")
+        }
+    }
+}
+
+/// One line of the summary: an event, or a run of equal ones.
+struct ActivityEvent: Identifiable {
+    enum Look { case good, info, alarm, warning, failure }
+
+    let id: UUID
+    var start: Date
+    var end: Date
+    let topic: ActivityTopic
+    let look: Look
+    let symbolName: String
+    var title: String
+    var detail: String? = nil
+    /// Counts among the failures of the day.
+    var isFailure = false
+    /// A failure that has not passed yet.
+    var isOpen = false
+}
+
+/// The log of the last day in a few lines: equal readings folded into one, every failure with how long it lasted,
+/// and what is routine left to the full log. Built from the same entries, so it can hold nothing the log does not.
+struct ActivityDigest {
+    /// A pause between two readings longer than this is a gap: two readings of a five-minute sensor and a little.
+    static let gapLimit: TimeInterval = 11 * 60
+    /// Bluetooth tries again by itself; only what lasted this long is a failure.
+    static let bluetoothPatience: TimeInterval = 5 * 60
+
+    /// Newest first.
+    private(set) var events: [ActivityEvent] = []
+    /// Of the time since the first reading of the day, the part with readings. Nil without readings.
+    private(set) var readingCoverage: Double?
+    /// The sensor or the followed service was silent for the whole day.
+    private(set) var hasNoReadings = false
+
+    var failures: Int { events.filter { $0.isFailure }.count }
+    var openFailures: Int { events.filter { $0.isOpen }.count }
+
+    func events(of topic: ActivityTopic) -> [ActivityEvent] {
+        switch topic {
+        case .all: return events
+        case .failures: return events.filter { $0.isFailure || $0.look == .failure || $0.look == .warning }
+        default: return events.filter { $0.topic == topic }
+        }
+    }
+
+    init() {}
+
+    /// - Parameter entries: newest first, as the store returns them.
+    init(entries: [TroubleshootingLogEntry], now: Date, usesMgDl: Bool, otherText: @escaping (TroubleshootingLogEntry) -> String) {
+        var builder = Builder(usesMgDl: usesMgDl, otherText: otherText)
+        for entry in entries.reversed() { builder.add(entry) }
+        builder.finish(now: now)
+        events = builder.events.sorted { $0.end > $1.end }
+        readingCoverage = builder.coverage(now: now)
+        hasNoReadings = builder.lastContact == nil
+    }
+
+    static func duration(_ seconds: TimeInterval) -> String {
+        ExperimentalSettingsViewModel.minutesText(max(1, Int((seconds / 60).rounded())))
+    }
+
+    static func glucose(_ mgDl: Double, usesMgDl: Bool) -> String {
+        mgDl.mgDlToMmol(mgDl: usesMgDl).bgValueRounded(mgDl: usesMgDl).bgValueToString(mgDl: usesMgDl)
+    }
+
+    // MARK: Building
+
+    private struct Builder {
+        let usesMgDl: Bool
+        let otherText: (TroubleshootingLogEntry) -> String
+        var events: [ActivityEvent] = []
+        private var readingRun: (index: Int, count: Int)?
+        private var readingTimes: [Date] = []
+        /// The last reading that came, also one that was late.
+        private(set) var lastContact: Date?
+        private var lastGlucoseMgDl: Double?
+        /// Failures still going on, by what failed.
+        private var open: [String: Int] = [:]
+        private var lastAlarm: (kind: Int, index: Int, count: Int)?
+
+        init(usesMgDl: Bool, otherText: @escaping (TroubleshootingLogEntry) -> String) {
+            self.usesMgDl = usesMgDl
+            self.otherText = otherText
+        }
+
+        func coverage(now: Date) -> Double? {
+            guard let first = readingTimes.first, now > first else { return nil }
+            var missing: TimeInterval = 0
+            for (earlier, later) in zip(readingTimes, readingTimes.dropFirst() + [now]) {
+                let pause = later.timeIntervalSince(earlier)
+                if pause > ActivityDigest.gapLimit { missing += pause }
+            }
+            return min(max(1 - missing / now.timeIntervalSince(first), 0), 1)
+        }
+
+        private mutating func append(_ entry: TroubleshootingLogEntry, _ topic: ActivityTopic, _ look: ActivityEvent.Look, _ symbolName: String,
+                                     _ title: String, _ detail: String? = nil, isFailure: Bool = false) {
+            events.append(ActivityEvent(id: entry.id, start: entry.timestamp, end: entry.timestamp, topic: topic, look: look, symbolName: symbolName,
+                                        title: title, detail: detail, isFailure: isFailure))
+            readingRun = nil
+        }
+
+        /// Starts a failure, unless the same one is still going on.
+        private mutating func fail(_ key: String, _ entry: TroubleshootingLogEntry, _ topic: ActivityTopic, _ symbolName: String, _ title: String, _ detail: String? = nil) {
+            guard open[key] == nil else { return }
+            append(entry, topic, .warning, symbolName, title, detail, isFailure: true)
+            events[events.count - 1].isOpen = true
+            open[key] = events.count - 1
+        }
+
+        /// Ends the failure with how long it lasted. Returns whether there was one.
+        @discardableResult
+        private mutating func pass(_ key: String, at date: Date) -> Bool {
+            guard let index = open.removeValue(forKey: key) else { return false }
+            events[index].isOpen = false
+            let lasted = String(format: ActivityTexts.text("lasted", "lasted %@"), ActivityDigest.duration(date.timeIntervalSince(events[index].start)))
+            events[index].detail = [events[index].detail, lasted].compactMap { $0 }.joined(separator: ", ")
+            return true
+        }
+
+        mutating func finish(now: Date) {
+            if let last = lastContact, now.timeIntervalSince(last) > ActivityDigest.gapLimit {
+                events.append(ActivityEvent(id: UUID(), start: last, end: now, topic: .sensor, look: .failure, symbolName: "exclamationmark.triangle.fill",
+                                            title: String(format: ActivityTexts.text("gapNow", "No readings for %@"), ActivityDigest.duration(now.timeIntervalSince(last))),
+                                            detail: ActivityTexts.text("still", "still going on"), isFailure: true, isOpen: true))
+            }
+            // Bluetooth that was back soon, or has been away only for a moment, is not worth a line.
+            if let index = open["bluetooth"], now.timeIntervalSince(events[index].start) < ActivityDigest.bluetoothPatience { drop(index) }
+            events.removeAll { $0.id == Self.dropped }
+            for index in events.indices where events[index].isOpen && events[index].detail == nil {
+                events[index].detail = ActivityTexts.text("still", "still going on")
+            }
+        }
+
+        private static let dropped = UUID()
+
+        private mutating func drop(_ index: Int) {
+            let event = events[index]
+            events[index] = ActivityEvent(id: Self.dropped, start: event.start, end: event.end, topic: event.topic, look: .info, symbolName: "", title: "")
+        }
+
+        private mutating func bluetoothIsBack(at date: Date) {
+            guard let index = open["bluetooth"] else { return }
+            if date.timeIntervalSince(events[index].start) < ActivityDigest.bluetoothPatience {
+                open["bluetooth"] = nil
+                drop(index)
+            } else {
+                pass("bluetooth", at: date)
+            }
+        }
+
+        private mutating func reading(_ mgDl: Double, _ entry: TroubleshootingLogEntry, measuredAt: Date, isBackfill: Bool) {
+            lastGlucoseMgDl = mgDl
+            lastContact = entry.timestamp
+            // Readings that come disprove a lost connection, also where the log has no line for its return.
+            if !isBackfill { bluetoothIsBack(at: entry.timestamp) }
+            if !isBackfill, let last = readingTimes.last, entry.timestamp.timeIntervalSince(last) > ActivityDigest.gapLimit {
+                append(entry, .sensor, .failure, "exclamationmark.triangle.fill",
+                       String(format: ActivityTexts.text("gap", "%@ without readings"), ActivityDigest.duration(entry.timestamp.timeIntervalSince(last))),
+                       String(format: ActivityTexts.text("gapBack", "they came back by themselves at %@"), entry.timestamp.formatted(date: .omitted, time: .shortened)),
+                       isFailure: true)
+                events[events.count - 1].start = last
+            }
+            if !isBackfill { readingTimes.append(entry.timestamp) }
+            if let run = readingRun {
+                readingRun = (run.index, run.count + 1)
+                events[run.index].end = entry.timestamp
+            } else {
+                append(entry, .sensor, .good, "drop.fill", "")
+                readingRun = (events.count - 1, 1)
+            }
+            guard let run = readingRun else { return }
+            events[run.index].title = String(format: ActivityTexts.text("readings", "Readings received: %d"), run.count)
+            events[run.index].detail = String(format: ActivityTexts.text("lastReading", "the last one %@"), ActivityDigest.glucose(mgDl, usesMgDl: usesMgDl))
+        }
+
+        mutating func add(_ entry: TroubleshootingLogEntry) {
+            switch entry.kind {
+            case let .glucoseAccepted(mgDl, _, measuredAt, _, isBackfill):
+                reading(mgDl, entry, measuredAt: measuredAt, isBackfill: isBackfill == true)
+            case let .bluetooth(activity): bluetooth(activity, entry)
+            case .bluetoothDevice: return
+            case let .cgm(source, activity): cgm(source, activity, entry)
+            case let .follower(source, activity): follower(source, activity, entry)
+            case let .integration(name, activity): integration(name, activity, entry)
+            case let .alert(kind, activity): alarm(kind, activity, entry)
+            case let .sensor(activity): sensor(activity, entry)
+            case .sensorLabelScan(.failed):
+                append(entry, .sensor, .warning, "barcode.viewfinder", ActivityTexts.text("labelFailed", "The sensor label was not read"))
+            case let .sensorHealthAlert(alert):
+                let look: ActivityEvent.Look = alert == .dexcomSensorFailure || alert == .dexcomTransmitterFailure || alert == .libreSensorFailure ? .failure : .warning
+                append(entry, .sensor, look, "waveform.path.ecg", Self.healthTitle(alert), isFailure: look == .failure)
+            case let .dexcomBattery(source, status, _, _) where status == .red:
+                append(entry, .sensor, .warning, "battery.25percent", ActivityTexts.text("transmitterBattery", "The transmitter battery is low"), source.name)
+            case let .calibrationAccepted(mgDl, _):
+                append(entry, .sensor, .info, "scope", String(format: ActivityTexts.text("calibrated", "Calibrated with %@"), ActivityDigest.glucose(mgDl, usesMgDl: usesMgDl)))
+            case .transmitterCalibration(.rejected), .transmitterCalibration(.notPermitted):
+                append(entry, .sensor, .warning, "scope", ActivityTexts.text("calibrationRejected", "The transmitter did not take the calibration"))
+            case let .previousRunEnded(cause, _): previousRun(cause, entry)
+            case let .systemExits(counts, _, _):
+                append(entry, .all, .warning, "memorychip", String(format: ActivityTexts.text("exits", "iOS closed the app, times: %d"), counts.total),
+                       ActivityTexts.text("iosReport", "from the iOS report of the last days"))
+            case let .systemHangs(count, _, _, _):
+                append(entry, .all, .warning, "hourglass", String(format: ActivityTexts.text("hangs", "The app froze, times: %d"), count),
+                       ActivityTexts.text("iosReport", "from the iOS report of the last days"))
+            case let .dataManagement(activity): dataManagement(activity, entry)
+            case let .configuration(activity): configuration(activity, entry)
+            case let .glucoseManagement(activity):
+                if case .deleted = activity {
+                    append(entry, .sensor, .info, "trash.fill", ActivityTexts.text("readingDeleted", "A reading was deleted"))
+                } else {
+                    append(entry, .sensor, .info, "pencil", ActivityTexts.text("readingChanged", "A reading was changed"))
+                }
+            case .novoPen(.scanFailed), .novoPen(.penNotRegistered):
+                append(entry, .exchange, .warning, "wave.3.forward.circle", ActivityTexts.text("pen", "The insulin pen was not read"), otherText(entry))
+            case .app, .sensorNoise, .transmitterReadSuccess, .heartbeatReceived, .treatment, .novoPen, .sensorLabelScan, .dexcomBattery, .transmitterCalibration:
+                // Routine: the full log has it.
+                return
+            }
+        }
+
+        private mutating func bluetooth(_ activity: TroubleshootingBluetoothActivity, _ entry: TroubleshootingLogEntry) {
+            let symbolName = "antenna.radiowaves.left.and.right.slash"
+            switch activity {
+            case .connected, .connectionRestored: bluetoothIsBack(at: entry.timestamp)
+            case .poweredOff: fail("bluetooth", entry, .sensor, symbolName, ActivityTexts.text("bluetoothOff", "Bluetooth is off"))
+            case .unauthorized: fail("bluetooth", entry, .sensor, symbolName, ActivityTexts.text("bluetoothDenied", "xDrip may not use Bluetooth"))
+            case .connectionFailed, .connectionTimedOut, .pairingFailed:
+                fail("bluetooth", entry, .sensor, symbolName, ActivityTexts.text("bluetoothFailed", "No connection to the sensor"))
+            case .scanning, .connecting, .disconnected, .pairingRequested, .pairingSucceeded: return
+            }
+        }
+
+        private mutating func cgm(_ source: TroubleshootingLogSource, _ activity: TroubleshootingCGMActivity, _ entry: TroubleshootingLogEntry) {
+            let symbolName = "sensor.tag.radiowaves.forward.fill"
+            switch activity {
+            case .connected, .authenticationSucceeded, .authenticationRecovered, .credentialsReady, .accountLookupSucceeded, .sensorOkay, .nfcScanSucceeded:
+                if activity == .connected { bluetoothIsBack(at: entry.timestamp) }
+                pass("cgm." + source.rawValue, at: entry.timestamp)
+            case .authenticationFailed, .recoveryRequired, .credentialsUnavailable, .accountLookupFailed:
+                fail("cgm." + source.rawValue, entry, .sensor, symbolName, ActivityTexts.text("sensorSignIn", "The sensor did not accept the connection"), source.name)
+            case .nfcScanFailed, .nfcScanTimedOut, .nfcUnavailable:
+                append(entry, .sensor, .warning, "wave.3.forward.circle", ActivityTexts.text("nfcFailed", "The sensor was not scanned"), source.name)
+            case .sensorCheckRequired:
+                append(entry, .sensor, .warning, symbolName, ActivityTexts.text("sensorCheck", "The sensor asks to be checked"), source.name)
+            case .sensorExpired:
+                append(entry, .sensor, .info, symbolName, ActivityTexts.text("sensorEnded", "The sensor's time is over"), source.name)
+            case .removed:
+                append(entry, .sensor, .info, symbolName, ActivityTexts.text("sensorRemoved", "The sensor was removed"), source.name)
+            case .addingStarted, .connectionRequested, .disconnected, .nfcScanStarted, .nfcScanCancelled, .authenticationStarted, .accountLookupStarted,
+                 .accountLookupCancelled: return
+            }
+        }
+
+        private mutating func follower(_ source: TroubleshootingLogSource, _ activity: TroubleshootingFollowerActivity, _ entry: TroubleshootingLogEntry) {
+            let key = "follower." + source.rawValue
+            switch activity {
+            case .sessionExpired where source != .careLink: return // Signs in again by itself.
+            case .loginFailed, .sessionExpired:
+                fail(key, entry, .exchange, "person.crop.circle.badge.xmark", String(format: ActivityTexts.text("signInFailed", "%@: sign-in failed"), source.name))
+            case .downloadFailed:
+                fail(key, entry, .exchange, "icloud.slash", String(format: ActivityTexts.text("noAnswer", "%@ did not answer"), source.name))
+            case .recovered, .loginSucceeded, .downloadSucceeded:
+                back(key, source.name, entry)
+            case .loggedOut:
+                append(entry, .exchange, .info, "rectangle.portrait.and.arrow.right", String(format: ActivityTexts.text("signedOut", "%@: signed out"), source.name))
+            case .downloadStarted, .loginStarted, .noReadings, .retryScheduled: return
+            }
+        }
+
+        private mutating func back(_ key: String, _ name: String, _ entry: TroubleshootingLogEntry) {
+            guard pass(key, at: entry.timestamp) else { return }
+            append(entry, .exchange, .good, "checkmark.icloud", String(format: ActivityTexts.text("answersAgain", "%@ answers again"), name))
+        }
+
+        private mutating func integration(_ name: TroubleshootingIntegration, _ activity: TroubleshootingIntegrationActivity, _ entry: TroubleshootingLogEntry) {
+            let key = "integration." + name.rawValue
+            switch activity {
+            case .failed: fail(key, entry, .exchange, "icloud.slash", String(format: ActivityTexts.text("noAnswer", "%@ did not answer"), name.name))
+            case .permissionDenied: fail(key, entry, .exchange, "lock", String(format: ActivityTexts.text("noPermission", "%@: no permission"), name.name))
+            case .succeeded, .recovered: back(key, name.name, entry)
+            case .started, .noData, .restarted, .ended: return
+            }
+        }
+
+        private mutating func alarm(_ rawValue: Int, _ activity: TroubleshootingAlertActivity, _ entry: TroubleshootingLogEntry) {
+            switch activity {
+            case .raised:
+                let name = AlertKind(rawValue: rawValue)?.alertTitle() ?? ""
+                let value = lastGlucoseMgDl.map { ActivityDigest.glucose($0, usesMgDl: usesMgDl) + " " + (usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol) }
+                if let last = lastAlarm, last.kind == rawValue, events.indices.contains(last.index), entry.timestamp.timeIntervalSince(events[last.index].end) < 3600 {
+                    lastAlarm = (rawValue, last.index, last.count + 1)
+                    events[last.index].end = entry.timestamp
+                    events[last.index].detail = [value, String(format: ActivityTexts.text("times", "times: %d"), last.count + 1)].compactMap { $0 }.joined(separator: ", ")
+                    return
+                }
+                append(entry, .alarms, .alarm, "bell.fill", String(format: ActivityTexts.text("alarm", "Alarm “%@”"), name), value)
+                lastAlarm = (rawValue, events.count - 1, 1)
+            case let .snoozed(minutes):
+                guard let last = lastAlarm, last.kind == rawValue, events.indices.contains(last.index) else { return }
+                let snoozed = String(format: ActivityTexts.text("snoozed", "snoozed for %@"), ActivityDigest.duration(TimeInterval(minutes * 60)))
+                events[last.index].detail = [events[last.index].detail, snoozed].compactMap { $0 }.joined(separator: ", ")
+            case .notificationsDenied:
+                append(entry, .alarms, .failure, "bell.slash.fill", ActivityTexts.text("alarmsDenied", "iOS does not show xDrip's alarms"),
+                       ActivityTexts.text("alarmsDeniedDetail", "notifications are not allowed"), isFailure: true)
+            case .scheduled, .preSnoozed, .notificationDismissed, .disabled, .suppressedBySnooze: return
+            }
+        }
+
+        private mutating func sensor(_ activity: TroubleshootingSensorActivity, _ entry: TroubleshootingLogEntry) {
+            let symbolName = "sensor.tag.radiowaves.forward.fill"
+            switch activity {
+            case .started, .startedWithCode, .detected:
+                append(entry, .sensor, .info, symbolName, ActivityTexts.text("sensorStarted", "Sensor started"))
+            case .stopped:
+                append(entry, .sensor, .info, symbolName, ActivityTexts.text("sensorStopped", "Sensor stopped"))
+            case .notDetected:
+                append(entry, .sensor, .warning, symbolName, ActivityTexts.text("sensorMissing", "No sensor was found"))
+            case .unusableReading:
+                let title = ActivityTexts.text("unusable", "An unusable reading was left out")
+                if let last = events.last, last.title == title {
+                    events[events.count - 1].end = entry.timestamp
+                    return
+                }
+                append(entry, .sensor, .warning, "drop.triangle", title)
+            case .libre3NFC, .libre3ReceiverID, .warmingUp: return
+            }
+        }
+
+        private mutating func previousRun(_ cause: TroubleshootingRunEndCause, _ entry: TroubleshootingLogEntry) {
+            switch cause {
+            case .phoneRestarted: append(entry, .all, .info, "arrow.clockwise.circle", ActivityTexts.text("phoneRestarted", "The phone restarted"))
+            case .appUpdated: append(entry, .all, .info, "arrow.down.app", ActivityTexts.text("appUpdated", "xDrip was updated"))
+            case .unexplained:
+                append(entry, .all, .warning, "arrow.clockwise.circle", ActivityTexts.text("appEnded", "xDrip had been closed"),
+                       ActivityTexts.text("appEndedDetail", "by iOS, by a crash or by a swipe; it runs again"), isFailure: true)
+            }
+        }
+
+        private mutating func dataManagement(_ activity: TroubleshootingDataManagementActivity, _ entry: TroubleshootingLogEntry) {
+            switch activity {
+            case .backupCreated: append(entry, .exchange, .info, "externaldrive.fill", ActivityTexts.text("backupCreated", "A backup was made"))
+            case .backupRestored: append(entry, .exchange, .info, "externaldrive.fill", ActivityTexts.text("backupRestored", "A backup was restored"))
+            case let .deletionCompleted(itemCount):
+                append(entry, .all, .info, "trash.fill", String(format: ActivityTexts.text("deleted", "Records deleted: %d"), itemCount))
+            case .operationFailed:
+                append(entry, .all, .failure, "externaldrive.badge.exclamationmark", ActivityTexts.text("dataFailed", "Work on the data did not finish"), isFailure: true)
+            case .automaticCleanupChanged, .retentionChanged, .cleanupCompleted: return
+            }
+        }
+
+        private mutating func configuration(_ activity: TroubleshootingConfigurationActivity, _ entry: TroubleshootingLogEntry) {
+            let title: String
+            switch activity {
+            case let .cgmSourceChanged(source): title = String(format: ActivityTexts.text("sourceChanged", "Data now come from %@"), source.name)
+            case let .followerSourceChanged(source): title = String(format: ActivityTexts.text("sourceChanged", "Data now come from %@"), source.name)
+            case .cgmSourceDisconnected: title = ActivityTexts.text("sourceRemoved", "The sensor was disconnected")
+            case let .modeChanged(isMaster):
+                title = isMaster ? ActivityTexts.text("master", "This phone now reads the sensor") : ActivityTexts.text("follower", "This phone now follows another one")
+            case .postProcessingWarningAcknowledged: return
+            default: title = ActivityTexts.text("settings", "Settings were changed")
+            }
+            // Several changes in one sitting are one line.
+            if let last = events.last, last.title == title, entry.timestamp.timeIntervalSince(last.end) < 600 {
+                events[events.count - 1].end = entry.timestamp
+                return
+            }
+            append(entry, .all, .info, "gearshape.fill", title)
+        }
+
+        private static func healthTitle(_ alert: TroubleshootingSensorHealthAlert) -> String {
+            switch alert {
+            case .persistentNoise, .dexcomExcessNoise: return ActivityTexts.text("noise", "The sensor is noisy")
+            case .possibleFlatline: return ActivityTexts.text("flatline", "The readings do not change")
+            case .dexcomTemporarySensorIssue, .dexcomQuestionMarks, .libreTemporarySensorIssue: return ActivityTexts.text("sensorPause", "The sensor paused for a while")
+            case .dexcomSensorFailure, .libreSensorFailure: return ActivityTexts.text("sensorFailed", "The sensor failed")
+            case .dexcomTransmitterFailure: return ActivityTexts.text("transmitterFailed", "The transmitter failed")
+            case .dexcomTransmitterBatteryFailure: return ActivityTexts.text("transmitterBattery", "The transmitter battery is low")
+            }
+        }
+    }
+}
+
+extension ActivityDigest {
+    /// The day in one sentence.
+    var title: String {
+        if hasNoReadings { return ActivityTexts.text("summary.noReadings", "No readings in the last 24 hours") }
+        return failureTitle
+    }
+
+    private var failureTitle: String {
+        guard failures > 0 else { return ActivityTexts.text("summary.none", "No failures in the last day") }
+        if openFailures > 0 { return String(format: ActivityTexts.text("summary.open", "Failures in the last day: %d, still going on: %d"), failures, openFailures) }
+        return String(format: ActivityTexts.text("summary.passed", "Failures in the last day: %d, all over"), failures)
+    }
+
+    /// The same for a settings row.
+    var shortTitle: String {
+        if hasNoReadings { return ActivityTexts.text("summary.shortNoReadings", "no readings in the last 24 hours") }
+        return failures > 0 ? String(format: ActivityTexts.text("summary.short", "failures in the last day: %d"), failures)
+            : ActivityTexts.text("summary.shortNone", "no failures in the last day")
+    }
+
+    /// Under the title: how full the day is, or the failures where the title speaks of the missing readings.
+    var coverageText: String? {
+        if hasNoReadings { return failures > 0 ? failureTitle : nil }
+        // Rounded down, so that 100 % means no gap at all.
+        return readingCoverage.map { String(format: ActivityTexts.text("coverage", "readings came for %d%% of the time"), Int($0 * 100)) }
+    }
+
+    var color: Color {
+        openFailures > 0 ? ConstantsAppColors.urgent : failures > 0 || hasNoReadings ? ConstantsAppColors.caution : ConstantsAppColors.normal
+    }
+}
+
+/// What happened in the last day: the day in a sentence, topics, and a line for each event. The full log is one tap further.
+struct ActivityDigestView: View {
+    private let coreDataManager: CoreDataManager?
+    @StateObject private var viewModel: TroubleshootingLogViewModel
+    @StateObject private var sharing = ActivityLogSharing()
+    @State private var topic = ActivityTopic.all
+
+    init(coreDataManager: CoreDataManager?) {
+        self.coreDataManager = coreDataManager
+        _viewModel = StateObject(wrappedValue: TroubleshootingLogView.makeViewModel(coreDataManager: coreDataManager))
+    }
+
+    private struct Day: Identifiable {
+        let id: Date
+        var events: [ActivityEvent]
+    }
+
+    private var days: [Day] {
+        var days: [Day] = []
+        for event in viewModel.digest.events(of: topic) {
+            let day = Calendar.current.startOfDay(for: event.end)
+            if days.last?.id == day { days[days.count - 1].events.append(event) } else { days.append(Day(id: day, events: [event])) }
+        }
+        return days
+    }
+
+    var body: some View {
+        List {
+            if viewModel.reportText == nil {
+                Section { ProgressView().frame(maxWidth: .infinity) }
+            } else {
+                Section { summary }
+                Section { chips }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                let days = days
+                if days.isEmpty {
+                    Section {
+                        Text(viewModel.digest.events.isEmpty ? ActivityTexts.text("empty", "Nothing was recorded in the last 24 hours.")
+                             : ActivityTexts.text("emptyTopic", "Nothing on this topic in the last 24 hours."))
+                            .foregroundStyle(ConstantsAppColors.secondaryText)
+                    }
+                }
+                ForEach(days) { day in
+                    Section(dayTitle(day.id)) {
+                        ForEach(day.events) { event in row(event) }
+                    }
+                }
+            }
+            Section {
+                NavigationLink(ActivityTexts.text("fullLog", "The full log, line by line")) {
+                    TroubleshootingLogView(coreDataManager: coreDataManager)
+                }
+                Button {
+                    sharing.share(viewModel.reportText)
+                } label: {
+                    Label(ActivityTexts.text("share", "Share the log"), systemImage: "square.and.arrow.up")
+                }
+                .disabled(viewModel.reportText == nil || sharing.isBusy)
+            } footer: {
+                Text(ActivityTexts.text("footer", "Kept for 24 hours. It holds glucose values, and no account details."))
+            }
+        }
+        .navigationTitle(ActivityTexts.text("title", "What happened"))
+        .navigationBarTitleDisplayMode(.large)
+        .onlineHelp(.activityLog)
+        .modifier(ActivityLogSharePresentation(sharing: sharing))
+        .onAppear(perform: viewModel.reload)
+        .onDisappear { sharing.cancel() }
+    }
+
+    private var summary: some View {
+        let digest = viewModel.digest
+        return HStack(spacing: 14) {
+            Image(systemName: digest.failures > 0 || digest.hasNoReadings ? "exclamationmark.triangle.fill" : "checkmark")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(digest.color)
+                .frame(width: 44, height: 44)
+                .background(digest.color.opacity(0.18), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(digest.title)
+                    .font(.headline)
+                    .foregroundStyle(ConstantsAppColors.primaryText)
+                if let coverage = digest.coverageText {
+                    Text(coverage)
+                        .font(.subheadline)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(ActivityTopic.allCases, id: \.self) { choice in
+                    Button { topic = choice } label: {
+                        Text(choice.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(choice == topic ? Color(uiColor: .systemBackground) : ConstantsAppColors.primaryText)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(choice == topic ? ConstantsAppColors.primaryText : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(choice == topic ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func dayTitle(_ day: Date) -> String {
+        let date = day.formatted(.dateTime.day().month(.wide))
+        if Calendar.current.isDateInToday(day) { return String(format: ActivityTexts.text("today", "Today, %@"), date) }
+        if Calendar.current.isDateInYesterday(day) { return String(format: ActivityTexts.text("yesterday", "Yesterday, %@"), date) }
+        return date
+    }
+
+    private func row(_ event: ActivityEvent) -> some View {
+        let color = Self.color(event.look)
+        return HStack(spacing: 12) {
+            Image(systemName: event.symbolName)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(color)
+                .frame(width: 30, height: 30)
+                .background(color.opacity(0.18), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.title)
+                    .foregroundStyle(ConstantsAppColors.primaryText)
+                if let detail = event.detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(timeText(event))
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(ConstantsAppColors.secondaryText)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func timeText(_ event: ActivityEvent) -> String {
+        let start = event.start.formatted(date: .omitted, time: .shortened)
+        let end = event.end.formatted(date: .omitted, time: .shortened)
+        return start == end ? end : start + "–" + end
+    }
+
+    private static func color(_ look: ActivityEvent.Look) -> Color {
+        switch look {
+        case .good: return ConstantsAppColors.normal
+        case .info: return ConstantsAppColors.accent
+        case .alarm, .warning: return ConstantsAppColors.caution
+        case .failure: return ConstantsAppColors.urgent
+        }
+    }
+}
+
+/// The Help row that opens the summary, with how the last day went.
+struct ActivityLogSettingsRow: View {
+    let open: () -> Void
+    @State private var digest: ActivityDigest?
+
+    var body: some View {
+        SettingsStaticRowView(title: Texts_SettingsView.viewActivityLog, subtitle: digest?.shortTitle ?? ActivityTexts.text("rowHint", "readings, failures, alarms"), detail: nil,
+                                    isEnabled: true, showsDisclosure: true,
+                                    icon: SettingsIcon(symbolName: "clock.arrow.circlepath", color: digest?.color ?? ConstantsAppColors.accent,
+                                                       backgroundColor: (digest?.color ?? ConstantsAppColors.accent).opacity(0.18)),
+                                    action: open)
+            .task {
+                let usesMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+                // The snapshot waits behind queued writes, so it is read away from the main thread.
+                digest = await Task.detached(priority: .utility) {
+                    ActivityDigest(entries: TroubleshootingLogStore.shared.snapshot(), now: Date(), usesMgDl: usesMgDl, otherText: { _ in "" })
+                }.value
+            }
+    }
 }

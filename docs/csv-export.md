@@ -1,6 +1,6 @@
 # Export to CSV
 
-Statistics > Generate Report > Export to CSV. Pick the first and last day (the last 14 days by
+Statistics > the report icon at the top > CSV. Pick the first and last day (the last 14 days by
 default) and share the files with Files, Mail or a spreadsheet app. **Never compiled or tried on a
 phone.** The raw and calibrated columns follow the idea of Glucy's history export; no code from Glucy,
 JugglucoNG or xDrip+ is used here.

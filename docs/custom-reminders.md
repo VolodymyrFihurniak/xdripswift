@@ -3,13 +3,24 @@
 Settings → Alerts and notifications → Reminders. Your own recurring reminders: change an infusion set or a pen needle, order sensors, anything you name.
 Port of xDrip+ `models/Reminder.java` and `Reminders.java`; **uncompiled, never tried on a phone** (see "What is not verified").
 
+## The screen
+
+**Reminders** lists what is due now on top, each on a card with **Done** and **Snooze** (a long press on Snooze offers other times), then
+what comes next with the day and the time left, then what is completed or off. The swipes and the menu of a long press work on all of them.
+**Add quickly** opens a new reminder with the title filled in (needle, cartridge, sensor); nothing is saved until **Save**. The `+` adds one
+without a title, the `…` menu pauses all reminders. The morning summary stands below with the text of your last night, or an example.
+
+The editor is a sheet: how often (once, daily, 3 days, a week, or a period of your own), the first time and the next three dates it leads to,
+the days, and how to remind. The three ways to remind are the stored "just a chime" and "no sound" switches (`CustomReminderAlertStyle`), so
+reminders saved earlier keep working as they did.
+
 ## What you can set
 
 - A title (optionally two titles that take turns each time the reminder comes back, for example "Left arm" / "Right arm").
 - A first due time and a period (minutes, hours, days or weeks; at least one minute), repeating or once.
-- Weekdays and weekends switches: when a reminder comes back, a day that is switched off is skipped (xDrip+ stores these but never uses them; here they work).
-- "Just a chime": one notification that needs no answer; a repeating chime simply moves on to its next time.
-- No sound, read it aloud (works while the app is open), mark it on the chart (adds a note `Reminder: <title>` to your treatments when the reminder falls due; the app writes it the next time it opens).
+- Any day, not on weekends, or only on weekends: when a reminder comes back, a day that is switched off is skipped (xDrip+ stores these but never uses them; here they work).
+- **Until I answer**: comes again after 10, 30, 60, 100 and 150 minutes. **One signal** ("just a chime"): one notification that needs no answer; a repeating chime simply moves on to its next time.
+- **Quietly**: no sound, with a switch for coming only once. Read it aloud (works while the app is open), mark it on the chart (adds a note `Reminder: <title>` to your treatments when the reminder falls due; the app writes it the next time it opens).
 - Pause all reminders until the next morning (10 o'clock) or until you switch them on again; "quiet from midnight to 9 am" holds alerts that fall in the night until 9.
 
 ## How it behaves on iOS

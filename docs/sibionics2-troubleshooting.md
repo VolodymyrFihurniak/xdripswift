@@ -72,7 +72,7 @@ Sibionics 1 covers three JugglucoNG product lines, told apart at runtime:
 - The protocol is probed on first connection: an AA55 echo or data confirms Chinese; no answer, or the V120 marker, switches to V120. The result is saved per sensor.
 - V120 authentication tries the Sijoy, Hematonix and Eco keys. The group that produces readings is saved and leads later connections; it also selects the Hematonix fallback sensitivity.
 - Factory sensitivity follows JugglucoNG: the short code from a scanned sensor label, else the one derived from the Bluetooth name, then the line's fallback token, then 1.27. The 14-character probe decoder is Sibionics 2 only.
-- **Scan the label**: open the Sibionics 1 device, tap **Factory sensitivity** and point the camera at the GS1 code on the package (QR or Data Matrix). The code must carry a Sibionics GTIN (`0697283164…`) with a valid check digit and the dates, batch and serial fields; a Sibionics 2 serial (`P…`/`XPT…`) is refused. The short code is taken from JugglucoNG's 16-character identity window, and changing it replays history with the new sensitivity. **Remove scanned label code** returns to the name or fallback.
+- **Scan the label**: open the Sibionics 1 device, **Code and sensitivity**, tap **Factory sensitivity** and point the camera at the GS1 code on the package (QR or Data Matrix). The code must carry a Sibionics GTIN (`0697283164…`) with a valid check digit and the dates, batch and serial fields; a Sibionics 2 serial (`P…`/`XPT…`) is refused. The short code is taken from JugglucoNG's 16-character identity window, and changing it replays history with the new sensitivity. **Remove scanned label code** returns to the name or fallback.
 - Manual reset sends the line's direct command (`24 E7 6F 34` for V120, `AA 55 10 F1` for Chinese). Automatic reset is Sibionics 2 only, as in JugglucoNG. The first request after a reset asks for index 1; if the existing session answers, the reset did not take and the saved cursor is used again.
 - Sibionics 2 reset reminder (JugglucoNG): a notification 4 hours before the reset point (day 22), repeated every 2 hours until the sensor is reset, with **Reset sensor** and **Postpone 2 hours**. Postponing holds only the automatic reset at steady glucose; the forced reset 4 hours before day 23 still happens. The reminder also shows with automatic reset off, so the sensor can be reset by hand in time.
 
@@ -142,7 +142,7 @@ The GS1 Pro sold in mainland China also has its own protocol: add it as **Sibion
 
 ## Glucose model
 
-Sibionics 1 and 2 → **Glucose model**:
+Sibionics 1 and 2 → **Algorithm** → **Glucose model**:
 
 - **Stock (default)** — the manufacturer's algorithm (V116A, or V115G for the Chinese Sibionics 1).
 - **Adaptive V1 (experimental)** — JugglucoNG's state model. It follows the sensor's compensated

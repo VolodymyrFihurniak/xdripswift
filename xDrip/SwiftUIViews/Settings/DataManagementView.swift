@@ -14,57 +14,169 @@ import UniformTypeIdentifiers
 
 // Defines the root Data Management section and its native backup destinations.
 struct SettingsViewDataManagementSettingsViewModel: SettingsViewModelProtocol, SettingsNativeSectionProvider {
+    /// The sections of the Data screen, top to bottom.
+    enum Group: CaseIterable { case backup, storage, retention, more }
+
+    private let coreDataManager: CoreDataManager?
     private let dataManagementService: DataManagementService?
 
     init(coreDataManager: CoreDataManager?) {
+        self.coreDataManager = coreDataManager
         dataManagementService = coreDataManager.map(DataManagementService.init)
     }
 
     func settingsRows(sectionID _: Int) -> [SettingsRow] {
-        [
-            SettingsRow(
-                id: "dataManagement.storageInfo",
-                title: Texts_SettingsView.dataManagementStorageInfo,
-                detail: databaseSizeDescription,
-                accessory: .disclosure,
-                action: .dataManagement(.storageInfo)
-            ),
-            SettingsRow(
-                id: "dataManagement.createBackup",
-                title: Texts_SettingsView.backupCreate,
-                accessory: .disclosure,
-                action: .dataManagement(.create)
-            ),
-            // JugglucoNG scheduled backup: once a day on opening the app, into Files → xDrip → Automatic backups.
-            SettingsRow(
-                id: "dataManagement.automaticBackup",
-                title: Texts_SettingsView.automaticBackup,
-                detail: AutomaticBackup.isEnabled()
-                    ? String(format: Texts_SettingsView.automaticBackupLast,
-                             AutomaticBackup.lastDate()?.formatted(date: .abbreviated, time: .shortened) ?? Texts_SettingsView.automaticBackupNever)
-                    : nil,
-                control: .toggle(isOn: { AutomaticBackup.isEnabled() },
-                                 setIsOn: { AutomaticBackup.setEnabled($0) })
-            ),
-            SettingsRow(
-                id: "dataManagement.restoreBackup",
-                title: Texts_SettingsView.backupRestore,
-                accessory: .disclosure,
-                action: .dataManagement(.restore)
-            ),
-            SettingsRow(
-                id: "dataManagement.importData",
-                title: Texts_SettingsView.dataManagementImportData,
-                accessory: .disclosure,
-                action: .dataManagement(.importData)
-            ),
-            SettingsRow(
-                id: "dataManagement.manageData",
-                title: Texts_SettingsView.dataManagementManageData,
-                accessory: .disclosure,
-                action: .dataManagement(.manageData)
-            ),
-        ]
+        Group.allCases.flatMap { section($0).rows }
+    }
+
+    func section(_ group: Group) -> SettingsSection {
+        switch group {
+        case .backup:
+            return SettingsSection(title: sectionTitle(), rows: [backupRow])
+        case .storage:
+            return SettingsSection(
+                title: SettingsPageTexts.text("data.stored", "What is stored") + (databaseSizeDescription.map { ", " + $0 } ?? ""),
+                rows: [
+                    SettingsRow(id: "dataManagement.storageBar", title: "", control: .custom(content: {
+                        AnyView(coreDataManager.map { StorageBarView(coreDataManager: $0) })
+                    }), isVisible: coreDataManager != nil),
+                    SettingsRow(
+                        id: "dataManagement.storageInfo",
+                        title: Texts_SettingsView.dataManagementStorageInfo,
+                        accessory: .disclosure,
+                        action: .dataManagement(.storageInfo)
+                    )
+                ]
+            )
+        case .retention:
+            return SettingsSection(
+                title: SettingsPageTexts.text("data.retention", "How long to keep"),
+                footer: retentionFooter,
+                rows: [retentionRow, housekeepingRow]
+            )
+        case .more:
+            return SettingsSection(rows: [
+                SettingsRow(
+                    id: "dataManagement.importData",
+                    title: Texts_SettingsView.dataManagementImportData,
+                    subtitle: SettingsPageTexts.text("data.import.detail", "From Nightscout or a file of another app"),
+                    icon: SettingsIcon(symbolName: "square.and.arrow.down", color: ConstantsAppColors.accent, backgroundColor: ConstantsAppColors.accent.opacity(0.18)),
+                    accessory: .disclosure,
+                    action: .dataManagement(.importData)
+                ),
+                SettingsRow(
+                    id: "dataManagement.deleteData",
+                    title: Texts_SettingsView.dataManagementDataDeletion,
+                    subtitle: SettingsPageTexts.text("data.delete.detail", "With a summary and a confirmation code"),
+                    icon: SettingsIcon(symbolName: "trash", color: ConstantsAppColors.urgent, backgroundColor: ConstantsAppColors.urgent.opacity(0.18)),
+                    accessory: .disclosure,
+                    action: .dataManagement(.deleteData)
+                )
+            ])
+        }
+    }
+
+    /// Whether there is a copy, with its two actions. JugglucoNG scheduled backup: once a day on opening the app, into
+    /// Files → xDrip → Automatic backups.
+    private var backupRow: SettingsRow {
+        SettingsRow(
+            id: "dataManagement.automaticBackup",
+            title: Texts_SettingsView.automaticBackup,
+            searchTerms: [Texts_SettingsView.backupCreate, Texts_SettingsView.backupRestore],
+            control: .status {
+                let lastDate = AutomaticBackup.lastDate()
+                let isEnabled = AutomaticBackup.isEnabled()
+                let isRecent = lastDate.map { Date().timeIntervalSince($0) < 3 * 24 * 3600 } ?? false
+                let color = isRecent ? ConstantsAppColors.normal : ConstantsAppColors.caution
+                let title: String
+                if let lastDate {
+                    let day = Calendar.current.isDateInToday(lastDate)
+                        ? SettingsPageTexts.text("data.today", "today") + ", " + lastDate.formatted(date: .omitted, time: .shortened)
+                        : lastDate.formatted(date: .abbreviated, time: .shortened)
+                    title = String(format: SettingsPageTexts.text("data.backup.exists", "Copy from %@"), day)
+                } else {
+                    title = SettingsPageTexts.text("data.backup.none", "No automatic copy yet")
+                }
+                return SettingsStatusCard(
+                    symbolName: isRecent ? "checkmark" : "exclamationmark",
+                    color: color,
+                    title: title,
+                    lines: [isEnabled
+                            ? SettingsPageTexts.text("data.backup.automatic", "Made by itself, once a day")
+                            : SettingsPageTexts.text("data.backup.off", "The daily copy is off")],
+                    toggle: (isOn: { AutomaticBackup.isEnabled() }, setIsOn: { AutomaticBackup.setEnabled($0) }, confirmation: nil),
+                    buttons: [
+                        SettingsRowButton(id: "create", title: SettingsPageTexts.text("data.backup.create", "Make a copy"), style: .prominent,
+                                          action: .dataManagement(.create)),
+                        SettingsRowButton(id: "restore", title: SettingsPageTexts.text("data.backup.restore", "Restore"),
+                                          action: .dataManagement(.restore))
+                    ]
+                )
+            }
+        )
+    }
+
+    private var retentionRow: SettingsRow {
+        let periods = ConstantsHousekeeping.retentionPeriodsInDays
+        return SettingsRow(
+            id: "dataManagement.retention",
+            title: Texts_SettingsView.cleanDataKeepHistoricalData,
+            control: .segments(options: {
+                periods.map { days in
+                    SettingsMenuOption(title: days == 365 ? SettingsPageTexts.text("data.year", "1 year") : String(format: SettingsPageTexts.text("data.days", "%d d"), days),
+                                       isSelected: days == UserDefaults.standard.retentionPeriodInDays)
+                }
+            }, confirmation: { index in
+                // One tap is easy to make by mistake, and a shorter period removes records at the next cleanup.
+                guard periods.indices.contains(index), periods[index] < UserDefaults.standard.retentionPeriodInDays else { return nil }
+                return SettingsToggleConfirmationContent(
+                    title: String(format: SettingsPageTexts.text("data.shorter", "Keep only %d days?"), periods[index]),
+                    message: SettingsPageTexts.text("data.shorter.detail", "Older readings and treatments are removed from this phone at the next daily cleanup."),
+                    actionTitle: SettingsPageTexts.text("data.shorter.action", "Keep less"),
+                    cancelTitle: Texts_Common.Cancel
+                )
+            }, selectOption: { index in
+                guard periods.indices.contains(index) else { return }
+                UserDefaults.standard.retentionPeriodInDays = periods[index]
+                trace(
+                    "in automaticRetentionDaysChanged, retention period = %{public}@ days",
+                    log: OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryDataManagement),
+                    category: ConstantsLog.categoryDataManagement,
+                    type: .info,
+                    troubleshooting: .standard(.dataManagement(.retentionChanged(days: UserDefaults.standard.retentionPeriodInDays))),
+                    UserDefaults.standard.retentionPeriodInDays.description
+                )
+            }),
+            isEnabled: UserDefaults.standard.automaticHousekeepingEnabled
+        )
+    }
+
+    private var housekeepingRow: SettingsRow {
+        SettingsRow(
+            id: "dataManagement.housekeeping",
+            title: Texts_SettingsView.cleanDataAutomaticHousekeeping,
+            control: .toggle(isOn: { UserDefaults.standard.automaticHousekeepingEnabled }, setIsOn: { isOn in
+                UserDefaults.standard.automaticHousekeepingEnabled = isOn
+                trace(
+                    "in automaticHousekeepingEnabledChanged, enabled = %{public}@",
+                    log: OSLog(subsystem: ConstantsLog.subSystem, category: ConstantsLog.categoryDataManagement),
+                    category: ConstantsLog.categoryDataManagement,
+                    type: .info,
+                    troubleshooting: .standard(.dataManagement(.automaticCleanupChanged(enabled: isOn))),
+                    isOn.description
+                )
+            })
+        )
+    }
+
+    private var retentionFooter: String {
+        let defaults = UserDefaults.standard
+        guard defaults.automaticHousekeepingEnabled else { return Texts_SettingsView.cleanDataAutomaticHousekeepingDisabledFooter }
+        guard let lastDate = defaults.lastHousekeepingDate else { return Texts_SettingsView.cleanDataAutomaticHousekeepingFooter }
+        let removed = defaults.lastHousekeepingBgReadingsDeleted + defaults.lastHousekeepingTreatmentsDeleted + defaults.lastHousekeepingCalibrationsDeleted
+        let result = removed > 0 ? Texts_SettingsView.cleanDataHousekeepingRecordsRemoved(removed) : Texts_SettingsView.cleanDataNoHousekeepingRequired
+        return Texts_SettingsView.cleanDataAutomaticHousekeepingFooter + "\n"
+            + String(format: SettingsPageTexts.text("data.lastCleanup", "Last cleanup %1$@: %2$@"), lastDate.formatted(date: .abbreviated, time: .shortened), result)
     }
 
     func sectionTitle() -> String? { Texts_SettingsView.sectionTitleHousekeeper }
@@ -74,7 +186,7 @@ struct SettingsViewDataManagementSettingsViewModel: SettingsViewModelProtocol, S
         case 1: Texts_SettingsView.backupCreate
         case 2: Texts_SettingsView.backupRestore
         case 3: Texts_SettingsView.dataManagementImportData
-        default: Texts_SettingsView.dataManagementManageData
+        default: Texts_SettingsView.dataManagementDataDeletion
         }
     }
 
@@ -95,7 +207,7 @@ struct SettingsViewDataManagementSettingsViewModel: SettingsViewModelProtocol, S
 
 enum DataManagementFlow {
     case storageInfo
-    case manageData
+    case deleteData
     case create
     case restore
     case importData
@@ -103,7 +215,7 @@ enum DataManagementFlow {
     var navigationTitle: String {
         switch self {
         case .storageInfo: Texts_SettingsView.dataManagementStorageInfo
-        case .manageData: Texts_SettingsView.dataManagementManageData
+        case .deleteData: Texts_SettingsView.dataManagementDataDeletion
         case .create: Texts_SettingsView.backupCreate
         case .restore: Texts_SettingsView.backupRestore
         case .importData: Texts_SettingsView.dataManagementImportData
@@ -144,8 +256,8 @@ struct DataManagementView: View {
         switch flow {
         case .storageInfo:
             StorageInfoView(coreDataManager: coreDataManager)
-        case .manageData:
-            ManageDataView(coreDataManager: coreDataManager)
+        case .deleteData:
+            DataDeletionView(coreDataManager: coreDataManager)
         case .importData:
             ImportDataView(coreDataManager: coreDataManager)
         case .create, .restore:
@@ -180,9 +292,10 @@ struct DataManagementView: View {
                     restoreFileAction
                 } else if let inspection = viewModel.inspection {
                     backupContentsSection(inspection)
+                    mergeModeSections(inspection)
                     restoreOptionsSection
                 }
-            case .storageInfo, .manageData, .importData:
+            case .storageInfo, .deleteData, .importData:
                 EmptyView()
             }
         }
@@ -386,10 +499,19 @@ struct DataManagementView: View {
         let manifest = payload.manifest
         let hasAccounts = !inspection.availableAccountCategories.isEmpty
         return Section {
-            LabeledContent(Texts_SettingsView.backupCreatedAt, value: manifest.createdAt.formatted(date: .abbreviated, time: .shortened))
-            LabeledContent(Texts_SettingsView.backupEarliestData, value: earliestDataDescription(payload))
-            LabeledContent(Texts_SettingsView.cleanDataBgReadings, value: manifest.bgReadingCount.formatted())
-            LabeledContent(Texts_SettingsView.cleanDataTreatments, value: manifest.treatmentCount.formatted())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(String(format: SettingsPageTexts.text("data.backup.exists", "Copy from %@"),
+                            manifest.createdAt.formatted(date: .abbreviated, time: .shortened)))
+                    .font(.headline)
+                Group {
+                    Text(String(format: SettingsPageTexts.text("restore.since", "Data since %@"), earliestDataDescription(payload)))
+                    Text(Texts_SettingsView.cleanDataBgReadings + ": " + manifest.bgReadingCount.formatted() + ", "
+                        + Texts_SettingsView.cleanDataTreatments.lowercased() + ": " + manifest.treatmentCount.formatted())
+                }
+                .font(.subheadline)
+                .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+            .padding(.vertical, 4)
             LabeledContent(Texts_SettingsView.cleanDataDeviceStatus, value: (manifest.deviceStatusCount ?? payload.deviceStatuses?.count ?? 0).formatted())
             LabeledContent(Texts_SettingsView.backupProfiles, value: (manifest.profileCount ?? payload.profiles?.count ?? 0).formatted())
             LabeledContent(Texts_SettingsView.backupSettings, value: manifest.includesSettings ? Texts_SettingsView.backupIncluded : Texts_SettingsView.backupNotIncluded)
@@ -411,19 +533,14 @@ struct DataManagementView: View {
 
     private var restoreOptionsSection: some View {
         Section(Texts_SettingsView.backupRestoreOptions) {
-            Menu {
-                mergeModeOption(Texts_SettingsView.backupKeepCurrentData, mode: .keepCurrent)
-                mergeModeOption(Texts_SettingsView.backupFillGaps, mode: .fillGaps)
-                mergeModeOption(Texts_SettingsView.backupReplaceRange, mode: .replaceRange)
-                mergeModeOption(Texts_SettingsView.backupIgnoreData, mode: .ignore)
-            } label: {
-                conventionalMenuLabel(
-                    title: Texts_SettingsView.backupDataHandling,
-                    value: mergeModeTitle(viewModel.mergeMode)
-                )
+            Toggle(isOn: $viewModel.restoresSettings) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Texts_SettingsView.backupRestoreSettingsAndAlerts)
+                    Text(SettingsPageTexts.text("restore.settings.detail", "Your present ones are replaced"))
+                        .font(.footnote)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
             }
-            .buttonStyle(.plain)
-            Toggle(Texts_SettingsView.backupRestoreSettingsAndAlerts, isOn: $viewModel.restoresSettings)
                 .tint(.green)
                 .disabled(viewModel.inspection?.payload.manifest.includesSettings != true)
             Toggle(Texts_SettingsView.backupRestoreAccounts, isOn: restoreAccountsBinding)
@@ -456,16 +573,45 @@ struct DataManagementView: View {
         }
     }
 
-    @ViewBuilder private func mergeModeOption(_ title: String, mode: BackupMergeMode) -> some View {
-        Button {
+    /// What happens to the data that is on the phone already: one card per way, with its consequence.
+    private func mergeModeSections(_ inspection: BackupInspection) -> some View {
+        Section(SettingsPageTexts.text("restore.modes", "If the phone already has data")) {
+            mergeModeOption(.fillGaps, detail: SettingsPageTexts.text("restore.fillGaps", "Your records stay. What is missing is added."))
+            mergeModeOption(.keepCurrent, detail: SettingsPageTexts.text("restore.keepCurrent", "Readings are added only where yours stop for more than 15 minutes."))
+            mergeModeOption(.replaceRange, detail: String(
+                format: SettingsPageTexts.text("restore.replace", "Your records from %1$@ to %2$@ are removed and written from the copy."),
+                earliestDataDescription(inspection.payload), inspection.payload.manifest.createdAt.formatted(date: .abbreviated, time: .shortened)
+            ), isDestructive: true)
+            mergeModeOption(.ignore, detail: SettingsPageTexts.text("restore.ignore", "Only the settings are restored."))
+        }
+    }
+
+    private func mergeModeOption(_ mode: BackupMergeMode, detail: String, isDestructive: Bool = false) -> some View {
+        let isSelected = viewModel.mergeMode == mode
+        return Button {
             viewModel.mergeMode = mode
         } label: {
-            if viewModel.mergeMode == mode {
-                Label(title, systemImage: "checkmark")
-            } else {
-                Text(title)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(mergeModeTitle(mode))
+                        .font(.headline)
+                        .foregroundStyle(isDestructive ? ConstantsAppColors.urgent : ConstantsAppColors.primaryText)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? ConstantsAppColors.accent : ConstantsAppColors.tertiaryText)
+                    .accessibilityHidden(true)
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func mergeModeTitle(_ mode: BackupMergeMode) -> String {
@@ -475,20 +621,6 @@ struct DataManagementView: View {
         case .replaceRange: Texts_SettingsView.backupReplaceRange
         case .ignore: Texts_SettingsView.backupIgnoreData
         }
-    }
-
-    private func conventionalMenuLabel(title: String, value: String) -> some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .foregroundStyle(ConstantsAppColors.rowTitleText)
-            Spacer(minLength: 8)
-            Text(value)
-                .foregroundStyle(ConstantsAppColors.rowDetailText)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(ConstantsAppColors.rowDetailText)
-        }
-        .contentShape(Rectangle())
     }
 
     private func accountCategoryBinding(for category: BackupAccountCategory) -> Binding<Bool> {

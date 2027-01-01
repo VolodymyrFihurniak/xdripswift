@@ -40,10 +40,70 @@ fileprivate enum Setting:Int, CaseIterable {
 }
 
 enum NightscoutSettingsRowGroup {
+    /// The state with its switch, the test and the way to the site.
     case nightscout
-    case connectionSettings
-    case actions
-    case uploadSchedule
+    case access
+    case upload
+    case schedule
+    /// Sending the history again and the way to the technical settings.
+    case more
+    /// Port, token, API v3 and the AID type, on a screen of their own.
+    case technical
+}
+
+/// What the app knows about the connection to Nightscout, in a word.
+enum NightscoutConnectionStatus {
+    case off, noAddress, unchecked, working, lost
+    /// Switched on for sending, with nothing to tell whether it works.
+    case enabled
+    /// A phone that sends has sent nothing for a while, which may only mean that it had nothing to send.
+    case quiet
+
+    /// A phone with its own sensor talks to Nightscout when it has a reading to send.
+    static let senderPatience: TimeInterval = 20 * 60
+
+    static func current(defaults: UserDefaults = .standard, now: Date = Date()) -> NightscoutConnectionStatus {
+        guard defaults.nightscoutEnabled else { return .off }
+        guard defaults.nightscoutUrl?.isEmpty == false else { return .noAddress }
+        // The time of the last contact belongs to the followed service, so with another one only what was sent tells anything.
+        if !defaults.isMaster, defaults.followerDataSourceType != .nightscout {
+            guard let sent = defaults.timeStampLatestNightscoutUploadedBgReading else { return .enabled }
+            return sent > now.addingTimeInterval(-senderPatience) ? .working : .enabled
+        }
+        guard let last = defaults.timeStampOfLastFollowerConnection, last > .distantPast else { return .unchecked }
+        if defaults.isMaster { return last > now.addingTimeInterval(-senderPatience) ? .working : .quiet }
+        return last > now.addingTimeInterval(-Double(ConstantsFollower.secondsUntilFollowerDisconnectWarningNightscout)) ? .working : .lost
+    }
+
+    var title: String {
+        switch self {
+        case .off: return SettingsPageTexts.text("nightscout.off", "Off")
+        case .noAddress: return SettingsPageTexts.text("nightscout.noAddress", "Add the address")
+        case .unchecked: return SettingsPageTexts.text("nightscout.unchecked", "Not checked yet")
+        case .working: return SettingsPageTexts.text("nightscout.working", "Works")
+        case .lost: return SettingsPageTexts.text("nightscout.lost", "No connection")
+        case .enabled: return Texts_Common.enabled
+        case .quiet: return SettingsPageTexts.text("nightscout.quiet", "No recent contact")
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .off, .unchecked, .enabled: return ConstantsAppColors.secondaryText
+        case .noAddress, .quiet: return ConstantsAppColors.caution
+        case .working: return ConstantsAppColors.normal
+        case .lost: return ConstantsAppColors.urgent
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .off, .enabled: return "cloud"
+        case .noAddress, .unchecked, .quiet: return "questionmark"
+        case .working: return "checkmark"
+        case .lost: return "xmark"
+        }
+    }
 }
 
 class SettingsViewNightscoutSettingsViewModel {
@@ -85,9 +145,9 @@ class SettingsViewNightscoutSettingsViewModel {
     func settingsSectionFooter() -> String? {
         guard UserDefaults.standard.nightscoutEnabled else { return nil }
         switch rowGroup {
-        case .uploadSchedule:
+        case .upload:
             return UserDefaults.standard.settingsRelevance.showsNightscoutGlucoseUpload ? Texts_SettingsView.nightscoutUploadEveryReadingFooter : nil
-        case .connectionSettings:
+        case .technical:
             return followerReadsNightscout ? Texts_SettingsView.nightscoutFollowerApiV3Footer : nil
         default:
             return nil
@@ -101,14 +161,14 @@ class SettingsViewNightscoutSettingsViewModel {
 
     func settingsSectionTitle() -> String? {
         switch rowGroup {
-        case .nightscout:
-            return Texts_SettingsView.sectionTitleNightscout
-        case .connectionSettings:
-            return Texts_SettingsView.screenTitle
-        case .actions:
+        case .nightscout, .more, .technical:
             return nil
-        case .uploadSchedule:
-            return Texts_SettingsView.nightscoutUploadOptionsSectionTitle
+        case .access:
+            return SettingsPageTexts.text("nightscout.access", "Access")
+        case .upload:
+            return SettingsPageTexts.text("nightscout.upload", "What to send")
+        case .schedule:
+            return SettingsPageTexts.text("nightscout.when", "When")
         }
     }
 
@@ -157,14 +217,87 @@ class SettingsViewNightscoutSettingsViewModel {
 
         switch rowGroup {
         case .nightscout:
-            return [
-                nativeSettingsRow(id: "nightscout.enabled", index: Setting.nightscoutEnabled.rawValue, sectionID: sectionID),
-                followTypeRow
-            ]
-        case .connectionSettings:
+            return [statusRow]
+        case .access:
+            var keyRow = nativeSettingsRow(id: "nightscout.apiKey", index: Setting.nightscoutAPIKey.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled)
+            keyRow.detail = UserDefaults.standard.nightscoutAPIKey == nil ? keyRow.detail : SettingsPageTexts.text("nightscout.keySaved", "saved")
             return [
                 nativeSettingsRow(id: "nightscout.url", index: Setting.nightscoutUrl.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled),
-                nativeSettingsRow(id: "nightscout.apiKey", index: Setting.nightscoutAPIKey.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled),
+                keyRow
+            ]
+        case .upload:
+            return [
+                SettingsRow(
+                    id: "nightscout.uploadEveryReading",
+                    title: Texts_SettingsView.nightscoutUploadEveryReading,
+                    control: .toggle(
+                        isOn: { UserDefaults.standard.storeFrequentReadingsInNightscout },
+                        setIsOn: { UserDefaults.standard.storeFrequentReadingsInNightscout = $0 }
+                    ),
+                    isVisible: nightscoutEnabled && UserDefaults.standard.settingsRelevance.showsNightscoutGlucoseUpload
+                ),
+                nativeSettingsRow(id: "nightscout.uploadSensorStartTime", index: Setting.uploadSensorStartTime.rawValue, sectionID: sectionID, isVisible: sensorStartTimeRowVisible)
+            ]
+        case .schedule:
+            var timesRow = nativeSettingsRow(
+                id: "nightscout.schedule",
+                index: Setting.schedule.rawValue,
+                sectionID: sectionID,
+                isVisible: masterModeRowsVisible && UserDefaults.standard.nightscoutUseSchedule
+            )
+            timesRow.subtitle = SettingsPageTexts.text("nightscout.times", "Exact times, add or remove")
+            let scheduleToggle = settingsToggle(index: Setting.useSchedule.rawValue)
+            return [
+                SettingsRow(
+                    id: "nightscout.useSchedule",
+                    title: settingsRowText(index: Setting.useSchedule.rawValue),
+                    control: .segments(options: {
+                        [
+                            SettingsMenuOption(title: SettingsPageTexts.text("nightscout.always", "Always"), isSelected: !UserDefaults.standard.nightscoutUseSchedule),
+                            SettingsMenuOption(title: SettingsPageTexts.text("nightscout.bySchedule", "By schedule"), isSelected: UserDefaults.standard.nightscoutUseSchedule)
+                        ]
+                    }, selectOption: { scheduleToggle?.setIsOn($0 == 1) }),
+                    isVisible: masterModeRowsVisible
+                ),
+                SettingsRow(
+                    id: "nightscout.scheduleStrip",
+                    title: "",
+                    control: .custom(content: { AnyView(DayScheduleStrip(timeSchedule: self)) }),
+                    isVisible: timesRow.isVisible
+                ),
+                timesRow
+            ]
+        case .more:
+            return [
+                // xDrip+ "Nightscout Backfill": send the stored history again from a chosen date
+                SettingsRow(
+                    id: "nightscout.sendHistoryAgain",
+                    title: NightscoutBackfillTexts.title,
+                    accessory: .none,
+                    control: .custom(content: {
+                        AnyView(NavigationLink {
+                            NightscoutBackfillView()
+                        } label: {
+                            NightscoutBackfillRowLabel()
+                        })
+                    }),
+                    isVisible: nightscoutEnabled && UserDefaults.standard.nightscoutUrl != nil
+                ),
+                SettingsRow(
+                    id: "nightscout.technical",
+                    title: SettingsPageTexts.text("nightscout.technical", "More"),
+                    subtitle: SettingsPageTexts.text("nightscout.technical.detail", "AID type, port, token, API v3"),
+                    accessory: .disclosure,
+                    isVisible: nightscoutEnabled,
+                    action: .settingsScreen {
+                        SettingsScreen(title: SettingsPageTexts.text("nightscout.technical", "More"), onlineHelpTopic: .nightscoutService,
+                                       providers: { [SettingsViewNightscoutSettingsViewModel(rowGroup: .technical)] })
+                    }
+                )
+            ]
+        case .technical:
+            return [
+                followTypeRow,
                 nativeSettingsRow(id: "nightscout.token", index: Setting.token.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled),
                 nativeSettingsRow(id: "nightscout.port", index: Setting.port.rawValue, sectionID: sectionID, isVisible: nightscoutEnabled),
                 SettingsRow(
@@ -180,87 +313,51 @@ class SettingsViewNightscoutSettingsViewModel {
                     isVisible: nightscoutEnabled && followerReadsNightscout
                 )
             ]
-        case .actions:
-            return [
-                actionRow(
-                    id: "nightscout.openNightscout",
-                    index: Setting.openNightscout.rawValue,
-                    sectionID: sectionID,
-                    symbolName: "safari",
-                    isVisible: nightscoutEnabled,
-                    isAvailable: UserDefaults.standard.nightscoutUrl != nil
-                ),
-                // The Test Connection row also shows the last known good Nightscout
-                // connection. This is deliberately based on the stored timestamp,
-                // not the latest failed check, so the user can see when the last
-                // working connection happened and when it has become stale.
-                actionRow(
-                    id: "nightscout.testUrlAndAPIKey",
-                    index: Setting.testUrlAndAPIKey.rawValue,
-                    sectionID: sectionID,
-                    symbolName: "link.icloud",
-                    isVisible: nightscoutEnabled,
-                    detail: nightscoutLastConnectionText,
-                    detailIndicator: nightscoutLastConnectionIndicator
-                )
-            ]
-        case .uploadSchedule:
-            return [
-                SettingsRow(
-                    id: "nightscout.uploadEveryReading",
-                    title: Texts_SettingsView.nightscoutUploadEveryReading,
-                    control: .toggle(
-                        isOn: { UserDefaults.standard.storeFrequentReadingsInNightscout },
-                        setIsOn: { UserDefaults.standard.storeFrequentReadingsInNightscout = $0 }
-                    ),
-                    isVisible: nightscoutEnabled && UserDefaults.standard.settingsRelevance.showsNightscoutGlucoseUpload
-                ),
-                // xDrip+ "Nightscout Backfill": send the stored history again from a chosen date
-                SettingsRow(
-                    id: "nightscout.sendHistoryAgain",
-                    title: NightscoutBackfillTexts.title,
-                    accessory: .none,
-                    control: .custom(content: {
-                        AnyView(NavigationLink {
-                            NightscoutBackfillView()
-                        } label: {
-                            NightscoutBackfillRowLabel()
-                        })
-                    }),
-                    isVisible: nightscoutEnabled && UserDefaults.standard.nightscoutUrl != nil
-                ),
-                nativeSettingsRow(id: "nightscout.uploadSensorStartTime", index: Setting.uploadSensorStartTime.rawValue, sectionID: sectionID, isVisible: sensorStartTimeRowVisible),
-                nativeSettingsRow(id: "nightscout.useSchedule", index: Setting.useSchedule.rawValue, sectionID: sectionID, isVisible: masterModeRowsVisible),
-                nativeSettingsRow(
-                    id: "nightscout.schedule",
-                    index: Setting.schedule.rawValue,
-                    sectionID: sectionID,
-                    isVisible: masterModeRowsVisible && UserDefaults.standard.nightscoutUseSchedule
-                )
-            ]
         }
     }
 
-    /// Builds the Nightscout utility rows as link-style actions while still using
-    /// the original selection logic below for the actual work.
-    private func actionRow(
-        id: String,
-        index: Int,
-        sectionID: Int,
-        symbolName: String,
-        isVisible: Bool,
-        isAvailable: Bool = true,
-        detail: String? = nil,
-        detailIndicator: SettingsIndicator? = nil
-    ) -> SettingsRow {
-        var row = nativeSettingsRow(id: id, index: index, sectionID: sectionID, isVisible: isVisible)
-        row.detail = detail ?? row.detail
-        row.detailIndicator = detailIndicator
-        row.icon = SettingsIcon(symbolName: symbolName, color: isAvailable ? .accentColor : Color(.colorTertiary))
-        row.titleColor = isAvailable ? .accentColor : nil
-        row.accessory = .none
-        row.isEnabled = isAvailable
-        return row
+    /// Whether Nightscout works, its switch, the test and the way to the site. The last known good connection decides,
+    /// not the latest failed check.
+    private var statusRow: SettingsRow {
+        let toggle = settingsToggle(index: Setting.nightscoutEnabled.rawValue)
+        return SettingsRow(
+            id: "nightscout.enabled",
+            title: Texts_SettingsView.sectionTitleNightscout,
+            searchTerms: [Texts_SettingsView.testUrlAndAPIKey, Texts_SettingsView.openNightscout],
+            control: .status {
+                let defaults = UserDefaults.standard
+                let status = NightscoutConnectionStatus.current(defaults: defaults)
+                var lines: [String] = []
+                let followsOther = !defaults.isMaster && defaults.followerDataSourceType != .nightscout
+                if !followsOther, status == .working || status == .lost || status == .quiet, let text = self.nightscoutLastConnectionText, !text.isEmpty {
+                    lines.append(String(format: SettingsPageTexts.text("nightscout.lastConnection", "last contact %@"), text))
+                }
+                if status != .off, defaults.isMaster || followsOther, let sent = defaults.timeStampLatestNightscoutUploadedBgReading {
+                    lines.append(String(format: SettingsPageTexts.text("nightscout.sent", "last reading sent: %@"), SharingOverview.time(sent)))
+                }
+                let isOn = defaults.nightscoutEnabled
+                let hasAddress = defaults.nightscoutUrl != nil
+                return SettingsStatusCard(
+                    symbolName: status.symbolName,
+                    color: status.color,
+                    title: status.title,
+                    titleColor: status == .working || status == .lost ? status.color : nil,
+                    lines: lines,
+                    toggle: toggle.map { (isOn: $0.isOn, setIsOn: $0.setIsOn, confirmation: $0.confirmation) },
+                    buttons: isOn ? [
+                        SettingsRowButton(id: "test", title: SettingsPageTexts.text("nightscout.test", "Check"), style: .plain, isEnabled: hasAddress,
+                                          action: self.action(.testUrlAndAPIKey)),
+                        SettingsRowButton(id: "open", title: SettingsPageTexts.text("nightscout.open", "Open the site"), style: .plain, isEnabled: hasAddress,
+                                          action: self.action(.openNightscout))
+                    ] : []
+                )
+            },
+            reloadScope: .all
+        )
+    }
+
+    private func action(_ setting: Setting) -> SettingsRowAction {
+        .legacy(action: { self.onRowSelect(index: setting.rawValue) }, rowIndex: setting.rawValue, viewModel: self)
     }
 
     /// Shows how long ago Nightscout last had a known good connection. This uses
@@ -276,21 +373,6 @@ class SettingsViewNightscoutSettingsViewModel {
         }
 
         return lastConnection.daysAndHoursAgo(appendAgo: true)
-    }
-
-    /// Matches the root-view connection logic: green while the last Nightscout
-    /// connection is recent, red once it is older than the warning interval.
-    private var nightscoutLastConnectionIndicator: SettingsIndicator? {
-        guard let lastConnection = UserDefaults.standard.timeStampOfLastFollowerConnection else {
-            return nil
-        }
-
-        guard lastConnection > .distantPast else {
-            return SettingsIndicator(color: ConstantsAppColors.urgent)
-        }
-
-        let connectionIsRecent = lastConnection > Date().addingTimeInterval(-Double(ConstantsFollower.secondsUntilFollowerDisconnectWarningNightscout))
-        return SettingsIndicator(color: connectionIsRecent ? ConstantsAppColors.normal : ConstantsAppColors.urgent)
     }
 
     // MARK: - private functions
@@ -557,7 +639,7 @@ class SettingsViewNightscoutSettingsViewModel {
     /// Starts a small UI-only refresh timer so the connection age and status dot
     /// keep ageing while the Nightscout settings screen remains open.
     private func startConnectionTimestampRefreshTimer() {
-        guard rowGroup == .actions else { return }
+        guard rowGroup == .nightscout else { return }
 
         connectionTimestampRefreshTimer?.invalidate()
         connectionTimestampRefreshTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in

@@ -211,7 +211,7 @@ struct SettingsNavigationView: View {
                 .onlineHelp(.dataManagement)
 
         case .troubleshootingLog:
-            TroubleshootingLogView(coreDataManager: coreDataManager)
+            ActivityDigestView(coreDataManager: coreDataManager)
 
         case let .incomingBackup(request):
             DataManagementView(
@@ -297,6 +297,7 @@ struct SettingsScreenDestinationView: View {
     private let title: String
     private let onlineHelpTopic: OnlineHelpTopic?
     private let toolbarActions: @MainActor () -> [SettingsToolbarAction]
+    private let searchPrompt: String?
 
     init(settingsScreen: SettingsScreen, presenter: SettingsActionPresenter) {
         self.presenter = presenter
@@ -304,6 +305,7 @@ struct SettingsScreenDestinationView: View {
         self.title = settingsScreen.title
         self.onlineHelpTopic = settingsScreen.onlineHelpTopic
         self.toolbarActions = settingsScreen.toolbarActions
+        self.searchPrompt = settingsScreen.searchPrompt
         _listModel = StateObject(wrappedValue: SettingsListModel(
             sections: settingsScreen.makeSections(presenter)
         ))
@@ -318,6 +320,7 @@ struct SettingsScreenDestinationView: View {
             showsSectionHeaders: true,
             introduction: introduction
         )
+        .modifier(SettingsScreenSearch(prompt: searchPrompt, title: title, listModel: listModel, presenter: presenter))
         .onAppear {
             listModel.reload(.all)
         }
@@ -336,6 +339,39 @@ struct SettingsScreenDestinationView: View {
                     .accessibilityLabel(action.title)
                 }
             }
+        }
+    }
+}
+
+/// A search field over one screen and the screens it opens, for a screen that asks for it.
+private struct SettingsScreenSearch: ViewModifier {
+    let prompt: String?
+    let title: String
+    let listModel: SettingsListModel
+    let presenter: SettingsActionPresenter
+    @State private var query = ""
+    @State private var index: [SettingsSearchEntry] = []
+
+    func body(content: Content) -> some View {
+        if let prompt {
+            ZStack {
+                if SettingsSearchIndex.words(query).isEmpty {
+                    content
+                } else {
+                    SettingsSearchResultsView(title: title, results: SettingsSearchIndex.matches(index, query: query)) { entry in
+                        query = ""
+                        presenter.push(settingsScreens: entry.screens)
+                    }
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+            .onChange(of: query) { old, new in
+                // Built when a search begins, so it reflects the settings as they are now.
+                guard SettingsSearchIndex.words(old).isEmpty, !SettingsSearchIndex.words(new).isEmpty else { return }
+                index = SettingsSearchIndex.build(sections: listModel.sections, presenter: presenter)
+            }
+        } else {
+            content
         }
     }
 }
@@ -371,13 +407,13 @@ private struct NativeAlertsSettingsView: View {
     }
 
     var body: some View {
-        AlertsSettingsView(viewModel: viewModel) { request in
+        AlertsSettingsView(viewModel: viewModel, openAlertEntry: { request in
             router.show(.alertEditor(.edit(
                 alertEntry: request.alertEntry,
                 minimumStart: request.minimumStart,
                 maximumStart: request.maximumStart
             ), viewModel))
-        }
+        }, openAlertTypes: { router.show(.alertTypes) })
         .onAppear(perform: viewModel.reload)
     }
 }
@@ -507,7 +543,17 @@ enum SettingsSearchIndex {
         for model in sections {
             let section = model.section()
             let place = location + [section.title].compactMap { $0 }.filter { !$0.isEmpty }
-            for row in section.rows where row.isVisible && !row.title.isEmpty {
+            // A tile opens a screen just as a row does.
+            let rows = section.rows.filter { $0.isVisible && $0.isSearchable }.flatMap { row -> [SettingsRow] in
+                guard case let .tiles(tiles)? = row.control else { return [row] }
+                return tiles().map { SettingsRow(id: $0.id, title: $0.title, isEnabled: $0.isEnabled, action: $0.action) }
+            }
+            for row in rows {
+                for term in row.searchTerms {
+                    entries.append(SettingsSearchEntry(id: String(entries.count) + "|" + (location + [row.id, term]).joined(separator: "/"),
+                                                       title: term, location: place, screens: screens))
+                }
+                guard !row.title.isEmpty else { continue }
                 // Unique even when one section is shown on two screens.
                 let id = String(entries.count) + "|" + (location + [row.id]).joined(separator: "/")
                 if case let .settingsScreen(makeScreen) = row.action {
@@ -558,6 +604,7 @@ enum SettingsSearchIndex {
 }
 
 private struct SettingsSearchResultsView: View {
+    var title = Texts_SettingsView.screenTitle
     let results: [SettingsSearchEntry]
     let open: (SettingsSearchEntry) -> Void
     @Environment(\.dismissSearch) private var dismissSearch
@@ -585,7 +632,7 @@ private struct SettingsSearchResultsView: View {
                 }
             }
         }
-        .navigationTitle(Texts_SettingsView.screenTitle)
+        .navigationTitle(title)
     }
 }
 
@@ -736,18 +783,21 @@ private struct SettingsRootButtonStyle: ButtonStyle {
     }
 }
 
-private struct SettingsAppBannerView: View {
+struct SettingsAppBannerView: View {
+    /// Build and installation date on the Help screen; the version number on the root.
+    var detail: String? = nil
+
     var body: some View {
         HStack(spacing: 18) {
             appIcon
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(ConstantsHomeView.applicationName)
+                Text(detail == nil ? ConstantsHomeView.applicationName : ConstantsHomeView.applicationName + " " + appVersion)
                     .font(.title3)
                     .fontWeight(.bold)
                     .foregroundStyle(Color(.colorPrimary))
 
-                Text(Texts_SettingsView.appBannerVersion(appVersion))
+                Text(detail ?? Texts_SettingsView.appBannerVersion(appVersion))
                     .font(.subheadline)
                     .fontWeight(.semibold)
                     .foregroundStyle(Color(.colorSecondary))
@@ -943,7 +993,7 @@ enum SettingsRootGroup: String, CaseIterable {
         dexcomShareUploadActions: DexcomShareUploadActions
     ) -> SettingsScreen {
         if self == .appearance { return AppearanceSettingsProvider.screen }
-        return SettingsScreen(title: screenTitle, onlineHelpTopic: onlineHelpTopic) { presenter in
+        var screen = SettingsScreen(title: screenTitle, onlineHelpTopic: onlineHelpTopic) { presenter in
             SettingsListFactory.makeGroupSections(
                 self,
                 coreDataManager: coreDataManager,
@@ -952,6 +1002,10 @@ enum SettingsRootGroup: String, CaseIterable {
                 presenter: presenter
             )
         }
+        if self == .experimental {
+            screen.searchPrompt = ExperimentalTexts.text("searchPrompt", "Find: forecast, pen, battery")
+        }
+        return screen
     }
 }
 
@@ -1006,7 +1060,7 @@ enum SettingsRootSection: Int, CaseIterable, SettingsProtocol {
                 selectedFollowerActions: selectedFollowerActions
             )
         case .glucoseDisplay:
-            return SettingsViewGroupedSettingsViewModel.glucoseDisplay()
+            return SettingsViewGroupedSettingsViewModel.glucoseDisplay(coreDataManager: coreDataManager)
         case .alertsAndNotifications:
             return SettingsViewGroupedSettingsViewModel.alertsAndNotifications()
         case .sharingAndServices:
@@ -1054,7 +1108,7 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
         self.leadingRows = leadingRows
     }
 
-    static func glucoseDisplay() -> SettingsViewGroupedSettingsViewModel {
+    static func glucoseDisplay(coreDataManager: CoreDataManager? = nil) -> SettingsViewGroupedSettingsViewModel {
         SettingsViewGroupedSettingsViewModel(
             title: Texts_SettingsView.glucoseDisplaySectionTitle,
             rows: [
@@ -1083,7 +1137,14 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                         SettingsScreen(
                             title: Texts_SettingsView.glucoseRangesSectionTitle,
                             onlineHelpTopic: .glucoseRanges,
-                            providers: { [SettingsViewHomeScreenSettingsViewModel(rowGroup: .glucoseRanges)] }
+                            providers: {
+                                [
+                                    SettingsViewHomeScreenSettingsViewModel(rowGroup: .glucoseRanges),
+                                    SettingsViewHomeScreenSettingsViewModel(rowGroup: .glucoseRangesDay, coreDataManager: coreDataManager),
+                                    SettingsViewHomeScreenSettingsViewModel(rowGroup: .glucoseTarget),
+                                    SettingsViewHomeScreenSettingsViewModel(rowGroup: .glucoseUnit)
+                                ]
+                            }
                         )
                     }
                 ),
@@ -1235,9 +1296,10 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
                             providers: {
                                 [
                                     SettingsViewNightscoutSettingsViewModel(rowGroup: .nightscout),
-                                    SettingsViewNightscoutSettingsViewModel(rowGroup: .connectionSettings),
-                                    SettingsViewNightscoutSettingsViewModel(rowGroup: .actions),
-                                    SettingsViewNightscoutSettingsViewModel(rowGroup: .uploadSchedule)
+                                    SettingsViewNightscoutSettingsViewModel(rowGroup: .access),
+                                    SettingsViewNightscoutSettingsViewModel(rowGroup: .upload),
+                                    SettingsViewNightscoutSettingsViewModel(rowGroup: .schedule),
+                                    SettingsViewNightscoutSettingsViewModel(rowGroup: .more)
                                 ]
                             }
                         )
@@ -1544,6 +1606,203 @@ struct SettingsViewGroupedSettingsViewModel: SettingsViewModelProtocol, Settings
     func storeRowReloadClosure(rowReloadClosure: @escaping ((Int) -> Void)) {}
 }
 
+/// The Sharing screen: what works now with its last result, and the services that are off as small cards by purpose.
+enum SharingOverview {
+    enum Purpose: CaseIterable {
+        case care, family, ownApps
+
+        var title: String {
+            switch self {
+            case .care: return SettingsPageTexts.text("sharing.care", "For the doctor and the cloud")
+            case .family: return SettingsPageTexts.text("sharing.family", "For family and displays")
+            case .ownApps: return SettingsPageTexts.text("sharing.ownApps", "For your own apps")
+            }
+        }
+    }
+
+    struct State {
+        let isOn: Bool
+        /// How the last send went, where the service says so.
+        var text: String? = nil
+        var color: Color = ConstantsAppColors.normal
+    }
+
+    struct Service {
+        let purpose: Purpose
+        let symbolName: String
+        let color: Color
+    }
+
+    /// Services that this table does not name are listed with the own apps.
+    static func service(_ id: String) -> Service {
+        switch id {
+        case "sharingServices.nightscout": return Service(purpose: .care, symbolName: "cloud.fill", color: ConstantsAppColors.accent)
+        case "sharingServices.healthKit": return Service(purpose: .care, symbolName: "heart.fill", color: ConstantsAppColors.urgent)
+        case "sharingServices.dexcomShare": return Service(purpose: .care, symbolName: "dot.radiowaves.left.and.right", color: ConstantsAppColors.normal)
+        case "sharingServices.tidepool", "sharingServices.nocturne", "sharingServices.libreView":
+            return Service(purpose: .care, symbolName: "chart.xyaxis.line", color: ConstantsAppColors.accent)
+        case "sharingServices.calendarEvents": return Service(purpose: .family, symbolName: "calendar", color: ConstantsAppColors.urgent)
+        case "sharingServices.contactImage": return Service(purpose: .family, symbolName: "person.crop.circle", color: ConstantsAppColors.accent)
+        case "sharingServices.speakReadings": return Service(purpose: .family, symbolName: "speaker.wave.2.fill", color: ConstantsAppColors.caution)
+        case "sharingServices.m5Stack": return Service(purpose: .family, symbolName: "rectangle.on.rectangle", color: ConstantsAppColors.secondaryText)
+        case "sharingServices.osAidLoopShare": return Service(purpose: .ownApps, symbolName: "arrow.triangle.2.circlepath", color: ConstantsAppColors.normal)
+        default: return Service(purpose: .ownApps, symbolName: "curlybraces", color: ConstantsAppColors.accent)
+        }
+    }
+
+    static func state(_ id: String, dexcomShareUploadState: DexcomShareUploadState, defaults: UserDefaults = .standard) -> State {
+        switch id {
+        case "sharingServices.nightscout":
+            let status = NightscoutConnectionStatus.current(defaults: defaults)
+            let sends = defaults.isMaster || defaults.followerDataSourceType != .nightscout
+            return State(isOn: status != .off, text: [status.title, sentText(sends ? defaults.timeStampLatestNightscoutUploadedBgReading : nil)]
+                            .compactMap { $0 }.joined(separator: ", "), color: status.color)
+        case "sharingServices.healthKit":
+            return State(isOn: defaults.storeReadingsInHealthkit, text: defaults.timeStampLatestHealthKitStoreBgReading.map {
+                String(format: SettingsPageTexts.text("sharing.stored", "last written %@"), time($0))
+            })
+        case "sharingServices.dexcomShare":
+            let presentation = DexcomShareUploadPresentation.resolve(defaults: defaults, state: dexcomShareUploadState)
+            return State(isOn: defaults.uploadReadingstoDexcomShare, text: presentation.title, color: presentation.color)
+        case "sharingServices.calendarEvents":
+            return calendarState(defaults: defaults)
+        case "sharingServices.contactImage":
+            return State(isOn: defaults.enableContactImage)
+        case "sharingServices.speakReadings":
+            return State(isOn: defaults.speakReadings,
+                         text: defaults.shouldSpeakReadings() ? nil : SettingsPageTexts.text("sharing.speakPaused", "on, paused by its schedule"),
+                         color: SettingsViewSpeakSettingsViewModel.speechStatus().color)
+        case "sharingServices.osAidLoopShare":
+            return State(isOn: defaults.canConfigureOSAidSharing && defaults.loopShareType != .disabled, text: defaults.loopShareType.description)
+        case "sharingServices.outboundApi":
+            let store = OutboundApiStore.shared
+            let destinations = store.destinations.filter { $0.enabled }
+            if let failed = destinations.first(where: { store.state(id: $0.id).lastError != nil }) {
+                return State(isOn: true, text: failed.name + ": " + SettingsPageTexts.text("sharing.failed", "the last send failed"), color: ConstantsAppColors.caution)
+            }
+            let sent = destinations.compactMap { store.state(id: $0.id).lastSuccessAt }.max()
+            return State(isOn: !destinations.isEmpty, text: [destinations.map { $0.name }.joined(separator: ", "), sentText(sent)].compactMap { $0 }.joined(separator: ", "))
+        case "sharingServices.tidepool":
+            let store = TidepoolStore.shared
+            return upload(isOn: store.session != nil && store.settings.enabled, sent: store.state.lastSuccessAt, failed: store.state.lastError != nil)
+        case "sharingServices.nocturne":
+            let store = NocturneStore.shared
+            return upload(isOn: store.session != nil && store.settings.enabled, sent: store.state.lastSuccessAt, failed: store.state.lastError != nil)
+        case "sharingServices.libreView":
+            let state = LibreViewDefaultsStateStore().load()
+            return upload(isOn: LibreViewKeychainSecretStore().load() != nil && state.enabledSince != nil, sent: state.lastSuccess, failed: state.lastError != nil)
+        default:
+            return State(isOn: false)
+        }
+    }
+
+    /// How the last event went, as the calendar screen says it.
+    private static func calendarState(defaults: UserDefaults) -> State {
+        // A follower of a calendar writes none of its own.
+        guard defaults.createCalendarEvent, defaults.isMaster || defaults.followerDataSourceType != .calendar else { return State(isOn: false) }
+        let status = defaults.calenderId == nil ? CalendarShareStatus.notConfigured : CalendarShareStatus(rawValue: defaults.calendarShareStatus) ?? .notConfigured
+        switch status {
+        case .active: return State(isOn: true)
+        case .notConfigured: return State(isOn: true, text: SettingsPageTexts.text("sharing.calendarSetUp", "choose a calendar"), color: ConstantsAppColors.caution)
+        case .waiting, .noData:
+            return State(isOn: true, text: SettingsPageTexts.text("sharing.calendarWaiting", "waits for a reading"), color: ConstantsAppColors.warning)
+        case .stale: return State(isOn: true, text: SettingsPageTexts.text("sharing.calendarStale", "the last reading is too old to write"), color: ConstantsAppColors.caution)
+        case .error: return State(isOn: true, text: SettingsPageTexts.text("sharing.calendarFailed", "the last event was not written"), color: ConstantsAppColors.urgent)
+        }
+    }
+
+    private static func upload(isOn: Bool, sent: Date?, failed: Bool) -> State {
+        failed ? State(isOn: isOn, text: SettingsPageTexts.text("sharing.failed", "the last send failed"), color: ConstantsAppColors.caution)
+            : State(isOn: isOn, text: sentText(sent))
+    }
+
+    private static func sentText(_ date: Date?) -> String? {
+        date.map { String(format: SettingsPageTexts.text("sharing.sent", "last sent %@"), time($0)) }
+    }
+
+    static func time(_ date: Date) -> String {
+        date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened)
+    }
+
+    /// - Parameter usesM5Stack: an M5Stack is stored among the devices. It has no switch of its own here.
+    @MainActor static func sections(of services: SettingsViewGroupedSettingsViewModel, sectionIDBase: Int, usesM5Stack: Bool,
+                                    dexcomShareUploadState: @escaping @autoclosure () -> DexcomShareUploadState) -> [SettingsSectionModel] {
+        func split() -> (on: [(row: SettingsRow, state: State)], off: [SettingsRow]) {
+            var on: [(row: SettingsRow, state: State)] = []
+            var off: [SettingsRow] = []
+            for row in services.settingsRows(sectionID: sectionIDBase) where row.isVisible {
+                let state = row.id == "sharingServices.m5Stack"
+                    ? State(isOn: usesM5Stack, text: SettingsPageTexts.text("sharing.m5Stack", "one of your devices"))
+                    : state(row.id, dexcomShareUploadState: dexcomShareUploadState())
+                if state.isOn { on.append((row, state)) } else { off.append(row) }
+            }
+            return (on, off)
+        }
+        let working = SettingsSectionModel(id: sectionIDBase) {
+            SettingsSection(title: services.sectionTitle(), rows: split().on.map { item in
+                let service = service(item.row.id)
+                var row = item.row
+                row.icon = SettingsIcon(symbolName: service.symbolName, color: service.color, backgroundColor: service.color.opacity(0.18))
+                row.subtitle = item.state.text.flatMap { $0.isEmpty ? nil : $0 } ?? Texts_Common.enabled
+                row.subtitleIndicator = SettingsIndicator(color: item.state.color)
+                row.detail = nil
+                row.detailIndicator = nil
+                return row
+            })
+        }
+        let rest = Purpose.allCases.enumerated().map { offset, purpose in
+            SettingsSectionModel(id: sectionIDBase + 1 + offset) {
+                let rows = split().off.filter { service($0.id).purpose == purpose }
+                let isLast = purpose == Purpose.allCases.last
+                return SettingsSection(
+                    title: purpose.title,
+                    footer: isLast ? SettingsPageTexts.text("sharing.plus", "The plus opens the settings. Nothing is switched on by itself.") : nil,
+                    rows: rows.isEmpty ? [] : [SettingsRow(id: "sharing.tiles.\(offset)", title: "", control: .tiles {
+                        rows.compactMap { row in
+                            row.action.map { SettingsTile(id: row.id, title: row.title, symbolName: service(row.id).symbolName, isEnabled: row.isEnabled, action: $0) }
+                        }
+                    })]
+                )
+            }
+        }
+        return [working] + rest
+    }
+}
+
+/// The Help screen: the version, what to look at when something is wrong, the report, and the app itself.
+@MainActor
+enum HelpOverview {
+    static func sections(presenter: SettingsActionPresenter) -> [SettingsSectionModel] {
+        let info = SettingsViewInfoViewModel()
+        let trace = SettingsViewTraceSettingsViewModel()
+        SettingsListFactory.configure(viewModel: info, presenter: presenter)
+        SettingsListFactory.configure(viewModel: trace, presenter: presenter)
+        let about = SettingsRootSection.about.rawValue * 10
+        let troubleshooting = SettingsRootSection.troubleshooting.rawValue * 10
+
+        func icon(_ symbolName: String, _ color: Color) -> SettingsIcon {
+            SettingsIcon(symbolName: symbolName, color: color, backgroundColor: color.opacity(0.18))
+        }
+        return [
+            SettingsSectionModel(id: about) { SettingsSection(rows: [info.versionRow(sectionID: about)]) },
+            SettingsSectionModel(id: troubleshooting) {
+                let reliability = SettingsRow(
+                    id: "help.reliability", title: SettingsPageTexts.text("help.check", "Check the settings"),
+                    subtitle: SettingsPageTexts.text("help.checkDetail", "notifications, Bluetooth, background"),
+                    subtitleIndicator: AlarmReliabilitySettingsProvider.indicator(),
+                    icon: icon("checklist", ConstantsAppColors.normal), accessory: .disclosure,
+                    action: .settingsScreen { AlarmReliabilitySettingsProvider.screen }
+                )
+                return SettingsSection(title: SettingsPageTexts.text("help.trouble", "Something is wrong"), rows: trace.settingsRows(sectionID: troubleshooting) + [reliability])
+            },
+            SettingsSectionModel(id: troubleshooting + 1) { SettingsViewTraceSettingsViewModel.issueReportSection(presenter: presenter) },
+            SettingsSectionModel(id: about + 1) {
+                SettingsSection(title: info.sectionTitle(), rows: info.linkRows(sectionID: about + 1, icon: icon))
+            }
+        ]
+    }
+}
+
 @MainActor
 enum SettingsListFactory {
     /// Builds the root cards: one row per group, which opens that group's screen.
@@ -1587,6 +1846,16 @@ enum SettingsListFactory {
         dexcomShareUploadActions: DexcomShareUploadActions = .none,
         presenter: SettingsActionPresenter
     ) -> [SettingsSectionModel] {
+        if group == .aboutAndHelp {
+            return HelpOverview.sections(presenter: presenter) + makeSectionModels(
+                .advanced,
+                coreDataManager: coreDataManager,
+                selectedFollowerActions: selectedFollowerActions,
+                dexcomShareUploadActions: dexcomShareUploadActions,
+                presenter: presenter
+            )
+        }
+
         let models = group.sections.flatMap { section in
             makeSectionModels(
                 section,
@@ -1598,7 +1867,8 @@ enum SettingsListFactory {
         }
 
         // A screen with one group of settings is named after it, so that section does not repeat the name.
-        guard group.sections.count == 1, let first = models.first else { return models }
+        // The Experimental screen opens with what is on, which its title does not say.
+        guard group.sections.count == 1, group != .experimental, let first = models.first else { return models }
 
         let untitled = SettingsSectionModel(id: first.id) {
             let section = first.section()
@@ -1640,7 +1910,7 @@ enum SettingsListFactory {
         if let dataSourceViewModel = viewModel as? SettingsViewDataSourceSettingsViewModel {
             let sectionIDBase = section.rawValue * 10
 
-            return (0 ..< 2).map { offset in
+            return dataSourceViewModel.settingsSections(sectionIDBase: sectionIDBase).indices.map { offset in
                 let sectionID = sectionIDBase + offset
 
                 return SettingsSectionModel(id: sectionID) {
@@ -1653,6 +1923,22 @@ enum SettingsListFactory {
                         rows: settingsSection.rows
                     )
                 }
+            }
+        }
+
+        if section == .sharingAndServices, let services = viewModel as? SettingsViewGroupedSettingsViewModel {
+            let usesM5Stack = coreDataManager.map { BLEPeripheralAccessor(coreDataManager: $0).getBLEPeripherals().contains { $0.m5Stack != nil } } ?? false
+            return SharingOverview.sections(of: services, sectionIDBase: section.rawValue * 10, usesM5Stack: usesM5Stack,
+                                            dexcomShareUploadState: dexcomShareUploadActions.state)
+        }
+
+        if section == .experimental, let themes = viewModel as? SettingsViewGroupedSettingsViewModel {
+            return ExperimentalOverview.sections(of: themes, sectionIDBase: section.rawValue * 10)
+        }
+
+        if let dataManagement = viewModel as? SettingsViewDataManagementSettingsViewModel {
+            return SettingsViewDataManagementSettingsViewModel.Group.allCases.enumerated().map { offset, group in
+                SettingsSectionModel(id: section.rawValue * 10 + offset) { dataManagement.section(group) }
             }
         }
 

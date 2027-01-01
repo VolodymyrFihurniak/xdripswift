@@ -255,6 +255,13 @@ struct RootHomeSensorState {
     var countsDown = false
     /// What the pill in the phone's header says under the sensor's name.
     var pillText = ""
+    /// The sensor ends within 24 hours: the pill turns orange.
+    var isInLastDay = false
+
+    /// Not for a sensor that has ended already, which says so.
+    static func isLastDay(minutesLeft: Double) -> Bool {
+        minutesLeft > 0 && minutesLeft <= 24 * 60
+    }
 }
 
 /// The sensor pill in the phone's header.
@@ -263,6 +270,66 @@ struct RootHomeSensorPill {
     var detail: String
     var detailColor: Color
     var dotColor: Color
+    var isHighlighted = false
+}
+
+/// The alarm pill in the phone's header: which alarm is silent and until when.
+struct RootHomeAlarmPill: Equatable {
+    struct Snoozed: Equatable {
+        let title: String
+        let until: Date
+    }
+
+    let title: String
+    let detail: String
+    /// Every silent alarm with its time, for VoiceOver.
+    var spokenDetail: String
+
+    /// - parameters:
+    ///     - snoozed : the alarms snoozed one by one
+    ///     - allUntil : the end of "snooze all"
+    ///     - time : how a time is written
+    init(status: AlertSnoozeStatus, snoozed: [Snoozed], allUntil: Date?, now: Date = Date(), time: (Date) -> String) {
+        let silent = snoozed.filter { $0.until > now }
+        func until(_ date: Date) -> String { String(format: Texts_HomeView.untilFormat, time(date)) }
+
+        switch status {
+        case .inactive:
+            title = Texts_HomeView.alarms
+            detail = Texts_HomeView.alarmsNotSnoozed
+            spokenDetail = detail
+            return
+        case .allSnoozed:
+            title = Texts_HomeView.alarmsAllSilent
+            detail = allUntil.map(until) ?? Texts_HomeView.alarmsAllSnoozed
+            spokenDetail = detail
+            return
+        case .urgent, .notUrgent:
+            break
+        }
+
+        switch silent.count {
+        case 0:
+            // Only alarms that are switched off are snoozed, or the snooze has just ended.
+            title = Texts_HomeView.alarms
+            detail = Texts_HomeView.alarmsSomeSnoozed
+        case 1:
+            title = silent[0].title
+            detail = String(format: Texts_HomeView.silentUntilFormat, time(silent[0].until))
+        default:
+            title = String(format: Texts_HomeView.alarmsSilentCountFormat, silent.count)
+            // The times from the earliest on, each once.
+            let times = silent.map(\.until).sorted().map(time).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            if times.count == 2 {
+                detail = String(format: Texts_HomeView.untilTwoTimesFormat, times[0], times[1])
+            } else if times.count == 1 {
+                detail = String(format: Texts_HomeView.untilFormat, times[0])
+            } else {
+                detail = String(format: Texts_HomeView.untilLastFormat, times[times.count - 1])
+            }
+        }
+        spokenDetail = silent.isEmpty ? detail : silent.map { $0.title + " " + until($0.until) }.joined(separator: ", ")
+    }
 }
 
 extension RootHomeState {
@@ -285,8 +352,9 @@ extension RootHomeState {
             let showsSensor = !sensor.pillText.isEmpty
             return RootHomeSensorPill(title: dataSource.title,
                                       detail: showsSensor ? sensor.pillText : dataSource.detail,
-                                      detailColor: showsSensor ? sensor.currentAgeColor : dataSource.detailColor,
-                                      dotColor: dotColor)
+                                      detailColor: !showsSensor ? dataSource.detailColor
+                                          : sensor.isInLastDay ? ConstantsAppColors.caution : sensor.currentAgeColor,
+                                      dotColor: dotColor, isHighlighted: showsSensor && sensor.isInLastDay)
         }
         guard !sensor.title.isEmpty else {
             // The full sentence is in the row under the statistics; its leading symbol has no place here.
@@ -298,7 +366,9 @@ extension RootHomeState {
             return RootHomeSensorPill(title: sensor.title, detail: Texts_HomeView.bluetoothIsOff,
                                       detailColor: ConstantsAppColors.urgent, dotColor: ConstantsAppColors.urgent)
         }
-        return RootHomeSensorPill(title: sensor.title, detail: sensor.pillText, detailColor: sensor.currentAgeColor, dotColor: dotColor)
+        return RootHomeSensorPill(title: sensor.title, detail: sensor.pillText,
+                                  detailColor: sensor.isInLastDay ? ConstantsAppColors.caution : sensor.currentAgeColor,
+                                  dotColor: dotColor, isHighlighted: sensor.isInLastDay)
     }
 
     /// The data source row stays under the statistics on the phone only for what the pill cannot say: a follower's
@@ -361,6 +431,9 @@ struct RootHomeControlsState {
     var postProcessingEnabled = false
     var snoozeSystemImage = "speaker.wave.2"
     var snoozeStatus = AlertSnoozeStatus.inactive
+    /// The alarms snoozed one by one, and the end of "snooze all".
+    var snoozedAlarms: [RootHomeAlarmPill.Snoozed] = []
+    var allAlarmsSnoozedUntil: Date?
     var bluetoothIsOff = false
 }
 
@@ -992,9 +1065,11 @@ final class RootHomeStateModel: ObservableObject {
         let maximumAge: String
         let countsDown = UserDefaults.standard.preferSensorCountdown
         // The phone's header says how long the sensor still has.
-        var pillText = timeLeftInMinutes > 0
+        let timeLeftText = timeLeftInMinutes > 0
             ? String(format: Texts_HomeView.timeLeft, RootHomeDuration.text(minutes: timeLeftInMinutes, style: .full))
             : Texts_HomeView.sensorTimeOver
+        var pillText = timeLeftText
+        let isInLastDay = warmUpMinutes == nil && RootHomeSensorState.isLastDay(minutesLeft: timeLeftInMinutes)
         if let warmUpMinutes {
             currentAge = ""
             let readyDate = sensorStartDate.addingTimeInterval(warmUpMinutes * 60)
@@ -1011,7 +1086,8 @@ final class RootHomeStateModel: ObservableObject {
             // Experimental: JugglucoNG's "day N / T".
             currentAge = String(format: ExperimentalTexts.text("sensorDay", "Day %ld"), counter.day)
             maximumAge = " / \(counter.total)"
-            pillText = currentAge + maximumAge
+            // "Day 14 / 14" does not say that it ends tonight.
+            pillText = isInLastDay ? timeLeftText : currentAge + maximumAge
         } else {
             currentAge = countsDown
                 ? Texts_HomeView.sensorLifetimeRemaining(max(timeLeftInMinutes, 0).minutesToDaysAndHours())
@@ -1027,7 +1103,8 @@ final class RootHomeStateModel: ObservableObject {
             progressColor: ConstantsAppColors.sensorProgress,
             progress: min(max(countsDown ? timeLeftInMinutes / maximumAgeInMinutes : 1 - (timeLeftInMinutes / maximumAgeInMinutes), 0), 1),
             countsDown: countsDown,
-            pillText: pillText
+            pillText: pillText,
+            isInLastDay: isInLastDay
         )
     }
 
@@ -1332,6 +1409,8 @@ final class RootHomeStateModel: ObservableObject {
                 UserDefaults.standard.enableLatestReadingSmoothing,
             snoozeSystemImage: snoozeSystemImage(alertManager: alertManager),
             snoozeStatus: alertManager?.snoozeStatus() ?? .inactive,
+            snoozedAlarms: alertManager?.snoozedAlarms().map { RootHomeAlarmPill.Snoozed(title: $0.kind.shortTitle, until: $0.until) } ?? [],
+            allAlarmsSnoozedUntil: UserDefaults.standard.snoozeAllAlertsUntilDate,
             bluetoothIsOff: bluetoothIsOffForMasterCGM
         )
     }
@@ -1414,6 +1493,8 @@ struct RootHomeActions {
     var hideFollowerUrl: () -> Void = {}
     var showAIDStatus: () -> Void = {}
     var showBluetooth: () -> Void = {}
+    /// The entry panel over Home opened or closed.
+    var entryPanelChanged: (Bool) -> Void = { _ in }
 }
 
 /// When Home says the sensor is not being heard (JugglucoNG "sensor reach").

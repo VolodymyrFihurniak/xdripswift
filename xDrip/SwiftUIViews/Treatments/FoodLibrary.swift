@@ -59,6 +59,17 @@ struct MealIngredient: Identifiable, Hashable {
     var grams: Double
 }
 
+extension MealIngredient {
+    /// The buttons beside the amount: the next round 10 g, or 5 g while the amount is small. Never below 0.
+    static func steppedGrams(_ grams: Double, up: Bool) -> Double {
+        let current = grams.isFinite ? max(grams, 0) : 0
+        // Going down from 30 g is already the small range.
+        let step: Double = current < 30 || (current == 30 && !up) ? 5 : 10
+        let next = up ? ((current / step + 1e-6).rounded(.down) + 1) * step : ((current / step - 1e-6).rounded(.up) - 1) * step
+        return max(next, 0)
+    }
+}
+
 /// What a meal adds up to.
 struct MealTotals: Equatable {
     var carbs = 0.0
@@ -260,6 +271,8 @@ enum FoodLibrary {
     struct Recent: Codable, Hashable {
         let key: String
         let grams: Double
+        /// How many meals it was in. Foods remembered before this was counted have none.
+        var uses: Int?
     }
 
     static func recentGrams(defaults: UserDefaults = .standard) -> [Recent] {
@@ -274,10 +287,23 @@ enum FoodLibrary {
     static func remember(_ ingredients: [MealIngredient], defaults: UserDefaults = .standard) {
         var recent = recentGrams(defaults: defaults)
         for ingredient in ingredients where ingredient.grams > 0 {
+            let uses = recent.first { $0.key == ingredient.food.key }.map { $0.uses ?? 1 } ?? 0
             recent.removeAll { $0.key == ingredient.food.key }
-            recent.insert(Recent(key: ingredient.food.key, grams: ingredient.grams), at: 0)
+            recent.insert(Recent(key: ingredient.food.key, grams: ingredient.grams, uses: uses + 1), at: 0)
         }
         setRecent(Array(recent.prefix(maximumRecent)), defaults: defaults)
+    }
+
+    /// The foods of the most meals, the one used last first among equals.
+    static func frequent(_ foods: [FoodItem], recent: [Recent], limit: Int = 6) -> [FoodItem] {
+        let byKey = Dictionary(foods.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = recent.enumerated().sorted { (-($0.element.uses ?? 1), $0.offset) < (-($1.element.uses ?? 1), $1.offset) }
+        return Array(ordered.compactMap { byKey[$0.element.key] }.prefix(limit))
+    }
+
+    /// Every food by name.
+    static func alphabetical(_ foods: [FoodItem]) -> [FoodItem] {
+        foods.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// Custom foods first, then the staples.
@@ -405,103 +431,90 @@ enum OpenFoodFacts {
 
 // MARK: - Picker
 
-/// Builds a meal from the library and hands back its carbs, protein and fat.
+/// The meal: what is on the plate with its amounts, the food library to add from, and the carbs at the bottom.
+/// Nothing reaches the treatment until the button beside the carbs is pressed.
 struct FoodPickerView: View {
+    /// How a photo became the meal (`FoodPhotoFlowView`).
+    struct PhotoSource {
+        let photo: UIImage?
+        let isMeasured: Bool
+        /// What the amounts rest on, and what could not be used.
+        let details: String
+        let retake: () -> Void
+    }
+
     let onDone: (MealTotals) -> Void
-    /// A note shown above the meal, e.g. how a photo estimate was made.
-    let notice: String?
+    let photo: PhotoSource?
+    /// The photo was opened from a meal, which its foods are added to.
+    let addsToMeal: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var isSearching = false
     @State private var meal: [MealIngredient]
-    @State private var custom = FoodLibrary.custom()
+    /// The food that the next pick takes the place of.
+    @State private var replacedId: UUID?
+    /// Foods of this meal whose amounts came from a photo, also when a food of the library has taken the place of one.
+    @State private var photoIds: Set<UUID> = []
+    @State private var custom: [FoodItem]
+    @State private var library: [FoodItem]
     @State private var online: [FoodItem] = []
     @State private var isSearchingOnline = false
     @State private var message: String?
     @State private var showsScanner = false
     @State private var showsEditor = false
+    @State private var showsPhoto = false
+    @State private var asksRetake = false
+    private let initialMeal: [MealIngredient]
     private let recent = FoodLibrary.recentGrams()
 
-    private var results: [FoodItem] { Array(FoodLibrary.search(query, in: custom + FoodLibrary.staples, recent: recent).prefix(60)) }
-    private var totals: MealTotals { MealTotals(meal) }
-
-    /// `initialMeal` starts the meal with those foods (the photo estimate); the person edits it like any other meal.
-    init(initialMeal: [MealIngredient] = [], notice: String? = nil, onDone: @escaping (MealTotals) -> Void) {
+    /// `initialMeal` starts the meal with those foods (the photo estimate, a logged meal); the person edits it like any other.
+    init(initialMeal: [MealIngredient] = [], photo: PhotoSource? = nil, addsToMeal: Bool = false, onDone: @escaping (MealTotals) -> Void) {
         self.onDone = onDone
-        self.notice = notice
+        self.photo = photo
+        self.addsToMeal = addsToMeal
+        self.initialMeal = initialMeal
+        let ownFoods = FoodLibrary.custom()
         _meal = State(initialValue: initialMeal)
+        _custom = State(initialValue: ownFoods)
+        _library = State(initialValue: FoodLibrary.alphabetical(ownFoods + FoodLibrary.staples))
     }
+
+    private var hasQuery: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// The plate steps aside while a food is being looked for.
+    private var isPicking: Bool { isSearching || hasQuery }
+
+    private var hasPhotoAmounts: Bool { photo != nil || meal.contains { photoIds.contains($0.id) } }
 
     var body: some View {
         NavigationStack {
             List {
-                if let notice = notice {
-                    Section {
-                        Text(notice).font(.footnote).foregroundStyle(.secondary)
-                    }
+                if let photo, !isPicking { photoSection(photo) }
+                if hasPhotoAmounts { warningSection }
+                if let message {
+                    Section { Text(message).font(.footnote).foregroundStyle(ConstantsAppColors.secondaryText) }
                 }
-                if !meal.isEmpty {
-                    Section(header: Text(ExperimentalTexts.text("food.meal", "Meal")), footer: Text(totalsText)) {
-                        ForEach($meal) { $ingredient in
-                            FoodIngredientRow(ingredient: $ingredient)
-                        }
-                        .onDelete { meal.remove(atOffsets: $0) }
-                    }
-                }
-                Section {
-                    TextField(ExperimentalTexts.text("food.search", "Search foods"), text: $query)
-                        .autocorrectionDisabled()
-                    Button {
-                        Task { await searchOnline() }
-                    } label: {
-                        HStack {
-                            Label(ExperimentalTexts.text("food.searchOnline", "Search Open Food Facts"), systemImage: "globe")
-                            if isSearchingOnline { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(query.trimmingCharacters(in: .whitespaces).count < 2 || isSearchingOnline)
-                    if DataScannerViewController.isSupported {
-                        Button { showsScanner = true } label: {
-                            Label(ExperimentalTexts.text("food.scan", "Scan a barcode"), systemImage: "barcode.viewfinder")
-                        }
-                    }
-                    Button { showsEditor = true } label: {
-                        Label(ExperimentalTexts.text("food.new", "New food"), systemImage: "plus")
-                    }
-                    if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                }
-                if !online.isEmpty {
-                    Section(header: Text("Open Food Facts")) {
-                        ForEach(online) { food in foodRow(food, keepsOffline: true) }
-                    }
-                }
-                Section(header: Text(ExperimentalTexts.text("food.library", "Food library"))) {
-                    ForEach(results) { food in
-                        foodRow(food, keepsOffline: false)
-                            .swipeActions {
-                                if food.source != .staple {
-                                    Button(Texts_Common.delete, role: .destructive) {
-                                        FoodLibrary.delete(key: food.key)
-                                        custom = FoodLibrary.custom()
-                                    }
-                                }
-                            }
-                    }
+                if isPicking {
+                    pickingSections
+                } else {
+                    plateSections
                 }
             }
-            .navigationTitle(ExperimentalTexts.text("food.library", "Food library"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(Texts_Common.Cancel) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(ExperimentalTexts.text("food.use", "Use")) {
-                        // A food a photo estimate or a logged meal made up (not in the library) is not kept in the recent foods.
-                        FoodLibrary.remember(meal.filter { !$0.food.key.hasPrefix("photo:") && !$0.food.key.hasPrefix(MealComposition.rebuiltKeyPrefix) })
-                        onDone(totals)
-                        dismiss()
-                    }
-                    .disabled(meal.isEmpty)
-                }
+            .listSectionSpacing(14)
+            .scrollDismissesKeyboard(.interactively)
+            .searchable(text: $query, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: Text(ExperimentalTexts.text("food.search", "Find a food")))
+            .autocorrectionDisabled()
+            .safeAreaInset(edge: .bottom, spacing: 0) { totalBar }
+            .navigationTitle(photo == nil ? ExperimentalTexts.text("food.meal", "Meal") : ExperimentalTexts.text("food.mealFromPhoto", "Meal from a photo"))
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar { toolbarContent }
+            .onChange(of: query) { _, _ in
+                online = []
+                message = nil
+            }
+            .onChange(of: isSearching) { _, searching in
+                if !searching { replacedId = nil }
             }
             .sheet(isPresented: $showsScanner) {
                 FoodBarcodeScannerView { barcode in
@@ -511,51 +524,344 @@ struct FoodPickerView: View {
             }
             .sheet(isPresented: $showsEditor) {
                 FoodEditorView(name: query) { food in
-                    FoodLibrary.save(food)
-                    custom = FoodLibrary.custom()
+                    keep(food)
                     add(food)
+                }
+            }
+            .fullScreenCover(isPresented: $showsPhoto) {
+                FoodPhotoFlowView(addsToMeal: true) { totals in
+                    photoIds.formUnion(totals.ingredients.map(\.id))
+                    meal += totals.ingredients
+                }
+            }
+            .confirmationDialog(ExperimentalTexts.text("food.retakeQuestion", "Take the photo again? Your changes to this meal will be lost."),
+                                isPresented: $asksRetake, titleVisibility: .visible) {
+                Button(ExperimentalTexts.text("food.retake", "Take again"), role: .destructive) { photo?.retake() }
+                Button(Texts_Common.Cancel, role: .cancel) {}
+            }
+        }
+    }
+
+    // MARK: Top
+
+    @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button { dismiss() } label: { Image(systemName: "xmark") }
+                .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
+                .accessibilityLabel(Texts_Common.Cancel)
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            if DataScannerViewController.isSupported {
+                Button { showsScanner = true } label: { Image(systemName: "barcode.viewfinder") }
+                    .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
+                    .accessibilityLabel(ExperimentalTexts.text("food.scan", "Scan a barcode"))
+            }
+            if photo != nil {
+                Button(action: retake) { Image(systemName: "camera") }
+                    .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
+                    .accessibilityLabel(ExperimentalTexts.text("food.retake", "Take again"))
+            } else if UserDefaults.standard.experimentalFoodPhotoEnabled {
+                Button { showsPhoto = true } label: { Image(systemName: "camera") }
+                    .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
+                    .accessibilityLabel(ExperimentalTexts.text("foodPhoto.button", "Estimate from a photo"))
+            }
+        }
+    }
+
+    private func retake() {
+        if meal == initialMeal { photo?.retake() } else { asksRetake = true }
+    }
+
+    private func photoSection(_ photo: PhotoSource) -> some View {
+        Section {
+            HStack(alignment: .top, spacing: 14) {
+                if let image = photo.photo {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 92, height: 92)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(photo.isMeasured ? ExperimentalTexts.text("food.measured", "Measured by depth") : ExperimentalTexts.text("food.notMeasured", "Not measured, estimated"))
+                        .font(.headline)
+                        .foregroundStyle(ConstantsAppColors.primaryText)
+                    Text(photo.details)
+                        .font(.footnote)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(ExperimentalTexts.text("food.retake", "Take again"), action: retake)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .font(.subheadline)
                 }
             }
         }
     }
 
-    private var totalsText: String {
-        String(format: ExperimentalTexts.text("food.totals", "Carbs %@ · protein %@ · fat %@"),
-               ChartCursorCard.grams(totals.carbs), ChartCursorCard.grams(totals.protein), ChartCursorCard.grams(totals.fat))
+    /// Stays above the amounts for as long as they come from a photo.
+    private var warningSection: some View {
+        Section {
+            FoodPhotoCallout(text: FoodPhotoNotice.check, tone: .warning)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+        }
+    }
+
+    // MARK: The plate
+
+    @ViewBuilder private var plateSections: some View {
+        if photo == nil { frequentSection }
+        if !meal.isEmpty {
+            Section {
+                ForEach($meal) { $ingredient in
+                    FoodIngredientRow(ingredient: $ingredient, onReplace: {
+                        replacedId = ingredient.id
+                        isSearching = true
+                    }, onRemove: { remove(ingredient.id) })
+                }
+                .onDelete { meal.remove(atOffsets: $0) }
+            } header: {
+                sectionHeader(ExperimentalTexts.text("food.plate", "On the plate"),
+                              detail: String(format: ExperimentalTexts.text("food.countFormat", "foods: %d"), meal.count))
+            } footer: {
+                if photo != nil {
+                    Text(ExperimentalTexts.text("food.wrongFood", "Recognised wrongly? Tap the name to change the food."))
+                }
+            }
+        }
+        if photo == nil {
+            librarySection(library)
+        } else {
+            Section {
+                Button { isSearching = true } label: {
+                    Label(ExperimentalTexts.text("food.add", "Add a food"), systemImage: "plus")
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func remove(_ id: UUID) {
+        meal.removeAll { $0.id == id }
+    }
+
+    private func sectionHeader(_ title: String, detail: String? = nil) -> some View {
+        HStack {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ConstantsAppColors.primaryText)
+            Spacer()
+            if let detail {
+                Text(detail).font(.footnote).foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+        }
+        .textCase(nil)
+    }
+
+    @ViewBuilder private var frequentSection: some View {
+        let foods = FoodLibrary.frequent(custom + FoodLibrary.staples, recent: recent)
+        if !foods.isEmpty {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(foods) { food in
+                            Button { add(food) } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "plus").foregroundStyle(ConstantsAppColors.accent)
+                                    Text(food.name).foregroundStyle(ConstantsAppColors.primaryText)
+                                }
+                                .font(.subheadline)
+                                .lineLimit(1)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 38)
+                                .background(ConstantsAppColors.card, in: Capsule())
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            } header: {
+                sectionHeader(ExperimentalTexts.text("food.frequent", "You often take"))
+            }
+        }
+    }
+
+    // MARK: Looking for a food
+
+    @ViewBuilder private var pickingSections: some View {
+        if let replaced = meal.first(where: { $0.id == replacedId }) {
+            Section {
+                Label(String(format: ExperimentalTexts.text("food.replacingFormat", "Pick a food instead of “%@”. The amount stays."), replaced.food.name),
+                      systemImage: "arrow.triangle.2.circlepath")
+                    .font(.footnote)
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+        }
+        if hasQuery {
+            let results = Array(FoodLibrary.search(query, in: custom + FoodLibrary.staples, recent: recent).prefix(60))
+            if !results.isEmpty { librarySection(results) }
+            if !online.isEmpty {
+                Section {
+                    ForEach(online) { food in foodRow(food, keepsOffline: true) }
+                } header: {
+                    sectionHeader("Open Food Facts", detail: ExperimentalTexts.text("food.perHundred", "carbs per 100 g"))
+                }
+            }
+            Section {
+                Button {
+                    Task { await searchOnline() }
+                } label: {
+                    HStack {
+                        Label(ExperimentalTexts.text("food.searchOnline", "Find on the internet (Open Food Facts)"), systemImage: "globe")
+                        if isSearchingOnline { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(query.trimmingCharacters(in: .whitespaces).count < 2 || isSearchingOnline)
+                Button { showsEditor = true } label: {
+                    Label(ExperimentalTexts.text("food.new", "New food"), systemImage: "plus")
+                }
+            }
+        } else {
+            frequentSection
+            librarySection(library)
+        }
+    }
+
+    private func librarySection(_ foods: [FoodItem]) -> some View {
+        Section {
+            ForEach(foods) { food in
+                foodRow(food, keepsOffline: false)
+                    .swipeActions {
+                        if food.source != .staple {
+                            Button(Texts_Common.delete, role: .destructive) {
+                                FoodLibrary.delete(key: food.key)
+                                reloadLibrary()
+                            }
+                        }
+                    }
+            }
+        } header: {
+            sectionHeader(ExperimentalTexts.text("food.libraryShort", "Library"), detail: ExperimentalTexts.text("food.perHundred", "carbs per 100 g"))
+        }
     }
 
     private func foodRow(_ food: FoodItem, keepsOffline: Bool) -> some View {
         Button {
             // A product found online is kept, so it can be reused without a connection.
-            if keepsOffline {
-                FoodLibrary.save(food)
-                custom = FoodLibrary.custom()
-            }
+            if keepsOffline { keep(food) }
             add(food)
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(food.name).foregroundStyle(ConstantsAppColors.rowTitleText)
-                Text(String(format: ExperimentalTexts.text("food.per100", "per 100 g: carbs %@ · protein %@ · fat %@"),
-                            ChartCursorCard.grams(food.carbsPer100), ChartCursorCard.grams(food.proteinPer100), ChartCursorCard.grams(food.fatPer100)))
-                    .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                Text(food.name)
+                    .foregroundStyle(ConstantsAppColors.rowTitleText)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Text(ChartCursorCard.grams(food.carbsPer100))
+                    .monospacedDigit()
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+                Image(systemName: "plus")
+                    .foregroundStyle(ConstantsAppColors.accent)
+                    .accessibilityHidden(true)
             }
+            .contentShape(Rectangle())
         }
     }
 
-    private func add(_ food: FoodItem) {
-        meal.append(MealIngredient(food: food, grams: FoodLibrary.defaultGrams(for: food, recent: recent)))
+    private func keep(_ food: FoodItem) {
+        FoodLibrary.save(food)
+        reloadLibrary()
     }
+
+    private func reloadLibrary() {
+        custom = FoodLibrary.custom()
+        library = FoodLibrary.alphabetical(custom + FoodLibrary.staples)
+    }
+
+    /// Puts the food on the plate, or in the place of the one that is being changed, whose amount stays.
+    private func add(_ food: FoodItem) {
+        if let index = meal.firstIndex(where: { $0.id == replacedId }) {
+            let replaced = meal[index]
+            meal[index] = MealIngredient(food: food, grams: replaced.grams)
+            if photoIds.contains(replaced.id) { photoIds.insert(meal[index].id) }
+        } else {
+            meal.append(MealIngredient(food: food, grams: FoodLibrary.defaultGrams(for: food, recent: recent)))
+        }
+        replacedId = nil
+        query = ""
+        isSearching = false
+    }
+
+    // MARK: Bottom
+
+    private var totalBar: some View {
+        let totals = MealTotals(meal)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(totals.carbs.formatted(.number.precision(.fractionLength(0))))
+                        .font(.system(size: 32, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(ConstantsAppColors.carbsOnBoard)
+                    Text(ExperimentalTexts.text("food.gramsOfCarbs", "g carbs"))
+                        .font(.subheadline)
+                        .foregroundStyle(ConstantsAppColors.secondaryText)
+                }
+                Text(String(format: ExperimentalTexts.text("food.macrosFormat", "protein %@, fat %@"),
+                            ChartCursorCard.grams(totals.protein), ChartCursorCard.grams(totals.fat)))
+                    .font(.footnote)
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            Button(action: finish) {
+                Text(addsToMeal ? ExperimentalTexts.text("food.useInMeal", "Add to the meal") : ExperimentalTexts.text("food.use", "To the entry"))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(meal.isEmpty ? ConstantsAppColors.secondaryText : Color.white)
+                    .padding(.horizontal, 22)
+                    .frame(height: 48)
+                    .background(meal.isEmpty ? ConstantsAppColors.secondCard : ConstantsAppColors.accent, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(meal.isEmpty)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(ConstantsAppColors.card)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func finish() {
+        // A food a photo estimate or a logged meal made up (not in the library) is not kept in the recent foods.
+        FoodLibrary.remember(meal.filter { !$0.food.key.hasPrefix("photo:") && !$0.food.key.hasPrefix(MealComposition.rebuiltKeyPrefix) })
+        onDone(MealTotals(meal))
+        dismiss()
+    }
+
+    // MARK: Open Food Facts
 
     @MainActor
     private func searchOnline() async {
+        let asked = query
         isSearchingOnline = true
         message = nil
         defer { isSearchingOnline = false }
         do {
-            online = try await OpenFoodFacts.search(query)
-            if online.isEmpty { message = ExperimentalTexts.text("food.notFound", "Nothing found in Open Food Facts.") }
+            let found = try await OpenFoodFacts.search(asked)
+            guard asked == query else { return }
+            online = found
+            if found.isEmpty { message = ExperimentalTexts.text("food.notFound", "Nothing found in Open Food Facts.") }
         } catch {
-            message = error.localizedDescription
+            if asked == query { message = error.localizedDescription }
         }
     }
 
@@ -569,8 +875,7 @@ struct FoodPickerView: View {
         }
         do {
             if let food = try await OpenFoodFacts.product(barcode: barcode) {
-                FoodLibrary.save(food)
-                custom = FoodLibrary.custom()
+                keep(food)
                 add(food)
             } else {
                 message = String(format: ExperimentalTexts.text("food.barcodeNotFound", "Barcode %@ is not in Open Food Facts, or has no carbohydrate value."), barcode)
@@ -581,31 +886,114 @@ struct FoodPickerView: View {
     }
 }
 
-/// One ingredient of the meal: its name, its amount in grams and the portion shortcuts.
+/// One food of the meal: its name, its carbs, and its amount with buttons and portions. A tap on the name changes the
+/// food or takes it off the plate.
 private struct FoodIngredientRow: View {
     @Binding var ingredient: MealIngredient
+    let onReplace: () -> Void
+    let onRemove: () -> Void
+
+    /// The field's own text, so that the carbs follow every digit and not only the end of typing.
+    @State private var text: String
+
+    init(ingredient: Binding<MealIngredient>, onReplace: @escaping () -> Void, onRemove: @escaping () -> Void) {
+        _ingredient = ingredient
+        self.onReplace = onReplace
+        self.onRemove = onRemove
+        _text = State(initialValue: Self.shown(ingredient.wrappedValue.grams))
+    }
+
+    private static func shown(_ grams: Double) -> String {
+        grams.isFinite ? TreatmentAmountRuler.text((grams * 10).rounded() / 10) : ""
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(ingredient.food.name)
-                Spacer()
-                TextField("0", value: $ingredient.grams, format: .number.precision(.fractionLength(0...1)))
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 70)
-                Text(Texts_TreatmentsView.carbsUnit).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Menu {
+                    Button(action: onReplace) {
+                        Label(ExperimentalTexts.text("food.replace", "Change the food"), systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    Button(role: .destructive, action: onRemove) {
+                        Label(ExperimentalTexts.text("food.remove", "Take off the plate"), systemImage: "trash")
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(ingredient.food.name)
+                            .foregroundStyle(ConstantsAppColors.primaryText)
+                            .multilineTextAlignment(.leading)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(ConstantsAppColors.tertiaryText)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(.borderless)
+                Spacer(minLength: 8)
+                Text(ChartCursorCard.grams(ingredient.food.carbs(grams: ingredient.grams)))
+                    .font(.headline)
+                    .monospacedDigit()
+                    .foregroundStyle(ConstantsAppColors.carbsOnBoard)
+                    .accessibilityLabel(String(format: ExperimentalTexts.text("food.carbs", "carbs %@"),
+                                               ChartCursorCard.grams(ingredient.food.carbs(grams: ingredient.grams))))
             }
             HStack(spacing: 8) {
-                ForEach(ingredient.food.portions, id: \.self) { portion in
-                    Button("+1 " + portion.title) { ingredient.grams += portion.grams }
-                        .buttonStyle(.bordered).font(.caption)
+                stepButton(up: false)
+                HStack(spacing: 2) {
+                    TextField("0", text: $text)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .frame(width: 52)
+                        .accessibilityLabel(ingredient.food.name)
+                    Text(Texts_TreatmentsView.carbsUnit)
                 }
-                Spacer()
-                Text(String(format: ExperimentalTexts.text("food.carbs", "carbs %@"), ChartCursorCard.grams(ingredient.food.carbs(grams: ingredient.grams))))
-                    .font(.caption).foregroundStyle(.secondary)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(ConstantsAppColors.primaryText)
+                stepButton(up: true)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(ingredient.food.portions, id: \.self) { portion in
+                            Button("+ " + portion.title) { ingredient.grams += portion.grams }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .font(.footnote)
+                                .tint(ConstantsAppColors.secondaryText)
+                                .foregroundStyle(ConstantsAppColors.primaryText)
+                                .accessibilityLabel("+1 " + portion.title)
+                        }
+                    }
+                }
             }
         }
+        .padding(.vertical, 2)
+        .onChange(of: text) { _, typed in
+            if typed.isEmpty {
+                ingredient.grams = 0
+            } else if let grams = typed.toDouble(), grams.isFinite, grams >= 0, Self.shown(ingredient.grams) != typed {
+                ingredient.grams = grams
+            }
+        }
+        .onChange(of: ingredient.grams) { _, grams in
+            // Typed just now: leave "1," alone.
+            if (text.toDouble() ?? 0) != grams { text = Self.shown(grams) }
+        }
+    }
+
+    private func stepButton(up: Bool) -> some View {
+        Button {
+            ingredient.grams = MealIngredient.steppedGrams(ingredient.grams, up: up)
+        } label: {
+            Image(systemName: up ? "plus" : "minus")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(ConstantsAppColors.primaryText)
+                .frame(width: 36, height: 36)
+                .background(ConstantsAppColors.secondCard, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!up && ingredient.grams <= 0)
+        .accessibilityLabel(up ? ExperimentalTexts.text("food.more", "More") : ExperimentalTexts.text("food.less", "Less"))
     }
 }
 

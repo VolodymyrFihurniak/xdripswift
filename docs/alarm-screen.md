@@ -5,6 +5,7 @@ When an alarm fires while the app is open, or you tap its notification, a full s
 - the name of the alarm, in red for a low, orange for a high and blue for the others,
 - the current value with its trend arrow, the age of the reading and the change since the one before,
 - the last 3 hours on a chart,
+- for a low, the active insulin and **Log carbs**, which opens the carbs form and snoozes nothing,
 - one large **Snooze** button with the snooze period of the alarm type,
 - five more periods one tap away, and **Other Time…** for the full list,
 - **Close without snoozing**, which stops the sound and snoozes nothing, so the alarm can ring again.

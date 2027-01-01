@@ -181,47 +181,81 @@ private enum DexcomG6CameraScannerError: Identifiable {
     }
 }
 
-struct DexcomG6CameraScannerView: View {
-    @Environment(\.dismiss) private var dismiss
+struct DexcomLabelCameraCard<PhotoPicker: View>: View {
     @Environment(\.openURL) private var openURL
 
+    let configuration: DexcomSensorLabelScannerConfiguration
+    /// The camera works only while there is no code, so it cannot replace a code that was typed.
+    @Binding var isOn: Bool
     let onScan: (DexcomG6SensorLabel) -> Void
-    var configuration: DexcomSensorLabelScannerConfiguration = .g6
+    @ViewBuilder let photoPicker: PhotoPicker
 
     @State private var scannerError: DexcomG6CameraScannerError?
     @State private var isTorchAvailable = false
     @State private var isTorchOn = false
-    @State private var scanSucceeded = false
 
     var body: some View {
-        NavigationView {
-            ZStack {
+        VStack(spacing: 12) {
+            if isOn, scannerError == nil {
+                ScannerCornerShape(cornerLength: 20)
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    .frame(width: 128, height: 128)
+                    .accessibilityHidden(true)
+                text(Texts_BluetoothPeripheralsView.addDeviceCodeAim)
+            } else if let scannerError {
+                Image(systemName: "video.slash")
+                    .font(.largeTitle)
+                    .accessibilityHidden(true)
+                text(scannerError == .permissionDenied ? Texts_HomeView.cameraAccessRequiredMessage : Texts_HomeView.cameraUnavailableMessage)
+            } else {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(Color.green)
+                    .accessibilityHidden(true)
+                text(Texts_BluetoothPeripheralsView.addDeviceCodeDone)
+            }
+
+            HStack(spacing: 20) {
+                if scannerError == .permissionDenied {
+                    button(Texts_HomeView.openSettings) {
+                        guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
+                        openURL(settingsURL)
+                    }
+                } else if !isOn {
+                    button(Texts_BluetoothPeripheralsView.addDeviceScanAgain) {
+                        DexcomG6SensorLabelScanLogger.requested(source: .camera)
+                        isOn = true
+                    }
+                }
+                photoPicker
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+                if isOn, scannerError == nil, isTorchAvailable {
+                    Button {
+                        isTorchOn.toggle()
+                    } label: {
+                        Image(systemName: isTorchOn ? "flashlight.on.fill" : "flashlight.off.fill")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(Texts_HomeView.sensorCodeScannerTorch)
+                    .accessibilityValue(isTorchOn ? Texts_Common.on : Texts_Common.off)
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .tint(Color(red: 0.45, green: 0.73, blue: 1))
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 240)
+        .background {
+            if isOn, scannerError == nil {
                 DexcomG6CameraScannerRepresentable(
                     isTorchOn: isTorchOn,
                     configuration: configuration,
                     onScan: { label in
-                        scanSucceeded = true
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            onScan(label)
-                            dismiss()
-                        }
+                        onScan(label)
                     },
-                    onError: { error in
-                        switch error {
-                        case .permissionDenied:
-                            DexcomG6SensorLabelScanLogger.failed(
-                                source: .camera,
-                                reason: .cameraPermissionDenied
-                            )
-                        case .unavailable:
-                            DexcomG6SensorLabelScanLogger.failed(
-                                source: .camera,
-                                reason: .cameraUnavailable
-                            )
-                        }
-                        scannerError = error
-                    },
+                    onError: show,
                     onTorchAvailabilityChanged: { isAvailable in
                         isTorchAvailable = isAvailable
                         if !isAvailable {
@@ -229,88 +263,35 @@ struct DexcomG6CameraScannerView: View {
                         }
                     }
                 )
-                .ignoresSafeArea()
-
-                GeometryReader { proxy in
-                    ScannerMaskShape(scanSize: 150)
-                        .fill(.black.opacity(0.4), style: FillStyle(eoFill: true))
-
-                    VStack(spacing: 16) {
-                        ScannerCornerShape(cornerLength: 22)
-                            .stroke(
-                                scanSucceeded ? Color.green : Color.white,
-                                style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
-                            )
-                            .frame(width: 150, height: 150)
-
-                        Label(Texts_HomeView.sensorCodeScannerGuidance, systemImage: "barcode.viewfinder")
-                            .font(.headline)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 14)
-                            .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 14))
-
-                        if isTorchAvailable {
-                            Button {
-                                isTorchOn.toggle()
-                            } label: {
-                                Label(
-                                    Texts_HomeView.sensorCodeScannerTorch,
-                                    systemImage: isTorchOn ? "flashlight.on.fill" : "flashlight.off.fill"
-                                )
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 10)
-                                .background(
-                                    isTorchOn ? Color.white : Color.black.opacity(0.72),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(isTorchOn ? Color.black : Color.white)
-                            }
-                            .accessibilityValue(isTorchOn ? Texts_Common.on : Texts_Common.off)
-                        }
-
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .top)
-                    .padding(.horizontal, 24)
-                    .offset(y: proxy.size.height / 2 - 75)
+                .overlay {
+                    LinearGradient(colors: [.black.opacity(0), .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
                 }
-                .ignoresSafeArea()
-            }
-            .background(Color.black)
-            .navigationTitle(Texts_HomeView.scanSensorLabel)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button(Texts_Common.Cancel) { dismiss() }
-                        .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
-                }
+                .accessibilityHidden(true)
             }
         }
-        .colorScheme(.dark)
-        .alert(item: $scannerError) { error in
-            switch error {
-            case .permissionDenied:
-                return Alert(
-                    title: Text(Texts_HomeView.cameraAccessRequired),
-                    message: Text(Texts_HomeView.cameraAccessRequiredMessage),
-                    primaryButton: .default(Text(Texts_HomeView.openSettings)) {
-                        guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
-                        openURL(settingsURL)
-                        dismiss()
-                    },
-                    secondaryButton: .cancel { dismiss() }
-                )
-            case .unavailable:
-                return Alert(
-                    title: Text(Texts_HomeView.cameraUnavailable),
-                    message: Text(Texts_HomeView.cameraUnavailableMessage),
-                    dismissButton: .default(Text(Texts_Common.Ok)) { dismiss() }
-                )
-            }
-        }
+        .background(Color(white: 0.09))
+        .onChange(of: isOn) { _ in isTorchOn = false }
+    }
+
+    private func text(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func button(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.borderless)
+    }
+
+    private func show(_ error: DexcomG6CameraScannerError) {
+        DexcomG6SensorLabelScanLogger.failed(
+            source: .camera,
+            reason: error == .permissionDenied ? .cameraPermissionDenied : .cameraUnavailable
+        )
+        scannerError = error
     }
 }
 
