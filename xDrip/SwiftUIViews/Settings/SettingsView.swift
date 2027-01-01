@@ -510,6 +510,8 @@ struct SettingsView: View {
                 searchIndex = SettingsSearchIndex.build(sections: listModel.sections, presenter: presenter)
             }
         }
+        // The only help button of the root, shown over the search results too. The iPad sidebar
+        // hides the navigation bar and draws its own.
         .onlineHelp(.settings)
     }
 }
@@ -696,8 +698,6 @@ private struct SettingsRootView: View {
         // The same title and appearance as every other Settings screen.
         .settingsListStyle(title: Texts_SettingsView.screenTitle)
         .settingsPresentation(presenter: presenter)
-        // The iPad sidebar hides the navigation bar and draws its own help button.
-        .onlineHelp(.settings)
     }
 
     private func card(rows: [SettingsRow]) -> some View {
