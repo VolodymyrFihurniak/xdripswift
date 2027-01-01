@@ -866,41 +866,41 @@ private struct StatisticsInsightsCard: View {
             return ("exclamationmark.triangle", Color(.colorSecondary),
                     String(format: Texts_Common.statisticsFindingGaps, GlucoseReportFormatting.percentage(coverage)))
         case .severeLows(let count, let lowMinutes):
-            return ("arrow.down.circle.fill", GlucoseReportColors.veryLow,
+            return ("arrow.down.circle.fill", ConstantsAppColors.urgent,
                     String(format: Texts_Common.statisticsFindingSevereLows, glucose(GlucoseReportClinicalConstants.veryLowMgDl),
                            count, StatisticsDuration.text(minutes: lowMinutes)))
         case .longHighs(let longest, let count):
-            return ("arrow.up.circle.fill", GlucoseReportColors.veryHigh,
+            return ("arrow.up.circle.fill", ConstantsAppColors.urgent,
                     String(format: Texts_Common.statisticsFindingLongHighs, StatisticsDuration.text(minutes: longest), count))
         case .dayPartHigh(let part, let average, let difference):
-            return (part.symbol, GlucoseReportColors.high,
+            return (part.symbol, ConstantsAppColors.statisticsHigh,
                     String(format: Texts_Common.statisticsFindingDayPartHigh, part.title, glucose(average), glucose(difference)))
         case .dayPartLow(let part, let average, let difference):
-            return (part.symbol, GlucoseReportColors.low,
+            return (part.symbol, ConstantsAppColors.statisticsLow,
                     String(format: Texts_Common.statisticsFindingDayPartLow, part.title, glucose(average), glucose(difference)))
         case .nightDrift(let night, let day):
-            return ("moon.zzz.fill", GlucoseReportColors.high,
+            return ("moon.zzz.fill", ConstantsAppColors.statisticsHigh,
                     String(format: Texts_Common.statisticsFindingNightDrift, glucose(night), glucose(day)))
         case .trendUp(let points, let previous):
-            return ("arrow.up.right.circle", GlucoseReportColors.target,
+            return ("arrow.up.right.circle", ConstantsAppColors.statisticsInRange,
                     String(format: Texts_Common.statisticsFindingTrendUp, points, GlucoseReportFormatting.percentage(previous)))
         case .trendDown(let points, let previous):
-            return ("arrow.down.right.circle", GlucoseReportColors.high,
+            return ("arrow.down.right.circle", ConstantsAppColors.statisticsHigh,
                     String(format: Texts_Common.statisticsFindingTrendDown, points, GlucoseReportFormatting.percentage(previous)))
         case .steadyDays(let days):
-            return ("checkmark.circle", GlucoseReportColors.target,
+            return ("checkmark.circle", ConstantsAppColors.statisticsInRange,
                     String(format: Texts_Common.statisticsFindingSteady, days,
                            GlucoseReportFormatting.percentage(Int(GlucoseReportFinding.goodDayPercent))))
         case .unevenDays(let count, let days):
-            return ("calendar.badge.exclamationmark", GlucoseReportColors.high,
+            return ("calendar.badge.exclamationmark", ConstantsAppColors.statisticsHigh,
                     String(format: Texts_Common.statisticsFindingUneven,
                            GlucoseReportFormatting.percentage(Int(GlucoseReportFinding.roughDayPercent)), count, days))
         case .variability(let cv):
-            return ("waveform.path.ecg", GlucoseReportColors.high,
+            return ("waveform.path.ecg", ConstantsAppColors.statisticsHigh,
                     String(format: Texts_Common.statisticsFindingVariability, GlucoseReportFormatting.percentage(cv),
                            GlucoseReportFormatting.percentage(Int(GlucoseReportFinding.variabilityCVPercent))))
         case .onTarget(let inRange, let cv):
-            return ("checkmark.seal", GlucoseReportColors.target,
+            return ("checkmark.seal", ConstantsAppColors.statisticsInRange,
                     String(format: Texts_Common.statisticsFindingOnTarget, GlucoseReportFormatting.percentage(inRange),
                            GlucoseReportFormatting.percentage(cv)))
         }
@@ -916,12 +916,12 @@ private struct StatisticsInsightsCard: View {
         }
         var lines: [Line] = insights.recurringLows.map { block in
             let (from, to) = hours(block.startHour)
-            return Line(id: "low\(block.startHour)", symbol: "arrow.down.circle", color: GlucoseReportColors.low,
+            return Line(id: "low\(block.startHour)", symbol: "arrow.down.circle", color: ConstantsAppColors.statisticsLow,
                         text: String(format: Texts_Common.statisticsRecurringLows, from, to, block.days))
         }
         lines += insights.recurringHighs.map { block in
             let (from, to) = hours(block.startHour)
-            return Line(id: "high\(block.startHour)", symbol: "arrow.up.circle", color: GlucoseReportColors.veryHigh,
+            return Line(id: "high\(block.startHour)", symbol: "arrow.up.circle", color: ConstantsAppColors.urgent,
                         text: String(format: Texts_Common.statisticsRecurringHighs, from, to, block.days))
         }
         lines += insights.mealRises.map { rise in
@@ -932,7 +932,7 @@ private struct StatisticsInsightsCard: View {
             case .dinner: format = Texts_Common.statisticsRiseAfterDinner
             }
             let rise_ = rise.averageRiseMgDl.mgDlToMmolAndToString(mgDl: usesMgDl) + " " + (usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
-            return Line(id: "meal\(rise.meal.rawValue)", symbol: "fork.knife.circle", color: GlucoseReportColors.high,
+            return Line(id: "meal\(rise.meal.rawValue)", symbol: "fork.knife.circle", color: ConstantsAppColors.statisticsHigh,
                         text: String(format: format, rise_, rise.meals))
         }
         return lines
@@ -1032,11 +1032,11 @@ private struct StatisticsWeekdaysCard: View {
     private func bar(_ day: GlucoseReportWeekday) -> some View {
         let distribution = day.ranges.distribution
         let segments = [
-            Segment(id: 0, percentage: distribution?.veryLow ?? 0, color: GlucoseReportColors.veryLow),
-            Segment(id: 1, percentage: distribution?.low ?? 0, color: GlucoseReportColors.low),
-            Segment(id: 2, percentage: distribution?.target ?? 0, color: GlucoseReportColors.target),
-            Segment(id: 3, percentage: distribution?.high ?? 0, color: GlucoseReportColors.high),
-            Segment(id: 4, percentage: distribution?.veryHigh ?? 0, color: GlucoseReportColors.veryHigh)
+            Segment(id: 0, percentage: distribution?.veryLow ?? 0, color: ConstantsAppColors.urgent),
+            Segment(id: 1, percentage: distribution?.low ?? 0, color: ConstantsAppColors.statisticsLow),
+            Segment(id: 2, percentage: distribution?.target ?? 0, color: ConstantsAppColors.statisticsInRange),
+            Segment(id: 3, percentage: distribution?.high ?? 0, color: ConstantsAppColors.statisticsHigh),
+            Segment(id: 4, percentage: distribution?.veryHigh ?? 0, color: ConstantsAppColors.urgent)
         ].filter { $0.percentage > 0 }
         return GeometryReader { geometry in
             let gap: CGFloat = 2
@@ -1056,11 +1056,11 @@ private struct StatisticsWeekdaysCard: View {
 
     private var legend: some View {
         let entries: [(String, Color)] = [
-            (Texts_Common.statisticsVeryLow, GlucoseReportColors.veryLow),
-            (Texts_Common.lowStatistics, GlucoseReportColors.low),
-            (Texts_Common.inRangeStatistics, GlucoseReportColors.target),
-            (Texts_Common.highStatistics, GlucoseReportColors.high),
-            (Texts_Common.statisticsVeryHigh, GlucoseReportColors.veryHigh)
+            (Texts_Common.statisticsVeryLow, ConstantsAppColors.urgent),
+            (Texts_Common.lowStatistics, ConstantsAppColors.statisticsLow),
+            (Texts_Common.inRangeStatistics, ConstantsAppColors.statisticsInRange),
+            (Texts_Common.highStatistics, ConstantsAppColors.statisticsHigh),
+            (Texts_Common.statisticsVeryHigh, ConstantsAppColors.urgent)
         ]
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), alignment: .leading)], alignment: .leading, spacing: 4) {
             ForEach(entries.indices, id: \.self) { index in
@@ -1088,10 +1088,10 @@ private struct StatisticsEpisodesCard: View {
     var body: some View {
         StatisticsCard {
             HStack(alignment: .top, spacing: 12) {
-                column(Texts_Common.statisticsEpisodesLows, GlucoseReportColors.low, analytics.lowEpisodes,
+                column(Texts_Common.statisticsEpisodesLows, ConstantsAppColors.statisticsLow, analytics.lowEpisodes,
                        severe: String(format: Texts_Common.statisticsEpisodesBelow, analytics.lowEpisodes.severeCount,
                                       glucose(GlucoseReportClinicalConstants.veryLowMgDl)))
-                column(Texts_Common.statisticsEpisodesHighs, GlucoseReportColors.high, analytics.highEpisodes,
+                column(Texts_Common.statisticsEpisodesHighs, ConstantsAppColors.statisticsHigh, analytics.highEpisodes,
                        severe: String(format: Texts_Common.statisticsEpisodesAbove, analytics.highEpisodes.severeCount,
                                       glucose(GlucoseReportClinicalConstants.veryHighMgDl)))
             }
@@ -1200,7 +1200,7 @@ private struct StatisticsEpisodesSheet: View {
         let isLow = episode.kind == .low
         return HStack(spacing: 10) {
             Image(systemName: isLow ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                .foregroundStyle(isLow ? GlucoseReportColors.low : GlucoseReportColors.high)
+                .foregroundStyle(isLow ? ConstantsAppColors.statisticsLow : ConstantsAppColors.statisticsHigh)
                 .accessibilityLabel(isLow ? Texts_Common.lowStatistics : Texts_Common.highStatistics)
             VStack(alignment: .leading, spacing: 2) {
                 Text(episode.start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
@@ -1212,7 +1212,7 @@ private struct StatisticsEpisodesSheet: View {
             Spacer()
             if episode.isSevere {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(GlucoseReportColors.veryLow)
+                    .foregroundStyle(ConstantsAppColors.urgent)
                     .accessibilityLabel(isLow ? Texts_Common.statisticsVeryLow : Texts_Common.statisticsVeryHigh)
             }
             Text(GlucoseReportFormatting.axisGlucose(episode.extremeMgDl, usesMgDl: usesMgDl) + " " + (usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol))
@@ -1253,15 +1253,15 @@ private struct StatisticsDayPartsCard: View {
             total: GlucoseReportHourRanges.minutes(hourlyRanges, mask: hourMask, measuredMinutes: measuredMinutes))
         let bands = [
             Band(id: "veryHigh", title: Texts_Common.statisticsVeryHigh, detail: "> \(format(veryHigh))",
-                 percentage: distribution.veryHigh, color: GlucoseReportColors.veryHigh),
+                 percentage: distribution.veryHigh, color: ConstantsAppColors.urgent),
             Band(id: "high", title: Texts_Common.highStatistics, detail: "\(format(high))–\(format(veryHigh))",
-                 percentage: distribution.high, color: GlucoseReportColors.high),
+                 percentage: distribution.high, color: ConstantsAppColors.statisticsHigh),
             Band(id: "target", title: Texts_Common.inRangeStatistics, detail: "\(format(low))–\(format(high))",
-                 percentage: distribution.target, color: GlucoseReportColors.target),
+                 percentage: distribution.target, color: ConstantsAppColors.statisticsInRange),
             Band(id: "low", title: Texts_Common.lowStatistics, detail: "\(format(veryLow))–\(format(low))",
-                 percentage: distribution.low, color: GlucoseReportColors.low),
+                 percentage: distribution.low, color: ConstantsAppColors.statisticsLow),
             Band(id: "veryLow", title: Texts_Common.statisticsVeryLow, detail: "< \(format(veryLow))",
-                 percentage: distribution.veryLow, color: GlucoseReportColors.veryLow)
+                 percentage: distribution.veryLow, color: ConstantsAppColors.urgent)
         ]
         return zip(bands, minutes).map { band, value in
             var band = band
@@ -1353,9 +1353,9 @@ private struct StatisticsDayPartsCard: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .background(RoundedRectangle(cornerRadius: 8)
-                            .fill(GlucoseReportColors.target.opacity(chosen ? 0.35 : 0.10)))
+                            .fill(ConstantsAppColors.statisticsInRange.opacity(chosen ? 0.35 : 0.10)))
                         .overlay(RoundedRectangle(cornerRadius: 8)
-                            .stroke(chosen ? GlucoseReportColors.target : Color.clear, lineWidth: 1))
+                            .stroke(chosen ? ConstantsAppColors.statisticsInRange : Color.clear, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color(.colorPrimary))
@@ -2255,7 +2255,7 @@ private struct StatisticsDailyPatternCard: View {
 
                     RuleMark(y: .value("Target", GlucoseReportClinicalConstants.dailyTimeInRangeTargetPercentage))
                         .lineStyle(StrokeStyle(lineWidth: 2, dash: [3, 4]))
-                        .foregroundStyle(Color.white.opacity(0.9))
+                        .foregroundStyle(ThemeColor.ink.opacity(0.9))
                 }
                 .chartYScale(domain: 0 ... 100)
                 .chartYAxis {
@@ -2624,6 +2624,7 @@ private struct StatisticsDayChart: View {
     @State private var loadedDay: Date?
     @AppStorage(UserDefaults.Key.renderBasalDownwards.rawValue) private var renderBasalDownwards = true
     @AppStorage(UserDefaults.Key.targetMarkValue.rawValue) private var targetValueInMgDl: Double = 0.0
+    @AppStorage("experimentalGlucoseChartStyle") private var glucoseChartStyle = ExperimentalGlucoseChartStyle.points
 
     init(day: Date, source: StatisticsChartSource) {
         self.day = day
@@ -2653,6 +2654,7 @@ private struct StatisticsDayChart: View {
                 chartState: chartStateManager.state
             )
             .mainChartYAxisContext(renderBasalDownwards: renderBasalDownwards)
+            .experimentalPlots(.styleOnly(glucoseChartStyle))
         }
         .frame(height: 240)
         .overlay {

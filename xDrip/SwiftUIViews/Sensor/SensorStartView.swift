@@ -51,7 +51,6 @@ struct SensorStartDateView: View {
                 }
             }
         }
-        .colorScheme(.dark)
     }
 }
 
@@ -220,7 +219,6 @@ struct SensorStartCodeView: View {
                 .disabled(!isSensorCodeValid || isDecodingPhoto || hasSubmitted)
             }
         }
-        .colorScheme(.dark)
         .onAppear {
             // G7 setup keeps this review screen in the navigation path. Returning from the
             // next step must allow the reviewed selection to be confirmed again.

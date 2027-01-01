@@ -6,7 +6,9 @@
 //  Copyright © 2026 Johan Degraeve. All rights reserved.
 //
 
+import Combine
 import SwiftUI
+import UIKit
 
 // Schedule editor used by Settings options that store one or more daily times.
 final class TimeScheduleViewModel: ObservableObject {
@@ -227,7 +229,6 @@ struct SettingsDatePickerView: View {
 
             datePicker.cancel?()
         }
-        .colorScheme(.dark)
     }
 
     /// Clamps the picker selection to the valid range supplied by the calling row.
@@ -244,6 +245,378 @@ struct SettingsDatePickerView: View {
             } else {
                 selectedDate = newDate
             }
+        }
+    }
+}
+
+// MARK: - Appearance (Settings > Appearance)
+
+enum AppearanceText {
+    static func text(_ key: String, _ english: String) -> String {
+        NSLocalizedString("appearance." + key, tableName: "SettingsViews", bundle: .main, value: english, comment: "")
+    }
+
+    static var title: String { text("title", "Appearance") }
+
+    static func name(_ theme: AppearanceTheme) -> String {
+        theme == .light ? text("light", "Light") : text("dark", "Dark")
+    }
+
+    static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+
+    /// "Dark until 07:00", or just the name of the look when the schedule never changes it.
+    static func current(_ configuration: AppearanceConfiguration, now: Date = Date(), calendar: Calendar = .current) -> String? {
+        guard let theme = AppearancePolicy.theme(for: configuration, at: now, calendar: calendar) else { return nil }
+        guard configuration.isAutomatic,
+              let change = AppearancePolicy.nextChange(for: configuration, after: now, calendar: calendar) else { return name(theme) }
+        return String(format: text("until", "%1$@ until %2$@"), name(theme), time(change.date))
+    }
+}
+
+/// What the row in Settings shows next to "Appearance".
+enum AppearanceSettings {
+    static var summary: String {
+        let configuration = AppearanceStore(defaults: .standard).configuration
+        if configuration.followsSystem { return AppearanceText.text("sameAsIPhone", "Same as iPhone") }
+        if configuration.isAutomatic { return AppearanceText.text("scheduled", "Scheduled") }
+        return AppearanceText.name(configuration.theme)
+    }
+}
+
+/// The Appearance screen: the two looks, Automatic by schedule, and "as the iPhone".
+final class AppearanceSettingsProvider: SettingsNativeSectionProvider {
+    enum Group { case theme, automatic, system }
+    private let group: Group
+    private var reload: () -> Void = {}
+
+    init(group: Group) { self.group = group }
+
+    static var screen: SettingsScreen {
+        SettingsScreen(title: AppearanceText.title, providers: {
+            [AppearanceSettingsProvider(group: .theme), AppearanceSettingsProvider(group: .automatic), AppearanceSettingsProvider(group: .system)]
+        })
+    }
+
+    func settingsRows(sectionID: Int) -> [SettingsRow] {
+        let configuration = AppearanceStore(defaults: .standard).configuration
+        let reload = self.reload
+        switch group {
+        case .theme:
+            return [
+                SettingsRow(id: "appearance.theme", title: AppearanceText.title, accessory: .none, control: .custom(content: {
+                    AnyView(AppearanceThumbnailsView(configuration: configuration, now: Date(), reload: reload))
+                }))
+            ]
+        case .automatic:
+            return [
+                SettingsRow(id: "appearance.automatic", title: AppearanceText.text("automatic", "Automatic"),
+                            control: .toggle(isOn: { AppearanceStore(defaults: .standard).configuration.isAutomatic },
+                                             setIsOn: { isOn in MainActor.assumeIsolated { AppearanceActions.setAutomatic(isOn) } }),
+                            reloadScope: .all),
+                SettingsRow(id: "appearance.options", title: AppearanceText.text("options", "Options"),
+                            detail: AppearanceText.current(configuration), isVisible: configuration.isAutomatic,
+                            action: .settingsScreen { AppearanceScheduleSettingsProvider.screen })
+            ]
+        case .system:
+            return [
+                SettingsRow(id: "appearance.system", title: AppearanceText.text("sameAsIPhoneToggle", "Always like the iPhone"),
+                            control: .toggle(isOn: { AppearanceStore(defaults: .standard).configuration.followsSystem },
+                                             setIsOn: { isOn in MainActor.assumeIsolated { AppearanceActions.setFollowsSystem(isOn) } }),
+                            reloadScope: .all)
+            ]
+        }
+    }
+
+    func sectionTitle() -> String? { nil }
+
+    func sectionFooter() -> String? {
+        switch group {
+        case .theme: return AppearanceText.text("widgetsFooter", "Widgets, the Live Activity and Apple Watch stay dark.")
+        case .automatic: return AppearanceText.text("automaticFooter", "Switches between light and dark by time.")
+        case .system: return AppearanceText.text("systemFooter", "Follows Display & Brightness in the iPhone's Settings.")
+        }
+    }
+
+    private func row(at index: Int) -> SettingsRow? {
+        let rows = settingsRows(sectionID: 0)
+        return rows.indices.contains(index) ? rows[index] : nil
+    }
+
+    func settingsRowText(index: Int) -> String { row(at: index)?.title ?? "" }
+    func accessoryType(index: Int) -> SettingsAccessory { .none }
+    func detailedText(index: Int) -> String? { row(at: index)?.detail }
+    func numberOfRows() -> Int { settingsRows(sectionID: 0).count }
+    func onRowSelect(index: Int) -> SettingsSelectedRowAction { .nothing }
+    func isEnabled(index: Int) -> Bool { row(at: index)?.isEnabled ?? false }
+    func completeSettingsViewRefreshNeeded(index: Int) -> Bool { false }
+    func storeMessageHandler(messageHandler: @escaping ((String, String) -> Void)) {}
+    func storeRowReloadClosure(rowReloadClosure: @escaping ((Int) -> Void)) {}
+    func storeSectionReloadClosure(sectionReloadClosure: @escaping (() -> Void)) { reload = sectionReloadClosure }
+}
+
+/// The schedule of Automatic: sunset to sunrise, or hours of your own.
+final class AppearanceScheduleSettingsProvider: SettingsNativeSectionProvider {
+    enum Group { case kind, hours }
+    private let group: Group
+    private var reload: () -> Void = {}
+
+    init(group: Group) { self.group = group }
+
+    static var screen: SettingsScreen {
+        SettingsScreen(title: AppearanceText.text("schedule", "Schedule"), providers: {
+            [AppearanceScheduleSettingsProvider(group: .kind), AppearanceScheduleSettingsProvider(group: .hours)]
+        })
+    }
+
+    func settingsRows(sectionID: Int) -> [SettingsRow] {
+        let configuration = AppearanceStore(defaults: .standard).configuration
+        let reload = self.reload
+        switch group {
+        case .kind:
+            return [AppearanceScheduleKind.sunsetToSunrise, .custom].map { kind in
+                let title = kind == .custom ? AppearanceText.text("customHours", "Custom schedule")
+                    : AppearanceText.text("sunsetToSunrise", "Sunset to sunrise")
+                return SettingsRow(id: "appearance.schedule." + kind.rawValue, title: title, accessory: .none, control: .custom(content: {
+                    AnyView(AppearanceChoiceRow(title: title, isSelected: configuration.scheduleKind == kind, reload: reload) {
+                        AppearanceActions.setScheduleKind(kind)
+                    })
+                }))
+            }
+        case .hours:
+            var rows: [SettingsRow] = []
+            if configuration.scheduleKind == .sunsetToSunrise {
+                rows.append(SettingsRow(id: "appearance.schedule.sun", title: AppearanceText.text("sunsetToSunrise", "Sunset to sunrise"),
+                                        accessory: .none, control: .custom(content: {
+                    AnyView(AppearanceSunRow(configuration: configuration, reload: reload))
+                })))
+            }
+            // Without a place the custom hours are in use, so they stay editable.
+            if !configuration.usesSunTimes {
+                rows.append(timeRow(id: "appearance.schedule.lightFrom", title: AppearanceText.text("lightFrom", "Light from"),
+                                    minutes: configuration.lightStartMinutes, reload: reload) { $0.lightStartMinutes = $1 })
+                rows.append(timeRow(id: "appearance.schedule.darkFrom", title: AppearanceText.text("darkFrom", "Dark from"),
+                                    minutes: configuration.darkStartMinutes, reload: reload) { $0.darkStartMinutes = $1 })
+            }
+            return rows
+        }
+    }
+
+    private func timeRow(id: String, title: String, minutes: Int, reload: @escaping () -> Void,
+                         set: @escaping (inout AppearanceConfiguration, Int) -> Void) -> SettingsRow {
+        SettingsRow(id: id, title: title, accessory: .none, control: .custom(content: {
+            AnyView(AppearanceTimeRow(title: title, minutes: minutes, reload: reload) { value in
+                AppearanceActions.update { configuration in
+                    set(&configuration, value)
+                    configuration.clearOverride()
+                }
+            })
+        }))
+    }
+
+    func sectionTitle() -> String? { nil }
+
+    func sectionFooter() -> String? {
+        guard group == .hours, AppearanceStore(defaults: .standard).configuration.scheduleKind == .sunsetToSunrise else { return nil }
+        return AppearanceText.text("sunFooter", "The place is used only to work out sunrise and sunset, and stays on this iPhone.")
+    }
+
+    private func row(at index: Int) -> SettingsRow? {
+        let rows = settingsRows(sectionID: 0)
+        return rows.indices.contains(index) ? rows[index] : nil
+    }
+
+    func settingsRowText(index: Int) -> String { row(at: index)?.title ?? "" }
+    func accessoryType(index: Int) -> SettingsAccessory { .none }
+    func detailedText(index: Int) -> String? { nil }
+    func numberOfRows() -> Int { settingsRows(sectionID: 0).count }
+    func onRowSelect(index: Int) -> SettingsSelectedRowAction { .nothing }
+    func isEnabled(index: Int) -> Bool { true }
+    func completeSettingsViewRefreshNeeded(index: Int) -> Bool { false }
+    func storeMessageHandler(messageHandler: @escaping ((String, String) -> Void)) {}
+    func storeRowReloadClosure(rowReloadClosure: @escaping ((Int) -> Void)) {}
+    func storeSectionReloadClosure(sectionReloadClosure: @escaping (() -> Void)) { reload = sectionReloadClosure }
+}
+
+/// The changes made on the two screens.
+@MainActor enum AppearanceActions {
+    static func update(_ change: (inout AppearanceConfiguration) -> Void) {
+        AppearanceController.shared.update(change)
+    }
+
+    static func select(_ theme: AppearanceTheme) {
+        update { $0.select(theme, at: Date(), calendar: .current) }
+    }
+
+    static func setAutomatic(_ isOn: Bool) {
+        let shown = AppearanceController.shared.shownTheme
+        update { $0.setAutomatic(isOn, shown: shown) }
+    }
+
+    static func setFollowsSystem(_ isOn: Bool) {
+        let shown = AppearanceController.shared.shownTheme
+        update { $0.setFollowsSystem(isOn, shown: shown) }
+    }
+
+    static func setScheduleKind(_ kind: AppearanceScheduleKind) {
+        update {
+            $0.scheduleKind = kind
+            $0.clearOverride()
+        }
+        if kind == .sunsetToSunrise {
+            AppearanceLocator.shared.locate()
+        }
+    }
+}
+
+private extension View {
+    /// Rebuilds the rows after a change, including one made by the schedule while the screen is open.
+    func reloadsOnAppearanceChange(_ reload: @escaping () -> Void) -> some View {
+        onReceive(NotificationCenter.default.publisher(for: .appearanceDidChange).receive(on: RunLoop.main)) { _ in reload() }
+    }
+}
+
+/// Two small screens, one light and one dark, with the current look ticked.
+private struct AppearanceThumbnailsView: View {
+    let configuration: AppearanceConfiguration
+    let now: Date
+    let reload: () -> Void
+
+    var body: some View {
+        let shown = AppearancePolicy.theme(for: configuration, at: now, calendar: .current) ?? AppearanceController.shared.shownTheme
+        HStack(spacing: 0) {
+            ForEach([AppearanceTheme.light, .dark], id: \.self) { theme in
+                Button {
+                    AppearanceActions.select(theme)
+                } label: {
+                    VStack(spacing: 8) {
+                        AppearancePreview(theme: theme)
+                        Text(AppearanceText.name(theme))
+                            .font(.subheadline)
+                            .foregroundStyle(ConstantsAppColors.primaryText)
+                        Image(systemName: theme == shown ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(theme == shown ? ConstantsAppColors.accent : ConstantsAppColors.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityAddTraits(theme == shown ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 6)
+        .reloadsOnAppearanceChange(reload)
+    }
+}
+
+/// A miniature Home screen drawn in one look.
+private struct AppearancePreview: View {
+    let theme: AppearanceTheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(UserDefaults.standard.bloodGlucoseUnitIsMgDl ? "104" : 5.8.formatted(.number.precision(.fractionLength(1))))
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(ThemeColor.normal)
+            ZStack {
+                Rectangle()
+                    .fill(ThemeColor.normal.opacity(0.12))
+                    .frame(height: 20)
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: 28))
+                    for point in [(12, 24), (24, 26), (36, 16), (48, 14), (60, 20), (68, 18)] {
+                        path.addLine(to: CGPoint(x: point.0, y: point.1))
+                    }
+                }
+                .stroke(ThemeColor.normal, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            }
+            .frame(width: 68, height: 40)
+            RoundedRectangle(cornerRadius: 4)
+                .fill(ThemeColor.card)
+                .frame(width: 68, height: 24)
+        }
+        .frame(width: 84, height: 128)
+        .background(ThemeColor.background, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(ThemeColor.ink.opacity(0.25)))
+        .environment(\.colorScheme, theme == .light ? .light : .dark)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AppearanceChoiceRow: View {
+    let title: String
+    let isSelected: Bool
+    let reload: () -> Void
+    let select: @MainActor () -> Void
+
+    var body: some View {
+        Button(action: select) {
+            HStack {
+                Text(title).foregroundStyle(ConstantsAppColors.primaryText)
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark").foregroundStyle(ConstantsAppColors.accent)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .reloadsOnAppearanceChange(reload)
+    }
+}
+
+private struct AppearanceTimeRow: View {
+    let title: String
+    let minutes: Int
+    let reload: () -> Void
+    let set: @MainActor (Int) -> Void
+
+    var body: some View {
+        DatePicker(title, selection: Binding {
+            Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+        } set: { date in
+            let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+            set((components.hour ?? 0) * 60 + (components.minute ?? 0))
+        }, displayedComponents: .hourAndMinute)
+        .reloadsOnAppearanceChange(reload)
+    }
+}
+
+/// Today's sunrise and sunset, or why they are not known.
+private struct AppearanceSunRow: View {
+    let configuration: AppearanceConfiguration
+    let reload: () -> Void
+
+    var body: some View {
+        content
+            .reloadsOnAppearanceChange(reload)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let location = configuration.location {
+            let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
+            switch SolarTimes.day(containing: noon, location: location) {
+            case .normal(let sunrise, let sunset):
+                VStack(spacing: 8) {
+                    LabeledContent(AppearanceText.text("sunrise", "Sunrise"), value: AppearanceText.time(sunrise))
+                    LabeledContent(AppearanceText.text("sunset", "Sunset"), value: AppearanceText.time(sunset))
+                }
+            case .alwaysUp, .alwaysDown:
+                Text(AppearanceText.text("noSunTimes", "No sunrise or sunset today."))
+            }
+        } else if AppearanceLocator.shared.isDenied {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(AppearanceText.text("locationDenied", "Location access is off. The custom hours are used."))
+                Button(AppearanceText.text("openSettings", "Open iPhone Settings")) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+        } else {
+            Text(AppearanceText.text("locationPending", "Looking for your location. Until then the custom hours are used."))
+                .onAppear { AppearanceLocator.shared.locate() }
         }
     }
 }

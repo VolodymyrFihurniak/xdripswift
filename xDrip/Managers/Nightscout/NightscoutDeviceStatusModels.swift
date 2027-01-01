@@ -150,9 +150,9 @@ struct NightscoutDeviceStatus: Codable, Sendable {
             guard let indicator = ConstantsHomeView.batteryIndicator(percent: uploaderBatteryPercent) else { return nil }
             switch uploaderBatteryPercent {
             case 0...10:
-                return (indicator.systemImage, UIColor(.red))
+                return (indicator.systemImage, UIColor(named: "themeUrgent") ?? .systemRed)
             case 11...25:
-                return (indicator.systemImage, UIColor(.yellow))
+                return (indicator.systemImage, UIColor(named: "themeWarning") ?? .systemYellow)
             default:
                 return nil
             }
@@ -219,9 +219,9 @@ struct NightscoutDeviceStatus: Codable, Sendable {
     func pumpReservoirColor() -> Color? {
         if let pumpReservoir {
             if pumpReservoir < ConstantsHomeView.pumpReservoirUrgent {
-                return .red
+                return ThemeColor.urgent
             } else if pumpReservoir < ConstantsHomeView.pumpReservoirWarning {
-                return .yellow
+                return ThemeColor.warning
             }
         }
         return nil
@@ -230,9 +230,9 @@ struct NightscoutDeviceStatus: Codable, Sendable {
     func pumpReservoirUIColor() -> UIColor? {
         if let pumpReservoir {
             if pumpReservoir < ConstantsHomeView.pumpReservoirUrgent {
-                return UIColor.systemRed
+                return UIColor(named: "themeUrgent") ?? .systemRed
             } else if pumpReservoir < ConstantsHomeView.pumpReservoirWarning {
-                return UIColor.systemYellow
+                return UIColor(named: "themeWarning") ?? .systemYellow
             }
         }
         return nil
@@ -241,9 +241,9 @@ struct NightscoutDeviceStatus: Codable, Sendable {
     func pumpBatteryPercentColor() -> Color? {
         if let pumpBatteryPercent {
             if pumpBatteryPercent < ConstantsHomeView.pumpBatteryPercentUrgent {
-                return .red
+                return ThemeColor.urgent
             } else if pumpBatteryPercent < ConstantsHomeView.pumpBatteryPercentWarning {
-                return .yellow
+                return ThemeColor.warning
             }
         }
         return nil
@@ -252,9 +252,9 @@ struct NightscoutDeviceStatus: Codable, Sendable {
     func pumpBatteryPercentUIColor() -> UIColor? {
         if let pumpBatteryPercent {
             if pumpBatteryPercent < ConstantsHomeView.pumpBatteryPercentUrgent {
-                return UIColor.systemRed
+                return UIColor(named: "themeUrgent") ?? .systemRed
             } else if pumpBatteryPercent < ConstantsHomeView.pumpBatteryPercentWarning {
-                return UIColor.systemYellow
+                return UIColor(named: "themeWarning") ?? .systemYellow
             }
         }
         return nil

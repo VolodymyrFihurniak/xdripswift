@@ -260,6 +260,8 @@ struct SettingsRow: Identifiable {
     let id: String
     let title: String
     var detail: String? = nil
+    /// A second line under the title. Only the short Settings root draws it.
+    var subtitle: String? = nil
     var icon: SettingsIcon? = nil
     var titleColor: Color? = nil
     var detailColor: Color? = nil
@@ -1669,7 +1671,6 @@ extension View {
             .listStyle(.insetGrouped)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(titleDisplayMode)
-            .colorScheme(.dark)
     }
 
     /// Adds alert and confirmation handling for rows backed by SettingsActionPresenter.
@@ -1878,7 +1879,6 @@ struct SettingsTextEntryView: View {
 
             textEntry.cancel?()
         }
-        .colorScheme(.dark)
     }
 
     private var hasModifiedValue: Bool {

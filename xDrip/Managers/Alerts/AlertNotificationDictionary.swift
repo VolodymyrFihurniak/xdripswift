@@ -21,6 +21,8 @@ struct AlertNotificationDictionary: Codable {
     var highLimitInMgDl: Double?
     var urgentHighLimitInMgDl: Double?
     var alertUrgencyTypeRawValue: Int?
+    /// Glucose on the chart is a line (Settings > Experimental features).
+    var experimentalGlucoseLine: Bool?
     
     var asDictionary: [String: Any]? {
         guard let data = try? JSONEncoder().encode(self) else { return nil }

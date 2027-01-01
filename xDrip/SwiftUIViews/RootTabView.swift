@@ -440,7 +440,6 @@ struct RootTabView: View {
                 }
             }
         }
-        .colorScheme(.dark)
         .onAppear {
             if stateModel.incomingBackupRequest != nil {
                 selectedTab = .settings
@@ -532,10 +531,8 @@ struct RootTabView: View {
             // A fired alarm with the large preference uses the alarm screen below instead.
             if UserDefaults.standard.preferLargeSnoozeScreen {
                 LargeSnoozePickerView(pickerData: pickerData)
-                    .colorScheme(.dark)
             } else {
                 StandardAlertSnoozePickerView(pickerData: pickerData)
-                    .colorScheme(.dark)
             }
         }
         .sheet(item: Binding(
@@ -803,7 +800,6 @@ private struct RootHomeTabView: View {
         }
         .sheet(item: $presentedView) { presentedView in
             destinationView(presentedView)
-                .colorScheme(.dark)
         }
         .onChange(of: presentedView?.id) { presentedViewID in
             if presentedViewID != nil {
@@ -974,17 +970,23 @@ private struct RootScreenLockOverlay: View {
         let state = stateModel.state
         let dimmingType = UserDefaults.standard.screenLockDimmingType
 
-        if state.isScreenLocked,
-           state.usesScreenLockNightLayout {
-            dimmingType.dimmingColor
-                .opacity(dimmingType == .disabled ? 0 : 1)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    guard allowsTapToUnlock else { return }
+        ZStack {
+            if state.isScreenLocked,
+               state.usesScreenLockNightLayout {
+                dimmingType.dimmingColor
+                    .opacity(dimmingType == .disabled ? 0 : 1)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard allowsTapToUnlock else { return }
 
-                    unlock()
-                }
+                        unlock()
+                    }
+            }
+        }
+        // A light theme must not light up a bedside screen: the night lock is always dark.
+        .onChange(of: state.isScreenLocked && state.usesScreenLockNightLayout, initial: true) { _, isNight in
+            AppearanceController.shared.setNightLock(isNight)
         }
     }
 }

@@ -437,3 +437,31 @@
 "sensorManagementDeleteCalibrationMessage" = "Показники, записані після цього калібрування, буде перераховано без нього.";
 "sensorManagementDeleteAllCalibrationsMessage" = "Показники, записані після першого калібрування, буде перераховано без жодного калібрування.";
 "sensorManagementDeleteCalibrationsFooter" = "Проведіть пальцем по калібруванню, щоб видалити його. Показники після нього буде перераховано без нього.";
+
+/* Phone Home screen */
+"home_justNow" = "щойно";
+"home_minutesAgo" = "%ld хв тому";
+"home_rangeInRange" = "У нормі";
+"home_rangeHigh" = "Високо";
+"home_rangeLow" = "Низько";
+"home_rangeVeryHigh" = "Дуже високо";
+"home_rangeVeryLow" = "Дуже низько";
+"home_noReadings" = "Немає показників";
+"home_noFreshReadings" = "Немає нових даних";
+"home_forecastAt" = "прогноз %1$@ о %2$@";
+"home_timeLeft" = "ще %@";
+"home_sensorTimeOver" = "термін минув";
+"home_alarms" = "Сигнали";
+"home_alarmsNotSnoozed" = "не відкладені";
+"home_alarmsSomeSnoozed" = "є відкладені";
+"home_alarmsAllSnoozed" = "усі відкладені";
+"home_moreMenu" = "Ще";
+"home_showOriginalGlucose" = "Початкова глюкоза на 10 с";
+"home_nightScreen" = "Нічний екран";
+"home_keepScreenOn" = "Не вимикати екран";
+"home_littleData" = "мало даних: %@";
+"home_captionInRange" = "у цілі";
+"home_captionHigh" = "високо";
+"home_captionLow" = "низько";
+"home_captionAverage" = "середня";
+"home_captionVariation" = "розкид";

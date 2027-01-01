@@ -23,7 +23,7 @@ import Foundation
 /// Kotlin `Float.toInt()`: truncates toward zero and saturates; NaN is 0. Swift's `Int(_:)` would trap.
 func anytimeKotlinInt(_ value: Float) -> Int {
     if value.isNaN { return 0 }
-    if value >= 2147483647 { return Int(Int32.max) }
+    if value >= 2147483648 { return Int(Int32.max) }
     if value <= -2147483648 { return Int(Int32.min) }
     return Int(value)
 }
@@ -32,7 +32,7 @@ func anytimeKotlinInt(_ value: Float) -> Int {
 /// precision loss of `floor(x + 0.5)`.
 func anytimeKotlinRound(_ value: Float) -> Int {
     if value.isNaN { return 0 }
-    if value >= 2147483647 { return Int(Int32.max) }
+    if value >= 2147483648 { return Int(Int32.max) }
     if value <= -2147483648 { return Int(Int32.min) }
     let floored = value.rounded(.down)
     let rounded = (value - floored) >= 0.5 ? floored + 1 : floored

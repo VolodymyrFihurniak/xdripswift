@@ -113,6 +113,9 @@ struct GlucoseChartView: View {
     private var cursorSelection: GlucoseChartCursor?
     private var cursorGeometry: GlucoseChartCursorGeometry?
     private var showsExtremes = false
+    private var usesHomeStyle = false
+    private var nowMarkerDate: Date?
+    private var nowMarkerContent: ((GlucoseChartNowMarker.Geometry) -> AnyView)?
 
     // MARK: - Input Data
 
@@ -317,7 +320,8 @@ struct GlucoseChartView: View {
         return view
     }
 
-    /// Experimental prediction, insulin activity and line style. Only the app's main chart sets them.
+    /// Experimental prediction, insulin activity and line style. The mini overview chart, the Statistics day chart,
+    /// the alarm screen, the alarm notification charts and Siri's chart set only the line style.
     func experimentalPlots(_ plots: GlucoseChartExperimentalPlots) -> Self {
         var view = self
         view.experimentalPlotData = plots
@@ -347,12 +351,40 @@ struct GlucoseChartView: View {
         return view
     }
 
+    /// The phone's Home look, for its main chart and its overview: the target range as a band, only the user's own
+    /// limits on the axis, and the values written beside the line. Every other chart keeps its look.
+    func homeStyle(_ isOn: Bool) -> Self {
+        var view = self
+        view.usesHomeStyle = isOn
+        return view
+    }
+
+    /// The line at "now" with what the app draws beside it: the chart gives the plot, the curves' height on the line
+    /// and what must stay visible. A nil date draws nothing. Only the app's main chart sets it.
+    func nowMarker<Content: View>(at date: Date?, @ViewBuilder content: @escaping (GlucoseChartNowMarker.Geometry) -> Content) -> Self {
+        var view = self
+        view.nowMarkerDate = date
+        view.nowMarkerContent = { AnyView(content($0)) }
+        return view
+    }
+
     /// Hands the plot area, in the cursor's coordinate space, to `cursorGeometry`. Returns nothing:
     /// it is called from the overlay while the chart lays out.
     private func reportCursorGeometry(plotRect: CGRect, in geometryProxy: GeometryProxy, xDomain: ClosedRange<Date>, yDomain: ClosedRange<Double>) {
         guard let cursorGeometry else { return }
         let origin = geometryProxy.frame(in: .named(GlucoseChartCursorGeometry.coordinateSpace)).origin
         cursorGeometry.update(plotRect: plotRect.offsetBy(dx: origin.x, dy: origin.y), xDomain: xDomain, yDomain: yDomain)
+    }
+
+    /// The plot area in the overlay's own coordinates. `plotFrame` needs iOS 17, and the availability check stays
+    /// out of the view builder: the iOS 27 SDK warns that a builder holding one may crash on older systems.
+    /// Only charts in the main chart's y-axis context ask (Home and the Statistics day chart), and those are drawn
+    /// by the app alone (iOS 17), so older systems need no answer.
+    private func plotArea(of chartProxy: ChartProxy, in geometryProxy: GeometryProxy) -> CGRect? {
+        if #available(iOS 17.0, watchOS 10.0, *) {
+            return chartProxy.plotFrame.map { geometryProxy[$0] }
+        }
+        return nil
     }
 
     /// The forecast is shown only while the chart ends at the present.
@@ -458,7 +490,8 @@ struct GlucoseChartView: View {
     }
 
     private func mainChartYAxisContextMarks(maximumRenderableValue: Double) -> (labeledValues: [Double], gridOnlyValues: [Double]) {
-        guard usesMainChartYAxisContext else {
+        // The phone's Home shows only the user's own limits.
+        guard usesMainChartYAxisContext, !usesHomeStyle else {
             return ([], [])
         }
 
@@ -531,6 +564,10 @@ struct GlucoseChartView: View {
             }
         }
 
+        if usesHomeStyle, style == .secondaryObjective {
+            return ConstantsGlucoseChartSwiftUI.yAxisLabelSecondaryColor
+        }
+
         switch style {
         case .objective, .secondaryObjective:
             return ConstantsGlucoseChartSwiftUI.yAxisMainChartObjectiveLabelColor
@@ -542,6 +579,10 @@ struct GlucoseChartView: View {
     private func yAxisLabelFont(style: YAxisLabelStyle) -> Font {
         guard usesMainChartYAxisContext else {
             return .footnote
+        }
+
+        if usesHomeStyle {
+            return .system(size: ConstantsGlucoseChartSwiftUI.homeLimitLabelFontSize, weight: style == .objective ? .semibold : .regular)
         }
 
         switch style {
@@ -561,6 +602,8 @@ struct GlucoseChartView: View {
             return ConstantsGlucoseChartSwiftUI.yAxisLabelWidth
         }
 
+        if usesHomeStyle { return ConstantsGlucoseChartSwiftUI.homeLimitLabelWidth }
+
         return isMgDl
             ? ConstantsGlucoseChartSwiftUI.yAxisMainChartLabelWidthInMgDl
             : ConstantsGlucoseChartSwiftUI.yAxisMainChartLabelWidthInMmol
@@ -576,14 +619,8 @@ struct GlucoseChartView: View {
     /// of the view's rounded corner without creating future glucose values.
     private func renderedXScaleEndDate() -> Date {
         if usesMainChartYAxisContext {
-            // Room for the forecast: a quarter of the visible span, at least half an hour, never
-            // more than the forecast itself.
-            if showsPrediction, let lastPredictionDate = experimentalPlotData.prediction.last?.date, lastPredictionDate > visibleEndDate {
-                let futureSpan = max(visibleEndDate.timeIntervalSince(visibleStartDate) * ConstantsGlucoseChartSwiftUI.experimentalPredictionFutureShare,
-                                     ConstantsGlucoseChartSwiftUI.experimentalPredictionMinimumFutureSpan)
-                return min(lastPredictionDate, visibleEndDate.addingTimeInterval(futureSpan))
-            }
-            return visibleEndDate
+            guard showsPrediction else { return visibleEndDate }
+            return experimentalPlotData.forecastDrawingEnd(from: visibleStartDate, to: visibleEndDate)
         }
 
         // Widgets, Live Activity and the watch make the same room for an experimental forecast.
@@ -697,11 +734,16 @@ struct GlucoseChartView: View {
         }
     }
 
-    @ChartContentBuilder
-    private func insulinActivityMarks(layers: [GlucoseChartExperimentalPlots.InsulinLayer], baseline: Double) -> some ChartContent {
+    /// Where an insulin activity rate, in U/h, is drawn in mg/dL.
+    private func insulinActivityY(layers: [GlucoseChartExperimentalPlots.InsulinLayer], baseline: Double) -> (Double) -> Double {
         let maximumRate = max(layers.flatMap { $0.points.map(\.top) }.max() ?? 0, ConstantsGlucoseChartSwiftUI.experimentalInsulinMinimumScaleUnitsPerHour)
         let height = (ConstantsGlucoseChartSwiftUI.therapyPlotReferenceHeightInMgDl - baseline) * ConstantsGlucoseChartSwiftUI.therapyPlotHeightMultiplier
-        let y: (Double) -> Double = { baseline + height * $0 / (maximumRate * ConstantsGlucoseChartSwiftUI.experimentalInsulinScaleHeadroom) }
+        return { baseline + height * $0 / (maximumRate * ConstantsGlucoseChartSwiftUI.experimentalInsulinScaleHeadroom) }
+    }
+
+    @ChartContentBuilder
+    private func insulinActivityMarks(layers: [GlucoseChartExperimentalPlots.InsulinLayer], baseline: Double) -> some ChartContent {
+        let y = insulinActivityY(layers: layers, baseline: baseline)
         ForEach(layers) { layer in
             ForEach(layer.points) { point in
                 AreaMark(x: .value("Time", point.date),
@@ -851,6 +893,8 @@ struct GlucoseChartView: View {
     @ChartContentBuilder
     private func eventLineMarks(events: [GlucoseChartEventMark], top: Double, span: Double) -> some ChartContent {
         ForEach(events) { event in
+            // On the phone's Home the sensor start is named by a label in the overlay instead of the icon.
+            let isNamed = usesHomeStyle && event.kind == .sensorStart
             RuleMark(x: .value("Time", event.date))
                 .lineStyle(StrokeStyle(lineWidth: ConstantsGlucoseChartSwiftUI.eventLineWidth, dash: ConstantsGlucoseChartSwiftUI.eventLineDash))
                 .foregroundStyle(ConstantsGlucoseChartSwiftUI.eventLineColor)
@@ -863,6 +907,7 @@ struct GlucoseChartView: View {
                     Image(systemName: event.kind == .sensorStart ? "sensor.tag.radiowaves.forward.fill" : "cross.vial.fill")
                         .font(.system(size: ConstantsGlucoseChartSwiftUI.eventIconSize, weight: .semibold))
                         .foregroundStyle(ConstantsGlucoseChartSwiftUI.eventIconColor)
+                        .opacity(isNamed ? 0 : 1)
                 }
                 .accessibilityHidden(true)
         }
@@ -916,6 +961,173 @@ struct GlucoseChartView: View {
                                                lineCap: .round, lineJoin: .round))
                 }
             }
+        }
+    }
+
+    // MARK: - Home style
+
+    /// The target range as a band across the plot.
+    @ChartContentBuilder
+    private func homeTargetBandMark(xDomain: ClosedRange<Date>) -> some ChartContent {
+        if usesHomeStyle, lowLimitInMgDl < highLimitInMgDl {
+            RectangleMark(xStart: .value("Start", xDomain.lowerBound), xEnd: .value("End", xDomain.upperBound),
+                          yStart: .value("BG", lowLimitInMgDl), yEnd: .value("BG", highLimitInMgDl))
+                .foregroundStyle(rangePalette.color(.inRange).opacity(ConstantsGlucoseChartSwiftUI.homeTargetBandOpacity))
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// The newest reading with a halo, while the chart ends at the present and the reading is fresh.
+    @ChartContentBuilder
+    private func homeNewestReadingMark() -> some ChartContent {
+        if usesHomeStyle, usesMainChartYAxisContext, let date = bgReadingDates.last, let mgDl = bgReadingValues.last,
+           GlucoseChartNowMarker.isAtReading(latestReading: date, visibleEnd: visibleEndDate, now: Date()) {
+            PointMark(x: .value("Time", date), y: .value("BG", mgDl))
+                .symbol {
+                    ZStack {
+                        Circle().fill(bgColor(bgValueInMgDl: mgDl).opacity(0.28)).frame(width: 18, height: 18)
+                        Circle().fill(bgColor(bgValueInMgDl: mgDl)).frame(width: 10, height: 10)
+                    }
+                }
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func limitLineColor(isUrgent: Bool) -> Color {
+        guard usesHomeStyle else {
+            return isUrgent ? chartType.yAxisUrgentLowHighLineColor() : chartType.yAxisLowHighLineColor()
+        }
+        // The overview has the band alone.
+        guard usesMainChartYAxisContext else { return .clear }
+        return rangePalette.color(isUrgent ? .urgentHigh : .inRange).opacity(ConstantsGlucoseChartSwiftUI.homeLimitLineOpacity)
+    }
+
+    private var xAxisGridLineColor: Color {
+        usesHomeStyle ? ConstantsGlucoseChartSwiftUI.homeGridLineColor : ConstantsGlucoseChartSwiftUI.xAxisGridLineColor
+    }
+
+    /// "19:00" where the phone's clock has 24 hours; "7 PM" has no room for minutes.
+    private func xAxisLabelText(for date: Date) -> String {
+        if usesHomeStyle, Self.usesTwentyFourHourClock {
+            return date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        }
+        return date.formatted(.dateTime.hour(.defaultDigits(amPM: hoursToShow >= 8 ? .narrow : .abbreviated)))
+    }
+
+    private static var usesTwentyFourHourClock: Bool {
+        !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "").contains("a")
+    }
+
+    /// What the phone's Home writes beside the line, with its place.
+    private struct HomeLabel: Identifiable {
+        enum Kind { case highest, lowest, forecast, noise, sensorStart }
+        let id: String
+        let kind: Kind
+        let text: String
+        let frame: CGRect
+    }
+
+    private func homeLabels(plotRect: CGRect, xDomain: ClosedRange<Date>, yDomain: ClosedRange<Double>) -> [HomeLabel] {
+        guard usesHomeStyle else { return [] }
+        let mapping = GlucoseChartCursorGeometry()
+        mapping.update(plotRect: plotRect, xDomain: xDomain, yDomain: yDomain)
+        func point(_ date: Date, _ mgDl: Double) -> CGPoint? {
+            let shown = min(max(mgDl, yDomain.lowerBound), yDomain.upperBound)
+            guard let x = mapping.x(for: date), let y = mapping.y(forMgDl: shown) else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        let text: (Double) -> String = { $0.mgDlToMmolAndToString(mgDl: isMgDl) }
+        var labels: [HomeLabel] = []
+
+        // The names at the top of the plot first: the values keep clear of them.
+        if showsTreatments, showsEventMarks, let events = chartState?.treatmentPoints.events {
+            for event in events where event.kind == .sensorStart && xDomain.contains(event.date) {
+                guard let x = mapping.x(for: event.date) else { continue }
+                let frame = GlucoseChartHomeLabels.sensorStartFrame(lineX: x, text: ExperimentalChartTexts.newSensor, plot: plotRect)
+                labels.append(HomeLabel(id: "sensor-" + event.id, kind: .sensorStart, text: ExperimentalChartTexts.newSensor, frame: frame))
+            }
+        }
+        for band in backgroundBands {
+            guard let start = mapping.x(for: band.startDate), let end = mapping.x(for: band.endDate) else { continue }
+            let taken = labels.map(\.frame)
+            if let frame = GlucoseChartHomeLabels.noiseFrame(from: start, to: end, text: ExperimentalChartTexts.noise, plot: plotRect, avoiding: taken) {
+                labels.append(HomeLabel(id: "noise-" + band.id, kind: .noise, text: ExperimentalChartTexts.noise, frame: frame))
+            }
+        }
+
+        let readings: [CGPoint] = zip(bgReadingDates, bgReadingValues).compactMap { point($0, $1) }
+        var forecast: [CGPoint] = []
+        if showsPrediction {
+            let shown = experimentalPlotData.predictionPoints(until: xDomain.upperBound)
+            forecast = shown.compactMap { point($0.date, $0.mgDl) }
+            if let last = shown.last, let end = forecast.last {
+                let label = text(last.mgDl)
+                let frame = GlucoseChartHomeLabels.forecastFrame(end: end, text: label, plot: plotRect,
+                                                                 line: readings + forecast, avoiding: labels.map(\.frame))
+                labels.append(HomeLabel(id: "forecast", kind: .forecast, text: label, frame: frame))
+            }
+        }
+        if showsExtremes {
+            for mark in GlucoseChartExtremes.marks(values: bgReadingValues, dates: bgReadingDates, text: text) {
+                guard let anchor = point(mark.date, mark.mgDl) else { continue }
+                let label = text(mark.mgDl)
+                let frame = GlucoseChartHomeLabels.extremeFrame(mark.kind, at: anchor, text: label, plot: plotRect,
+                                                                line: readings + forecast, avoiding: labels.map(\.frame))
+                labels.append(HomeLabel(id: mark.kind == .highest ? "highest" : "lowest",
+                                        kind: mark.kind == .highest ? .highest : .lowest, text: label, frame: frame))
+            }
+        }
+        return labels
+    }
+
+    private func homeLabelsOverlay(_ labels: [HomeLabel], overlaySize: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(labels) { label in
+                homeLabelView(label)
+                    .frame(width: label.frame.width, height: label.frame.height)
+                    .offset(x: label.frame.minX, y: label.frame.minY)
+            }
+        }
+        .frame(width: overlaySize.width, height: overlaySize.height, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+
+    private func homeLabelView(_ label: HomeLabel) -> some View {
+        let isValue = label.kind == .highest || label.kind == .lowest || label.kind == .forecast
+        let color: Color
+        switch label.kind {
+        case .highest, .lowest: color = ConstantsGlucoseChartSwiftUI.extremeLabelColor
+        case .forecast: color = ThemeColor.forecast
+        case .noise: color = ConstantsGlucoseChartSwiftUI.yAxisLabelSecondaryColor
+        case .sensorStart: color = ConstantsGlucoseChartSwiftUI.yAxisLabelPrimaryColor
+        }
+        return Text(label.text)
+            .font(.system(size: isValue ? GlucoseChartHomeLabels.valueFontSize : GlucoseChartHomeLabels.nameFontSize,
+                          weight: isValue ? .semibold : .medium))
+            .monospacedDigit()
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, label.kind == .sensorStart ? 6 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if label.kind == .sensorStart {
+                    Capsule()
+                        .fill(ThemeColor.card)
+                        .overlay(Capsule().strokeBorder(ConstantsGlucoseChartSwiftUI.eventIconColor, lineWidth: 0.9))
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(homeLabelName(label))
+            .accessibilityValue(isValue ? label.text : "")
+    }
+
+    private func homeLabelName(_ label: HomeLabel) -> String {
+        switch label.kind {
+        case .highest: return ExperimentalChartTexts.highest
+        case .lowest: return ExperimentalChartTexts.lowest
+        case .forecast: return ExperimentalChartTexts.prediction
+        case .noise, .sensorStart: return label.text
         }
     }
 
@@ -991,17 +1203,23 @@ struct GlucoseChartView: View {
         let xAxisMidnightDates = xAxisMidnightDates()
         let xScaleEndDate = renderedXScaleEndDate()
         let xScaleDomain = visibleStartDate ... xScaleEndDate
-        let overlayWindow = overlayWindowClampedToVisibleRange(visibleRangeEndDate: xScaleEndDate)
-        let overlayWindowIsOutsideVisibleRange = overlayWindowIsOutsideVisibleRange(visibleRangeEndDate: xScaleEndDate)
+        // The phone's overview frames the window instead of dimming the rest (`RootHomeMiniChartView`).
+        let overlayWindow = usesHomeStyle ? nil : overlayWindowClampedToVisibleRange(visibleRangeEndDate: xScaleEndDate)
+        let overlayWindowIsOutsideVisibleRange = usesHomeStyle ? false : self.overlayWindowIsOutsideVisibleRange(visibleRangeEndDate: xScaleEndDate)
         let overlayWindowStartRuleDate = overlayWindowStartEdgeDate(visibleRangeEndDate: xScaleEndDate)
         let overlayWindowEndRuleDate = overlayWindowEndEdgeDate(visibleRangeEndDate: xScaleEndDate)
         let chartAspectRatio = chartType.aspectRatio()
         let chartPadding = chartType.padding()
         let yAxisLineSize = chartType.yAxisLineSize()
+        let nowMarkerData = NowMarkerData(insulinLayers: visibleInsulinLayers, baseline: therapyBaseline, therapy: visibleTherapy,
+                                          scale: therapyScale, treatments: visibleTreatmentPoints, calibrations: visibleCalibrationPoints,
+                                          bloodPressure: visibleBloodPressure, bloodPressureY: bloodPressureY)
 
         // Swift Charts renders marks in declaration order: guides first, basal and treatments below
         // glucose, then calibration and overlay marks above the plot.
         Chart {
+            homeTargetBandMark(xDomain: xScaleDomain)
+
             // Keep the target behind every other mark, including background annotations.
             if targetValueInMgDl > 0, domain.contains(targetValueInMgDl) {
                 RuleMark(y: .value("", targetValueInMgDl))
@@ -1037,25 +1255,25 @@ struct GlucoseChartView: View {
             if chartType.yAxisShowUrgentLowHighLines(), domain.contains(urgentLowLimitInMgDl) {
                 RuleMark(y: .value("", urgentLowLimitInMgDl))
                     .lineStyle(StrokeStyle(lineWidth: yAxisLineSize, dash: [2 * yAxisLineSize, 6 * yAxisLineSize]))
-                    .foregroundStyle(chartType.yAxisUrgentLowHighLineColor())
+                    .foregroundStyle(limitLineColor(isUrgent: true))
             }
 
             if chartType.yAxisShowUrgentLowHighLines(), domain.contains(urgentHighLimitInMgDl) {
                 RuleMark(y: .value("", urgentHighLimitInMgDl))
                     .lineStyle(StrokeStyle(lineWidth: yAxisLineSize, dash: [2 * yAxisLineSize, 6 * yAxisLineSize]))
-                    .foregroundStyle(chartType.yAxisUrgentLowHighLineColor())
+                    .foregroundStyle(limitLineColor(isUrgent: true))
             }
 
             if domain.contains(lowLimitInMgDl) {
                 RuleMark(y: .value("", lowLimitInMgDl))
                     .lineStyle(StrokeStyle(lineWidth: yAxisLineSize, dash: [4 * yAxisLineSize, 3 * yAxisLineSize]))
-                    .foregroundStyle(chartType.yAxisLowHighLineColor())
+                    .foregroundStyle(limitLineColor(isUrgent: false))
             }
 
             if domain.contains(highLimitInMgDl) {
                 RuleMark(y: .value("", highLimitInMgDl))
                     .lineStyle(StrokeStyle(lineWidth: yAxisLineSize, dash: [4 * yAxisLineSize, 3 * yAxisLineSize]))
-                    .foregroundStyle(chartType.yAxisLowHighLineColor())
+                    .foregroundStyle(limitLineColor(isUrgent: false))
             }
 
             // Optional AGP background. These marks deliberately do not feed the y-domain above, so
@@ -1189,8 +1407,8 @@ struct GlucoseChartView: View {
                 uncertaintyMarks(domain: domain)
             }
 
-            // Main glucose points, or the experimental connected line (main chart, widgets,
-            // Live Activity and watch; the mini overview chart keeps its points).
+            // Main glucose points, or the experimental connected line (main, mini overview,
+            // Statistics day, alarm screen, notification and Siri charts, widgets, Live Activity and watch).
             if experimentalPlotData.drawsGlucoseAsLine {
                 glucoseLineMarks()
             } else {
@@ -1212,6 +1430,8 @@ struct GlucoseChartView: View {
                 predictionMarks(endDate: experimentalXScaleEndDate, domain: domain)
             }
 
+            homeNewestReadingMark()
+
             // JugglucoNG's cursor: a vertical line at the chosen moment and a ring on its reading.
             if usesMainChartYAxisContext, let cursor = cursorSelection {
                 RuleMark(x: .value("Cursor", cursor.date))
@@ -1222,7 +1442,7 @@ struct GlucoseChartView: View {
                         .symbol {
                             Circle()
                                 .fill(cursor.isForecast ? ConstantsGlucoseChartSwiftUI.experimentalPredictionColor : bgColor(bgValueInMgDl: mgDl))
-                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                                .overlay(Circle().stroke(ThemeColor.ink, lineWidth: 2))
                                 .frame(width: ConstantsGlucoseChartSwiftUI.cursorRingDiameter, height: ConstantsGlucoseChartSwiftUI.cursorRingDiameter)
                         }
                 }
@@ -1344,7 +1564,7 @@ struct GlucoseChartView: View {
                         AxisValueLabel {
                             let shouldHideLabel = abs(visibleEndDate.distance(to: value)) < ConstantsGlucoseChartSwiftUI.xAxisLabelFirstClippingInMinutes || abs(visibleStartDate.distance(to: value)) < ConstantsGlucoseChartSwiftUI.xAxisLabelLastClippingInMinutes ? true : false
 
-                            Text(value.formatted(.dateTime.hour(.defaultDigits(amPM: hoursToShow >= 8 ? .narrow : .abbreviated))))
+                            Text(xAxisLabelText(for: value))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                                 .opacity(shouldHideLabel ? 0 : 1)
@@ -1358,7 +1578,7 @@ struct GlucoseChartView: View {
 
                     if chartType != .miniChart {
                         AxisGridLine()
-                            .foregroundStyle(ConstantsGlucoseChartSwiftUI.xAxisGridLineColor)
+                            .foregroundStyle(xAxisGridLineColor)
                     }
                 }
             }
@@ -1411,22 +1631,19 @@ struct GlucoseChartView: View {
         .chartYScale(domain: domain)
         .chartOverlay { chartProxy in
             GeometryReader { geometryProxy in
-                if usesMainChartYAxisContext {
-                    if #available(iOS 17.0, watchOS 10.0, *) {
-                        if let plotFrame = chartProxy.plotFrame {
-                            let _ = reportCursorGeometry(plotRect: geometryProxy[plotFrame], in: geometryProxy, xDomain: xScaleDomain, yDomain: domain)
-                            mainChartPlotBorder(plotRect: geometryProxy[plotFrame], overlaySize: geometryProxy.size)
-                            if showsExtremes {
-                                extremeMarkers(plotRect: geometryProxy[plotFrame], overlaySize: geometryProxy.size, xDomain: xScaleDomain, yDomain: domain)
-                            }
-                        }
+                if usesMainChartYAxisContext, let plotRect = plotArea(of: chartProxy, in: geometryProxy) {
+                    let _ = reportCursorGeometry(plotRect: plotRect, in: geometryProxy, xDomain: xScaleDomain, yDomain: domain)
+                    let labels = homeLabels(plotRect: plotRect, xDomain: xScaleDomain, yDomain: domain)
+                    if usesHomeStyle {
+                        homeLabelsOverlay(labels, overlaySize: geometryProxy.size)
                     } else {
-                        let _ = reportCursorGeometry(plotRect: geometryProxy[chartProxy.plotAreaFrame], in: geometryProxy, xDomain: xScaleDomain, yDomain: domain)
-                        mainChartPlotBorder(plotRect: geometryProxy[chartProxy.plotAreaFrame], overlaySize: geometryProxy.size)
+                        mainChartPlotBorder(plotRect: plotRect, overlaySize: geometryProxy.size)
                         if showsExtremes {
-                            extremeMarkers(plotRect: geometryProxy[chartProxy.plotAreaFrame], overlaySize: geometryProxy.size, xDomain: xScaleDomain, yDomain: domain)
+                            extremeMarkers(plotRect: plotRect, overlaySize: geometryProxy.size, xDomain: xScaleDomain, yDomain: domain)
                         }
                     }
+                    nowMarkerOverlay(plotRect: plotRect, xDomain: xScaleDomain, yDomain: domain, data: nowMarkerData,
+                                     labels: labels.map(\.frame))
                 }
             }
         }
@@ -1486,6 +1703,86 @@ struct GlucoseChartView: View {
         var target = GlucoseChartYAxisRetentionState()
         target.reset(to: maximumInMgDl)
         yAxisState.schedule(target, after: ConstantsHomeView.mainChartYAxisAutoResetDelay)
+    }
+
+    /// What the line at "now" and the capsules beside it are placed by.
+    private struct NowMarkerData {
+        let insulinLayers: [GlucoseChartExperimentalPlots.InsulinLayer]
+        let baseline: Double
+        let therapy: TherapyChartSeries
+        let scale: TherapyChartScale
+        let treatments: GlucoseChartTreatmentPoints
+        let calibrations: [GlucoseChartPoint]
+        let bloodPressure: [GlucoseChartExperimentalPlots.BloodPressurePoint]
+        let bloodPressureY: Double
+    }
+
+    @ViewBuilder private func nowMarkerOverlay(plotRect: CGRect, xDomain: ClosedRange<Date>, yDomain: ClosedRange<Double>,
+                                               data: NowMarkerData, labels: [CGRect]) -> some View {
+        if let nowMarkerDate, let nowMarkerContent {
+            nowMarkerContent(nowMarkerGeometry(at: nowMarkerDate, plotRect: plotRect, xDomain: xDomain, yDomain: yDomain, data: data,
+                                               labels: labels))
+        }
+    }
+
+    /// xDrip's IOB or COB curve at `date`.
+    private func curveValue(at date: Date, on points: [TherapyChartPoint]) -> Double? {
+        GlucoseChartNowMarker.value(at: date, on: points.map {
+            GlucoseChartNowMarker.CurvePoint(date: $0.date, value: $0.amount, segment: $0.segment)
+        })
+    }
+
+    private func nowMarkerGeometry(at date: Date, plotRect: CGRect, xDomain: ClosedRange<Date>, yDomain: ClosedRange<Double>,
+                                   data: NowMarkerData, labels: [CGRect]) -> GlucoseChartNowMarker.Geometry {
+        let mapping = GlucoseChartCursorGeometry()
+        mapping.update(plotRect: plotRect, xDomain: xDomain, yDomain: yDomain)
+        func point(_ date: Date, _ mgDl: Double) -> CGPoint? {
+            guard let x = mapping.x(for: date), let y = mapping.y(forMgDl: mgDl) else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+
+        // Where the curves cross the line.
+        var insulinY: CGFloat?
+        if !data.insulinLayers.isEmpty {
+            // The layers are stacked, so the highest top is the whole activity.
+            let rates: [Double] = data.insulinLayers.compactMap { layer in
+                let curve = layer.points.map { GlucoseChartNowMarker.CurvePoint(date: $0.date, value: $0.top) }
+                return GlucoseChartNowMarker.value(at: date, on: curve)
+            }
+            if let rate = rates.max() {
+                insulinY = mapping.y(forMgDl: insulinActivityY(layers: data.insulinLayers, baseline: data.baseline)(rate))
+            }
+        } else if let units = curveValue(at: date, on: data.therapy.iob) {
+            insulinY = mapping.y(forMgDl: data.scale.glucoseValue(amount: units, isIOB: true))
+        }
+        var carbsY: CGFloat?
+        if let grams = curveValue(at: date, on: data.therapy.cob), grams > 0.05 {
+            carbsY = mapping.y(forMgDl: data.scale.glucoseValue(amount: grams, isIOB: false))
+        }
+
+        // What the capsules must not cover: the readings, the forecast and the markers with their labels.
+        var obstacles: [CGRect] = labels
+        func keep(_ point: CGPoint?, _ left: CGFloat, _ top: CGFloat, _ width: CGFloat, _ height: CGFloat) {
+            guard let point else { return }
+            obstacles.append(CGRect(x: point.x - left, y: point.y - top, width: width, height: height))
+        }
+        for (date, mgDl) in zip(bgReadingDates, bgReadingValues) { keep(point(date, mgDl), 4, 4, 8, 8) }
+        if showsPrediction {
+            for forecast in experimentalPlotData.predictionPoints(until: xDomain.upperBound) { keep(point(forecast.date, forecast.mgDl), 3, 3, 6, 6) }
+        }
+        for carbs in data.treatments.carbs { keep(point(carbs.date, carbs.yValue), 16, 32, 32, 48) }
+        for bolus in data.treatments.boluses { keep(point(bolus.date, bolus.yValue), 16, 16, 32, 48) }
+        for injection in data.treatments.basalInjections { keep(point(injection.date, injection.yValue), 15, 15, 30, 30) }
+        for check in data.treatments.bgChecks { keep(point(check.date, check.yValue), 11, 11, 22, 22) }
+        for note in data.treatments.notes { keep(point(note.date, note.yValue), 10, 100, 20, 110) }
+        for calibration in data.calibrations { keep(point(calibration.date, calibration.value), 10, 10, 20, 20) }
+        for measurement in data.bloodPressure { keep(point(measurement.date, data.bloodPressureY), 24, 12, 48, 24) }
+
+        // On the phone's Home the values stand beside the line, so the left edge is free.
+        let hasValueColumn = showsExtremes && !usesHomeStyle
+        return GlucoseChartNowMarker.Geometry(plot: plotRect, anchorX: mapping.x(for: date) ?? plotRect.maxX, insulinY: insulinY,
+                                              carbsY: carbsY, obstacles: obstacles,
+                                              minimumX: plotRect.minX + (hasValueColumn ? GlucoseChartExtremes.columnWidth : GlucoseChartNowMarker.gap))
     }
 
     /// The highest and lowest reading of the window, drawn over the plot: each value at the left edge, with a dashed
@@ -1554,7 +1851,7 @@ struct GlucoseChartView: View {
             PointMark(x: .value("Time", date), y: .value("BG", bgReadingValues[index]))
                 .symbol {
                     Circle()
-                        .strokeBorder(Color(white: 0.96), lineWidth: strokeWidth)
+                        .strokeBorder(ThemeColor.ink.opacity(0.96), lineWidth: strokeWidth)
                         .frame(width: ringDiameter, height: ringDiameter)
                 }
         }
@@ -1872,7 +2169,7 @@ private struct ChartTreatmentSymbol: View {
             .scaledToFit()
             .foregroundStyle(color)
             .frame(width: size, height: size)
-            .shadow(color: .black, radius: GlucoseChartTreatmentStyle.symbolHaloRadius, x: 0, y: 0)
+            .shadow(color: ThemeColor.background, radius: GlucoseChartTreatmentStyle.symbolHaloRadius, x: 0, y: 0)
     }
 }
 
@@ -1925,7 +2222,7 @@ private struct ChartBackgroundModifier: ViewModifier {
 /// the connected glucose line. Values are prepared by the app; this file is shared with the
 /// extensions, which never set them.
 struct GlucoseChartExperimentalPlots {
-    struct PredictionPoint: Identifiable {
+    struct PredictionPoint: Identifiable, Equatable {
         let date: Date
         let mgDl: Double
         var id: TimeInterval { date.timeIntervalSince1970 }
@@ -2148,8 +2445,8 @@ struct GlucoseChartExperimentalPlots {
     }
 
     var uncoveredInsulin: UncoveredInsulin?
-    /// Every insulin still on board now, largest first, whatever window the chart shows.
-    var onBoardNow: [OnBoard] = []
+    /// Every insulin still on board now, largest first, whatever window the chart shows; nil until worked out.
+    var onBoardNow: [OnBoard]?
     var drawsGlucoseAsLine = false
     /// The forecast is JugglucoNG's adaptive one: drawn dotted, as its forecast comparison does.
     var predictionIsAdaptive = false
@@ -2210,6 +2507,29 @@ struct GlucoseChartExperimentalPlots {
             points.append(PredictionPoint(date: end, mgDl: last.mgDl + (next.mgDl - last.mgDl) * fraction))
         }
         return points
+    }
+
+    /// Where the main chart stops drawing the forecast: a quarter of the visible span after its end, at least half an
+    /// hour, never more than the forecast itself.
+    func forecastDrawingEnd(from start: Date, to end: Date) -> Date {
+        guard let lastDate = prediction.last?.date, lastDate > end else { return end }
+        let span = max(end.timeIntervalSince(start) * ConstantsGlucoseChartSwiftUI.experimentalPredictionFutureShare,
+                       ConstantsGlucoseChartSwiftUI.experimentalPredictionMinimumFutureSpan)
+        return min(lastDate, end.addingTimeInterval(span))
+    }
+
+    /// The last point of the forecast a main chart from `start` to `end` draws, which Home puts into words. Nil while
+    /// the chart is scrolled back and draws none.
+    func shownForecastEnd(from start: Date, to end: Date, now: Date) -> PredictionPoint? {
+        guard end.timeIntervalSince(now) > -ConstantsGlucoseChartSwiftUI.experimentalPredictionPresentTolerance else { return nil }
+        return predictionPoints(until: forecastDrawingEnd(from: start, to: end)).last
+    }
+
+    /// The chart style alone, for a chart with no forecast or insulin layers.
+    static func styleOnly(drawsGlucoseAsLine: Bool) -> GlucoseChartExperimentalPlots {
+        var plots = GlucoseChartExperimentalPlots()
+        plots.drawsGlucoseAsLine = drawsGlucoseAsLine
+        return plots
     }
 
     /// Splits readings into connected runs of one colour. A run that is followed without a gap by
@@ -2388,6 +2708,228 @@ enum GlucoseChartExtremes {
     }
 }
 
+// MARK: - Values beside the line
+
+/// Where the phone's Home writes the highest and the lowest value, the end of the forecast, "noise" and "new sensor".
+/// Only the geometry is here, so it can be tested. Widths are estimates: all the layout needs.
+enum GlucoseChartHomeLabels {
+    static let valueFontSize: CGFloat = 11.5
+    static let nameFontSize: CGFloat = 10.5
+    static let valueHeight: CGFloat = 14
+    static let nameHeight: CGFloat = 20
+    /// Between a value and its reading, above or below it and beside it.
+    static let verticalGap: CGFloat = 5
+    static let horizontalGap: CGFloat = 9
+    /// Kept clear around each point of the line.
+    static let lineMargin: CGFloat = 2
+
+    static func valueWidth(of text: String) -> CGFloat {
+        text.reduce(3) { $0 + ($1.isNumber ? 7.4 : 3.6) }
+    }
+
+    static func nameWidth(of text: String) -> CGFloat {
+        CGFloat(text.count) * 6 + 14
+    }
+
+    /// Above the highest reading or below the lowest, else beside it.
+    static func extremeFrame(_ kind: GlucoseChartExtremes.Kind, at point: CGPoint, text: String, plot: CGRect,
+                             line: [CGPoint], avoiding taken: [CGRect]) -> CGRect {
+        let size = CGSize(width: valueWidth(of: text), height: valueHeight)
+        let middle = point.x - size.width / 2
+        let above = CGRect(origin: CGPoint(x: middle, y: point.y - verticalGap - size.height), size: size)
+        let below = CGRect(origin: CGPoint(x: middle, y: point.y + verticalGap), size: size)
+        let left = CGRect(origin: CGPoint(x: point.x - horizontalGap - size.width, y: point.y - size.height / 2), size: size)
+        let right = CGRect(origin: CGPoint(x: point.x + horizontalGap, y: point.y - size.height / 2), size: size)
+        return place([kind == .highest ? above : below, left, right], plot: plot, line: line, avoiding: taken)
+    }
+
+    /// Left of the forecast's end at its height, which is free where the line slopes; else under or over it.
+    static func forecastFrame(end: CGPoint, text: String, plot: CGRect, line: [CGPoint], avoiding taken: [CGRect]) -> CGRect {
+        let size = CGSize(width: valueWidth(of: text), height: valueHeight)
+        let x = end.x - horizontalGap - size.width
+        let level = CGRect(origin: CGPoint(x: x, y: end.y - size.height / 2), size: size)
+        let below = CGRect(origin: CGPoint(x: x, y: end.y + verticalGap), size: size)
+        let above = CGRect(origin: CGPoint(x: x, y: end.y - verticalGap - size.height), size: size)
+        return place([level, below, above], plot: plot, line: line, avoiding: taken)
+    }
+
+    /// Left of the sensor's line at the top of the plot, or right of it near the left edge.
+    static func sensorStartFrame(lineX: CGFloat, text: String, plot: CGRect) -> CGRect {
+        let width = nameWidth(of: text)
+        let left = lineX - 6 - width
+        let x = left >= plot.minX + 2 ? left : min(lineX + 6, plot.maxX - width)
+        return CGRect(x: x, y: plot.minY + 4, width: width, height: nameHeight)
+    }
+
+    /// In the middle of a band of sensor noise at the top of the plot; nil where the band is narrower than the word or
+    /// the place is taken.
+    static func noiseFrame(from start: CGFloat, to end: CGFloat, text: String, plot: CGRect, avoiding taken: [CGRect]) -> CGRect? {
+        let width = nameWidth(of: text) - 10
+        guard end - start >= width else { return nil }
+        let frame = CGRect(x: (start + end) / 2 - width / 2, y: plot.minY + 3, width: width, height: valueHeight)
+        return taken.contains { $0.intersects(frame) } ? nil : frame
+    }
+
+    /// The first candidate that covers neither the line nor another label, kept inside the plot. With none free, the
+    /// first that covers no label, else the first.
+    private static func place(_ candidates: [CGRect], plot: CGRect, line: [CGPoint], avoiding taken: [CGRect]) -> CGRect {
+        let inside = candidates.map { frame in
+            CGRect(x: min(max(frame.minX, plot.minX + 2), plot.maxX - 2 - frame.width),
+                   y: min(max(frame.minY, plot.minY), plot.maxY - frame.height), width: frame.width, height: frame.height)
+        }
+        let apart = inside.filter { frame in !taken.contains { $0.intersects(frame) } }
+        let free = apart.first { frame in
+            let kept = frame.insetBy(dx: -lineMargin, dy: -lineMargin)
+            return !line.contains { kept.contains($0) }
+        }
+        return free ?? apart.first ?? inside[0]
+    }
+}
+
+// MARK: - Now marker
+
+/// The line at "now" on the Home chart, with a dot on the insulin and on the carb curve and the IOB and COB capsules
+/// beside it. Only the rules and the geometry are here, so they can be tested.
+enum GlucoseChartNowMarker {
+
+    // MARK: Layout
+
+    static let capsuleHeight: CGFloat = 22
+    static let spacing: CGFloat = 3
+    /// Between the line and the capsules.
+    static let gap: CGFloat = 6
+    static let bottomInset: CGFloat = 3
+    /// Kept clear around whatever the capsules must leave visible.
+    static let margin: CGFloat = 2
+    /// How far the line reaches above the capsules and the dots.
+    static let lineOverhang: CGFloat = 4
+    /// The capsules do not climb above this share of the plot from its top: the warning and dose hint cards are there.
+    static let highestShare: CGFloat = 0.35
+
+    /// The chart at one moment, in the overlay's coordinates.
+    struct Geometry: Equatable {
+        var plot: CGRect
+        /// Where the line stands.
+        var anchorX: CGFloat
+        /// Where the insulin and carb curves cross the line; nil where a curve is not drawn.
+        var insulinY: CGFloat?
+        var carbsY: CGFloat?
+        /// Readings, treatments and the forecast, which the capsules must not cover.
+        var obstacles: [CGRect]
+        /// The leftmost the capsules may go: the highest and lowest values have the left edge.
+        var minimumX: CGFloat
+    }
+
+    struct Placement: Equatable {
+        /// The capsules' frames, in the order of their sizes.
+        var capsules: [CGRect]
+        var line: ClosedRange<CGFloat>
+    }
+
+    /// The capsules stacked left of the line at the bottom of the plot, or right of it where the left has no room.
+    /// They move up past whatever they would cover, as far as `highestShare` allows; with no free place they stay at
+    /// the bottom.
+    static func placement(_ geometry: Geometry, sizes: [CGSize]) -> Placement {
+        let plot = geometry.plot
+        let height = sizes.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(sizes.count - 1, 0))
+        let width = sizes.map(\.width).max() ?? 0
+        let anchor = min(max(geometry.anchorX, plot.minX), plot.maxX)
+        let isLeft = anchor - gap - width >= geometry.minimumX || anchor + gap + width > plot.maxX
+        func frames(top: CGFloat) -> [CGRect] {
+            var y = top
+            var result: [CGRect] = []
+            for size in sizes {
+                let x = isLeft ? max(anchor - gap - size.width, geometry.minimumX) : anchor + gap
+                result.append(CGRect(x: x, y: y, width: size.width, height: size.height))
+                y += size.height + spacing
+            }
+            return result
+        }
+        // Only what lies in the capsules' column can be covered, and a day of one-minute readings is many points.
+        let column = frames(top: 0).reduce(CGRect.null) { $0.union($1) }
+        let keptClear = geometry.obstacles.map { $0.insetBy(dx: -margin, dy: -margin) }
+            .filter { $0.minX < column.maxX && $0.maxX > column.minX }
+        let lowest = plot.maxY - bottomInset - height
+        let highest = plot.minY + plot.height * highestShare
+        // The bottom first, then just above each thing in the way.
+        var candidates = [lowest]
+        var offset: CGFloat = 0
+        for size in sizes {
+            candidates += keptClear.map { $0.minY - size.height - offset }
+            offset += size.height + spacing
+        }
+        let free = candidates.filter { $0 >= highest && $0 <= lowest }.sorted(by: >).first { top in
+            !frames(top: top).contains { frame in keptClear.contains { overlaps(frame, $0) } }
+        }
+        let capsules = sizes.isEmpty ? [] : frames(top: free ?? max(lowest, plot.minY))
+        let ys = capsules.map(\.minY) + [geometry.insulinY, geometry.carbsY].compactMap { $0 }
+        let lineTop = min(ys.min() ?? lowest, plot.maxY) - lineOverhang
+        return Placement(capsules: capsules, line: max(lineTop, plot.minY)...plot.maxY)
+    }
+
+    /// Strictly overlapping: rects that only touch do not cover each other.
+    private static func overlaps(_ first: CGRect, _ second: CGRect) -> Bool {
+        let tolerance: CGFloat = 0.01
+        return first.minX < second.maxX - tolerance && second.minX < first.maxX - tolerance
+            && first.minY < second.maxY - tolerance && second.minY < first.maxY - tolerance
+    }
+
+    // MARK: Values
+
+    /// How old the newest reading may be for the line to stand at it.
+    static let maximumReadingAge: TimeInterval = 10 * 60
+    /// How far from a curve's end its value still counts.
+    static let maximumCurveGap: TimeInterval = 5 * 60
+
+    /// Where the line stands on a chart that ends at the present: the newest reading while it is fresh, else now.
+    static func anchorDate(latestReading: Date?, now: Date) -> Date {
+        guard let latestReading, now.timeIntervalSince(latestReading) <= maximumReadingAge else { return now }
+        return min(latestReading, now)
+    }
+
+    /// Whether a chart ending at `visibleEnd` ends at the present with a fresh newest reading.
+    static func isAtReading(latestReading: Date, visibleEnd: Date, now: Date) -> Bool {
+        visibleEnd.timeIntervalSince(now) > -maximumCurveGap && now.timeIntervalSince(latestReading) <= maximumReadingAge
+    }
+
+    /// What a capsule shows: nothing, a dash, or an amount.
+    enum Amount: Equatable {
+        case hidden, unavailable, value(Double)
+    }
+
+    /// The IOB capsule. With the experimental insulins on and no pump, AID system or main phone owning insulin on
+    /// board, it is the insulin left on its own curves (`curveUnits`, nil until worked out), as the old active-insulin
+    /// card counted it: the owner picked that over the general model. `hasDoses` keeps it for a basal insulin alone,
+    /// whose list it opens. Otherwise it is the value the old IOB panel showed. `showsMetric` is false with the Therapy
+    /// Summary off.
+    static func iob(curves: Bool, isLocal: Bool, curveUnits: Double?, hasDoses: Bool, showsMetric: Bool,
+                    metric: Double?) -> Amount {
+        if curves && isLocal {
+            guard let curveUnits, hasDoses || showsMetric else { return .hidden }
+            return .value(curveUnits)
+        }
+        guard showsMetric else { return .hidden }
+        return metric.map(Amount.value) ?? .unavailable
+    }
+
+    /// One point of a drawn curve; points of different segments are not joined.
+    struct CurvePoint: Equatable {
+        let date: Date
+        let value: Double
+        var segment = 0
+    }
+
+    /// The curve's value at `date`, between two joined points or at a point at most `maximumCurveGap` away.
+    static func value(at date: Date, on curve: [CurvePoint]) -> Double? {
+        for (left, right) in zip(curve, curve.dropFirst()) where left.segment == right.segment && left.date <= date && date <= right.date {
+            let span = right.date.timeIntervalSince(left.date)
+            return left.value + (right.value - left.value) * (span > 0 ? date.timeIntervalSince(left.date) / span : 0)
+        }
+        return curve.filter { abs($0.date.timeIntervalSince(date)) <= maximumCurveGap }
+            .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.value
+    }
+}
+
 /// The experimental forecast as it crosses to widgets, Live Activity and the watch: a start and
 /// five-minute mg/dL values, compact enough for ActivityKit's payload limit.
 struct ExperimentalCompanionForecast: Codable, Hashable {
@@ -2429,6 +2971,8 @@ enum ExperimentalChartTexts {
     static let heartRate = NSLocalizedString("experimental.healthActivity.heartRate", tableName: "SettingsViews", bundle: .main, value: "Heart rate", comment: "Accessibility label of the heart rate line")
     static let highest = NSLocalizedString("experimental.chartExtremes.highest", tableName: "SettingsViews", bundle: .main, value: "Highest", comment: "Accessibility label of the highest reading's value on the chart")
     static let lowest = NSLocalizedString("experimental.chartExtremes.lowest", tableName: "SettingsViews", bundle: .main, value: "Lowest", comment: "Accessibility label of the lowest reading's value on the chart")
+    static let newSensor = NSLocalizedString("experimental.chartHome.newSensor", tableName: "SettingsViews", bundle: .main, value: "new sensor", comment: "Label on the Home chart at the line where a sensor started")
+    static let noise = NSLocalizedString("experimental.chartHome.noise", tableName: "SettingsViews", bundle: .main, value: "noise", comment: "Label on the Home chart over a stretch with sensor noise")
     static let sensorStart = NSLocalizedString("experimental.chartEvents.sensorStart", tableName: "SettingsViews", bundle: .main, value: "Sensor start", comment: "Accessibility label of the sensor start line on the chart")
     static let siteChange = NSLocalizedString("experimental.chartEvents.siteChange", tableName: "SettingsViews", bundle: .main, value: "Site change", comment: "Accessibility label of the infusion site change line on the chart")
     static let workout = NSLocalizedString("experimental.chartEvents.workout", tableName: "SettingsViews", bundle: .main, value: "Workout", comment: "Accessibility label of a workout bar on the chart")

@@ -20,10 +20,10 @@ enum ConstantsAlerts {
     
     // Snooze all
     /// the snooze all banner background color when not activated
-    static let bannerBackgroundColorWhenNotAllSnoozed = Color(white: 0.2)
+    static let bannerBackgroundColorWhenNotAllSnoozed = ThemeColor.ink.opacity(0.2)
     
     /// the snooze all banner text color when not activated
-    static let bannerTextColorWhenNotAllSnoozed = Color.gray
+    static let bannerTextColorWhenNotAllSnoozed = Color("colorSecondary")
     
     /// the symbol used to indicate a disabled alert type - basically indicating that "no alarm will happen"
     static let disabledAlertSymbol = "\u{26A0}"

@@ -63,6 +63,8 @@ extension XDripWidget {
                         .padding(.horizontal, 6)
                 }
             }
+            // The widget's background is black, so it keeps the dark theme's colours whatever the system uses.
+            .environment(\.colorScheme, .dark)
         }
 
         private var showsKeepAliveDisabledMessage: Bool {

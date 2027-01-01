@@ -1060,14 +1060,17 @@ final class ExperimentalFeaturesTests: XCTestCase {
     }
 
     @MainActor
-    func testExperimentalSectionSitsBeforeAboutWithItsRows() throws {
-        let sections = SettingsListFactory.makeRootSections(coreDataManager: nil, selectedFollowerActions: .none,
-                                                            presenter: SettingsActionPresenter(router: SettingsRouter()))
-        let experimentalID = SettingsRootSection.experimental.rawValue * 10
-        let index = try XCTUnwrap(sections.firstIndex { $0.id == experimentalID })
-        let aboutIndex = try XCTUnwrap(sections.firstIndex { $0.id == SettingsRootSection.about.rawValue * 10 })
-        XCTAssertLessThan(index, aboutIndex)
-        XCTAssertEqual(sections[index].section().rows.map(\.id),
+    func testExperimentalScreenSitsBeforeAboutWithItsRows() throws {
+        let rootRows = SettingsListFactory.makeRootSections(coreDataManager: nil, selectedFollowerActions: .none)
+            .flatMap { $0.section().rows.map(\.id) }
+        XCTAssertLessThan(try XCTUnwrap(rootRows.firstIndex(of: "settingsRoot.experimental")),
+                          try XCTUnwrap(rootRows.firstIndex(of: "settingsRoot.aboutAndHelp")))
+        let sections = SettingsListFactory.makeGroupSections(.experimental, coreDataManager: nil, selectedFollowerActions: .none,
+                                                             presenter: SettingsActionPresenter(router: SettingsRouter()))
+        XCTAssertEqual(sections.map(\.id), [SettingsRootSection.experimental.rawValue * 10])
+        // The screen is named after the group, so the section does not repeat it.
+        XCTAssertNil(sections.first?.section().title)
+        XCTAssertEqual(sections.first?.section().rows.map(\.id),
                        ["experimental.recommended", "experimental.chartAndHome", "experimental.trend", "experimental.prediction",
                         "experimental.treatments", "experimental.alerts", "experimental.restricted", "experimental.powerSaving"])
     }
@@ -2737,6 +2740,24 @@ final class SettingsSearchTests: XCTestCase {
     func testARowReachableTwiceIsListedOnce() {
         let entries = [entry("Units", ["General"]), entry("Units", ["General"]), entry("Units", ["Other"])]
         XCTAssertEqual(SettingsSearchIndex.matches(entries, query: "units").map(\.location), [["General"], ["Other"]])
+    }
+}
+
+/// The short Settings root: one row per group, in three cards, and every section on one group screen.
+@MainActor
+final class SettingsRootTests: XCTestCase {
+    func testTheRootHasOneRowPerGroupInThreeCards() {
+        let cards = SettingsListFactory.makeRootSections(coreDataManager: nil, selectedFollowerActions: .none)
+        XCTAssertEqual(cards.map { $0.section().rows.map(\.id) }, [
+            ["settingsRoot.appearance", "settingsRoot.general", "settingsRoot.alertsAndNotifications"],
+            ["settingsRoot.dataSource", "settingsRoot.sharingAndServices"],
+            ["settingsRoot.dataManagement", "settingsRoot.experimental", "settingsRoot.aboutAndHelp"]
+        ])
+        XCTAssertEqual(cards[1].section().rows.first?.detail,
+                       UserDefaults.standard.isMaster ? Texts_SettingsView.master : Texts_SettingsView.follower)
+        XCTAssertEqual(Set(SettingsRootGroup.cards.flatMap { $0 }), Set(SettingsRootGroup.allCases))
+        XCTAssertEqual(SettingsRootGroup.allCases.flatMap(\.sections).map(\.rawValue).sorted(),
+                       SettingsRootSection.allCases.map(\.rawValue))
     }
 }
 
@@ -5389,5 +5410,114 @@ final class SettingsRelevanceTests: XCTestCase {
         defaults.followerDataSourceType = .dexcomShare
         defaults.dexcomShareAccountName = "test-account"
         XCTAssertEqual(isShown(), false)
+    }
+}
+
+// MARK: - Now marker
+
+/// The line at "now" on the Home chart with its IOB and COB capsules. Numbers from `tools/chart_now_marker_reference.py`,
+/// a Python port of the same rules.
+final class GlucoseChartNowMarkerTests: XCTestCase {
+
+    private let plot = CGRect(x: 0, y: 0, width: 360, height: 400)
+    private let sizes = [CGSize(width: 80, height: 22), CGSize(width: 60, height: 22)]
+
+    private func placement(anchorX: CGFloat = 250, insulinY: CGFloat? = nil, carbsY: CGFloat? = nil,
+                           obstacles: [CGRect] = []) -> GlucoseChartNowMarker.Placement {
+        GlucoseChartNowMarker.placement(GlucoseChartNowMarker.Geometry(plot: plot, anchorX: anchorX, insulinY: insulinY,
+                                                                       carbsY: carbsY, obstacles: obstacles, minimumX: 46),
+                                        sizes: sizes)
+    }
+
+    private func assert(_ placement: GlucoseChartNowMarker.Placement, at origins: [CGPoint], line: ClosedRange<CGFloat>,
+                        file: StaticString = #filePath, testLine: UInt = #line) {
+        XCTAssertEqual(placement.capsules.map(\.origin), origins, file: file, line: testLine)
+        XCTAssertEqual(placement.line, line, file: file, line: testLine)
+    }
+
+    func testTheCapsulesStandAtTheBottomLeftOfTheLine() {
+        let result = placement(insulinY: 370, carbsY: 385)
+        assert(result, at: [CGPoint(x: 164, y: 350), CGPoint(x: 184, y: 375)], line: 346...400)
+        XCTAssertEqual(result.capsules.map(\.size), sizes)
+    }
+
+    func testTheLineReachesAboveTheInsulinDot() {
+        assert(placement(insulinY: 300, carbsY: 385), at: [CGPoint(x: 164, y: 350), CGPoint(x: 184, y: 375)], line: 296...400)
+    }
+
+    func testReadingsUnderTheCapsulesPushThemUp() {
+        let low = [CGRect(x: 196, y: 366, width: 8, height: 8), CGRect(x: 216, y: 368, width: 8, height: 8),
+                   CGRect(x: 236, y: 372, width: 8, height: 8)]
+        assert(placement(insulinY: 370, obstacles: low), at: [CGPoint(x: 164, y: 317), CGPoint(x: 184, y: 342)], line: 313...400)
+    }
+
+    func testWhatOnlyTouchesTheStackOrIsAboveItLeavesItAtTheBottom() {
+        for obstacle in [CGRect(x: 246, y: 366, width: 8, height: 8), CGRect(x: 200, y: 200, width: 30, height: 44)] {
+            assert(placement(obstacles: [obstacle]), at: [CGPoint(x: 164, y: 350), CGPoint(x: 184, y: 375)], line: 346...400)
+        }
+    }
+
+    func testNearTheLeftEdgeTheCapsulesGoRightOfTheLineAndClearTheForecast() {
+        assert(placement(anchorX: 80), at: [CGPoint(x: 86, y: 350), CGPoint(x: 86, y: 375)], line: 346...400)
+        assert(placement(anchorX: 60, obstacles: [CGRect(x: 70, y: 366, width: 6, height: 6)]),
+               at: [CGPoint(x: 66, y: 317), CGPoint(x: 66, y: 342)], line: 313...400)
+    }
+
+    func testWhenNeitherSideFitsTheyKeepClearOfTheLeftEdge() {
+        let narrow = GlucoseChartNowMarker.Geometry(plot: CGRect(x: 0, y: 0, width: 130, height: 200), anchorX: 90,
+                                                    obstacles: [], minimumX: 46)
+        assert(GlucoseChartNowMarker.placement(narrow, sizes: [CGSize(width: 80, height: 22)]),
+               at: [CGPoint(x: 46, y: 175)], line: 171...200)
+    }
+
+    func testWithNoFreePlaceTheyStayAtTheBottom() {
+        assert(placement(obstacles: [CGRect(x: 150, y: 0, width: 100, height: 400)]),
+               at: [CGPoint(x: 164, y: 350), CGPoint(x: 184, y: 375)], line: 346...400)
+    }
+
+    func testAnAnchorPastThePlotIsKeptInside() {
+        let geometry = GlucoseChartNowMarker.Geometry(plot: plot, anchorX: 400, obstacles: [], minimumX: 46)
+        assert(GlucoseChartNowMarker.placement(geometry, sizes: [CGSize(width: 70, height: 22)]),
+               at: [CGPoint(x: 284, y: 375)], line: 371...400)
+    }
+
+    func testTheLineStandsAtAReadingUpToTenMinutesOld() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let ages: [TimeInterval?] = [nil, 180, 600, 601, -30]
+        XCTAssertEqual(ages.map { age in
+            now.timeIntervalSince(GlucoseChartNowMarker.anchorDate(latestReading: age.map { now.addingTimeInterval(-$0) }, now: now))
+        }, [0, 180, 600, 0, 0])
+    }
+
+    /// The owner chose the insulin's own curve (2.9) over the general model (3.79) for the blue capsule.
+    func testWhichIobTheCapsuleShows() {
+        func iob(curves: Bool = true, isLocal: Bool = true, units: Double? = 2.9, hasDoses: Bool = true,
+                 showsMetric: Bool = true, metric: Double? = 3.79) -> GlucoseChartNowMarker.Amount {
+            GlucoseChartNowMarker.iob(curves: curves, isLocal: isLocal, curveUnits: units, hasDoses: hasDoses,
+                                      showsMetric: showsMetric, metric: metric)
+        }
+        XCTAssertEqual(iob(), .value(2.9))
+        XCTAssertEqual(iob(units: nil), .hidden)
+        XCTAssertEqual(iob(units: 0, hasDoses: false, metric: nil), .value(0))
+        XCTAssertEqual(iob(units: 0, hasDoses: false, showsMetric: false, metric: nil), .hidden)
+        // Basal only: nothing counts toward IOB, but the capsule stays for the list it opens.
+        XCTAssertEqual(iob(units: 0, showsMetric: false, metric: nil), .value(0))
+        XCTAssertEqual(iob(curves: false, units: nil, hasDoses: false), .value(3.79))
+        XCTAssertEqual(iob(curves: false, units: nil, hasDoses: false, metric: nil), .unavailable)
+        XCTAssertEqual(iob(curves: false, showsMetric: false), .hidden)
+        // A pump or AID system owns insulin on board, or the numbers are the main phone's.
+        XCTAssertEqual(iob(isLocal: false, metric: 1.5), .value(1.5))
+    }
+
+    func testTheDotsAreReadFromTheDrawnCurve() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let curve = [(0.0, 1.0, 0), (300, 2, 0), (600, 4, 0), (1800, 3, 1), (2100, 1, 1)].map {
+            GlucoseChartNowMarker.CurvePoint(date: start.addingTimeInterval($0.0), value: $0.1, segment: $0.2)
+        }
+        let values = [0.0, 150, 450, 700, 900, 1200, 1950, 2400, 2401, -300, -301].map {
+            GlucoseChartNowMarker.value(at: start.addingTimeInterval($0), on: curve)
+        }
+        XCTAssertEqual(values, [1, 1.5, 3, 4, 4, nil, 2, 1, nil, 1, nil])
+        XCTAssertNil(GlucoseChartNowMarker.value(at: start, on: []))
     }
 }

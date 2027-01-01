@@ -183,7 +183,7 @@ class SettingsViewSpeakSettingsViewModel: NSObject, SettingsViewModelProtocol {
         }
         return UserDefaults.standard.shouldSpeakReadings()
             ? (Texts_SettingsView.speakScheduleActive, ConstantsAppColors.normal)
-            : (Texts_SettingsView.speakScheduleInactive, .yellow)
+            : (Texts_SettingsView.speakScheduleInactive, ConstantsAppColors.warning)
     }
 
     func storeRowReloadClosure(rowReloadClosure: ((Int) -> Void)) {}

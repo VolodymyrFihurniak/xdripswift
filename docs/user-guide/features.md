@@ -4,10 +4,16 @@ Features this fork adds on top of xDrip4iOS. Everything that sends data elsewher
 set it up, except where noted. Many features have not been tried on real hardware or services; the
 linked page says what is unverified.
 
+## The Settings screen
+
+Settings fits one screen: one row per group, and each group opens its own screen with its settings. **General** holds what was
+under General before (screen, ranges, therapy, statistics). The activity log, the version and licence, and Advanced Settings are
+together under **About xDrip4iO5 and Help**. The search field finds a setting on any of these screens.
+
 ## Settings shown for your sensor
 
 Settings hides what your sensor or follower source cannot use. A hidden setting comes back with the
-right sensor, and all of them show while **Settings → Advanced Settings → Show Advanced** is on.
+right sensor, and all of them show while **Settings → About xDrip4iO5 and Help → Advanced Settings → Show Advanced** is on.
 
 | Setting | Shown |
 | --- | --- |
@@ -16,7 +22,7 @@ right sensor, and all of them show while **Settings → Advanced Settings → Sh
 | **Experimental features → Chart and Home → Likely range around readings** | in master mode with Sibionics 1 or 2 |
 | **Calibrate from meter readings** | in master mode with Sibionics, GS3 China, iCan, AiDex, Anytime, Ottai or CareSens Air, or while it is on |
 | **Show the main phone's IOB and COB** | when following Nightscout, or while it is on |
-| **Nightscout → Upload Options → Upload Every Reading** | everywhere except when following Nightscout |
+| **Sharing and Services → Nightscout → Upload Options → Upload Every Reading** | everywhere except when following Nightscout |
 | **Sensor Noise** (chart setting), sensor health notifications | in master mode |
 | Alarms for sensor failure, calibration, transmitter battery and not looping | when the alarm can fire: a follower has no sensor or transmitter, and not looping needs an AID follow type |
 
@@ -83,10 +89,51 @@ webhook is one such reading, so a server that keeps the last one can be followed
 alone or inside the `message`, `text` or `body` fields of a JSON answer.
 
 If the answer also carries the sender's insulin on board (`iob`, and optionally `cob`, with its own
-`timestamp`), and this phone has no treatments of its own, **Home** shows it as **Remote IOB/COB**
+`timestamp`), and this phone has no treatments of its own, the **Home** capsules show it with an antenna icon
 while it is under 15 minutes old. Other entries in an answer are not imported.
 
 Never tried with a real server or device.
+
+## The Home screen on iPhone
+
+From top to bottom:
+
+- **Sensor.** The name and how long the sensor still lasts. The dot is the sensor noise, or the connection when you follow
+  someone. A tap opens **Sensor**, a long press the calibration.
+- **Alarms.** Says whether alarms are snoozed, orange while some are. A tap opens the snooze screen.
+- **Calendar** goes to a date on the chart and **+** logs a treatment (both can be hidden in **Settings → Experimental
+  features → Chart and Home**).
+- **…** has the rest: glucose readings, sensor, calibration, glucose adjustment, the original readings for ten seconds,
+  quick show/hide, the night screen and keeping the screen on. A red lock in its place means the screen is kept on.
+- **Glucose** with its arrow, the range in words, the change, the age and where the drawn forecast ends. While the chart is
+  scrolled back, the value is crossed out and its date shows instead.
+- **Chart.** The green band is the range between your low and high limits, and only your own limits are on the axis. The
+  highest and lowest values stand beside the line, the end of the forecast at its end, and "new sensor" and "noise" where
+  they apply.
+- **Overview.** The frame is the part the main chart shows; drag it to move.
+- **Statistics.** Tap the period to change it. The bar is the time below, in and above range. "Little data" means the
+  readings cover less than 70 % of the period or under 3 hours; GMI shows from 16 hours of readings. A double tap changes the range.
+
+Under the statistics one more line appears when it has something to say: no data source, a followed person's
+connection, an offset, vehicle mode, Dexcom's mode or the watch.
+
+With a pump panel the glucose row stays as it was. The iPad and the night screen have their own layouts.
+
+## IOB and COB on Home
+
+Insulin and carbs still on board are two small capsules on the main chart, left of a thin line at "now" (the newest
+reading, or the present time when the reading is over 10 minutes old): a blue drop for insulin and an orange triangle
+for carbs. The dots on the line sit on the insulin and carb curves. They replace the IOB and COB panel above the chart.
+
+- With **Show insulin activity on the chart** on (**Settings → Experimental features → Treatments and devices →
+  Insulins**), the blue number is the insulin left on its own curves (rapid insulins). The blue area on the chart shows how fast the
+  insulin acts, so its height is not this number. A tap lists every insulin with eIOB and the basal insulin.
+  The Apple Watch, Live Activity, glucose notification, Outbound API and the landscape chart show the same number.
+- Otherwise it is xDrip's IOB estimate, and a tap shows how it was worked out. A pump or AID system's numbers open its
+  status, which also keeps its row above the chart.
+- The capsules move up to keep readings, treatments and the forecast visible. Scrolled back, they show the values of
+  that moment, dimmed. The chart cursor hides them while it shows its own card.
+- With **Therapy Summary** off (**Settings → General → Home Screen**), only the insulin-curve capsule shows.
 
 ## Treatments
 
@@ -158,7 +205,7 @@ Under **Settings → Data Management → Import Data**.
 
 ## When readings are missing
 
-Under **Settings → Troubleshooting**.
+Under **Settings → About xDrip4iO5 and Help**.
 
 | Feature | Where | More |
 | --- | --- | --- |
@@ -169,7 +216,7 @@ Under **Settings → Troubleshooting**.
 | Feature | Where | More |
 | --- | --- | --- |
 | Log carbs or insulin, delete an entry made on the watch | watch app, one swipe above the main page | [Apple Watch](../apple-watch.md#log-carbs-and-insulin) |
-| Treatment marks on the watch chart | follows **Settings → Home Screen → Therapy** on the iPhone | [Chart marks](../apple-watch.md#chart-marks) |
+| Treatment marks on the watch chart | follows **Settings → General → Home Screen → Therapy** on the iPhone | [Chart marks](../apple-watch.md#chart-marks) |
 | Snooze alarms | watch app, the same page, **Alarms** | [Snooze](../apple-watch.md#snooze-alarms) |
 | Sensor status and the last 48 readings | watch app, one page after the large number | [Readings](../apple-watch.md#readings-and-sensor) |
 | Fingerstick calibration | that page, **Calibrate** | [Calibrate](../apple-watch.md#calibrate) |
@@ -186,7 +233,7 @@ Under **Settings → Troubleshooting**.
 | A calendar of days coloured by time in range; tap a day to see its chart | **Statistics → Trends → Day by day** | |
 | Sensor accuracy against fingersticks | **Statistics → Summary** | [Sensor accuracy](../sensor-accuracy.md) |
 | GRI, MAGE, MODD and other metrics, comparison with the period before | **Statistics → Summary** | [Advanced metrics](../advanced-glucose-metrics.md) |
-| A widget that changes with the glucose status | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |
+| A widget with the state in words, a three-hour graph, time in range and average over 24 hours and insulin on board | add **Adaptive Status** from the widget gallery | [Adaptive Status](../adaptive-status-widget.md) |
 | A PDF report; choose its pages: the last 7 days, daily summary and trends, patterns and episodes, a chart of every day (the latest 90), data tables (by hour, past each limit, day by day), closed loop data | **Statistics → Generate Report → Sections** | |
 | Export readings (with raw and calibrated values), calibrations and treatments as CSV files | **Statistics → Generate Report → Export to CSV** | [Export to CSV](../csv-export.md) |
 | Control Center, Lock Screen and Action button controls (iOS 18 or later): log carbs, snooze all, quiet window, speak readings | **Control Center → Add a Control** | [Control Center](../control-center.md) |

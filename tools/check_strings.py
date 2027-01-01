@@ -9,6 +9,9 @@ Reports, per table:
            the whole table at runtime: every key after it falls back to the English default);
   * ERROR  a key whose format specifiers differ between en and uk (`%@` vs `%d` crashes or prints
            garbage at runtime);
+  * ERROR  (only without FILE arguments) an en/uk table on disk that no variant group of the Xcode
+           project lists: it never reaches the app (upstream's `uk.lproj/RootTab.strings` had none,
+           so the tabs stayed English);
   * note   duplicate keys (allowed: the later one wins; upstream has a few) and keys present in
            en but missing in uk (shown with --missing; such a key shows the English text).
 Exit status 1 when there is an ERROR.
@@ -33,6 +36,19 @@ def tables():
             for name in files:
                 if name.endswith(".strings"):
                     yield os.path.join(directory, name)
+
+
+def unbuilt_tables():
+    """en/uk tables on disk that the Xcode project does not list, as `uk.lproj/Name.strings`."""
+    with open(os.path.join(ROOT, "xdrip.xcodeproj", "project.pbxproj"), encoding="utf-8") as file:
+        project = file.read()
+    paths = dict(re.findall(r'(\w+) /\* [^*]*? \*/ = \{isa = PBXFileReference;[^}]*?path = "?([^";]+)"?;', project))
+    listed = Counter()
+    for children in re.findall(r"isa = PBXVariantGroup;\s*children = \((.*?)\);", project, re.S):
+        for child in re.findall(r"(\w+) /\*", children):
+            listed["/".join(paths.get(child, "").split("/")[-2:])] += 1
+    on_disk = Counter("/".join(path.split(os.sep)[-2:]) for path in tables())
+    return sorted(name for name in on_disk if listed[name] < on_disk[name])
 
 
 def parse(path):
@@ -62,6 +78,10 @@ def main(arguments):
     files = [a for a in arguments if not a.startswith("--")] or sorted(tables())
     errors = 0
     parsed = {}
+    if not [a for a in arguments if not a.startswith("--")]:
+        for name in unbuilt_tables():
+            print(f"ERROR {name}: not in the Xcode project (project.pbxproj), so the app does not get it")
+            errors += 1
     for path in files:
         entries, problem = parse(path)
         if problem:

@@ -3253,23 +3253,23 @@ struct InsulinPenSettingsView: View {
         Section(header: Text(ExperimentalTexts.text("blePen.optionsHeader", "Bluetooth pen options")),
                 footer: Text(ExperimentalTexts.text("blePen.optionsFooter", "Add doses automatically puts the doses of every read straight into the treatments (air shots and doses that are already logged stay out, and a dose that confirms an injection you wrote down moves that entry to the pen's time); switched off, they wait for your review. An InPen only pairs when the priming dose below is delivered into the air with its top pressed, and with air shot detection a dose of that size followed by another within the window is not counted as therapy. The Pendiq PIN is the one set on the pen, 0000 unless it was changed."))) {
             Toggle(ExperimentalTexts.text("blePen.autoAdd", "Add doses automatically"), isOn: $autoAdd)
-                .onChange(of: autoAdd) { UserDefaults.standard.set($0, forKey: BluetoothPenSettings.autoAddKey) }
+                .onChange(of: autoAdd) { _, value in UserDefaults.standard.set(value, forKey: BluetoothPenSettings.autoAddKey) }
             Toggle(ExperimentalTexts.text("blePen.background", "Keep connecting in the background"), isOn: $keepConnecting)
-                .onChange(of: keepConnecting) { enabled in
+                .onChange(of: keepConnecting) { _, enabled in
                     UserDefaults.standard.set(enabled, forKey: BluetoothPenSettings.backgroundKey)
                     if enabled { link.armWatch() }
                 }
             Toggle(ExperimentalTexts.text("blePen.detectPriming", "Detect air shots (InPen)"), isOn: $priming.detect)
-                .onChange(of: priming.detect) { UserDefaults.standard.set($0, forKey: BluetoothPenSettings.detectPrimingKey) }
+                .onChange(of: priming.detect) { _, value in UserDefaults.standard.set(value, forKey: BluetoothPenSettings.detectPrimingKey) }
             Stepper(value: $priming.units, in: 0.5...5, step: 0.5) {
                 Text(String(format: ExperimentalTexts.text("blePen.primeUnits", "Priming dose: %@ units"), unitsText(priming.units)))
             }
-            .onChange(of: priming.units) { UserDefaults.standard.set($0, forKey: BluetoothPenSettings.primeUnitsKey) }
+            .onChange(of: priming.units) { _, value in UserDefaults.standard.set(value, forKey: BluetoothPenSettings.primeUnitsKey) }
             Stepper(value: primeMinutes, in: 1...10, step: 1) {
                 Text(String(format: ExperimentalTexts.text("blePen.primeMinutes", "Air shot window: %ld min"), Int(primeMinutes.wrappedValue)))
             }
             Toggle(ExperimentalTexts.text("blePen.orphanPrimes", "Count a lone priming dose as an air shot"), isOn: $priming.orphanIsPrime)
-                .onChange(of: priming.orphanIsPrime) { UserDefaults.standard.set($0, forKey: BluetoothPenSettings.orphanPrimesKey) }
+                .onChange(of: priming.orphanIsPrime) { _, value in UserDefaults.standard.set(value, forKey: BluetoothPenSettings.orphanPrimesKey) }
             HStack {
                 Text(ExperimentalTexts.text("blePen.pendiqPin", "Pendiq PIN"))
                 Spacer()
@@ -3277,7 +3277,7 @@ struct InsulinPenSettingsView: View {
                     .keyboardType(.numberPad)
                     .multilineTextAlignment(.trailing)
                     .frame(maxWidth: 100)
-                    .onChange(of: pendiqPin) { value in
+                    .onChange(of: pendiqPin) { _, value in
                         let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(4))
                         if digits != value { pendiqPin = digits }
                         UserDefaults.standard.set(digits, forKey: BluetoothPenSettings.pendiqPinKey)
@@ -3287,7 +3287,7 @@ struct InsulinPenSettingsView: View {
                 Stepper(value: $pendiqUnits, in: PendiqProtocol.minimumDose...30, step: 0.5) {
                     Text(String(format: ExperimentalTexts.text("blePen.pendiqUnits", "Dose to dial on a Pendiq: %@ units"), unitsText(pendiqUnits)))
                 }
-                .onChange(of: pendiqUnits) { UserDefaults.standard.set($0, forKey: BluetoothPenSettings.pendiqDoseUnitsKey) }
+                .onChange(of: pendiqUnits) { _, value in UserDefaults.standard.set(value, forKey: BluetoothPenSettings.pendiqDoseUnitsKey) }
             }
         }
     }

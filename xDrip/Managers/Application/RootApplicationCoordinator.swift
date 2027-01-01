@@ -66,6 +66,8 @@ import AppIntents
 
     // Remember the last widget data and warning so repeated callbacks do not reload the same timeline.
     private var widgetPublication = CompanionPublicationCache<WidgetSharedUserDefaultsModel>()
+    /// The last IOB read for the Adaptive Status widget.
+    private var adaptiveWidgetIOB: TherapyMetricState?
     private var publishedWidgetKeepAliveMessage: String?
     private var shouldRenewLiveActivityOnActivation = true
     
@@ -1892,6 +1894,8 @@ import AppIntents
             
         case UserDefaults.Key.showTreatmentsOnChart:
             updateChartWithResetEndDate()
+            // The Adaptive Status widget hides insulin on board with the treatments.
+            updateLiveActivityAndWidgets(forceRestart: false)
 
         case UserDefaults.Key.showOriginalBGReadings:
             rootHomeStateModel.invalidateCharts()
@@ -2665,11 +2669,8 @@ import AppIntents
         lastTherapyPublication = hasLocalMetrics ? snapshot : nil
         lastTherapyPublicationAt = .now
         watchManager?.updateTherapyMetrics(snapshot)
-        // The IOB/COB switch applies to every Live Activity family. Widgets do not use
-        // therapy data, so only the Watch app needs this update when the switch is off.
-        guard UserDefaults.standard.liveActivitiesEnabled, UserDefaults.standard.liveActivityShowIOBCOB else {
-            return
-        }
+        // Live Activity shows IOB and COB when its switch is on, the Adaptive Status widget insulin on
+        // board. Each publishes only what changed.
         updateLiveActivityAndWidgets(forceRestart: false, therapyMetrics: snapshot)
     }
 
@@ -3227,9 +3228,8 @@ import AppIntents
     private func saveCalibrationChange(_ coreDataManager: CoreDataManager, activeSensor: Sensor) -> Bool {
         activeSensor.noiseHistoryIsComplete = false
         guard coreDataManager.saveChanges() else {
-            coreDataManager.mainManagedObjectContext.performAndWait {
-                coreDataManager.mainManagedObjectContext.rollback()
-            }
+            let context = coreDataManager.mainManagedObjectContext
+            context.performAndWait { context.rollback() }
             return false
         }
         return true
@@ -3287,13 +3287,12 @@ import AppIntents
     private func calibrationSensorValue(at date: Date) -> Double? {
         guard let coreDataManager = self.coreDataManager, let activeSensor = self.activeSensor else { return nil }
         let context = coreDataManager.mainManagedObjectContext
-        var value: Double?
-        context.performAndWait {
-            if let reading = Sibionics2CalibrationEditing.reading(near: date, sensor: activeSensor, in: context) {
-                value = reading.ageAdjustedRawValue > 0 ? reading.ageAdjustedRawValue : reading.rawData
-            }
+        let sensorID = activeSensor.objectID
+        return context.performAndWait { () -> Double? in
+            guard let sensor = (try? context.existingObject(with: sensorID)) as? Sensor,
+                  let reading = Sibionics2CalibrationEditing.reading(near: date, sensor: sensor, in: context) else { return nil }
+            return reading.ageAdjustedRawValue > 0 ? reading.ageAdjustedRawValue : reading.rawData
         }
-        return value
     }
 
     /// Switches calibrations of the active sensor off or on and evaluates the readings since then again.
@@ -3770,12 +3769,15 @@ import AppIntents
                     date.timeIntervalSince1970
                 }
                 
-                // Widgets do not display IOB/COB. Including its changing calculation dates
-                // defeats unchanged-payload suppression and needlessly reloads their timelines.
+                // Widgets do not display COB, and get IOB only as a rounded amount: the calculation
+                // dates of therapy metrics change at every call, which would defeat unchanged-payload
+                // suppression and needlessly reload their timelines.
                 var widgetSharedUserDefaultsModel = WidgetSharedUserDefaultsModel(bgReadingValues: bgReadingValues, bgReadingDatesAsDouble: bgReadingDatesAsDouble, isMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl, slopeOrdinal: slopeOrdinal, deltaValueInUserUnit: deltaValueInUserUnit, urgentLowLimitInMgDl: UserDefaults.standard.urgentLowMarkValue, lowLimitInMgDl: UserDefaults.standard.lowMarkValue, highLimitInMgDl: UserDefaults.standard.highMarkValue, urgentHighLimitInMgDl: UserDefaults.standard.urgentHighMarkValue, dataSourceDescription: dataSourceDescription, followerPatientName: !UserDefaults.standard.isMaster ? UserDefaults.standard.followerPatientName : nil, aidStatus: aidStatus, therapyMetrics: nil, allowStandByHighContrast: UserDefaults.standard.allowStandByHighContrast, forceStandByBigNumbers: UserDefaults.standard.forceStandByBigNumbers)
                 
                 widgetSharedUserDefaultsModel.experimentalForecast = companionForecast
                 widgetSharedUserDefaultsModel.experimentalGlucoseLine = UserDefaults.standard.experimentalGlucoseChartStyle == .line
+                widgetSharedUserDefaultsModel.adaptiveDaySummary = adaptiveDaySummary(from: bgReadingsAccessor, at: publicationDate)
+                widgetSharedUserDefaultsModel.adaptiveActiveInsulin = adaptiveActiveInsulin(therapyMetrics, at: publicationDate)
 
                 // store the model in the shared user defaults using a name that is uniquely specific to this copy of the app as installed on
                 // the user's device - this allows several copies of the app to be installed without cross-contamination of widget data
@@ -3805,6 +3807,34 @@ import AppIntents
         }
     }
     
+    /// The Adaptive Status widget's time in range and average over the last 24 hours, in the Statistics range.
+    private func adaptiveDaySummary(from bgReadingsAccessor: BgReadingsAccessor, at date: Date) -> AdaptiveDaySummary? {
+        let range = UserDefaults.standard.timeInRangeType
+        let readings = bgReadingsAccessor.getLatestBgReadings(limit: nil, fromDate: date.addingTimeInterval(-AdaptiveDaySummary.window), forSensor: nil, ignoreRawData: true, ignoreCalculatedValue: false)
+        return AdaptiveDaySummary(valuesMgDl: readings.map(\.finalValue), lowLimit: range.lowerLimitInMgDl, highLimit: range.higherLimitInMgDl)
+    }
+
+    /// The widget's insulin on board; nil while the app has no insulin data or hides treatments.
+    /// With the experimental insulins on, it is the number of the chart's active insulin card, from each
+    /// insulin's own curve. Otherwise, and while a pump or AID owns insulin on board, it is xDrip's IOB.
+    private func adaptiveActiveInsulin(_ therapyMetrics: TherapyMetricsSnapshot?, at date: Date) -> AdaptiveActiveInsulin? {
+        let current = (therapyMetrics ?? TherapyMetricsManager.shared.snapshot()).iob
+        let iob = AdaptiveActiveInsulin.latest(current, previous: adaptiveWidgetIOB)
+        adaptiveWidgetIOB = iob
+        let defaults = UserDefaults.standard
+        guard defaults.showTreatmentsOnChart else { return nil }
+        guard defaults.experimentalInsulinsEnabled, defaults.dataFlowPolicy.externalIOBSource == nil,
+              let context = coreDataManager?.mainManagedObjectContext else { return AdaptiveActiveInsulin(iob, at: date) }
+        let model = ExperimentalPredictionModel(defaults: defaults)
+        let lookBack = max(ExperimentalPredictionModel.lookBack, ExperimentalChartInputs.insulinLookBack(basal: model.basalInsulin, defaults: defaults))
+        let policy = defaults.dataFlowPolicy
+        let treatments = context.performAndWait {
+            ExperimentalTreatment.fetch(from: date.addingTimeInterval(-lookBack), to: date, in: context, policy: policy)
+        }
+        guard let treatments else { return AdaptiveActiveInsulin(units: nil) }
+        return AdaptiveActiveInsulin(curveTreatments: treatments, model: model, at: date)
+    }
+
     // updates the toolbar UI to show the current snooze status of the app
     private func updateSnoozeStatus() {
         publishRootHomeState()

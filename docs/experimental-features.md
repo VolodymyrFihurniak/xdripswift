@@ -34,7 +34,7 @@ hints, Nightscout uploads, the chart style, quiet window and restricted mode are
 sensor's age on Home as "Day N / T" instead of days and hours (not while Home counts down). T is
 the lifetime rounded to the nearest whole day, so a Libre 2 Plus (15 days + 12 hours) reads 16
 and a Libre 2 (14 days + 12 hours) 15, as in JugglucoNG; the real end is unchanged. A reminder
-before the end already exists: Settings → Alerts → Sensor ending soon (24 hours by default).
+before the end already exists: Settings → Alerts and Notifications → Alerts → Sensor ending soon (24 hours by default).
 
 ## Trend engine
 
@@ -90,10 +90,12 @@ Verified against JugglucoNG's Kotlin run on the JVM (see `ExperimentalFeaturesTe
 colour, as JugglucoNG does. The line breaks where two readings are more than 17 minutes apart
 (JugglucoNG `GlucoseChartGap`), so missing data still looks missing.
 
-The choice also applies to the home screen and lock screen widgets, the Live Activity (Dynamic
-Island, Smart Stack and CarPlay included), the watch app and the rotated day-comparison chart
-(landscape, and the iPad AGP view). Companions pick it up with the next reading. The small
-overview chart under the main chart keeps its dots.
+The choice also applies to the small overview chart under the main chart, the day chart in
+Statistics, the alarm screen, the chart in an alarm notification (iPhone and Apple Watch), the
+chart Siri shows when asked for the glucose level, the home screen and lock screen widgets, the Live
+Activity (Dynamic Island, Smart Stack and CarPlay included), the watch app and the rotated
+day-comparison chart (landscape, and the iPad AGP view). Companions pick it up with the next
+reading, and an alarm notification uses the choice made when it was raised.
 
 **Likely range around readings** (on by default, as in JugglucoNG) draws a faint band around the
 readings of a Sibionics sensor on the Adaptive V2 glucose model: the estimator's 90 % interval for
@@ -104,14 +106,18 @@ no band. Main chart only; readings, alarms and uploads are unchanged.
 
 ## Lowest and highest values
 
+On the iPhone's Home screen the two values stand beside the line, above the highest reading and below the lowest, or next
+to it where the line or another label is in the way. The rest of this section is the iPad's chart.
+
 Glucy's min and max indicators (`DashboardChart` `drawIndicator`), on by default. The main chart shows the highest and
 the lowest reading of the time range on screen: each value at the left edge of the plot, with a dashed line to the first
 reading that had it. They follow panning and zooming. Forecasts, original readings, calibrations and fingersticks do not
 count. A flat window where both read the same shows one value.
 
 A value moves off its line, above the highest reading or below the lowest, when the reading would be hidden under it,
-and two values of nearly equal lines move apart. The cards at the top left of the chart (insulin on board, legends, dose
-hint) start to the right of the values. Widgets, Live Activity, the watch and the landscape view do not show them.
+and two values of nearly equal lines move apart. The cards at the top left of the chart (warnings, dose hint, Apple Health
+legend) and the IOB and COB capsules start to the right of the values. Widgets, Live Activity, the watch and the landscape
+view do not show them.
 
 ## Workout, sensor start and site change marks
 
@@ -293,7 +299,7 @@ settings' ranges; **Use** writes it into the single value or that period. Nothin
 
 ### Predicted low alert
 
-Settings → Alerts → **Predicted Low** (off by default) warns before a low: it fires when the
+Settings → Alerts and Notifications → Alerts → **Predicted Low** (off by default) warns before a low: it fires when the
 forecast falls below the alarm value within the lead time (15–45 minutes, default 20, set in
 Experimental features → Glucose prediction) while glucose is still above that value. Once glucose
 is below it, the ordinary Low alarm takes over. Sound, schedule and snooze work as for every alarm.
@@ -301,7 +307,7 @@ The alert uses the prediction model even when the forecast is not drawn on the c
 
 ### Predicted high alert
 
-Settings → Alerts → **Predicted High** (`AlertKind.predictedHigh`, raw value 17, off by default;
+Settings → Alerts and Notifications → Alerts → **Predicted High** (`AlertKind.predictedHigh`, raw value 17, off by default;
 JugglucoNG PRE_HIGH) is the mirror image: the forecast rises above the alarm value within its own
 lead time (default 30 minutes) while glucose is still at or below it. A current High or Very High
 wins. **Quiet while insulin covers the rise** (JugglucoNG `ForecastIobCoverage`, factor 1; off by
@@ -324,17 +330,21 @@ per kilogram use the study's reference dose (see Body weight under Glucose predi
   hour, as coloured layers stacked along the bottom (JugglucoNG `InsulinActivityStack`). One
   dose's layer adds up to the dose. Steady-state curves (Toujeo, Tresiba) are reduced to one
   daily dose as `S(t) − S(t + 24 h)`. A curve ends where its source stopped measuring.
-- A legend at the top left of the main chart names the colour of each insulin in view.
 - **Insulin on board** (JugglucoNG `JournalIobMath`): each dose's remaining units are the share
   of its action curve still to come, all of it at the injection and none once the curve ends.
-  The shapes are the chart band's, so what is left matches the area still to be drawn. The card
-  at the top left of the main chart shows IOB of the rapid insulins (the ones that count toward
-  the forecast) and the basal insulin still on board now; a tap lists each insulin with its
-  units and when its last dose stops acting. The chart cursor shows the same at any moment.
+  The shapes are the chart band's, so what is left matches the area still to be drawn. The blue
+  [IOB capsule](user-guide/features.md#iob-and-cob-on-home) on the main chart shows IOB of the rapid
+  insulins (the ones that count toward the forecast); a tap lists each insulin with its colour, units
+  and when its last dose stops acting, with eIOB and the basal insulin still on board. The chart
+  cursor shows the same at any moment.
 - On the chart, a basal injection sits on the bolus row and is moved sideways when a bolus
   marker would cover it. The treatment editor and the Treatments filters list basal right
   after bolus.
-- The IOB/COB numbers and curves of the Treatments settings are unchanged.
+- With the insulin layers on, xDrip's own IOB follows these curves everywhere: the Apple Watch, Live
+  Activity, glucose notification, Outbound API `{iob}` and the landscape chart show the capsule's
+  number. NPH and regular insulin count in it, long-acting basal insulin does not. The insulin type of
+  the Treatments settings then only picks the curve of a dose that names no insulin, until a bolus
+  insulin is chosen here. A pump's or AID system's IOB, and COB, are unchanged.
 
 ### Custom insulins
 
@@ -390,7 +400,7 @@ own IOB curve is not drawn (it covered them in the same colour); COB stays.
 - **Alarms** screen: *No High alarm while falling* (High stays quiet while glucose falls by
   0.5 mg/dL a minute or more; Very High always alarms) and *Notify when signal is restored* (one
   silent notification when readings return after a gap as long as the Missed Reading delay, or 30 min).
-- **eIOB** on the active insulin card: IOB weighted by how hard each dose is acting now.
+- **eIOB** in the IOB capsule's list: IOB weighted by how hard each dose is acting now.
 - **Nightscout**: the forecast devicestatus also carries `openaps.iob.iob` and `suggested.COB`
   from the logged treatments. IOB, eIOB and COB can also be exchanged on their own, see
   [IOB and COB through Nightscout](#iob-and-cob-through-nightscout).
@@ -449,7 +459,7 @@ moving back out of its zone: it would only announce something that is resolving.
 
 ## Persistent high alert
 
-Settings → Alerts → **Persistent High** (`AlertKind.persistentHigh`, raw value 18, off by default;
+Settings → Alerts and Notifications → Alerts → **Persistent High** (`AlertKind.persistentHigh`, raw value 18, off by default;
 JugglucoNG PERSISTENT_HIGH): "your correction was not enough". It fires when glucose has stayed
 above the alarm value (default 180 mg/dL) for the whole duration set in Experimental features →
 Alarms → *Persistent High: Alarm after* (30, 45, 60, 90, 120 or 180 minutes, default 60). JugglucoNG
@@ -636,7 +646,7 @@ each other's numbers. Both are code in `ExperimentalTherapy.swift` (`Experimenta
   read as insulin still on board. eIOB (what is acting now, never more than IOB) and COB go in the
   separate `jugglucong` object, which Nightscout stores and serves back unchanged. There is no
   `activity` or `basaliob`: the model computes neither. Values have two decimals, in units and grams.
-- The numbers are the Home active insulin card's: the rapid insulins only (`countsTowardPrediction`;
+- The numbers are the Home IOB capsule's: the rapid insulins only (`countsTowardPrediction`;
   basal injections are not part of IOB), from the model's curves (`InsulinActivityStack.onBoard`), and
   COB from `PredictedLowEvidence.carbsOnBoard`. They need a logged dose of a rapid insulin in the last 24
   hours, otherwise nothing is uploaded (a finished dose still uploads zeros, as JugglucoNG does). COB is
@@ -659,7 +669,7 @@ one that has a `jugglucong` object with a plausible `iob` (0 to 500 U; eIOB the 
 documents of loops, battery and the forecast have no such object and are ignored). Its time is
 `openaps.iob.timestamp`, else `created_at`, else `mills`.
 
-- **Where it shows.** On the Home IOB / COB row only, as **Remote IOB** and **Remote COB**; tapping opens
+- **Where it shows.** On the Home IOB and COB capsules only, marked with an antenna icon; tapping one opens
   the details with the source, the time of the upload and eIOB. The watch, widgets, Live Activity and the
   chart curves never get remote values (`snapshot(includesRemoteIob:)` is Home only).
 - **When.** Only for a phone that reads glucose from Nightscout (not a master), is not following an AID's
@@ -715,8 +725,8 @@ NFC session always starts from a tap), so JugglucoNG's unattended import has no 
 
 Settings → Experimental features → Treatments and devices → **Apple Health activity** reads your **workouts, steps, heart
 rate, blood pressure and resting heart rate** from Apple Health (JugglucoNG's counterpart is the Health Connect journal activity
-sync; blood pressure follows Glucy). It only reads: nothing is written to Apple Health, and the glucose export in Settings → Apple
-Health is a separate feature. Body weight from Apple Health is a separate switch, under Glucose prediction.
+sync; blood pressure follows Glucy). It only reads: nothing is written to Apple Health, and the glucose export in Settings → Sharing and services
+→ Apple Health is a separate feature. Body weight from Apple Health is a separate switch, under Glucose prediction.
 
 > Written without a compiler and never tried on a phone or with an Apple Watch. The first workout is worth comparing with the
 > Fitness app: start time, length and the intensity written to the notes.

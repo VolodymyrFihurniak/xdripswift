@@ -304,3 +304,31 @@
 "sensorManagementDeleteCalibrationMessage" = "Readings recorded since this calibration are recalculated without it.";
 "sensorManagementDeleteAllCalibrationsMessage" = "Readings recorded since the first calibration are recalculated without any calibration.";
 "sensorManagementDeleteCalibrationsFooter" = "Swipe a calibration to delete it. Readings recorded after it are recalculated without it.";
+
+/* Phone Home screen */
+"home_justNow" = "just now";
+"home_minutesAgo" = "%ld min ago";
+"home_rangeInRange" = "In range";
+"home_rangeHigh" = "High";
+"home_rangeLow" = "Low";
+"home_rangeVeryHigh" = "Very high";
+"home_rangeVeryLow" = "Very low";
+"home_noReadings" = "No readings";
+"home_noFreshReadings" = "No new readings";
+"home_forecastAt" = "forecast %1$@ at %2$@";
+"home_timeLeft" = "%@ left";
+"home_sensorTimeOver" = "time is over";
+"home_alarms" = "Alarms";
+"home_alarmsNotSnoozed" = "none snoozed";
+"home_alarmsSomeSnoozed" = "some snoozed";
+"home_alarmsAllSnoozed" = "all snoozed";
+"home_moreMenu" = "More";
+"home_showOriginalGlucose" = "Show original for 10 s";
+"home_nightScreen" = "Night screen";
+"home_keepScreenOn" = "Keep the screen on";
+"home_littleData" = "little data: %@";
+"home_captionInRange" = "in range";
+"home_captionHigh" = "high";
+"home_captionLow" = "low";
+"home_captionAverage" = "average";
+"home_captionVariation" = "variation";

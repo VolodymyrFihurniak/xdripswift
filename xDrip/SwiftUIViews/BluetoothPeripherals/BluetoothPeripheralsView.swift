@@ -49,7 +49,6 @@ struct BluetoothPeripheralsNavigationView: View {
     var body: some View {
         navigationContent
         .tint(ConstantsAppColors.navigationTint)
-        .colorScheme(.dark)
         .onAppear(perform: handleSensorHealthDetailRequest)
         .onChange(of: sensorHealthDetailRequest) { _ in handleSensorHealthDetailRequest() }
     }
@@ -401,7 +400,6 @@ struct BluetoothPeripheralsView: View {
         .background(ConstantsUI.listBackGroundColor)
         .navigationTitle(Texts_BluetoothPeripheralsView.screenTitle)
         .navigationBarTitleDisplayMode(.large)
-        .colorScheme(.dark)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 OnlineHelpButton(topic: .devices)
@@ -510,7 +508,6 @@ struct BluetoothPeripheralCategorySelectionView: View {
         .navigationTitle(Texts_BluetoothPeripheralsView.selectCategory)
         .navigationBarTitleDisplayMode(.large)
         .onlineHelp(.devices)
-        .colorScheme(.dark)
         .alert(item: $viewModel.pendingAlert) { alert in
             Alert(
                 title: Text(alert.title),
@@ -562,7 +559,6 @@ private struct NovoPenTypeSelectionView: View {
         .navigationTitle(Texts_NovoPen.scanResultTitle)
         .navigationBarTitleDisplayMode(.large)
         .onlineHelp(.devices)
-        .colorScheme(.dark)
     }
 }
 
@@ -622,7 +618,6 @@ struct BluetoothPeripheralTypeSelectionView: View {
         .navigationTitle(category.rawValue)
         .navigationBarTitleDisplayMode(.large)
         .onlineHelp(category.onlineHelpTopic)
-        .colorScheme(.dark)
     }
 
     private func open(type bluetoothPeripheralType: BluetoothPeripheralType) {
@@ -709,7 +704,6 @@ private struct DexcomConnectionModeSelectionView: View {
         .background(ConstantsUI.listBackGroundColor.ignoresSafeArea())
         .navigationTitle(Texts_BluetoothPeripheralView.connectionMode)
         .navigationBarTitleDisplayMode(.large)
-        .colorScheme(.dark)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(Texts_Common.Ok) {
@@ -803,7 +797,7 @@ private struct DexcomConnectionModeDiagram: View {
                     path.addLine(to: CGPoint(x: connectionEnd - 3, y: primaryY))
                     path.addLine(to: CGPoint(x: connectionEnd - 9, y: primaryY + 5))
                 }
-                .stroke(mode == .primary ? ConstantsAppColors.dexcomPrimaryMode : Color(white: 0.55), style: StrokeStyle(lineWidth: mode == .primary ? 3.5 : 1.5, lineCap: .round, lineJoin: .round))
+                .stroke(mode == .primary ? ConstantsAppColors.dexcomPrimaryMode : ThemeColor.ink.opacity(0.55), style: StrokeStyle(lineWidth: mode == .primary ? 3.5 : 1.5, lineCap: .round, lineJoin: .round))
 
                 connectionLabel(Texts_BluetoothPeripheralView.primaryMode, width: connectionEnd - connectionStart - 10)
                     .offset(x: connectionStart + 8, y: primaryY - 19)
@@ -843,7 +837,7 @@ private struct DexcomConnectionModeDiagram: View {
                         .foregroundStyle(Color.green)
                     Text(verbatim: "Dexcom")
                         .font(.system(size: 12.8))
-                        .foregroundStyle(Color(white: 0.775))
+                        .foregroundStyle(ThemeColor.ink.opacity(0.775))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
@@ -863,7 +857,7 @@ private struct DexcomConnectionModeDiagram: View {
     private func connectionLabel(_ title: String, width: CGFloat) -> some View {
         Text(title)
             .font(.system(size: 10.5, weight: .regular))
-            .foregroundStyle(Color(white: 0.775))
+            .foregroundStyle(ThemeColor.ink.opacity(0.775))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .frame(width: max(0, width), alignment: .leading)
@@ -882,21 +876,21 @@ private struct DexcomConnectionModeDiagram: View {
             } else {
                 Image(systemName: "apps.iphone")
                     .font(.system(size: 17))
-                    .foregroundStyle(Color(white: 0.65))
+                    .foregroundStyle(ThemeColor.ink.opacity(0.65))
             }
             Text(verbatim: title)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(white: 0.775))
+                .foregroundStyle(ThemeColor.ink.opacity(0.775))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .truncationMode(.tail)
         }
         .padding(.horizontal, 8)
         .frame(width: width, height: 44)
-        .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 10))
+        .background(ThemeColor.ink.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
         .overlay {
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(showsAppIcon ? mode.color : Color(white: 0.55), lineWidth: showsAppIcon ? 2 : 1)
+                .strokeBorder(showsAppIcon ? mode.color : ThemeColor.ink.opacity(0.55), lineWidth: showsAppIcon ? 2 : 1)
         }
     }
 }

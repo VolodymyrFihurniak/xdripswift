@@ -2111,11 +2111,12 @@ enum GlucoseReportColors {
     static let panel = Color(red: 0.96, green: 0.97, blue: 0.98)
     static let patientPanel = Color(red: 0.90, green: 0.95, blue: 1.00)
     static let clinicalBlue = Color(red: 0.05, green: 0.27, blue: 0.48)
-    static let veryLow = ConstantsAppColors.urgent
-    static let low = ConstantsAppColors.statisticsLow
-    static let target = ConstantsAppColors.statisticsInRange
-    static let high = ConstantsAppColors.statisticsHigh
-    static let veryHigh = ConstantsAppColors.urgent
+    // Literal print colours: the app's themed status colours must not change the PDF.
+    static let veryLow = Color.red
+    static let low = Color.red
+    static let target = Color.green
+    static let high = Color.yellow
+    static let veryHigh = Color.red
     static let agpOuterBand = Color(red: 0.72, green: 0.76, blue: 0.82).opacity(0.46)
     static let agpInnerBand = Color(red: 0.25, green: 0.50, blue: 0.74).opacity(0.42)
     static let agpOuterLine = Color(red: 0.50, green: 0.57, blue: 0.66)

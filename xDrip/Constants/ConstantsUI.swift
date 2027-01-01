@@ -5,17 +5,17 @@ enum ConstantsUI {
     // MARK: - SwiftUI Colors
 
     /// color for section headers
-    static let sectionHeaderColor = Color(white: 0.67)
+    static let sectionHeaderColor = ThemeColor.ink.opacity(0.67)
 
     /// color for section header icons in SwiftUI settings views
     static let settingsSectionHeaderIconColor = Color(red: 0.30, green: 0.55, blue: 0.75)
     
     /// List background color
-    static let listBackGroundColor = Color.black
+    static let listBackGroundColor = ThemeColor.background
 
     /// Background color for active rows in SwiftUI grouped lists.
-    static let activeRowBackgroundColor = Color.green.opacity(0.24)
-    static let connectingRowBackgroundColor = Color.yellow.opacity(0.20)
+    static let activeRowBackgroundColor = ThemeColor.normal.opacity(0.24)
+    static let connectingRowBackgroundColor = ThemeColor.warning.opacity(0.20)
 
     /// Insets for the Bluetooth peripheral status banner row.
     static let bluetoothPeripheralStatusBannerRowInsets = EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)
@@ -39,7 +39,7 @@ enum ConstantsUI {
     static let rowTitleColorFalse = Color(red: 0.45, green: 0.18, blue: 0.18)
 
     /// dark red tint used for warning-style SwiftUI sections
-    static let warningSectionBackgroundColor = Color(red: 0.20, green: 0.12, blue: 0.12)
+    static let warningSectionBackgroundColor = Color("themeWarningSection")
 
     // default grouped row background for informational Settings banners
     // secondarySystemGroupedBackground is unavailable in watchOS, but this constants
@@ -54,15 +54,15 @@ enum ConstantsUI {
     static let cautionIndicatorColor = Color(red: 1.00, green: 0.68, blue: 0.08)
 
     /// common warning triangle color used inside warning/caution Settings banners
-    static let warningBannerIndicatorColor = Color.yellow
+    static let warningBannerIndicatorColor = ThemeColor.warning
 
     /// dark yellow-orange tint used for caution-style SwiftUI sections
-    static let cautionSectionBackgroundColor = Color(red: 0.24, green: 0.18, blue: 0.05)
+    static let cautionSectionBackgroundColor = Color("themeCautionSection")
     
-    static let plusButtonColor = Color.yellow
+    static let plusButtonColor = Color("themeAction")
     
     /// color for section titles in grouped settings lists
-    static let tableViewHeaderTextColor = Color(white: 0.67)
+    static let tableViewHeaderTextColor = ThemeColor.ink.opacity(0.67)
 
     /// color used for disclosure indicators in settings lists
     static let disclosureIndicatorColor = Color.gray

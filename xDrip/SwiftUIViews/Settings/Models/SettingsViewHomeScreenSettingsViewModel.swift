@@ -476,7 +476,7 @@ class SettingsViewHomeScreenSettingsViewModel: NSObject, SettingsViewModelProtoc
             return .red
 
         case .highMarkValue, .lowMarkValue:
-            return .yellow
+            return ConstantsAppColors.warning
 
         case .targetMarkValue:
             return .green

@@ -41,10 +41,21 @@ them within 24 hours before or after an eligible treatment. The window is define
 Visibility is separate from calculation: before a treatment its contribution is zero,
 and exhausted treatments also show zero. Only treatments at or before the selected
 time contribute to amounts. Future, deleted and invalid amounts do not contribute. IOB includes
-boluses only, excluding all basal types. Manual entries and imports from the active
-therapy source use the existing record identities. Matching time/amount is not a
+boluses only, excluding all basal types (see [With the experimental insulins](#with-the-experimental-insulins)
+for the one exception). Manual entries and imports from the active therapy source use
+the existing record identities. Matching time/amount is not a
 deduplication rule. No calculated values are exported as AID status or included in
 clinical analytics.
+
+## With the experimental insulins
+
+With **Show insulin activity on the chart** on (**Experimental features → Treatments and devices → Insulins**),
+local IOB does not come from the model below. It is what the insulin curves leave of each logged dose
+(`ExperimentalDoseCalculator.insulinOnBoard`), the number of the Home IOB capsule. A dose uses the curve of
+the insulin its notes name, else of the default bolus or basal insulin. Rapid insulins, NPH and regular insulin
+count; long-acting basal insulin does not, so basal injections are read too. Home, the Apple Watch, Live
+Activity, the glucose notification, Outbound API `{iob}` and the chart series all take it from
+`TherapyMetricsManager`. COB and the values of a pump, AID system or main phone do not change.
 
 ## Models
 

@@ -368,7 +368,8 @@ final class AlarmSpeaker: NSObject, AlarmSpeaking, AVSpeechSynthesizerDelegate {
     /// A voice that never reports back must not keep the readings silent.
     private static let longestAnnouncement: TimeInterval = 15
 
-    private let synthesizer = AVSpeechSynthesizer()
+    /// Only used on the main thread (`announce` and `cancel` hop to it).
+    private nonisolated(unsafe) let synthesizer = AVSpeechSynthesizer()
     private var kind: AlertKind?
     private var utterance: AVSpeechUtterance?
     private var planned: DispatchWorkItem?

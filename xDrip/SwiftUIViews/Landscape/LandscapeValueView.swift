@@ -61,9 +61,8 @@ struct LandscapeValueView: View {
             .padding(.horizontal, Layout.horizontalPadding)
             .padding(.vertical, Layout.verticalPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black)
+            .background(ConstantsAppColors.background)
         }
-        .colorScheme(.dark)
     }
 
     private var glucoseView: some View {

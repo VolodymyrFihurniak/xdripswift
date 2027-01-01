@@ -24,6 +24,7 @@ struct NotificationView: View {
     var bgUnitString: String?
     var bgValueInMgDl: Double?
     var bgReadingDate: Date?
+    var experimentalGlucoseLine = false
     
     var body: some View {
         ZStack {
@@ -64,9 +65,12 @@ struct NotificationView: View {
                 .padding(12)
                 
                 GlucoseChartView(glucoseChartType: .notificationExpanded, bgReadingValues: bgReadingValues, bgReadingDates: bgReadingDates, isMgDl: isMgDl ?? true, urgentLowLimitInMgDl: urgentLowLimitInMgDl ?? 60, lowLimitInMgDl: lowLimitInMgDl ?? 70, highLimitInMgDl: highLimitInMgDl ?? 180, urgentHighLimitInMgDl: urgentHighLimitInMgDl ?? 250, liveActivityType: nil, hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: nil, overrideChartWidth: nil, highContrast: nil)
+                    .experimentalPlots(.styleOnly(drawsGlucoseAsLine: experimentalGlucoseLine))
             }
             .background(ConstantsAlerts.notificationBackgroundColor)
         }
+        // The notification is black, so it keeps the dark theme's colours.
+        .environment(\.colorScheme, .dark)
     }
     
     func alertTitleColor() -> Color {

@@ -22,6 +22,8 @@ struct RootHomeView: View {
         static let bottomRowSpacing: CGFloat = 3
         static let screenHorizontalMargin: CGFloat = 12
         static let glucoseStatusRowHeight: CGFloat = 120
+        static let phoneSectionSpacing: CGFloat = 10
+        static let originalGlucosePeekDuration: TimeInterval = 10
         static let nightLockReadoutHeightWidthRatio: CGFloat = 0.50
         static let ipadPortraitNightLockMaximumReadoutWidth: CGFloat = 545
         static let ipadPortraitNightLockReadoutWidthHeightFraction: CGFloat = 0.44
@@ -84,6 +86,8 @@ struct RootHomeView: View {
     // Glucy's quick log button on the chart (Experimental > Chart and Home), on by default.
     @AppStorage("experimentalHomeQuickLogEnabled") private var showsQuickLogButton = true
     @State private var isAddingTreatment = false
+    /// Where the forecast drawn on the phone's chart ends, for the glucose row.
+    @State private var forecastEnd: GlucoseChartExperimentalPlots.PredictionPoint?
     @AppStorage(UserDefaults.KeysCharts.chartWidthInHours.rawValue) private var chartWidthInHours = ConstantsGlucoseChart.defaultChartWidthInHours
     @AppStorage("showTherapySummary") private var showTherapySummary = UserDefaults.standard.showTherapySummary
     @AppStorage(UserDefaults.Key.miniChartHoursToShow.rawValue) private var miniChartHoursToShow = ConstantsGlucoseChart.miniChartHoursToShow1
@@ -227,7 +231,6 @@ struct RootHomeView: View {
             rootContent()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .colorScheme(.dark)
         .onAppear {
             chartsPaused = scenePhase == .background
             scrollCoordinator.resetToNow()
@@ -489,36 +492,83 @@ struct RootHomeView: View {
         .animation(.easeOut(duration: 0.22), value: sensorHealthIssueManager.visibleIssue?.id)
     }
 
-    /// The original iPhone hierarchy remains isolated here so the tablet composition cannot alter
-    /// phone sizing, ordering, or gesture behaviour.
+    /// The iPhone's Home: a header of pills and buttons, the glucose row, the chart from edge to edge, the overview
+    /// and the statistics card. It stays apart from the tablet's composition and from the night layouts.
     private func phoneContent() -> some View {
         // Resolve once so an asynchronous cache completion cannot disagree with row contents.
         let loop = loopDisplayState
-        return VStack(spacing: Layout.sectionSpacing) {
-            homeHeader
+        return VStack(spacing: Layout.phoneSectionSpacing) {
+            phoneHeader
+            sensorHealthBanner
+            phoneGlucoseRow
 
-            VStack(spacing: Layout.rowSpacing) {
-                glucoseStatusRow
+            if showsTherapyRow(loop) {
+                RootHomeLoopView(state: statusOnly(loop), actions: actions)
+            }
 
-                if showsTherapyRow(loop) {
-                    RootHomeLoopView(state: loop, actions: actions)
-                }
-
-                expandableMainChart(showsExpansionButton: false)
+            configuredMainChart(chartState: visibleChartState, showsTreatments: showTreatments, usesHomeStyle: true)
+                // Out of the screen's margins: the chart uses the whole width.
+                .padding(.horizontal, -Layout.screenHorizontalMargin)
                 .frame(maxHeight: .infinity)
                 .layoutPriority(1)
 
-                if state.visibility.showsMiniChart {
-                    miniChart
-                }
-
-                lowerStatusContent()
+            if state.visibility.showsMiniChart {
+                miniChart(usesHomeStyle: true)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
+
+            phoneLowerContent
         }
         .padding(.horizontal, Layout.screenHorizontalMargin)
+        .padding(.bottom, Layout.phoneSectionSpacing)
         .frame(maxHeight: .infinity, alignment: .top)
         .animation(.easeOut(duration: 0.22), value: sensorHealthIssueManager.visibleIssue?.id)
+    }
+
+    private var phoneHeader: some View {
+        RootHomePhoneHeaderView(
+            state: state,
+            actions: actions,
+            goToDate: showsDateJumpButton ? { chooseChartDate() } : nil,
+            addTreatment: showsQuickLogButton ? { isAddingTreatment = true } : nil,
+            peekAtOriginalGlucose: peekAtOriginalGlucose
+        )
+    }
+
+    /// A pump's panel needs the width beside the value, so that row stays as it was.
+    @ViewBuilder private var phoneGlucoseRow: some View {
+        if showsPumpPanel {
+            glucoseStatusRow
+        } else {
+            RootHomePhoneGlucoseView(state: glucoseDisplayState, forecastText: forecastText)
+        }
+    }
+
+    /// The end of the drawn forecast in words, while the reading beside it is the present one.
+    private var forecastText: String? {
+        guard let forecastEnd, state.glucose.isFresh, scrollCoordinator.isShowingCurrentTimeRange else { return nil }
+        let value = forecastEnd.mgDl.mgDlToMmolAndToString(mgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
+        let time = forecastEnd.date.toStringInUserLocale(timeStyle: .short, dateStyle: .none)
+        return String(format: Texts_HomeView.forecastAt, value, time)
+    }
+
+    @ViewBuilder private var phoneLowerContent: some View {
+        if state.visibility.showsStatistics {
+            RootHomeStatisticsCard(
+                state: state.statistics,
+                statisticsDays: state.controls.statisticsDays,
+                statisticsDaysChanged: actions.statisticsDaysChanged,
+                action: actions.cycleStatisticsType
+            )
+        }
+
+        if state.showsPhoneDataSourceRow {
+            RootHomeDataSourceView(
+                state: state.dataSource,
+                sensorState: state.sensor,
+                sensorNoiseState: state.sensorNoise,
+                action: actions.hideFollowerUrl
+            )
+        }
     }
 
     /// The iPad Home screen is a vertical clinical dashboard in every orientation. Rotation only
@@ -685,7 +735,7 @@ struct RootHomeView: View {
             glucoseStatusRow(spacing: pumpGlucoseSpacing)
 
             if showsTherapyRow(loop) {
-                RootHomeLoopView(state: loop, actions: actions)
+                RootHomeLoopView(state: statusOnly(loop), actions: actions)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -723,6 +773,10 @@ struct RootHomeView: View {
             endOriginalGlucosePeek: endOriginalGlucosePeek
         )
 
+        sensorHealthBanner
+    }
+
+    @ViewBuilder private var sensorHealthBanner: some View {
         if let issue = sensorHealthIssueManager.visibleIssue {
             SensorHealthBannerView(
                 issue: issue,
@@ -782,12 +836,18 @@ struct RootHomeView: View {
 
     private func configuredMainChart(
         chartState: GlucoseChartState,
-        showsTreatments: Bool
+        showsTreatments: Bool,
+        usesHomeStyle: Bool = false
     ) -> some View {
         RootHomeMainChartView(
             selectedRange: $selectedRange,
             showsTreatments: showsTreatments,
             allowsTherapyCharts: !state.isScreenLocked,
+            nowTherapy: showsTreatments && !state.usesScreenLockNightLayout ? nowTherapy : nil,
+            usesHomeStyle: usesHomeStyle,
+            forecastEndChanged: { end in
+                if usesHomeStyle { forecastEnd = end }
+            },
             chartState: chartState,
             isLoading: isLoadingChart,
             scrollCoordinator: scrollCoordinator,
@@ -832,11 +892,8 @@ struct RootHomeView: View {
                         }
                     }
                     if showsDateJumpButton {
-                        chartCornerButton("calendar", label: ExperimentalTexts.text("chartDateJump.title", "Go to date")) {
-                            oldestReadingDate = BgReadingsAccessor(coreDataManager: coreDataManager)
-                                .getBgReadingsOldestFirst(after: .distantPast, through: Date(), limit: 1).first?.timeStamp ?? Date()
-                            isChoosingChartDate = true
-                        }
+                        chartCornerButton("calendar", label: ExperimentalTexts.text("chartDateJump.title", "Go to date"),
+                                          action: chooseChartDate)
                     }
                 }
                 .padding(.top, 8)
@@ -858,6 +915,12 @@ struct RootHomeView: View {
         .accessibilityLabel(label)
     }
 
+    private func chooseChartDate() {
+        oldestReadingDate = BgReadingsAccessor(coreDataManager: coreDataManager)
+            .getBgReadingsOldestFirst(after: .distantPast, through: Date(), limit: 1).first?.timeStamp ?? Date()
+        isChoosingChartDate = true
+    }
+
     /// Shows the middle of the chosen day, as a double-tap shows now again.
     private func jumpChart(to day: Date) {
         scrollCoordinator.jump(to: day)
@@ -867,6 +930,10 @@ struct RootHomeView: View {
     }
 
     private var miniChart: some View {
+        miniChart(usesHomeStyle: false)
+    }
+
+    private func miniChart(usesHomeStyle: Bool) -> some View {
         RootHomeMiniChartView(
             miniChartHoursToShow: miniChartHoursToShowForChart,
             chartState: miniChartState,
@@ -875,7 +942,8 @@ struct RootHomeView: View {
             finishChartScroll: {
                 requestChartState(forceReset: false, showsLoading: false)
             },
-            cycleMiniChartHoursToShow: cycleMiniChartHoursToShow
+            cycleMiniChartHoursToShow: cycleMiniChartHoursToShow,
+            usesHomeStyle: usesHomeStyle
         )
     }
 
@@ -931,41 +999,6 @@ struct RootHomeView: View {
                     }
                 }
         }
-        .colorScheme(.dark)
-    }
-
-    @ViewBuilder private func lowerStatusContent() -> some View {
-        VStack(spacing: Layout.bottomRowSpacing) {
-            if state.visibility.showsStatistics {
-                RootHomeStatisticsView(
-                    state: state.statistics,
-                    statisticsDays: state.controls.statisticsDays,
-                    statisticsDaysChanged: actions.statisticsDaysChanged,
-                    action: actions.cycleStatisticsType
-                )
-            }
-
-            if state.visibility.showsClock {
-                RootHomeClockView(text: state.controls.clockText)
-            }
-
-            if state.visibility.showsSensor || state.visibility.showsDataSource {
-                VStack(spacing: 0) {
-                    if state.visibility.showsSensor {
-                        RootHomeSensorLifetimeView(state: state.sensor)
-                    }
-
-                    if state.visibility.showsDataSource {
-                        RootHomeDataSourceView(
-                            state: state.dataSource,
-                            sensorState: state.sensor,
-                            sensorNoiseState: state.sensorNoise,
-                            action: actions.hideFollowerUrl
-                        )
-                    }
-                }
-            }
-        }
     }
 
     // MARK: - Derived State
@@ -1013,7 +1046,10 @@ struct RootHomeView: View {
             minutesColor: ConstantsAppColors.urgent,
             deltaText: "",
             deltaUnitText: "",
-            deltaColor: ConstantsAppColors.primaryText
+            deltaColor: ConstantsAppColors.primaryText,
+            numberText: valueInUserUnit.bgValueToString(mgDl: isMgDl),
+            statusText: Self.pannedReadingDateFormatter.string(from: pannedReading.date),
+            statusColor: ConstantsAppColors.urgent
         )
     }
 
@@ -1052,8 +1088,23 @@ struct RootHomeView: View {
         showTreatments && showTherapySummary && state.visibility.showsPump
     }
 
+    /// The row above the chart is left for the pump or AID status only: IOB and COB are capsules on the chart.
     private func showsTherapyRow(_ loop: RootHomeLoopState) -> Bool {
-        showTreatments && showTherapySummary && !state.usesScreenLockNightLayout && (loop.showsIOB || loop.showsCOB || loop.showsAIDStatus)
+        showTreatments && showTherapySummary && !state.usesScreenLockNightLayout && loop.showsAIDStatus
+    }
+
+    private func statusOnly(_ loop: RootHomeLoopState) -> RootHomeLoopState {
+        var loop = loop
+        loop.showsIOB = false
+        loop.showsCOB = false
+        return loop
+    }
+
+    /// IOB and COB for the capsules at "now" on the main chart.
+    private var nowTherapy: RootHomeNowTherapy {
+        RootHomeNowTherapy(loop: loopDisplayState,
+                           referenceDate: scrollCoordinator.isShowingCurrentTimeRange ? nil : historicalReferenceDate,
+                           showsSummary: showTherapySummary, showAIDStatus: actions.showAIDStatus)
     }
 
     private var loopDisplayState: RootHomeLoopState {
@@ -1323,6 +1374,16 @@ struct RootHomeView: View {
         guard state.controls.postProcessingEnabled, !showOriginalBGReadingsOnly else { return }
 
         showOriginalBGReadingsOnly = true
+    }
+
+    /// The menu's version of holding the adjustment icon: the original readings show for a few seconds.
+    private func peekAtOriginalGlucose() {
+        guard state.controls.postProcessingEnabled, !showOriginalBGReadingsOnly else { return }
+
+        beginOriginalGlucosePeek()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Layout.originalGlucosePeekDuration) {
+            endOriginalGlucosePeek()
+        }
     }
 
     private func endOriginalGlucosePeek() {

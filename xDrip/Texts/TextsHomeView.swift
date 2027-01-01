@@ -1228,5 +1228,110 @@ enum Texts_HomeView {
     static let showTreatments: String = {
         return NSLocalizedString("showTreatments", tableName: filename, bundle: Bundle.main, value: "Show Treatments", comment: "show the treatments on the chart")
     }()
-    
+
+    // MARK: Phone Home screen
+
+    static let justNow: String = {
+        return NSLocalizedString("home_justNow", tableName: filename, bundle: Bundle.main, value: "just now", comment: "Home, age of a reading under one minute old")
+    }()
+
+    static let minutesAgo: String = {
+        return NSLocalizedString("home_minutesAgo", tableName: filename, bundle: Bundle.main, value: "%ld min ago", comment: "Home, age of the newest reading in minutes")
+    }()
+
+    static let rangeInRange: String = {
+        return NSLocalizedString("home_rangeInRange", tableName: filename, bundle: Bundle.main, value: "In range", comment: "Home, beside the glucose value")
+    }()
+
+    static let rangeHigh: String = {
+        return NSLocalizedString("home_rangeHigh", tableName: filename, bundle: Bundle.main, value: "High", comment: "Home, beside the glucose value above the high limit")
+    }()
+
+    static let rangeLow: String = {
+        return NSLocalizedString("home_rangeLow", tableName: filename, bundle: Bundle.main, value: "Low", comment: "Home, beside the glucose value below the low limit")
+    }()
+
+    static let rangeVeryHigh: String = {
+        return NSLocalizedString("home_rangeVeryHigh", tableName: filename, bundle: Bundle.main, value: "Very high", comment: "Home, beside the glucose value above the urgent high limit")
+    }()
+
+    static let rangeVeryLow: String = {
+        return NSLocalizedString("home_rangeVeryLow", tableName: filename, bundle: Bundle.main, value: "Very low", comment: "Home, beside the glucose value below the urgent low limit")
+    }()
+
+    static let noReadings: String = {
+        return NSLocalizedString("home_noReadings", tableName: filename, bundle: Bundle.main, value: "No readings", comment: "Home, beside --- while there is no reading")
+    }()
+
+    static let noFreshReadings: String = {
+        return NSLocalizedString("home_noFreshReadings", tableName: filename, bundle: Bundle.main, value: "No new readings", comment: "Home, beside a value that is no longer current")
+    }()
+
+    static let forecastAt: String = {
+        return NSLocalizedString("home_forecastAt", tableName: filename, bundle: Bundle.main, value: "forecast %1$@ at %2$@", comment: "Home, the glucose forecast and its time, e.g. forecast 4.8 at 22:05")
+    }()
+
+    static let timeLeft: String = {
+        return NSLocalizedString("home_timeLeft", tableName: filename, bundle: Bundle.main, value: "%@ left", comment: "Home, how long the sensor still lasts, e.g. 22 days left")
+    }()
+
+    static let sensorTimeOver: String = {
+        return NSLocalizedString("home_sensorTimeOver", tableName: filename, bundle: Bundle.main, value: "time is over", comment: "Home, the sensor is past its lifetime")
+    }()
+
+    static let alarms: String = {
+        return NSLocalizedString("home_alarms", tableName: filename, bundle: Bundle.main, value: "Alarms", comment: "Home, title of the alarm button")
+    }()
+
+    static let alarmsNotSnoozed: String = {
+        return NSLocalizedString("home_alarmsNotSnoozed", tableName: filename, bundle: Bundle.main, value: "none snoozed", comment: "Home, under Alarms while no alarm is snoozed")
+    }()
+
+    static let alarmsSomeSnoozed: String = {
+        return NSLocalizedString("home_alarmsSomeSnoozed", tableName: filename, bundle: Bundle.main, value: "some snoozed", comment: "Home, under Alarms while some alarms are snoozed")
+    }()
+
+    static let alarmsAllSnoozed: String = {
+        return NSLocalizedString("home_alarmsAllSnoozed", tableName: filename, bundle: Bundle.main, value: "all snoozed", comment: "Home, under Alarms while every alarm is snoozed")
+    }()
+
+    static let moreMenu: String = {
+        return NSLocalizedString("home_moreMenu", tableName: filename, bundle: Bundle.main, value: "More", comment: "Home, accessibility label of the button with the remaining actions")
+    }()
+
+    static let showOriginalGlucose: String = {
+        return NSLocalizedString("home_showOriginalGlucose", tableName: filename, bundle: Bundle.main, value: "Show original for 10 s", comment: "Home menu, shows the readings without adjustment and smoothing for ten seconds")
+    }()
+
+    static let nightScreen: String = {
+        return NSLocalizedString("home_nightScreen", tableName: filename, bundle: Bundle.main, value: "Night screen", comment: "Home menu, turns on the large clock layout that keeps the screen on")
+    }()
+
+    static let keepScreenOn: String = {
+        return NSLocalizedString("home_keepScreenOn", tableName: filename, bundle: Bundle.main, value: "Keep the screen on", comment: "Home menu, keeps the screen on without the night layout")
+    }()
+
+    static let littleData: String = {
+        return NSLocalizedString("home_littleData", tableName: filename, bundle: Bundle.main, value: "little data: %@", comment: "Home statistics, how much data there is, e.g. little data: 1 hr")
+    }()
+
+    static let captionInRange: String = {
+        return NSLocalizedString("home_captionInRange", tableName: filename, bundle: Bundle.main, value: "in range", comment: "Home statistics, caption under the share of time in range")
+    }()
+
+    static let captionHigh: String = {
+        return NSLocalizedString("home_captionHigh", tableName: filename, bundle: Bundle.main, value: "high", comment: "Home statistics, caption under the share of time above range")
+    }()
+
+    static let captionLow: String = {
+        return NSLocalizedString("home_captionLow", tableName: filename, bundle: Bundle.main, value: "low", comment: "Home statistics, caption under the share of time below range")
+    }()
+
+    static let captionAverage: String = {
+        return NSLocalizedString("home_captionAverage", tableName: filename, bundle: Bundle.main, value: "average", comment: "Home statistics, caption under the average glucose")
+    }()
+
+    static let captionVariation: String = {
+        return NSLocalizedString("home_captionVariation", tableName: filename, bundle: Bundle.main, value: "variation", comment: "Home statistics, caption under the coefficient of variation")
+    }()
 }

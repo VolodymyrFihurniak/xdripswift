@@ -130,7 +130,7 @@ struct BgReadingsView: View {
                                             .foregroundColor(.secondary)
                                     }
                                 }
-                                .foregroundColor(.white)
+                                .foregroundColor(Color(.colorPrimary))
                             }
                             .onAppear {
                                 if let index = filteredBgReadings.firstIndex(of: bgReading), index >= scrollToTopButtonThresholdIndex {
@@ -161,7 +161,7 @@ struct BgReadingsView: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.title3.weight(.bold))
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(ConstantsAppColors.toolbarAction)
                             .frame(width: 48, height: 48)
                             .background(Color(.secondarySystemGroupedBackground), in: Circle())
                     }
@@ -210,7 +210,6 @@ struct BgReadingsView: View {
             }
         }
         .environment(\.editMode, $editMode)
-        .colorScheme(.dark)
         .onAppear() {
             initializeView()
         }

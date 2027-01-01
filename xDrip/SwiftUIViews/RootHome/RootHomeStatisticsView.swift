@@ -233,3 +233,176 @@ struct RootHomePieSlice: Shape {
         return path
     }
 }
+
+// MARK: - Phone card
+
+/// The phone's statistics card: the period, a bar of the time below, in and above range, and five numbers. GMI shows
+/// only when there is enough data for it. The iPad keeps `RootHomeStatisticsView`.
+struct RootHomeStatisticsCard: View {
+    let state: RootHomeStatisticsState
+    let statisticsDays: Int
+    let statisticsDaysChanged: (Int) -> Void
+    let action: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            header
+            RootHomeRangeBar(low: state.lowPercentage, inRange: state.inRangePercentage, high: state.highPercentage)
+            metrics
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(ConstantsAppColors.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: action)
+        .transaction { transaction in
+            // New numbers replace the old ones at once, as in the iPad's view.
+            transaction.animation = nil
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            periodMenu
+            if state.showsActivityIndicator {
+                ProgressView()
+                    .controlSize(.mini)
+            } else if let easterEgg = state.easterEgg {
+                Text(easterEgg.rawValue)
+                    .font(.system(size: 14))
+                    .accessibilityHidden(true)
+            }
+            Spacer(minLength: 8)
+            note
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .frame(height: 18)
+    }
+
+    private var periodMenu: some View {
+        Menu {
+            Picker(Texts_SettingsView.labelDaysToUseStatisticsTitle,
+                   selection: Binding(get: { statisticsDays }, set: statisticsDaysChanged)) {
+                ForEach(RootHomeStatisticsPeriod.options, id: \.self) { days in
+                    Text(RootHomeStatisticsPeriod.title(for: days))
+                        .tag(days)
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(RootHomeStatisticsPeriod.title(for: statisticsDays))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(ConstantsAppColors.primaryText)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Texts_SettingsView.labelDaysToUseStatisticsTitle)
+        .accessibilityValue(RootHomeStatisticsPeriod.title(for: statisticsDays))
+    }
+
+    /// Too little data is said first. Otherwise the limits behind the percentages, and GMI where it means something.
+    @ViewBuilder private var note: some View {
+        if let littleDataText = state.littleDataText {
+            Text(littleDataText)
+                .font(.system(size: 12))
+                .foregroundStyle(ConstantsAppColors.caution)
+        } else if state.hasData {
+            Text(state.showsGMI ? state.gmi.title + " " + state.gmi.value + " · " + state.limitsText : state.limitsText)
+                .font(.system(size: 12))
+                .foregroundStyle(ConstantsAppColors.secondaryText)
+                .monospacedDigit()
+        }
+    }
+
+    private var metrics: some View {
+        HStack(alignment: .top, spacing: 4) {
+            metric(state.inRange, caption: inRangeCaption)
+            metric(state.high, caption: Texts_HomeView.captionHigh)
+            metric(state.low, caption: Texts_HomeView.captionLow)
+            metric(state.average, caption: Texts_HomeView.captionAverage, dropsUnit: true)
+            metric(state.cv, caption: Texts_HomeView.captionVariation)
+        }
+    }
+
+    /// A double tap cycles the range type; the tight and the own range are named so that they are not mistaken for it.
+    private var inRangeCaption: String {
+        state.inRange.title == TimeInRangeType.standardRange.title ? Texts_HomeView.captionInRange : state.inRange.title
+    }
+
+    private func metric(_ metric: RootHomeMetricState, caption: String, dropsUnit: Bool = false) -> some View {
+        let number = dropsUnit ? String(metric.value.prefix { $0 != " " }) : metric.value
+        // A share of nothing stays in the plain colour.
+        let isZero = number == "0%"
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(state.hasData ? number : "-")
+                .font(.system(size: 16.5, weight: .semibold))
+                .foregroundStyle(state.hasData && !isZero ? metric.valueColor : ConstantsAppColors.primaryText)
+                .monospacedDigit()
+            Text(caption)
+                .font(.system(size: 11))
+                .foregroundStyle(ConstantsAppColors.secondaryText)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.65)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The time below, in and above range as one bar of up to three parts.
+struct RootHomeRangeBar: View {
+    let low: Double
+    let inRange: Double
+    let high: Double
+
+    static let height: CGFloat = 12
+    static let gap: CGFloat = 4
+    /// A share too small to see still gets this much of the bar.
+    static let minimumPart: CGFloat = 5
+
+    var body: some View {
+        GeometryReader { geometry in
+            let widths = Self.widths(shares: [low, inRange, high], total: geometry.size.width)
+            HStack(spacing: Self.gap) {
+                part(widths[0], ConstantsAppColors.statisticsLow)
+                part(widths[1], ConstantsAppColors.statisticsInRange)
+                part(widths[2], ConstantsAppColors.statisticsHigh)
+            }
+        }
+        .frame(height: Self.height)
+        .background {
+            if low + inRange + high <= 0 {
+                Capsule().fill(ConstantsAppColors.secondCard)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func part(_ width: CGFloat, _ color: Color) -> some View {
+        if width > 0 {
+            Capsule()
+                .fill(color)
+                .frame(width: width)
+        }
+    }
+
+    /// The parts' widths, with the gaps between them taken off first. A part of zero is left out.
+    static func widths(shares: [Double], total: CGFloat) -> [CGFloat] {
+        let shown = shares.map { $0.isFinite && $0 > 0 ? $0 : 0 }
+        let sum = shown.reduce(0, +)
+        let count = shown.filter { $0 > 0 }.count
+        let room = total - gap * CGFloat(max(count - 1, 0))
+        guard sum > 0, room > 0 else { return shares.map { _ in 0 } }
+        var widths = shown.map { $0 > 0 ? max(room * CGFloat($0 / sum), minimumPart) : 0 }
+        // What the smallest parts were given comes off the largest.
+        let excess = widths.reduce(0, +) - room
+        if excess > 0, let largest = widths.indices.max(by: { widths[$0] < widths[$1] }) {
+            widths[largest] = max(widths[largest] - excess, 0)
+        }
+        return widths
+    }
+}

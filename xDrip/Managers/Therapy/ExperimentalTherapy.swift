@@ -27,6 +27,14 @@ enum ExperimentalGlucoseChartStyle: Int, CaseIterable {
     case line = 1
 }
 
+extension GlucoseChartExperimentalPlots {
+    /// The chosen chart style alone, for app charts with no forecast or insulin layers: the Home
+    /// mini chart, the Statistics day chart, the alarm screen, the alarm thumbnail and Siri's chart.
+    static func styleOnly(_ style: ExperimentalGlucoseChartStyle) -> GlucoseChartExperimentalPlots {
+        styleOnly(drawsGlucoseAsLine: style == .line)
+    }
+}
+
 /// When power saving applies: never, always (except while charging), or automatically while iOS Low
 /// Power Mode is on or the battery is low.
 enum ExperimentalPowerSavingMode: Int, CaseIterable {
@@ -1393,6 +1401,23 @@ extension TherapyMetricsManager {
     }
 }
 
+// MARK: - Adaptive Status widget
+
+extension AdaptiveActiveInsulin {
+    /// Insulin on board from each insulin's own curve, the number the chart's active insulin card shows
+    /// (rapid insulins only). Nil hides the tile: nothing is on board and no such dose was logged in the
+    /// last day.
+    init?(curveTreatments treatments: [ExperimentalTreatment], model: ExperimentalPredictionModel, at date: Date) {
+        let onBoard = ExperimentalDoseCalculator.insulinOnBoard(treatments: treatments, model: model, at: date)
+        let hasRecentDose = treatments.contains {
+            $0.date <= date && date.timeIntervalSince($0.date) <= TherapyModelSettings.visibilityInterval && $0.amount > 0
+                && $0.insulin(bolusDefault: model.bolusInsulin, basalDefault: model.basalInsulin)?.countsTowardPrediction == true
+        }
+        guard onBoard > 0 || hasRecentDose else { return nil }
+        units = Self.shown(onBoard)
+    }
+}
+
 // MARK: - Predicted low alert
 
 /// The experimental alert that warns before the forecast reaches the low value.
@@ -2127,7 +2152,7 @@ struct PredictedLowEvidence {
             let end = points[endIndex]
             let baseline = points[0...endIndex].filter { end.date.timeIntervalSince($0.date) <= 6 * minute }
             guard baseline.count >= 2, let first = baseline.first, end.date.timeIntervalSince(first.date) >= 5 * minute - 30,
-                  let low = baseline.map { $0.mgDl }.min(), let high = baseline.map { $0.mgDl }.max(), high - low <= 6 else { continue }
+                  let low = baseline.map({ $0.mgDl }).min(), let high = baseline.map({ $0.mgDl }).max(), high - low <= 6 else { continue }
             let level = baseline.map { $0.mgDl }.sorted()[baseline.count / 2]
             // The earliest highest value after the baseline, so a falling edge cannot move the peak.
             var peakIndex = endIndex + 1
@@ -2147,7 +2172,7 @@ struct PredictedLowEvidence {
     /// mg/dL per minute over the last ten minutes of readings (least squares), nil with fewer than two.
     static func rate(readings: [(date: Date, mgDl: Double)], now: Date) -> Double? {
         let recent = readings.filter { $0.mgDl > 0 && $0.date <= now && now.timeIntervalSince($0.date) <= 10.5 * 60 }
-        guard recent.count >= 2, let origin = recent.map { $0.date }.min() else { return nil }
+        guard recent.count >= 2, let origin = recent.map({ $0.date }).min() else { return nil }
         let xs = recent.map { $0.date.timeIntervalSince(origin) / 60 }
         let ys = recent.map { $0.mgDl }
         let meanX = xs.reduce(0, +) / Double(xs.count), meanY = ys.reduce(0, +) / Double(ys.count)
@@ -3461,7 +3486,8 @@ enum ExperimentalChartInputs {
     }
 
     static func plots(chartState: GlucoseChartState, dataStart: Date, dataEnd: Date, showsInsulin: Bool,
-                      defaults: UserDefaults = .standard, now: Date = Date()) async -> GlucoseChartExperimentalPlots {
+                      computesOnBoard: Bool = false, defaults: UserDefaults = .standard,
+                      now: Date = Date()) async -> GlucoseChartExperimentalPlots {
         var plots = GlucoseChartExperimentalPlots()
         plots.drawsGlucoseAsLine = defaults.experimentalGlucoseChartStyle == .line
         if defaults.experimentalUncertaintyRibbonEnabled {
@@ -3486,14 +3512,16 @@ enum ExperimentalChartInputs {
         let atPresent = chartState.endDate.timeIntervalSince(now) > -ConstantsGlucoseChartSwiftUI.experimentalPredictionPresentTolerance
         let wantsPrediction = defaults.experimentalPredictionEnabled && atPresent
         let wantsInsulin = defaults.experimentalInsulinsEnabled && showsInsulin
+        // What is left of each insulin now, for the IOB capsule, with or without the curves.
+        let wantsOnBoard = defaults.experimentalInsulinsEnabled && (showsInsulin || computesOnBoard)
         let wantsHint = defaults.experimentalDoseHintsEnabled && showsInsulin && atPresent
         // A pump or AID system owns insulin on board: the logged treatments would not be the whole story.
         let wantsUncovered = defaults.experimentalUncoveredInsulinWarning && showsInsulin && atPresent
             && defaults.dataFlowPolicy.externalIOBSource == nil
-        guard wantsPrediction || wantsInsulin || wantsHint || wantsUncovered else { return plots }
+        guard wantsPrediction || wantsOnBoard || wantsHint || wantsUncovered else { return plots }
 
         let futureEnd = now.addingTimeInterval(TimeInterval(model.horizonMinutes * 60))
-        let lookBack = max(ExperimentalPredictionModel.lookBack, wantsInsulin ? insulinLookBack(basal: model.basalInsulin) : 0)
+        let lookBack = max(ExperimentalPredictionModel.lookBack, wantsOnBoard ? insulinLookBack(basal: model.basalInsulin) : 0)
         let fetchStart = min(dataStart, now).addingTimeInterval(-lookBack)
         guard let treatments = await TherapyMetricsManager.shared.experimentalTreatments(from: fetchStart, to: max(dataEnd, futureEnd)) else { return plots }
 
@@ -3568,7 +3596,9 @@ enum ExperimentalChartInputs {
                     },
                     countsTowardIOB: layer.insulin.countsTowardPrediction)
             }
-            // What is left of every insulin now, whatever window the chart shows.
+        }
+        if wantsOnBoard {
+            // Whatever window the chart shows.
             plots.onBoardNow = InsulinActivityStack.onBoard(treatments: treatments, at: now, bolusDefault: model.bolusInsulin,
                                                             basalDefault: model.basalInsulin, bodyWeightKg: model.bodyWeightKg)
                 .map { onBoard($0) }

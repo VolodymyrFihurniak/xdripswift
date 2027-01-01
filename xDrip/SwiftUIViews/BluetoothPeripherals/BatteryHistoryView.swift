@@ -222,7 +222,6 @@ struct BatteryHistoryView: View {
         .onlineHelp(.batteryHistory)
         .scrollContentBackground(.hidden)
         .background(ConstantsUI.listBackGroundColor)
-        .colorScheme(.dark)
         .onAppear(perform: reload)
         .onReceive(NotificationCenter.default.publisher(for: .batteryHistoryDidChange)) { note in
             guard note.object as? NSManagedObjectID == peripheralObjectID else { return }
@@ -430,7 +429,7 @@ struct BatteryHistoryView: View {
             if let activePoint {
                 RuleMark(x: .value("Selected time", activePoint.observedAt))
                     .lineStyle(StrokeStyle(lineWidth: 1))
-                    .foregroundStyle(Color.white.opacity(0.65))
+                    .foregroundStyle(ThemeColor.ink.opacity(0.65))
 
                 if isPercentage, let percentage = activePoint.percentage {
                     PointMark(x: .value("Selected time", activePoint.observedAt), y: .value("Battery", percentage))

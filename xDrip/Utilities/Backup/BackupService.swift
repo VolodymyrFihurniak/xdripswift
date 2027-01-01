@@ -1357,6 +1357,8 @@ final class BackupService: @unchecked Sendable {
 
     static func isPortableSetting(_ key: String) -> Bool {
         !accountKeys.contains(key) && !excludedSettingKeys.contains(key)
+            // Appearance: where this phone was for sunrise and sunset, and a look tapped until the next change.
+            && !AppearanceStore.Key.excludedFromBackups.contains(key)
             // Both names can exist on upgraded installations.
             && !key.hasPrefix("directWatch")
             && !key.hasPrefix("g6Watch")

@@ -57,7 +57,7 @@ struct TransmitterReadSuccessView: View {
             } footer: {
                 HStack(spacing: 14) {
                     ReadSuccessLegendItem(color: .green, title: Texts_BluetoothPeripheralView.readSuccessLegendGood)
-                    ReadSuccessLegendItem(color: Color(.systemYellow), title: Texts_BluetoothPeripheralView.readSuccessLegendLow)
+                    ReadSuccessLegendItem(color: ConstantsAppColors.warning, title: Texts_BluetoothPeripheralView.readSuccessLegendLow)
                     ReadSuccessLegendItem(color: Color(.systemRed), title: Texts_BluetoothPeripheralView.readSuccessLegendPoor)
                     ReadSuccessLegendItem(color: Color(.systemGray), title: Texts_BluetoothPeripheralView.readSuccessLegendNoData)
                 }
@@ -71,7 +71,6 @@ struct TransmitterReadSuccessView: View {
         .navigationTitle(Texts_BluetoothPeripheralView.readSuccess)
         .navigationBarTitleDisplayMode(.large)
         .onlineHelp(.readSuccess)
-        .colorScheme(.dark)
     }
 
     private func color(for successPercentage: Double) -> Color {
@@ -81,7 +80,7 @@ struct TransmitterReadSuccessView: View {
         if successPercentage >= okSuccessPercentage {
             return .green
         } else if successPercentage >= warningSuccessPercentage {
-            return Color(.systemYellow)
+            return ConstantsAppColors.warning
         } else {
             return Color(.systemRed)
         }

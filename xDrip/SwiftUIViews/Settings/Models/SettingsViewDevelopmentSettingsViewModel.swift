@@ -83,7 +83,7 @@ class SettingsViewDevelopmentSettingsViewModel: NSObject, SettingsViewModelProto
         let sharing = UserDefaults.standard.loopShareSmoothedLatestReading
         return SettingsSection(
             footer: sharing ? Texts_SettingsView.loopShareSmoothedLatestReadingEnabledMessage : Texts_SettingsView.loopShareSmoothedLatestReadingDifferenceMessage,
-            footerIndicator: SettingsIndicator(color: sharing ? .yellow : .secondary, symbolName: sharing ? "exclamationmark.triangle.fill" : "info.circle"),
+            footerIndicator: SettingsIndicator(color: sharing ? ConstantsAppColors.warning : .secondary, symbolName: sharing ? "exclamationmark.triangle.fill" : "info.circle"),
             rows: rows
         )
     }

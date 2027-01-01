@@ -8,6 +8,33 @@
 
 import SwiftUI
 
+/// The theme's colours. On the iPhone they come from the shared asset catalog, where each has a light
+/// variant; widgets, the Live Activity and notifications force the dark one. The watch is always dark and
+/// keeps the system's own status colours, which differ a little from the iPhone's.
+enum ThemeColor {
+    /// White on the dark theme, dark grey on the light one: lines, labels and tints drawn over the background.
+    static let ink = Color("themeInk")
+    /// The background's own colour family: veils that fade something towards the background.
+    static let shade = Color("themeShade")
+    static let background = Color("themeBackground")
+    static let card = Color("themeCard")
+    static let secondCard = Color("themeSecondCard")
+    static let forecast = Color("themeForecast")
+    static let insulinOnBoard = Color("themeIOB")
+    static let carbsOnBoard = Color("themeCOB")
+#if os(watchOS)
+    static let normal = Color.green
+    static let warning = Color.yellow
+    static let caution = Color.orange
+    static let urgent = Color.red
+#else
+    static let normal = Color("themeNormal")
+    static let warning = Color("themeWarning")
+    static let caution = Color("themeCaution")
+    static let urgent = Color("themeUrgent")
+#endif
+}
+
 enum ConstantsGlucoseChartSwiftUI {
     
     // ------------------------------------------
@@ -39,11 +66,11 @@ enum ConstantsGlucoseChartSwiftUI {
     /// Share of the visible span added to the right of the main chart for the forecast.
     static let experimentalPredictionFutureShare: Double = 0.25
     static let experimentalPredictionMinimumFutureSpan: TimeInterval = 30 * 60
-    static let experimentalPredictionColor = Color(red: 0.55, green: 0.65, blue: 0.95).opacity(0.9)
+    static let experimentalPredictionColor = ThemeColor.forecast.opacity(0.9)
     /// JugglucoNG `UncertaintyBands.FILL_ALPHA` / `EDGE_ALPHA`.
     static let experimentalUncertaintyFillColor = Color.primary.opacity(0.13)
     /// Likely range around the forecast: the forecast's colour, faint.
-    static let experimentalPredictionRangeColor = Color(red: 0.55, green: 0.65, blue: 0.95).opacity(0.2)
+    static let experimentalPredictionRangeColor = ThemeColor.forecast.opacity(0.2)
     static let experimentalUncertaintyEdgeColor = Color.primary.opacity(0.26)
     static let experimentalGlucoseLineWidth: CGFloat = 2.5
     /// Widgets, Live Activity and the watch draw smaller charts.
@@ -74,7 +101,7 @@ enum ConstantsGlucoseChartSwiftUI {
     /// The cursor card names the measurements taken this close to the cursor.
     static let experimentalBloodPressureCursorWindow: TimeInterval = 5 * 60
     /// JugglucoNG's chart cursor: a thin vertical line and a ring on the reading it points at.
-    static let cursorLineColor = Color.white.opacity(0.55)
+    static let cursorLineColor = ThemeColor.ink.opacity(0.55)
     static let cursorLineWidth: CGFloat = 1.5
     static let cursorRingDiameter: CGFloat = 13
 
@@ -89,19 +116,29 @@ enum ConstantsGlucoseChartSwiftUI {
     static let workoutBarLabelShare: Double = 0.09
 
     /// Dashed lines where a sensor started or the infusion site changed, with an icon under the workout bars.
-    static let eventLineColor = Color.yellow.opacity(0.55)
+    static let eventLineColor = ThemeColor.warning.opacity(0.55)
     static let eventLineWidth: CGFloat = 1
     static let eventLineDash: [CGFloat] = [2, 3]
-    static let eventIconColor = Color.yellow
+    static let eventIconColor = ThemeColor.warning
     static let eventIconSize: CGFloat = 11
     static let eventIconTopShare: Double = 0.17
 
     /// Glucy's values of the highest and lowest reading on the main chart, and the dashed lines to the readings.
-    static let extremeLabelColor = Color.white
-    static let extremeLabelBackgroundColor = Color.black.opacity(0.7)
-    static let extremeLineColor = Color.white.opacity(0.6)
+    static let extremeLabelColor = ThemeColor.ink
+    static let extremeLabelBackgroundColor = ThemeColor.shade.opacity(0.7)
+    static let extremeLineColor = ThemeColor.ink.opacity(0.6)
     static let extremeLineWidth: CGFloat = 1
     static let extremeLineDash: [CGFloat] = [3, 3]
+
+    // The phone's Home chart: the target range is a band, and the axis has the user's own limits only.
+    static let homeTargetBandOpacity: Double = 0.12
+    static let homeLimitLineOpacity: Double = 0.55
+    static let homeGridLineColor = ThemeColor.ink.opacity(0.11)
+    static let homeLimitLabelFontSize: CGFloat = 11.5
+    static let homeLimitLabelWidth: CGFloat = 28
+    /// The frame around the main chart's window on the overview.
+    static let homeWindowColor = Color(red: 0.35, green: 0.56, blue: 0.84)
+    static let homeWindowFillColor = ThemeColor.ink.opacity(0.07)
 
     static func xAxisDates(from startDate: Date, to endDate: Date, everyHours: Int) -> [Date] {
         // Keep labels anchored to real clock hours so a small scroll cannot switch between odd and
@@ -145,16 +182,16 @@ enum ConstantsGlucoseChartSwiftUI {
     static let yAxisLabelWidth: CGFloat = 38
     static let yAxisLabelPrimaryColor = Color(.colorPrimary)
     static let yAxisLabelSecondaryColor = Color(.colorSecondary)
-    static let yAxisContextGridLineColor = Color(white: 0.3)
-    static let yAxisLowHighLineColor = Color(white: 0.7)
-    static let yAxisUrgentLowHighLineColor = Color(white: 0.6)
+    static let yAxisContextGridLineColor = ThemeColor.ink.opacity(0.3)
+    static let yAxisLowHighLineColor = ThemeColor.ink.opacity(0.7)
+    static let yAxisUrgentLowHighLineColor = ThemeColor.ink.opacity(0.6)
     
-    static let xAxisGridLineColor = Color(white: 0.4)
+    static let xAxisGridLineColor = ThemeColor.ink.opacity(0.4)
     static let xAxisLabelColor = Color(.colorSecondary)
     // separate midnight styling keeps day-boundary markers visible without changing normal gridlines
-    static let xAxisMidnightGridLineColor = Color(white: 0.35)
+    static let xAxisMidnightGridLineColor = ThemeColor.ink.opacity(0.35)
     static let xAxisMidnightGridLineSize: Double = 1.25
-    static let chartPlotBorderColor = Color(white: 0.5)
+    static let chartPlotBorderColor = ThemeColor.ink.opacity(0.5)
     static let chartPlotBorderLineWidth: Double = 1.0
     // x-axis labels use a fixed width, so the negative offset visually centers the hour over its gridline
     static let xAxisLabelOffsetX: CGFloat = -25
@@ -165,7 +202,7 @@ enum ConstantsGlucoseChartSwiftUI {
     static let xAxisLabelLastClippingInMinutes: Double = 12 * 60
     
     static let cornerRadius: CGFloat = 0
-    static let backgroundColor: Color = .black
+    static let backgroundColor = ThemeColor.background
     
     // Swift Charts `symbolSize` is area-based, so small changes here make a visible but controlled
     // difference to point diameter without changing every chart type's base size.
@@ -204,7 +241,7 @@ enum ConstantsGlucoseChartSwiftUI {
     static let yAxisMainChartLabelWidthInMgDl: CGFloat = 30
     static let yAxisMainChartLabelWidthInMmol: CGFloat = 38
     static let yAxisMainChartLabelOffsetX: CGFloat = 0
-    static let yAxisMainChartObjectiveLabelColor = Color.white
+    static let yAxisMainChartObjectiveLabelColor = ThemeColor.ink
     static let yAxisMainChartDimmedLabelColor = Color.gray
 
 
@@ -215,9 +252,9 @@ enum ConstantsGlucoseChartSwiftUI {
     static let miniChartViewHeight: CGFloat = 48
     static let miniChartHoursToShow: Double = 24
     static let miniChartGlucoseCircleDiameter: Double = 3
-    static let miniChartBackgroundColor: Color = .black
+    static let miniChartBackgroundColor = ThemeColor.card
     static let miniChartYAxisLineSize: Double = 0.5
-    static let miniChartXAxisMidnightLineColor = Color(white: 0.3)
+    static let miniChartXAxisMidnightLineColor = ThemeColor.ink.opacity(0.3)
     static let miniChartXAxisMidnightLineSize: Double = 1.25
 
     // optional overview window, used by the home mini-chart to provide
@@ -226,8 +263,8 @@ enum ConstantsGlucoseChartSwiftUI {
     // If a chart state supplies overlay start/end dates, the renderer dims the plot area outside
     // that window and draws visible edge bars. Normal charts will never render this unless the
     // optional state values are present.
-    static let overlayWindowShadeColor = Color.black.opacity(0.4)
-    static let overlayWindowTintColor = Color(white: 0.3).opacity(0.4)
+    static let overlayWindowShadeColor = ThemeColor.shade.opacity(0.4)
+    static let overlayWindowTintColor = ThemeColor.ink.opacity(0.12)
     static let overlayWindowEdgeColor = Color.blue.opacity(0.6)
     static let overlayWindowEdgeLineWidth: CGFloat = 2.0
     static let overlayWindowCurrentTimeEdgeTolerance: TimeInterval = 5 * 60
@@ -253,8 +290,8 @@ enum ConstantsGlucoseChartSwiftUI {
     }
 
     // muted enough to stay behind glucose points, but visible enough during chart scrolling
-    static let sensorNoiseWarningBandColor = Color.yellow.opacity(0.22)
-    static let sensorNoiseUrgentBandColor = Color.red.opacity(0.27)
+    static let sensorNoiseWarningBandColor = ThemeColor.warning.opacity(0.22)
+    static let sensorNoiseUrgentBandColor = ThemeColor.urgent.opacity(0.27)
 
     // ------------------------------------------
     // ----- Live Activities --------------------
@@ -517,9 +554,9 @@ extension GlucoseRangePalette {
     /// The app's colour of a band: red for urgent, yellow for low and high, green in range.
     static func standardColor(_ band: GlucoseRangeBand) -> Color {
         switch band {
-        case .urgentLow, .urgentHigh: return .red
-        case .low, .high: return .yellow
-        case .inRange: return .green
+        case .urgentLow, .urgentHigh: return ThemeColor.urgent
+        case .low, .high: return ThemeColor.warning
+        case .inRange: return ThemeColor.normal
         }
     }
 

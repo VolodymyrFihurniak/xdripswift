@@ -122,7 +122,6 @@ struct BluetoothSignalStrengthView: View {
         .onlineHelp(.signalStrength)
         .scrollContentBackground(.hidden)
         .background(ConstantsUI.listBackGroundColor)
-        .colorScheme(.dark)
         .onAppear {
             now = Date()
             history = BluetoothSignalStrengthHistory(startedAt: now)
@@ -174,8 +173,8 @@ struct BluetoothSignalStrengthView: View {
                         .fill(LinearGradient(stops: [
                             .init(color: Color(.systemRed), location: 0),
                             .init(color: Color(.systemRed), location: gaugeScale.position(for: BluetoothSignalStrength.moderateFrom - 2)),
-                            .init(color: Color(.systemYellow), location: gaugeScale.position(for: BluetoothSignalStrength.moderateFrom + 2)),
-                            .init(color: Color(.systemYellow), location: gaugeScale.position(for: BluetoothSignalStrength.strongFrom - 2)),
+                            .init(color: ConstantsAppColors.warning, location: gaugeScale.position(for: BluetoothSignalStrength.moderateFrom + 2)),
+                            .init(color: ConstantsAppColors.warning, location: gaugeScale.position(for: BluetoothSignalStrength.strongFrom - 2)),
                             .init(color: Color(.systemGreen), location: gaugeScale.position(for: BluetoothSignalStrength.strongFrom + 2)),
                             .init(color: Color(.systemGreen), location: 1)
                         ], startPoint: .leading, endPoint: .trailing))
@@ -285,7 +284,7 @@ extension BluetoothSignalStrength.Band {
     var color: Color {
         switch self {
         case .strong: return Color(.systemGreen)
-        case .moderate: return Color(.systemYellow)
+        case .moderate: return ConstantsAppColors.warning
         case .weak: return Color(.systemRed)
         }
     }

@@ -222,7 +222,7 @@ struct DataDeletionView: View {
             HStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.title2)
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(ConstantsAppColors.warning)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Texts_SettingsView.cleanDataPermanentDeletion)
                         .font(.headline)
@@ -288,7 +288,7 @@ struct DataDeletionView: View {
                     .foregroundStyle(Color(.secondaryLabel))
                 Text(viewModel.confirmationCode)
                     .font(.system(.title, design: .monospaced, weight: .bold))
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(ConstantsAppColors.warning)
                     .tracking(8)
                     .padding(.leading, 8)
                     .accessibilityLabel(Texts_SettingsView.cleanDataConfirmationCode(viewModel.confirmationCode))

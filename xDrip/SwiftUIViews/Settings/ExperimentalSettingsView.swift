@@ -1298,7 +1298,7 @@ struct ExperimentalBodyWeightSettingsRefresh: ViewModifier {
     @AppStorage("experimentalBodyWeightKg") private var bodyWeightKg = 0.0
 
     func body(content: Content) -> some View {
-        content.onChange(of: bodyWeightKg) { _ in
+        content.onChange(of: bodyWeightKg) {
             if isRelevant { refresh() }
         }
     }
@@ -1698,7 +1698,7 @@ struct GlucoseMeterSettingsView: View {
             }
         }
         .navigationTitle(ExperimentalTexts.text("meter.title", "Glucose meters (Bluetooth)"))
-        .onChange(of: link.state) { _ in meter = GlucoseMeterStore.meter() }
+        .onChange(of: link.state) { meter = GlucoseMeterStore.meter() }
         .alert(ExperimentalTexts.text("meter.satelliteCode", "Code on the meter"),
                isPresented: Binding(get: { pendingSatellite != nil }, set: { if !$0 { pendingSatellite = nil } })) {
             TextField("E1234567", text: $satelliteCode)
@@ -1976,7 +1976,7 @@ struct RestrictedModeGate: ViewModifier {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             content
-                .onChange(of: scenePhase) { phase in
+                .onChange(of: scenePhase) { _, phase in
                     if phase == .background { isUnlocked = false }
                 }
         }

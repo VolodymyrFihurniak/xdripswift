@@ -1772,6 +1772,7 @@ public class AlertManager: NSObject {
             alertNotificationDictionary.lowLimitInMgDl = UserDefaults.standard.lowMarkValue
             alertNotificationDictionary.urgentHighLimitInMgDl = UserDefaults.standard.urgentHighMarkValue
             alertNotificationDictionary.highLimitInMgDl = UserDefaults.standard.highMarkValue
+            alertNotificationDictionary.experimentalGlucoseLine = UserDefaults.standard.experimentalGlucoseChartStyle == .line
             
             // add delta and slope if available
             if bgReadings.count > 1 {
@@ -1828,6 +1829,9 @@ public class AlertManager: NSObject {
                 urgentHighLimitInMgDl: UserDefaults.standard.urgentHighMarkValue, liveActivityType: .normal,
                 hoursToShowScalingHours: nil, glucoseCircleDiameterScalingHours: nil, overrideChartHeight: nil,
                 overrideChartWidth: nil, highContrast: nil)
+                .experimentalPlots(.styleOnly(UserDefaults.standard.experimentalGlucoseChartStyle))
+                // Keeps the picture as it was before the light theme: ImageRenderer would render it light.
+                .environment(\.colorScheme, .dark)
             let imageData = thumbnailReadings.isEmpty ? nil : MainActor.assumeIsolated { ImageRenderer(content: chart).uiImage?.pngData() }
             if let imageData {
                 let thumbnailURL = URL.documentsDirectory.appendingPathComponent("\(ConstantsGlucoseChartSwiftUI.filenameNotificationThumbnailImage).png")

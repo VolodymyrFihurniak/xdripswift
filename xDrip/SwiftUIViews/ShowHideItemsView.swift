@@ -78,7 +78,6 @@ struct ShowHideItemsView: View {
                 }
             }
         }
-        .colorScheme(.dark)
     }
 
     /// Normalizes older stored widths and uses the same preference as Home pinch zoom.

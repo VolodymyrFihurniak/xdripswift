@@ -24,13 +24,17 @@ struct LiveActivityViewContentState: View {
     let state: XDripWidgetAttributes.ContentState
 
     var body: some View {
-        if state.liveActivityType != .disabled, state.showsSensorWarmupStatus, let endDate = state.sensorWarmupEndDate {
-            LiveActivitySensorWarmupView(endDate: endDate, waitingForReading: state.isWaitingForSensorReading)
-                .padding(.vertical, 16)
-                .activityBackgroundTint(.black)
-        } else {
-            normalContent
+        Group {
+            if state.liveActivityType != .disabled, state.showsSensorWarmupStatus, let endDate = state.sensorWarmupEndDate {
+                LiveActivitySensorWarmupView(endDate: endDate, waitingForReading: state.isWaitingForSensorReading)
+                    .padding(.vertical, 16)
+                    .activityBackgroundTint(.black)
+            } else {
+                normalContent
+            }
         }
+        // The Live Activity is black, so it keeps the dark theme's colours, also in the app's preview.
+        .environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder

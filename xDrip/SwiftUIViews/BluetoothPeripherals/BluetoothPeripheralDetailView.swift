@@ -148,7 +148,6 @@ struct BluetoothPeripheralDetailView: View {
         .background(ConstantsUI.listBackGroundColor)
         .navigationTitle(state.screenTitle)
         .navigationBarTitleDisplayMode(.large)
-        .colorScheme(.dark)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 OnlineHelpButton(topic: state.onlineHelpTopic)
@@ -260,7 +259,7 @@ extension BluetoothPeripheralDisplayStatus {
         case .notScanning:
             return Color(.colorTertiary)
         case .discovering, .connecting, .reconnecting:
-            return Color(.systemYellow)
+            return ConstantsAppColors.warning
         case .waitingForNextReading, .connected:
             return .green
         }
@@ -458,7 +457,6 @@ struct BluetoothPeripheralTextEntryView: View {
                 close()
             }
         })
-        .colorScheme(.dark)
     }
 
     private var actionIsEnabled: Bool {
@@ -545,7 +543,6 @@ struct BluetoothPeripheralSelectionListView: View {
                     .disabled(selectedRow == initialSelectedRow)
             }
         }
-        .colorScheme(.dark)
     }
 
     private func select(index: Int) {

@@ -351,7 +351,6 @@ struct AIDStatusView: View {
                 refreshView.toggle()
             })
         }
-        .colorScheme(.dark)
     }
     
     // MARK: - private functions

@@ -238,7 +238,7 @@ enum GlucoseChartTreatmentStyle {
 
     // MARK: - Calibration
 
-    static let calibrationOuterColor = Color.white
+    static let calibrationOuterColor = ThemeColor.ink
     static let calibrationInnerColor = Color.red
     static let calibrationOuterScale = 1.9
     static let calibrationInnerScale = 1.4
@@ -256,7 +256,7 @@ enum GlucoseChartTreatmentStyle {
     static let symbolHaloRadius = 1.0
     static let bolusColor = Color.blue
     // Use a light pink to keep basal injections distinct from the red BG check.
-    static let basalInjectionColor = Color(red: 1, green: 0.72, blue: 0.88)
+    static let basalInjectionColor = Color("themeBasalInjection")
     /// Fixed basal injection marker scale, independent of the injected dose.
     static let basalInjectionScale = 1.6
     /// Small-bolus row and filter scale. Chart dose sizing is independent of this preference.
@@ -285,7 +285,7 @@ enum GlucoseChartTreatmentStyle {
     static let bgCheckSymbol = "drop.fill"
     static let bgCheckInnerColor = Color.red
 
-    static let noteColor = Color(white: 0.9)
+    static let noteColor = Color("colorPrimary")
     static let noteSymbol = "note.text"
     /// Keep note labels short enough to read vertically above their markers.
     static let noteLabelCharacterLimit = 16
@@ -315,8 +315,8 @@ enum GlucoseChartTreatmentStyle {
     // MARK: - Labels
 
     static let treatmentLabelFontSize = 11.0
-    static let treatmentLabelBackgroundColor = Color.black.opacity(0.4)
-    static let treatmentLabelFontColor = Color.white.opacity(0.85)
+    static let treatmentLabelBackgroundColor = ThemeColor.shade.opacity(0.4)
+    static let treatmentLabelFontColor = ThemeColor.ink.opacity(0.85)
 
 }
 

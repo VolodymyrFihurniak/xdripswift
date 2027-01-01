@@ -261,7 +261,8 @@ Drawn only on the Home main chart via `GlucoseChartView.experimentalPlots(_:)`; 
 it needs live in `GlucoseChartView.swift` because that file is also compiled into the widget,
 watch and notification extensions. A treatment's insulin is named in its `notes`
 (`InsulinProfile.matching(notes:)`); every per-dose choice must round-trip through its
-`shortName`. All off by default; IOB/COB is untouched. Also: `AlertKind.predictedLow` (raw 16),
+`shortName`. All off by default; COB is untouched, and IOB follows the curves only with the insulins on (see the IOB
+capsules below). Also: `AlertKind.predictedLow` (raw 16),
 prediction periods/body weight/protein-fat/intensity (notes tokens `P:20 F:15`, `intensity:light`),
 `TherapyParameterEstimator` (sensitivity / carb ratio suggestions from clean corrections and meals, per
 period, applied only on tap), `AlertKind.predictedHigh` (raw 17, `PredictedHighAlert`, JugglucoNG PRE_HIGH + `ForecastIobCoverage`),
@@ -271,7 +272,12 @@ accuracy recorder (Application Support JSON, 14 days; `PredictionInspector` + `E
 (`openaps.suggested.predBGs.IOB`, only when no AID status is followed), and
 `ExperimentalCompanionForecast` for widgets, Live Activity and watch (optional fields).
 The line style reaches widgets/Live Activity/watch through optional `experimentalGlucoseLine`
-fields and the landscape AGP chart through `AGPChartView(drawsGlucoseAsLine:)`. Chart cursor
+fields, the Home mini chart, the Statistics day chart, the alarm screen, the alarm thumbnail and Siri's
+chart through `GlucoseChartExperimentalPlots.styleOnly` (line only, no overlays), the expanded alarm
+notification on iPhone and Watch through `experimentalGlucoseLine` in its userInfo
+(`AlertNotificationDictionary`), and the landscape AGP chart through
+`AGPChartView(drawsGlucoseAsLine:)`. A new glucose chart passes the style too; only the BG adjustment
+preview still draws points. Chart cursor
 (`GlucoseChartCursor`, `GlucoseChartCursorGeometry` reported from the chart overlay, gesture in
 `RootHomeMainChartView`) and insulin on board (`InsulinActivityStack.remaining/onBoard`,
 `GlucoseChartExperimentalPlots.onBoardNow`) follow JugglucoNG `DashboardChart`/`JournalIobMath`.
@@ -287,6 +293,32 @@ which every target compiles; `experimentalGlucosePalette` is mirrored to the app
 a change posts `.glucoseColoursDidChange`; **a new place that colours a reading must ask the palette**); date jump
 (`GlucoseChartScrollCoordinator.jump(to:)`) and a quick log button on the Home chart; undo after deleting a treatment (`TreatmentDeletion` in
 `TreatmentsViewModel.swift`; a new deletion path should report one). All on by default.
+IOB and COB capsules at "now" (mock-up 5, the owner's choice; `docs/user-guide/features.md` "IOB and COB on Home";
+**uncompiled, never seen on a phone**): the grey IOB/COB panel above the Home chart, `ActiveInsulinCard` and
+`InsulinActivityLegend` are gone. `RootHomeMainChartView.nowTherapy` (`RootHomeNowTherapy`) feeds `ChartNowMarker`
+(`RootHomeChartViews.swift`) through `GlucoseChartView.nowMarker(at:content:)`, which gives the plot, the curve heights
+on the line and the rects the capsules must keep clear. The pure `GlucoseChartNowMarker` (`GlucoseChartView.swift`)
+places the capsules and picks the IOB: the insulin curves when the experimental insulins are on and no pump, AID or
+main phone owns IOB (the owner picked 2.9 from NovoRapid's curve over the general model's 3.79), else what the panel
+showed. A tap opens the insulin list, `TherapyMetricDetailsView` or the AID status. The row above the chart stays only
+for pump/AID status. With the experimental insulins on, `TherapyMetricsManager` computes xDrip's own IOB on the curves too
+(owner: NovoRapid everywhere), so the watch, Live Activity, glucose notification, Outbound `{iob}`, the landscape chart and
+Home's IOB series carry the capsule's number: `insulinCurves()` / `curveIOB` = `ExperimentalDoseCalculator.insulinOnBoard`,
+`TherapyTreatment.notes` names the insulin, `.BasalInjection` entries are fetched only then (an insulin that counts, e.g.
+NPH), and `TherapyMetricState.number` rounds local IOB as the capsule does (Outbound keeps two decimals). The ten-hour model
+is left for the insulins off; a pump's, AID's or main phone's IOB is untouched. A new IOB consumer must go through the manager.
+Test numbers: `tools/chart_now_marker_reference.py` (`GlucoseChartNowMarkerTests`).
+The iPhone's Home (owner's mock-up of 2026-12-31, `docs/user-guide/features.md` "The Home screen on iPhone"; **never compiled by
+Xcode or seen on a phone**; its views and chart helpers type-check on Linux against stand-ins, the geometry's tests ran there):
+`RootHomeView.phoneContent()` = `RootHomePhoneHeaderView` (pills, "…" menu with every former toolbar action: a new toolbar action goes there
+and into `RootHomeToolbarView`, which the iPad and the night layouts keep), `RootHomePhoneGlucoseView`, the chart with
+`usesHomeStyle`, the overview with a window frame, `RootHomeStatisticsCard`. `GlucoseChartView.homeStyle(_:)` is the chart's opt-in
+(target band, no context labels, `GlucoseChartHomeLabels` places the values beside the line); the iPad, Statistics, widgets and the
+watch do not set it. The data source row shows on the phone only for what the sensor pill cannot say
+(`RootHomeState.showsPhoneDataSourceRow`): a new icon in that row must be added there. The alarm pill says "none snoozed", not
+"on", because the snooze status does not know whether any alarm is enabled. `StatisticsManager.Statistics.hoursOfData` drives
+"little data" and hides GMI (`RootHomeStatisticsCoverage`).
+
 Adaptive prediction (`xDrip/Managers/Therapy/AdaptiveGlucoseForecast.swift`): JugglucoNG
 `AdaptiveGlucoseForecast` + `AdaptivePredictionStore`; model JSON in UserDefaults
 (`experimentalAdaptiveForecastModel`), daily refit on a private-queue context over 29 days of
@@ -609,8 +641,14 @@ launch (+60 s) or foreground, settings + readings + treatments without accounts 
 Documents/Automatic backups (visible in Files), kept 7 days / 4 ISO weeks / 6 months, notification when
 it shrinks below half of the previous one.
 
+Settings root (`SettingsView.swift`, `docs/user-guide/features.md` "The Settings screen"; **uncompiled, never seen on a phone**): one screen
+of cards (`SettingsRootView`), one row per `SettingsRootGroup` (order in `SettingsRootGroup.cards`), each opening a screen with that group's
+`SettingsRootSection`s (`SettingsListFactory.makeGroupSections`; `makeRootSections` builds only the rows, and `SettingsRow.subtitle` is drawn
+only there). View models are created when a group screen opens, so a check that must run when Settings opens belongs in `makeRootSections`
+(`validateStoredFollowerSource`). A new section goes into a group's `sections`, a new root row into `SettingsRootGroup` and `cards`
+(`SettingsRootTests` checks that every section has exactly one group). Group screen titles are shortened where a large title would be cut off.
 Settings search (`SettingsSearchIndex` in `SettingsView.swift`, JugglucoNG 726ad73a8): `.searchable` on the
-root list; the index walks rows that open a child `SettingsScreen` (depth 4) when a search starts, and a
+root; the index walks rows that open a child `SettingsScreen` (depth 5) when a search starts, and a
 result pushes the screen chain (`SettingsActionPresenter.show(settingsScreens:)`). Rows inside custom
 SwiftUI screens (e.g. `.custom` NavigationLinks) are found only as far as their parent screen.
 
@@ -755,7 +793,7 @@ Tests `AdvancedGlucoseMetricsTests` (end of `GMIStatisticsTests.swift`): numbers
 
 ## Nightscout "Send history again" (xDrip+ NightscoutBackfillActivity)
 
-Settings → Nightscout → Upload options → Send History Again (`docs/nightscout-backfill.md`; **uncompiled, never tried against a real server**).
+Settings → Sharing and services → Nightscout → Upload options → Send History Again (`docs/nightscout-backfill.md`; **uncompiled, never tried against a real server**).
 The person picks a start date (default one day back, at most the 365-day retention) and the stored readings, calibrations (`cal` + `mbg`) and
 this phone's own treatments are sent again. Everything is at the end of `NightscoutSyncManager.swift`: `NightscoutBackfill` (pure helpers:
 spacing `thin`, `chunks`, `treatmentPlan`), `NightscoutBackfillEngine` (`@MainActor`, closure-based `NightscoutBackfillDependencies`, so tests
@@ -830,7 +868,7 @@ Telegram or VK presets.
 
 ## Nightscout API v3 (follower)
 
-Settings → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,
+Settings → Sharing and services → Nightscout → Connection → "Use API v3" (`nightscoutFollowerUseApiV3`, off; follower with Nightscout as source only,
 `NightscoutFollowerV3.isActive`; `docs/nightscout-api-v3.md`; JugglucoNG `NightscoutFollowerV3.kt`; **uncompiled, never tried on a real server**).
 `NightscoutFollowerV3` (end of `Endpoint+Nightscout.swift`) holds the pure parts (query shapes, envelope, server message, bearer token cache, `Authorization`).
 Live glucose (`NightscoutFollowManager.downloadLatestEntriesWithApiV3`), the history import and gap fill (`NightscoutImportService`, `usesApiV3`) and the
@@ -1048,6 +1086,15 @@ root sheet (`RootTabStateModel.quickTreatmentEntry`). Strings: `controlCenter.*`
 and HomeView). Tests: `ControlCenterStateTests` (pure) and `ControlCenterControllerTests` (app), both at the end of
 `LiveActivityWarmupTests.swift`.
 
+## Adaptive Status widget
+
+`docs/adaptive-status-widget.md` (mock-up 5, the owner's choice; **uncompiled by Xcode, never seen on a phone**; the view type-checks on Linux
+against stand-in SwiftUI and WidgetKit). View in `xDrip Widget/AdaptiveStatusWidget.swift`, pure parts in `Managers/Widgets/AdaptiveGlucoseStatus.swift`
+(states, 3-hour graph, `AdaptiveDaySummary`, `AdaptiveActiveInsulin`). The app adds to the widget snapshot the last 24 h (Statistics TIR limits, whole
+mg/dL) and insulin on board without calculation dates (so the payload changes only when a shown number does): the Home chart's number, i.e.
+`ExperimentalDoseCalculator.insulinOnBoard` (rapid insulins) with the experimental insulins unless a pump or AID owns IOB, else `TherapyMetricsManager`.
+So therapy changes now republish widgets even with Live Activity IOB/COB off. Tests `AdaptiveGlucoseStatusTests`.
+
 ## Localisation
 
 Ukrainian and English are complete; other languages are left as upstream has them. Every new
@@ -1057,6 +1104,8 @@ literal as a key there (en + uk); a `String` parameter is shown verbatim, so wra
 `String(localized:)` or a `Texts_*` constant. Widgets only bundle `Common`/`HomeView`, the watch
 `Common`/`HomeView`/`WatchApp`. PDF reports translate in code (`GlucoseReportText.ukrainian`);
 speech uses `uk.lproj/SpeakReading.strings`; permission prompts `InfoPlist.strings`.
+A table reaches the app only when a variant group of the Xcode project lists it (upstream ships
+`uk.lproj/RootTab.strings` unlisted, so the tabs stayed English); `check_strings.py` fails on an unlisted one.
 
 ## Not ported (yet)
 

@@ -146,7 +146,7 @@ final class CareLinkTests: XCTestCase {
         snapshot.pump.isSuspended = true
         presentation = try XCTUnwrap(snapshot.aidStatus).presentation(referenceDate: now)
         XCTAssertEqual(presentation.symbol, .suspended)
-        XCTAssertEqual(presentation.color, .yellow)
+        XCTAssertEqual(presentation.color, ConstantsAppColors.warning)
 
         snapshot.pump.isSuspended = false
         snapshot.pump.isCommunicating = false
@@ -158,7 +158,7 @@ final class CareLinkTests: XCTestCase {
         snapshot.pump.observedAt = now.addingTimeInterval(-ConstantsHomeView.loopShowNoDataAfterMinutes - 1)
         presentation = try XCTUnwrap(snapshot.aidStatus).presentation(referenceDate: now)
         XCTAssertEqual(presentation.symbol, .stale)
-        XCTAssertEqual(presentation.color, .yellow)
+        XCTAssertEqual(presentation.color, ConstantsAppColors.warning)
         XCTAssertEqual(presentation.title, Texts_SettingsView.careLinkNoData)
     }
 
@@ -176,7 +176,7 @@ final class CareLinkTests: XCTestCase {
         deviceStatus.lastLoopDate = now.addingTimeInterval(-ConstantsHomeView.loopShowWarningAfterMinutes - 1)
         presentation = deviceStatus.aidStatus.presentation(referenceDate: now)
         XCTAssertEqual(presentation.symbol, .loop)
-        XCTAssertEqual(presentation.color, .yellow)
+        XCTAssertEqual(presentation.color, ConstantsAppColors.warning)
 
         deviceStatus.lastLoopDate = now.addingTimeInterval(-ConstantsHomeView.loopShowNoDataAfterMinutes - 1)
         presentation = deviceStatus.aidStatus.presentation(referenceDate: now)
@@ -231,7 +231,7 @@ final class CareLinkTests: XCTestCase {
         aidStatus = try XCTUnwrap(snapshot.aidStatus)
         presentation = aidStatus.presentation(referenceDate: now)
         XCTAssertEqual(presentation.symbol, .pump)
-        XCTAssertEqual(presentation.color, .yellow)
+        XCTAssertEqual(presentation.color, ConstantsAppColors.warning)
         XCTAssertTrue(presentation.hasFreshData)
 
         snapshot.pump.activeInsulinAt = now.addingTimeInterval(-ConstantsHomeView.loopShowNoDataAfterMinutes - 1)

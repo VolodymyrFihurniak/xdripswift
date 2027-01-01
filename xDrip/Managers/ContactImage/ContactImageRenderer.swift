@@ -133,6 +133,8 @@ struct ContactImageRenderer: View {
             }
         }
         .frame(width: 256, height: 256)
+        // The image is black, so it keeps the dark theme's colours (ImageRenderer would use the light ones).
+        .environment(\.colorScheme, .dark)
     }
 
     /// Renders the contact image directly to PNG data without creating a UIKit image.

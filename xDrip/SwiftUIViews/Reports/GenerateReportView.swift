@@ -44,7 +44,6 @@ struct GenerateReportView: View {
                     }
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
-            .colorScheme(.dark)
         case .embedded:
             reportForm
         }

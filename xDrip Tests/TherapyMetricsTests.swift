@@ -896,4 +896,186 @@ final class TherapyMetricsTests: XCTestCase {
         XCTAssertEqual(Set(points.map(\.id)).count, points.count)
     }
 
+    // MARK: - IOB from the insulin curves
+
+    /// The experimental insulin curves, with NovoRapid for doses that name no insulin.
+    private var curves: ExperimentalPredictionModel {
+        var model = ExperimentalPredictionModel()
+        model.bolusInsulin = .aspart
+        return model
+    }
+
+    private func dose(_ amount: Double, minutesAgo: Double, notes: String? = nil) -> TherapyTreatment {
+        var dose = entry(amount, minutesAgo: minutesAgo)
+        dose.notes = notes
+        return dose
+    }
+
+    private func basal(_ amount: Double, minutesAgo: Double, notes: String) -> TherapyTreatment {
+        var injection = dose(amount, minutesAgo: minutesAgo, notes: notes)
+        injection.isBasalInjection = true
+        return injection
+    }
+
+    func testLocalIOBIsWhatIsLeftOnTheInsulinCurves() throws {
+        // 6 U of NovoRapid an hour ago: 4.5093 U left (testInsulinOnBoardFallsFromTheDoseToZero).
+        let state = TherapyMetricsManager.localMetric(entries: [dose(6, minutesAgo: 60)], isIOB: true, date: now,
+                                                      settings: settings, insulinCurves: curves)
+        XCTAssertEqual(try XCTUnwrap(state.value(at: now)), 4.5093, accuracy: 0.001)
+        // xDrip's ten-hour model keeps more of the same dose.
+        XCTAssertEqual(try XCTUnwrap(metric([entry(6, minutesAgo: 60)]).value(at: now)), 4.8046, accuracy: 0.001)
+    }
+
+    func testCurveIOBCountsTheRapidInsulinTheNotesName() throws {
+        let fiasp = dose(6, minutesAgo: 60, notes: "Fiasp")
+        let lantus = dose(10, minutesAgo: 60, notes: "Lantus")   // basal: not part of IOB
+        let value = try XCTUnwrap(TherapyMetricsManager.localMetric(entries: [fiasp, lantus], isIOB: true, date: now,
+                                                                    settings: settings, insulinCurves: curves).value(at: now))
+        XCTAssertEqual(value, InsulinActivityStack.remaining(units: 6, shape: InsulinActivityStack.shape(for: .fiasp, units: 6),
+                                                             minutes: 60), accuracy: 1e-9)
+        // The number the Home chart's IOB capsule shows for the same doses.
+        XCTAssertEqual(value, ExperimentalDoseCalculator.insulinOnBoard(treatments: [
+            ExperimentalTreatment(date: fiasp.date, amount: 6, kind: .bolus, notes: "Fiasp"),
+            ExperimentalTreatment(date: lantus.date, amount: 10, kind: .bolus, notes: "Lantus")], model: curves, at: now),
+            accuracy: 1e-9)
+    }
+
+    func testCurveIOBCountsBasalInjectionsOnlyWhereTheirInsulinCounts() throws {
+        func iob(_ entries: [TherapyTreatment]) throws -> Double {
+            try XCTUnwrap(TherapyMetricsManager.localMetric(entries: entries, isIOB: true, date: now, settings: settings,
+                                                            insulinCurves: curves).value(at: now))
+        }
+        let rapid = dose(6, minutesAgo: 60), nph = basal(10, minutesAgo: 60, notes: "NPH")
+        let lantus = basal(12, minutesAgo: 60, notes: "Lantus")
+        let value = try iob([rapid, nph, lantus])
+        XCTAssertGreaterThan(value, try iob([rapid]))                  // NPH counts toward IOB
+        XCTAssertEqual(value, try iob([rapid, nph]), accuracy: 1e-9)   // glargine does not
+        XCTAssertEqual(value, ExperimentalDoseCalculator.insulinOnBoard(treatments: [
+            ExperimentalTreatment(date: rapid.date, amount: 6, kind: .bolus, notes: nil),
+            ExperimentalTreatment(date: nph.date, amount: 10, kind: .basalInjection, notes: "NPH"),
+            ExperimentalTreatment(date: lantus.date, amount: 12, kind: .basalInjection, notes: "Lantus")], model: curves, at: now),
+            accuracy: 1e-9)
+    }
+
+    func testABasalInjectionShowsTheIOBRowOnlyWithTheCurves() {
+        let lantus = [basal(12, minutesAgo: 60, notes: "Lantus")]
+        // The capsule on Home stays for a basal insulin alone, at 0 U for one that does not count.
+        XCTAssertEqual(TherapyMetricsManager.localMetric(entries: lantus, isIOB: true, date: now, settings: settings,
+                                                         insulinCurves: curves).value(at: now), 0)
+        // The ten-hour model and the carbs never see it.
+        XCTAssertEqual(TherapyMetricsManager.localMetric(entries: lantus, isIOB: true, date: now, settings: settings).reason, .noTreatments)
+        XCTAssertEqual(TherapyMetricsManager.localMetric(entries: lantus, isIOB: false, date: now, settings: settings,
+                                                         insulinCurves: curves).reason, .noTreatments)
+    }
+
+    func testCurveIOBKeepsTheVisibilityRulesOfTheTenHourModel() {
+        func state(_ entries: [TherapyTreatment]?) -> TherapyMetricState {
+            TherapyMetricsManager.localMetric(entries: entries, isIOB: true, date: now, settings: settings, insulinCurves: curves)
+        }
+        XCTAssertEqual(state([]).reason, .noTreatments)
+        XCTAssertEqual(state(nil).reason, .readFailed)
+        // Carbs alone show the row, with no insulin on board.
+        XCTAssertEqual(state([entry(30, minutesAgo: 10, isIOB: false)]).value(at: now), 0)
+    }
+
+    func testOnlyXDripsOwnIOBFollowsTheCurves() throws {
+        let entries = [dose(6, minutesAgo: 60), entry(30, minutesAgo: 10, isIOB: false)]
+        let local = TherapyMetricsManager.resolve(at: now, external: nil, policy: policy(), settings: settings,
+                                                  entries: entries, insulinCurves: curves)
+        XCTAssertEqual(try XCTUnwrap(local.iob.value(at: now)), 4.5093, accuracy: 0.001)
+        // COB stays on xDrip's carb model.
+        XCTAssertEqual(local.cob, TherapyMetricsManager.resolve(at: now, external: nil, policy: policy(), settings: settings,
+                                                                entries: entries).cob)
+        // A pump or AID system keeps its own number.
+        let external = AIDStatus(condition: .active, style: .careLinkIOB, statusUpdatedAt: now,
+            lastActivityAt: now, iob: 1.5, cob: nil, statusTitle: "", staleStatusTitle: "")
+        let careLink = TherapyMetricsManager.resolve(at: now, external: external, policy: policy(therapy: .careLink),
+                                                     settings: settings, entries: entries, insulinCurves: curves)
+        XCTAssertEqual(careLink.iob.value(at: now), 1.5)
+    }
+
+    func testChartDrawsTheCurveIOBAndJumpsOnlyForRapidDoses() throws {
+        let rapid = dose(6, minutesAgo: 60)
+        let lantus = basal(10, minutesAgo: 30, notes: "Lantus")
+        let series = TherapyMetricsManager.chartSeries(entries: [rapid, lantus], statuses: [], policy: policy(), settings: settings,
+            start: now.addingTimeInterval(-7200), end: now, insulinCurves: curves)
+        let points = series.iob
+        XCTAssertEqual(points.filter { $0.date == rapid.date }.map(\.amount), [0, 6])
+        XCTAssertEqual(points.filter { $0.date == lantus.date }.count, 1)
+        XCTAssertTrue(series.cob.allSatisfy { $0.amount == 0 })
+        XCTAssertEqual(points.last?.date, now)
+        XCTAssertEqual(try XCTUnwrap(points.last).amount, 4.5093, accuracy: 0.001)
+    }
+
+    func testXDripsIOBShowsOneDecimalAsTheCapsule() {
+        func number(_ amount: Double, _ source: TherapyMetricSource) -> String {
+            TherapyMetricState(amount: amount, source: source, referenceDate: now, expiresAt: now.addingTimeInterval(600),
+                               visibilityDeadline: now.addingTimeInterval(600)).number(isIOB: true, at: now)
+        }
+        let separator = Locale.current.decimalSeparator ?? "."
+        XCTAssertEqual(number(4.5093, .local), "4\(separator)5")
+        XCTAssertEqual(number(12.34, .local), "12")
+        // A pump's or an AID system's value keeps its own precision.
+        XCTAssertEqual(number(4.5093, .careLink), "4\(separator)51")
+    }
+
+    func testInsulinCurvesFollowTheExperimentalSettings() throws {
+        let suite = "TherapyCurvesTests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertNil(TherapyMetricsManager.insulinCurves(defaults: defaults))
+        XCTAssertEqual(TherapyMetricsManager.insulinCurveSignature(defaults: defaults), "")
+        defaults.experimentalInsulinsEnabled = true
+        XCTAssertEqual(TherapyMetricsManager.insulinCurves(defaults: defaults)?.bolusInsulin, .aspart)
+        // Another default insulin or body weight changes the numbers, so it has to change the signature.
+        let aspart = TherapyMetricsManager.insulinCurveSignature(defaults: defaults)
+        XCTAssertNotEqual(aspart, "")
+        defaults.experimentalBolusInsulin = .fiasp
+        let fiasp = TherapyMetricsManager.insulinCurveSignature(defaults: defaults)
+        XCTAssertNotEqual(fiasp, aspart)
+        defaults.experimentalBodyWeightKg = 70
+        XCTAssertNotEqual(TherapyMetricsManager.insulinCurveSignature(defaults: defaults), fiasp)
+    }
+
+    func testInsulinFooterSaysIOBFollowsTheCurves() {
+        let local = policy()
+        let model = TreatmentSettingsViewModel(group: .insulin, policyProvider: { local }, usesInsulinCurves: { true })
+        XCTAssertEqual(model.sectionFooter(), ExperimentalTexts.text("iobFromCurves",
+            "IOB follows the insulin curves (Experimental features > Treatments and devices > Insulins)."))
+        // The type still picks the curve of a dose that names no insulin, until one is chosen there.
+        XCTAssertNotNil(model.settingsRows(sectionID: 0).first?.control)
+    }
+
+    @MainActor func testStoredDoseNotesReachTheInsulinCurves() async throws {
+        let defaults = UserDefaults.standard
+        let previous = (defaults.experimentalInsulinsEnabled, defaults.string(forKey: "experimentalBolusInsulin"))
+        defaults.experimentalInsulinsEnabled = true
+        defaults.experimentalBolusInsulin = .aspart
+        defer {
+            defaults.experimentalInsulinsEnabled = previous.0
+            defaults.set(previous.1, forKey: "experimentalBolusInsulin")
+        }
+        let core = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+        let manager = TherapyMetricsManager()
+        manager.configure(coreDataManager: core, externalStatus: { nil })
+        let hourAgo = Date().addingTimeInterval(-3600)
+        _ = TreatmentEntry(date: hourAgo, value: 6, treatmentType: .Insulin, nightscoutEventType: nil, enteredBy: nil,
+                           nsManagedObjectContext: core.mainManagedObjectContext)
+        // Basal injections carry Nightscout's Note event type once uploaded and count all the same.
+        for (units, name) in [(10.0, "Lantus"), (8.0, "NPH")] {
+            let injection = TreatmentEntry(id: name, date: hourAgo, value: units, treatmentType: .BasalInjection, uploaded: true,
+                                           nightscoutEventType: "Note", enteredBy: nil, nsManagedObjectContext: core.mainManagedObjectContext)
+            injection.notes = name
+        }
+        XCTAssertTrue(core.saveChangesSynchronously())
+        let iob = await manager.snapshotAfterReading().iob
+        // NovoRapid's 6 U and the NPH's 8 U after an hour; glargine counts nothing.
+        XCTAssertEqual(iob.source, .local)
+        let expected = ExperimentalDoseCalculator.insulinOnBoard(treatments: [
+            ExperimentalTreatment(date: hourAgo, amount: 6, kind: .bolus, notes: nil),
+            ExperimentalTreatment(date: hourAgo, amount: 8, kind: .basalInjection, notes: "NPH")], model: curves, at: iob.referenceDate)
+        XCTAssertGreaterThan(expected, 4.5093)
+        XCTAssertEqual(try XCTUnwrap(iob.value(at: iob.referenceDate)), expected, accuracy: 1e-9)
+    }
+
 }

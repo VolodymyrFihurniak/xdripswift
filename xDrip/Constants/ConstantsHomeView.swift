@@ -142,7 +142,7 @@ struct AIDStatus: Codable, Hashable {
             return AIDStatusPresentation(
                 title: statusTitle,
                 symbol: .suspended,
-                color: .yellow,
+                color: ThemeColor.warning,
                 hasFreshData: hasFreshData,
                 showsActivityAge: lastActivityAt != nil,
                 showsActivityIndicator: false
@@ -176,7 +176,7 @@ struct AIDStatus: Codable, Hashable {
             return AIDStatusPresentation(
                 title: hasFreshData ? statusTitle : staleStatusTitle,
                 symbol: hasFreshData ? activeSymbol : .stale,
-                color: hasFreshData ? .green : .yellow,
+                color: hasFreshData ? .green : ThemeColor.warning,
                 hasFreshData: hasFreshData,
                 showsActivityAge: lastActivityAt != nil,
                 showsActivityIndicator: false
@@ -205,7 +205,7 @@ struct AIDStatus: Codable, Hashable {
             color = .green
             hasFreshData = true
         } else if let statusUpdatedAt, statusUpdatedAt <= latestAllowedDate, statusUpdatedAt > noDataDate {
-            color = .yellow
+            color = ThemeColor.warning
             hasFreshData = true
         } else {
             color = .red
@@ -269,7 +269,7 @@ enum LoopStatusState {
         case .recent:
             return .green
         case .aging:
-            return .yellow
+            return ThemeColor.warning
         case .notLooping:
             return .red
         case .noData:
@@ -283,7 +283,7 @@ enum LoopStatusState {
         case .recent:
             return .systemGreen
         case .aging:
-            return .systemYellow
+            return UIColor(named: "themeWarning") ?? .systemYellow
         case .notLooping:
             return .systemRed
         case .noData:
@@ -373,7 +373,7 @@ enum ConstantsHomeView {
     
     /// warning time left / colour
     static let sensorProgressViewWarningInMinutes: Double = 60 * 24.0 // 24 hours before the sensor reaches max age
-    static let sensorProgressViewProgressColorWarningSwiftUI: Color = .yellow
+    static let sensorProgressViewProgressColorWarningSwiftUI: Color = ThemeColor.warning
     
     /// urgent time left / colour
     static let sensorProgressViewUrgentInMinutes: Double = 60 * 12.0 // 12 hours before the sensor reaches max age
@@ -440,13 +440,13 @@ enum ConstantsHomeView {
     static func careLinkSensorIndicator(remainingMinutes: Int) -> StatusSymbolPresentation {
         let color: Color
         if remainingMinutes <= 0 {
-            color = .red
+            color = ThemeColor.urgent
         } else if remainingMinutes <= Int(sensorProgressViewUrgentInMinutes) {
-            color = .orange
+            color = ThemeColor.caution
         } else if remainingMinutes <= Int(sensorProgressViewWarningInMinutes) {
-            color = .yellow
+            color = ThemeColor.warning
         } else {
-            color = .green
+            color = ThemeColor.normal
         }
         return StatusSymbolPresentation(systemImage: "sensor.tag.radiowaves.forward.fill", color: color)
     }
@@ -458,15 +458,15 @@ enum ConstantsHomeView {
         switch percent {
         case 0...10:
             if #available(iOS 17.0, *) {
-                return StatusSymbolPresentation(systemImage: "battery.0percent", color: .red)
+                return StatusSymbolPresentation(systemImage: "battery.0percent", color: ThemeColor.urgent)
             } else {
-                return StatusSymbolPresentation(systemImage: "minus.plus.batteryblock.slash", color: .red)
+                return StatusSymbolPresentation(systemImage: "minus.plus.batteryblock.slash", color: ThemeColor.urgent)
             }
         case 11...25:
             if #available(iOS 17.0, *) {
-                return StatusSymbolPresentation(systemImage: "battery.25percent", color: .yellow)
+                return StatusSymbolPresentation(systemImage: "battery.25percent", color: ThemeColor.warning)
             } else {
-                return StatusSymbolPresentation(systemImage: "minus.plus.batteryblock", color: .yellow)
+                return StatusSymbolPresentation(systemImage: "minus.plus.batteryblock", color: ThemeColor.warning)
             }
         case 26...65:
             if #available(iOS 17.0, *) {

@@ -251,12 +251,22 @@
 "common_sensorWaitingForReading" = "Waiting for first reading…";
 
 // Adaptive Status widget
-"adaptive_normal" = "In range";
-"adaptive_warning" = "Trend / out of range";
-"adaptive_critical" = "Critical";
+"adaptive_very_low" = "Very low";
+"adaptive_low" = "Low";
+"adaptive_going_low" = "Going low";
+"adaptive_in_range" = "In range";
+"adaptive_going_high" = "Going high";
+"adaptive_high" = "High";
+"adaptive_very_high" = "Very high";
 "adaptive_stale" = "Stale reading";
 "adaptive_unavailable" = "No data";
-"adaptive_description" = "Glucose, trend and reading age with an adaptive glass appearance.";
+"adaptive_ago" = "ago";
+"adaptive_collecting" = "Collecting data. The arrow and graph appear after a few readings.";
+"adaptive_tile_in_range" = "in range";
+"adaptive_tile_average" = "average";
+"adaptive_tile_active" = "active";
+"adaptive_insulin_unit" = "U";
+"adaptive_description" = "Glucose, trend, a three-hour graph and the last day at a glance.";
 
 "common_statistics_a1c" = "HbA1c";
 

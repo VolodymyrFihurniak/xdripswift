@@ -49,7 +49,6 @@ struct SnoozeView: View {
                 viewModel.refresh()
             }
         }
-        .colorScheme(.dark)
         .overlay {
             // Keep the Snooze screen visually behind its duration picker.
             if viewModel.pickerData != nil {
@@ -434,7 +433,6 @@ private struct SnoozePickerSheetLayout<Content: View>: View {
             .padding(.top, 18)
             .padding(.bottom, 12)
         }
-        .colorScheme(.dark)
         .presentationDragIndicator(.visible)
     }
 
@@ -813,7 +811,6 @@ struct AlarmScreenView: View {
                 .frame(maxWidth: 560)
             }
         }
-        .colorScheme(.dark)
         .task {
             // follow new readings while the alarm stays on screen
             while !Task.isCancelled {
@@ -821,7 +818,7 @@ struct AlarmScreenView: View {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
         }
-        .onChange(of: scenePhase) { phase in
+        .onChange(of: scenePhase) { _, phase in
             if phase == .active { shown = snapshot() }
         }
         // a newer notification of the same alarm arrives with a newer reading
@@ -886,6 +883,7 @@ struct AlarmScreenView: View {
         let defaults = UserDefaults.standard
 
         return GlucoseChartView(glucoseChartType: .siriGlucoseIntent, bgReadingValues: shown.readingValues, bgReadingDates: shown.readingDates, isMgDl: defaults.bloodGlucoseUnitIsMgDl, urgentLowLimitInMgDl: defaults.urgentLowMarkValue, lowLimitInMgDl: defaults.lowMarkValue, highLimitInMgDl: defaults.highMarkValue, urgentHighLimitInMgDl: defaults.urgentHighMarkValue, liveActivityType: nil, hoursToShowScalingHours: AlarmScreenSnapshot.chartHours, glucoseCircleDiameterScalingHours: AlarmScreenSnapshot.chartHours, overrideChartHeight: Double(height), overrideChartWidth: nil, highContrast: nil)
+            .experimentalPlots(.styleOnly(defaults.experimentalGlucoseChartStyle))
             .dynamicTypeSize(...DynamicTypeSize.large)
     }
 

@@ -20,11 +20,16 @@ struct TherapyTreatment: Sendable {
     let date: Date
     let amount: Double
     let isIOB: Bool
+    /// A long-acting injection, read only while the insulin curves count IOB.
+    var isBasalInjection = false
+    /// The dose's notes, which name its insulin for the curves.
+    var notes: String? = nil
 }
 
 /// Core Data is read only on its owning queue. Caches contain detached value types.
 /// Reads happen outside the cache lock so a Core Data save notification cannot deadlock a fetch.
-final class TherapyMetricsManager {
+/// It is shared with its own worker queues: the caches are guarded by `lock`.
+final class TherapyMetricsManager: @unchecked Sendable {
     static let shared = TherapyMetricsManager()
     static let changed = Notification.Name("TherapyMetricsChanged")
     // Configured during app setup. Snapshot/status providers are read by main-thread consumers.
@@ -76,6 +81,7 @@ final class TherapyMetricsManager {
                 guard let self else { return }
                 let signature = "\(UserDefaults.standard.dataFlowPolicy)-\(TherapyModelSettings(defaults: .standard))"
                     + "-\(UserDefaults.standard.showIOBCOB)-\(UserDefaults.standard.experimentalNightscoutIobFollow)"
+                    + "-\(Self.insulinCurveSignature())"
                 guard signature != self.preferenceSignature else { return }
                 self.preferenceSignature = signature
                 NotificationCenter.default.post(name: Self.changed, object: self)
@@ -98,7 +104,7 @@ final class TherapyMetricsManager {
 
     private func key(policy: DataFlowPolicy, settings: TherapyModelSettings) -> String {
         lock.lock(); let version = revision; lock.unlock()
-        return "\(version)-\(UserDefaults.standard.nightscoutTreatmentsUpdateCounter)-\(policy.therapyDataSource.rawValue)-\(policy.nightscoutFollowType.rawValue)-\(settings)"
+        return "\(version)-\(UserDefaults.standard.nightscoutTreatmentsUpdateCounter)-\(policy.therapyDataSource.rawValue)-\(policy.nightscoutFollowType.rawValue)-\(settings)-\(Self.insulinCurveSignature())"
     }
 
     /// - Parameter includesRemoteIob: Home only. The IOB and COB another phone uploaded to Nightscout, or the
@@ -122,12 +128,14 @@ final class TherapyMetricsManager {
         let needsInputs = policy.externalIOBSource == nil || policy.externalCOBSource == nil
         let currentDate = Date()
         let window = TherapyModelSettings.visibilityInterval
+        let insulinCurves = Self.insulinCurves()
         let entries = needsInputs ? treatments(from: date.addingTimeInterval(-window),
-            to: min(currentDate, date.addingTimeInterval(window)), policy: policy, settings: settings) : []
+            to: min(currentDate, date.addingTimeInterval(window)), policy: policy, settings: settings,
+            includesBasalInjections: insulinCurves != nil) : []
         let recentEntries = needsInputs && historical ? treatments(from: currentDate.addingTimeInterval(-window),
-            to: currentDate, policy: policy, settings: settings) : []
+            to: currentDate, policy: policy, settings: settings, includesBasalInjections: insulinCurves != nil) : []
         return Self.resolve(at: date, external: status, policy: policy, settings: settings, entries: entries,
-            currentDate: currentDate, recentEntries: recentEntries, remoteIob: remoteIob)
+            currentDate: currentDate, recentEntries: recentEntries, remoteIob: remoteIob, insulinCurves: insulinCurves)
     }
 
     /// The snapshot with the treatments already read. `snapshot` answers "not read yet" on the main
@@ -138,15 +146,17 @@ final class TherapyMetricsManager {
         let policy = UserDefaults.standard.dataFlowPolicy
         let settings = TherapyModelSettings(defaults: .standard)
         let status = externalStatus?()
+        let insulinCurves = Self.insulinCurves()
         var entries: [TherapyTreatment]? = []
         if policy.externalIOBSource == nil || policy.externalCOBSource == nil {
             let start = date.addingTimeInterval(-TherapyModelSettings.visibilityInterval)
+            let includesBasal = insulinCurves != nil
             entries = await withCheckedContinuation { continuation in
                 // off the main thread `treatments` waits for Core Data
-                inputQueue.async { continuation.resume(returning: self.treatments(from: start, to: date, policy: policy, settings: settings)) }
+                inputQueue.async { continuation.resume(returning: self.treatments(from: start, to: date, policy: policy, settings: settings, includesBasalInjections: includesBasal)) }
             }
         }
-        return Self.resolve(at: date, external: status, policy: policy, settings: settings, entries: entries)
+        return Self.resolve(at: date, external: status, policy: policy, settings: settings, entries: entries, insulinCurves: insulinCurves)
     }
 
     /// `snapshot()` on the main thread once the treatments it needs are read, for a reader that shows the values
@@ -155,15 +165,16 @@ final class TherapyMetricsManager {
         let policy = UserDefaults.standard.dataFlowPolicy
         let settings = TherapyModelSettings(defaults: .standard)
         let now = Date()
+        let includesBasal = Self.insulinCurves() != nil
         inputQueue.async { [weak self] in
             guard let self else { return }
             // the worker reads and caches what `snapshot()` then finds
-            _ = self.treatments(from: now.addingTimeInterval(-TherapyModelSettings.visibilityInterval), to: now, policy: policy, settings: settings)
+            _ = self.treatments(from: now.addingTimeInterval(-TherapyModelSettings.visibilityInterval), to: now, policy: policy, settings: settings, includesBasalInjections: includesBasal)
             DispatchQueue.main.async { completion(self.snapshot()) }
         }
     }
 
-    static func resolve(at date: Date, external status: AIDStatus?, policy: DataFlowPolicy, settings: TherapyModelSettings, entries: [TherapyTreatment]?, currentDate: Date? = nil, recentEntries: [TherapyTreatment]? = [], remoteIob: ExperimentalRemoteIob? = nil) -> TherapyMetricsSnapshot {
+    static func resolve(at date: Date, external status: AIDStatus?, policy: DataFlowPolicy, settings: TherapyModelSettings, entries: [TherapyTreatment]?, currentDate: Date? = nil, recentEntries: [TherapyTreatment]? = [], remoteIob: ExperimentalRemoteIob? = nil, insulinCurves: ExperimentalPredictionModel? = nil) -> TherapyMetricsSnapshot {
         var result = TherapyMetricsSnapshot.external(status, at: date)
         // Ownership is configured capability, even when a poll has returned no status at all.
         if let source = policy.externalIOBSource {
@@ -175,7 +186,7 @@ final class TherapyMetricsManager {
             if status == nil { result.cob.reason = .missingExternalData }
         }
         if policy.externalIOBSource == nil {
-            result.iob = Self.localMetric(entries: entries, isIOB: true, date: date, settings: settings, currentDate: currentDate, recentEntries: recentEntries)
+            result.iob = Self.localMetric(entries: entries, isIOB: true, date: date, settings: settings, currentDate: currentDate, recentEntries: recentEntries, insulinCurves: insulinCurves)
         }
         if policy.externalCOBSource == nil {
             result.cob = Self.localMetric(entries: entries, isIOB: false, date: date, settings: settings, currentDate: currentDate, recentEntries: recentEntries)
@@ -194,11 +205,14 @@ final class TherapyMetricsManager {
     }
 
     static func localMetric(entries: [TherapyTreatment]?, isIOB: Bool, date: Date, settings: TherapyModelSettings,
-                            currentDate: Date? = nil, recentEntries: [TherapyTreatment]? = []) -> TherapyMetricState {
+                            currentDate: Date? = nil, recentEntries: [TherapyTreatment]? = [],
+                            insulinCurves: ExperimentalPredictionModel? = nil) -> TherapyMetricState {
         let currentDate = currentDate ?? date
         let window = TherapyModelSettings.visibilityInterval
         var state = TherapyMetricState(source: .local, referenceDate: date, reason: .noTreatments)
-        let validSettings = isIOB ? settings.validInsulin : settings.validCarbs
+        // With the experimental insulins on, IOB is read from their curves and the ten-hour model is not used.
+        let curves = isIOB ? insulinCurves : nil
+        let validSettings = isIOB ? curves != nil || settings.validInsulin : settings.validCarbs
         let inputsAvailable = entries != nil && recentEntries != nil
         if !validSettings { state.reason = .invalidSettings }
         else if !inputsAvailable { state.reason = .readFailed }
@@ -206,8 +220,10 @@ final class TherapyMetricsManager {
         // Keep the amount unavailable until both reads complete, never infer zero from a miss.
         // One pass avoids allocating several filtered treatment arrays for every chart sample.
         // Either treatment type enables both metrics, but only matching past entries add amount.
+        // A long-acting injection belongs to the insulin curves only, never to the ten-hour model or the carbs.
         var deadline: Date?
         var amount = 0.0
+        var curveDoses: [TherapyTreatment] = []
         func includeVisibility(_ entry: TherapyTreatment, nearby: Bool) {
             if nearby, abs(entry.date.timeIntervalSince(date)) < window {
                 deadline = max(deadline ?? .distantPast, entry.date.addingTimeInterval(window))
@@ -217,34 +233,62 @@ final class TherapyMetricsManager {
                 deadline = max(deadline ?? .distantPast, recentDeadline)
             }
         }
-        for entry in entries ?? [] where entry.amount.isFinite && entry.amount > 0 && entry.date <= currentDate {
+        for entry in entries ?? [] where entry.amount.isFinite && entry.amount > 0 && entry.date <= currentDate && (!entry.isBasalInjection || curves != nil) {
             includeVisibility(entry, nearby: true)
             guard validSettings, inputsAvailable, entry.isIOB == isIOB, entry.date <= date, entry.date > date.addingTimeInterval(-window) else { continue }
+            if curves != nil {
+                curveDoses.append(entry)
+                continue
+            }
             let minutes = date.timeIntervalSince(entry.date) / 60
             amount += isIOB
                 ? TherapyCalculations.insulinRemaining(units: entry.amount, minutes: minutes, duration: settings.insulinDuration, peak: settings.insulinPeak)
                 : TherapyCalculations.carbsRemaining(grams: entry.amount, minutes: minutes, duration: settings.carbDuration)
         }
-        for entry in recentEntries ?? [] where entry.amount.isFinite && entry.amount > 0 && entry.date <= currentDate {
+        for entry in recentEntries ?? [] where entry.amount.isFinite && entry.amount > 0 && entry.date <= currentDate && (!entry.isBasalInjection || curves != nil) {
             includeVisibility(entry, nearby: false)
         }
         guard let deadline else { return state }
         state.visibilityDeadline = deadline
         guard validSettings, inputsAvailable else { return state }
+        if let curves { amount = curveIOB(curveDoses, at: date, curves: curves) }
         state.amount = amount.isFinite ? amount : nil
         state.expiresAt = min(date.addingTimeInterval(TherapyModelSettings.freshnessInterval), deadline)
         state.reason = state.amount?.isFinite == true ? nil : .invalidSettings
         return state
     }
 
-    func treatments(from start: Date, to end: Date, policy: DataFlowPolicy, settings: TherapyModelSettings) -> [TherapyTreatment]? {
+    /// The insulin curves IOB follows while the experimental insulins are on, as the Home chart's IOB
+    /// capsule does; nil keeps xDrip's ten-hour model.
+    static func insulinCurves(defaults: UserDefaults = .standard) -> ExperimentalPredictionModel? {
+        defaults.experimentalInsulinsEnabled ? ExperimentalPredictionModel(defaults: defaults) : nil
+    }
+
+    /// Everything that changes the curves' numbers, for the change notification and the chart cache.
+    static func insulinCurveSignature(defaults: UserDefaults = .standard) -> String {
+        guard defaults.experimentalInsulinsEnabled else { return "" }
+        return "\(defaults.experimentalBolusInsulin.rawValue)-\(defaults.experimentalBasalInsulin.rawValue)"
+            + "-\(defaults.experimentalBodyWeightKg ?? 0)-\(CustomInsulinStore.signature(defaults: defaults))"
+    }
+
+    /// IOB as the capsule counts it: what is left of each dose on its own insulin curve, for the
+    /// insulins that count toward IOB (`InsulinProfile.countsTowardPrediction`).
+    private static func curveIOB(_ doses: [TherapyTreatment], at date: Date, curves: ExperimentalPredictionModel) -> Double {
+        let treatments = doses.map {
+            ExperimentalTreatment(date: $0.date, amount: $0.amount, kind: $0.isBasalInjection ? .basalInjection : .bolus, notes: $0.notes)
+        }
+        return ExperimentalDoseCalculator.insulinOnBoard(treatments: treatments, model: curves, at: date)
+    }
+
+    func treatments(from start: Date, to end: Date, policy: DataFlowPolicy, settings: TherapyModelSettings,
+                    includesBasalInjections: Bool = false) -> [TherapyTreatment]? {
         guard let coreDataManager else { return nil }
         // Hour buckets let 15-second refreshes reuse the same input snapshot, including future entries.
         let from = Date(timeIntervalSince1970: floor(start.timeIntervalSince1970 / 3600) * 3600)
         let to = Date(timeIntervalSince1970: (floor(end.timeIntervalSince1970 / 3600) + 1) * 3600)
         lock.lock()
         let generation = treatmentRevision
-        let cacheKey = "\(generation)-\(policy.therapyDataSource.rawValue)-\(policy.nightscoutFollowType.rawValue)-\(from)-\(to)"
+        let cacheKey = "\(generation)-\(policy.therapyDataSource.rawValue)-\(policy.nightscoutFollowType.rawValue)-\(includesBasalInjections)-\(from)-\(to)"
         let cached = treatmentCache[cacheKey]
         let recentlyFailed = failedReads[cacheKey].map { Date().timeIntervalSince($0) < 60 } ?? false
         if let cached { lock.unlock(); return cached }
@@ -258,7 +302,7 @@ final class TherapyMetricsManager {
                     self.lock.lock()
                     let stillNeeded = generation == self.treatmentRevision
                     self.lock.unlock()
-                    if stillNeeded { _ = self.treatments(from: start, to: end, policy: policy, settings: settings) }
+                    if stillNeeded { _ = self.treatments(from: start, to: end, policy: policy, settings: settings, includesBasalInjections: includesBasalInjections) }
                     self.lock.lock()
                     self.pendingReads.remove(cacheKey)
                     let current = generation == self.treatmentRevision
@@ -280,9 +324,15 @@ final class TherapyMetricsManager {
         var result: [TherapyTreatment]?
         context.performAndWait {
             let request = TreatmentEntry.fetchRequest()
-            request.predicate = NSPredicate(format: "date >= %@ AND date <= %@ AND (treatmentdeleted == NO OR treatmentdeleted == nil) AND treatmentType IN %@", from as NSDate, to as NSDate, [TreatmentType.Insulin.rawValue, TreatmentType.Carbs.rawValue])
+            var types: [TreatmentType] = [.Insulin, .Carbs]
+            if includesBasalInjections { types.append(.BasalInjection) }
+            request.predicate = NSPredicate(format: "date >= %@ AND date <= %@ AND (treatmentdeleted == NO OR treatmentdeleted == nil) AND treatmentType IN %@", from as NSDate, to as NSDate, types.map(\.rawValue))
             do {
-                result = try context.fetch(request).filter { Self.includesTherapyTreatment($0, policy: policy) }.map { TherapyTreatment(date: $0.date, amount: $0.value, isIOB: $0.treatmentType == .Insulin) }
+                // Basal injections always count, as on the Home chart (`ExperimentalTreatment.fetch`).
+                result = try context.fetch(request)
+                    .filter { $0.treatmentType == .BasalInjection || Self.includesTherapyTreatment($0, policy: policy) }
+                    .map { TherapyTreatment(date: $0.date, amount: $0.value, isIOB: $0.treatmentType != .Carbs,
+                                            isBasalInjection: $0.treatmentType == .BasalInjection, notes: $0.notes) }
             } catch { result = nil }
         }
         lock.lock()
@@ -333,8 +383,10 @@ final class TherapyMetricsManager {
         let currentDate = Date()
         let window = TherapyModelSettings.visibilityInterval
         let needsLocalInputs = policy.externalIOBSource == nil || policy.externalCOBSource == nil
-        let entries = needsLocalInputs ? treatments(from: start.addingTimeInterval(-window), to: min(currentDate, end.addingTimeInterval(window)), policy: policy, settings: settings) : []
-        let recentEntries = needsLocalInputs ? treatments(from: currentDate.addingTimeInterval(-window), to: currentDate, policy: policy, settings: settings) : []
+        let insulinCurves = Self.insulinCurves()
+        let includesBasal = insulinCurves != nil
+        let entries = needsLocalInputs ? treatments(from: start.addingTimeInterval(-window), to: min(currentDate, end.addingTimeInterval(window)), policy: policy, settings: settings, includesBasalInjections: includesBasal) : []
+        let recentEntries = needsLocalInputs ? treatments(from: currentDate.addingTimeInterval(-window), to: currentDate, policy: policy, settings: settings, includesBasalInjections: includesBasal) : []
         let statuses = policy.aidAnalyticsSource.map { source in
             externalHistory.load(key: "\(generation)-\(policy.therapyDataSource.rawValue)-\(policy.nightscoutFollowType.rawValue)",
                 from: start.addingTimeInterval(-TherapyModelSettings.externalChartJoinInterval), to: end) { from, to in
@@ -343,7 +395,7 @@ final class TherapyMetricsManager {
             }
         } ?? []
         guard !isCancelled() else { return TherapyChartSeries() }
-        let result = Self.chartSeries(entries: entries, statuses: statuses, policy: policy, settings: settings, start: start, end: end, currentDate: currentDate, recentEntries: recentEntries, isCancelled: isCancelled)
+        let result = Self.chartSeries(entries: entries, statuses: statuses, policy: policy, settings: settings, start: start, end: end, currentDate: currentDate, recentEntries: recentEntries, insulinCurves: insulinCurves, isCancelled: isCancelled)
         guard !isCancelled() else { return TherapyChartSeries() }
         lock.lock(); defer { lock.unlock() }
         guard generation == revision else { return TherapyChartSeries() }
@@ -351,7 +403,7 @@ final class TherapyMetricsManager {
         chartCache[cacheKey] = result
         return result
     }
-    static func chartSeries(entries: [TherapyTreatment]?, statuses: [NightscoutDeviceStatusSnapshot], policy: DataFlowPolicy, settings: TherapyModelSettings, start: Date, end: Date, currentDate: Date? = nil, recentEntries: [TherapyTreatment]? = [], isCancelled: () -> Bool = { false }) -> TherapyChartSeries {
+    static func chartSeries(entries: [TherapyTreatment]?, statuses: [NightscoutDeviceStatusSnapshot], policy: DataFlowPolicy, settings: TherapyModelSettings, start: Date, end: Date, currentDate: Date? = nil, recentEntries: [TherapyTreatment]? = [], insulinCurves: ExperimentalPredictionModel? = nil, isCancelled: () -> Bool = { false }) -> TherapyChartSeries {
         func series(isIOB: Bool) -> [TherapyChartPoint] {
             guard !isCancelled() else { return [] }
             if (isIOB ? policy.externalIOBSource : policy.externalCOBSource) != nil {
@@ -371,13 +423,19 @@ final class TherapyMetricsManager {
             var segment = 0, points: [TherapyChartPoint] = []
             for date in dates.sorted() {
                 guard !isCancelled() else { return [] }
-                let state = Self.localMetric(entries: entries, isIOB: isIOB, date: date, settings: settings, currentDate: currentDate ?? end, recentEntries: recentEntries)
+                let state = Self.localMetric(entries: entries, isIOB: isIOB, date: date, settings: settings, currentDate: currentDate ?? end, recentEntries: recentEntries, insulinCurves: insulinCurves)
                 guard let amount = state.value(at: date) else { segment += 1; continue }
                 // Keep the treatment's before/after values at exactly the same time.
                 // This draws a vertical jump without anticipating the dose or breaking the line.
-                let added = entries.filter {
+                let here = entries.filter {
                     $0.isIOB == isIOB && $0.date == date && $0.amount.isFinite && $0.amount > 0
-                }.reduce(0) { $0 + $1.amount }
+                }
+                let added: Double
+                if isIOB, let insulinCurves {
+                    added = curveIOB(here, at: date, curves: insulinCurves)
+                } else {
+                    added = here.filter { !$0.isBasalInjection }.reduce(0) { $0 + $1.amount }
+                }
                 let before = max(0, amount - added)
                 if added > 0, before != amount {
                     points.append(TherapyChartPoint(date: date, amount: before, segment: segment))
