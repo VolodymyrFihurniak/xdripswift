@@ -341,8 +341,8 @@ private struct AdaptiveStatusView: View {
     }
 }
 
-/// Dots for the last three hours over a band for the target range. In range the dots are white,
-/// outside it they take the colour of their band.
+/// Dots for the last three hours over a band for the target range. Each dot takes the colour
+/// of its band.
 private struct AdaptiveStatusGraph: View {
     static let inset: CGFloat = 7
 
@@ -368,7 +368,7 @@ private struct AdaptiveStatusGraph: View {
 
     private func color(_ band: GlucoseRangeBand) -> Color {
         if isStale { return .gray }
-        return band == .inRange ? .white : palette.color(band)
+        return palette.color(band)
     }
 }
 

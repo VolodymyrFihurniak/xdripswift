@@ -529,8 +529,8 @@ final class DirectWatchBridgeTests: XCTestCase {
         XCTAssertEqual(updates.update(readings, status: status), .glucose)
     }
 
-    // The sender works on a utility queue, and a CI runner has stalled for tens of seconds: the waits
-    // are long so that only a lost delivery fails them.
+    // The app sends on a utility queue, which a CI runner has starved for over 60 seconds. These tests check
+    // the hand-off, not the priority, so they use a higher one; the long waits leave only a lost delivery to fail.
     @MainActor
     func testConfigurationDeliveryNeverBlocksMainAndCoalescesWaitingSnapshots() async {
         let started = expectation(description: "First transfer started")
@@ -538,7 +538,7 @@ final class DirectWatchBridgeTests: XCTestCase {
         let duplicate = expectation(description: "Unchanged live refresh delivered")
         let release = DispatchSemaphore(value: 0)
         var call = 0 // Accessed only by the sender's serial queue.
-        let sender = DirectWatchConfigurationSender { payload, changed in
+        let sender = DirectWatchConfigurationSender(qos: .userInitiated) { payload, changed in
             XCTAssertFalse(Thread.isMainThread)
             call += 1
             if call == 1 {
@@ -574,7 +574,7 @@ final class DirectWatchBridgeTests: XCTestCase {
         let inactive = expectation(description: "Session inactive")
         let retried = expectation(description: "Background retry retained")
         var call = 0 // Accessed only by the sender's serial queue.
-        let sender = DirectWatchConfigurationSender { _, changed in
+        let sender = DirectWatchConfigurationSender(qos: .userInitiated) { _, changed in
             XCTAssertTrue(changed)
             call += 1
             if call == 1 {

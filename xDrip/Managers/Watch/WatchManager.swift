@@ -1328,7 +1328,7 @@ final class DirectWatchConfigurationSender {
         let sendIfCurrent: SendGate?
     }
 
-    private let queue = DispatchQueue(label: "DirectWatchConfigurationSender", qos: .utility)
+    private let queue: DispatchQueue
     private let lock = NSLock()
     private var pending: Snapshot?
     private var sending = false
@@ -1337,14 +1337,18 @@ final class DirectWatchConfigurationSender {
 
     /// The changed flag requests replacement of the queued configuration. Return false
     /// when the session is inactive, so the next activation can retry the same snapshot.
-    convenience init(send: @escaping ([String: Any], Bool) -> Bool) {
-        self.init { payload, changed, gate in
+    /// Tests raise the quality of service: a busy CI runner can starve utility work for over a minute.
+    convenience init(qos: DispatchQoS = .utility, send: @escaping ([String: Any], Bool) -> Bool) {
+        self.init(qos: qos) { payload, changed, gate in
             let sendSnapshot = { send(payload, changed) }
             return gate?(sendSnapshot) ?? sendSnapshot()
         }
     }
 
-    init(send: @escaping ([String: Any], Bool, SendGate?) -> Bool) { self.send = send }
+    init(qos: DispatchQoS = .utility, send: @escaping ([String: Any], Bool, SendGate?) -> Bool) {
+        queue = DispatchQueue(label: "DirectWatchConfigurationSender", qos: qos)
+        self.send = send
+    }
 
     func enqueue(_ payload: [String: Any], sendIfCurrent: SendGate? = nil) {
         lock.lock()
