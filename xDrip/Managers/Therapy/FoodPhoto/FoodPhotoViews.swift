@@ -317,11 +317,15 @@ final class FoodPhotoDecision: ObservableObject {
 }
 
 struct FoodPhotoFlowView: View {
+    /// Opened from a meal: the foods are added to it, not taken straight to the entry.
+    var addsToMeal = false
     let onDone: (MealTotals) -> Void
 
     struct Review {
         var ingredients: [MealIngredient]
-        var notice: String
+        var photo: UIImage?
+        var isMeasured: Bool
+        var details: String
     }
 
     /// The photo, and the depth picture over it, shown while the engines work.
@@ -353,7 +357,10 @@ struct FoodPhotoFlowView: View {
             case let .analysing(preview):
                 analysingView(preview)
             case let .review(review):
-                FoodPickerView(initialMeal: review.ingredients, notice: review.notice, onDone: onDone)
+                FoodPickerView(initialMeal: review.ingredients,
+                               photo: FoodPickerView.PhotoSource(photo: review.photo, isMeasured: review.isMeasured, details: review.details,
+                                                                 retake: { stage = .capture }),
+                               addsToMeal: addsToMeal, onDone: onDone)
             case let .failed(problems):
                 failedView(problems)
             }
@@ -554,9 +561,10 @@ struct FoodPhotoFlowView: View {
                 if meal.lines.isEmpty {
                     stage = .failed(analysis.problems + [ExperimentalTexts.text("foodPhoto.error.nothingUsable", "The model named no food that could be used. Try again, or add the foods from the food library.")])
                 } else {
-                    let notice = FoodPhotoNotice.text(engine: analysis.engine, measurement: measurement, volumeFailure: volumeFailure,
-                                                      hadDepth: capture.depth != nil, meal: meal, problems: analysis.problems)
-                    stage = .review(Review(ingredients: meal.ingredients, notice: notice))
+                    let details = FoodPhotoNotice.details(engine: analysis.engine, measurement: measurement, volumeFailure: volumeFailure,
+                                                          hadDepth: capture.depth != nil, meal: meal, problems: analysis.problems)
+                    stage = .review(Review(ingredients: meal.ingredients, photo: UIImage(data: capture.jpeg), isMeasured: measurement != nil,
+                                           details: details))
                 }
             case let .failure(failure):
                 stage = .failed(failure.problems)

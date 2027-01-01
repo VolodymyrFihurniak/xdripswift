@@ -17,6 +17,7 @@ enum LandscapeComparisonPeriod: Int, CaseIterable, Identifiable {
     case none = 0
     case threeDays = 3
     case sevenDays = 7
+    case fourteenDays = 14
     case thirtyDays = 30
     case sixtyDays = 60
     case ninetyDays = 90
@@ -30,6 +31,11 @@ enum LandscapeComparisonPeriod: Int, CaseIterable, Identifiable {
         default:
             return Texts_Common.landscapeComparisonDays(rawValue)
         }
+    }
+
+    /// In the row of periods, which ends with the word "days".
+    var shortTitle: String {
+        self == .none ? Texts_Common.landscapeComparisonWithout : String(rawValue)
     }
 }
 
@@ -47,6 +53,8 @@ final class LandscapeChartStateModel: ObservableObject {
     @Published var rangeSummary = GlucoseClinicalRangeSummary.empty
     @Published var averageMgDl: Double?
     @Published var loopalyzerSnapshot: StatisticsManager.LandscapeLoopalyzerSnapshot?
+    @Published var insulinDoses: [GlucoseReportLoopalyzerTreatmentMarker] = []
+    @Published var carbDoses: [GlucoseReportLoopalyzerTreatmentMarker] = []
     @Published private(set) var comparisonPeriod: LandscapeComparisonPeriod
     let showsAIDCharts: Bool
 
@@ -60,12 +68,8 @@ final class LandscapeChartStateModel: ObservableObject {
     // Each temporary manager must remain alive until its asynchronous chart request completes.
     private var snapshotChartStateManagers: [UUID: GlucoseChartStateManager] = [:]
 
-    private let dateFormatter: DateFormatter = {
-        let dateFormatter = DateFormatter()
-        dateFormatter.setLocalizedDateFormatFromTemplate(ConstantsGlucoseChart.dateFormatLandscapeChart)
-
-        return dateFormatter
-    }()
+    private let dateFormatter = LandscapeChartStateModel.formatter(ConstantsGlucoseChart.dateFormatLandscapeChart)
+    private let compactDateFormatter = LandscapeChartStateModel.formatter(ConstantsGlucoseChart.dateFormatLandscapeChartCompact)
 
     init(coreDataManager: CoreDataManager, nightscoutSyncManager: NightscoutSyncManager) {
         self.coreDataManager = coreDataManager
@@ -77,8 +81,19 @@ final class LandscapeChartStateModel: ObservableObject {
         refresh()
     }
 
-    var selectedDateText: String {
-        dateFormatter.string(from: selectedDate)
+    /// The iPad has room for the weekday and the year. On a phone today is named and other days get a short weekday.
+    func selectedDateText(isCompact: Bool) -> String {
+        guard isCompact else { return dateFormatter.string(from: selectedDate) }
+        guard Calendar.current.isDateInToday(selectedDate) else { return compactDateFormatter.string(from: selectedDate) }
+
+        return Texts_Common.today + ", " + selectedDate.formatted(.dateTime.day().month(.abbreviated))
+    }
+
+    private static func formatter(_ template: String) -> DateFormatter {
+        let dateFormatter = DateFormatter()
+        dateFormatter.setLocalizedDateFormatFromTemplate(template)
+
+        return dateFormatter
     }
 
     var canMoveForward: Bool {
@@ -207,7 +222,9 @@ final class LandscapeChartStateModel: ObservableObject {
                 baseline: loadedAnalytics.baseline,
                 rangeSummary: loadedAnalytics.rangeSummary,
                 averageMgDl: loadedAnalytics.averageMgDl,
-                loopalyzerSnapshot: loadedAnalytics.loopalyzer
+                loopalyzerSnapshot: loadedAnalytics.loopalyzer,
+                insulinDoses: loadedAnalytics.insulinDoses,
+                carbDoses: loadedAnalytics.carbDoses
             ))
         }
 
@@ -247,6 +264,8 @@ final class LandscapeChartStateModel: ObservableObject {
         rangeSummary = snapshot.rangeSummary
         averageMgDl = snapshot.averageMgDl
         loopalyzerSnapshot = snapshot.loopalyzerSnapshot
+        insulinDoses = snapshot.insulinDoses
+        carbDoses = snapshot.carbDoses
         prefetchAdjacentDates(around: cacheKey.date, comparisonPeriod: comparisonPeriod)
     }
 
@@ -294,6 +313,8 @@ private struct LandscapeDaySnapshot {
     let rangeSummary: GlucoseClinicalRangeSummary
     let averageMgDl: Double?
     let loopalyzerSnapshot: StatisticsManager.LandscapeLoopalyzerSnapshot?
+    let insulinDoses: [GlucoseReportLoopalyzerTreatmentMarker]
+    let carbDoses: [GlucoseReportLoopalyzerTreatmentMarker]
 }
 
 private extension StatisticsManager.LandscapeBaseline {
@@ -338,7 +359,7 @@ struct LandscapeChartView: View {
     }
 
     // The badge and AGP share one selection so their clinical boundaries always agree.
-    @State private var rangeMode = LandscapeTIRBadge.RangeMode.timeInRange
+    @State private var rangeMode = LandscapeRangeSummary.RangeMode.timeInRange
 
     private enum Layout {
         static let screenPadding: CGFloat = 6
@@ -346,9 +367,10 @@ struct LandscapeChartView: View {
         static let expandedContentSpacing: CGFloat = 22
         static let expandedPanelHorizontalInset: CGFloat = 16
         static let chartColumnSpacing: CGFloat = 18
-        static let agpColumnFraction = 0.65
+        static let agpColumnFraction = 0.74
         static let toolbarHeight: CGFloat = 48
         static let expandedToolbarHeight: CGFloat = 64
+        static let controlHeight: CGFloat = 36
         static let expandedSummaryHeight: CGFloat = 72
         static let expandedMinimumChartHeight: CGFloat = 360
         static let expandedMaximumChartHeight: CGFloat = 640
@@ -409,45 +431,53 @@ struct LandscapeChartView: View {
         }
     }
 
+    /// Glucose over the whole width with IOB, COB and the doses under it. Only the delivered basal of a pump or loop has a
+    /// chart of its own beside it.
     @ViewBuilder private var chartContent: some View {
-        if !hidesTreatments && (stateModel.showsAIDCharts || !displayedLocalTherapy.iob.isEmpty || !displayedLocalTherapy.cob.isEmpty) {
-            GeometryReader { geometry in
-                let availableWidth = validLandscapeDimension(
-                    geometry.size.width - Layout.chartColumnSpacing
-                )
+        let lane = therapyLane(for: stateModel.displayedDate)
+        VStack(spacing: 4) {
+            if !hidesTreatments && stateModel.showsAIDCharts {
+                GeometryReader { geometry in
+                    let availableWidth = validLandscapeDimension(geometry.size.width - Layout.chartColumnSpacing)
 
-                HStack(spacing: Layout.chartColumnSpacing) {
-                    landscapeAGPColumn
-                        .frame(width: availableWidth * Layout.agpColumnFraction)
+                    HStack(spacing: Layout.chartColumnSpacing) {
+                        landscapeAGPChart(lane)
+                            .frame(width: availableWidth * Layout.agpColumnFraction)
 
-                    LandscapeLoopalyzerCharts(
-                        snapshot: stateModel.loopalyzerSnapshot,
-                        localIOB: usesLocalIOB ? displayedLocalTherapy.iob : nil,
-                        localCOB: usesLocalCOB ? displayedLocalTherapy.cob : nil,
-                        showsBasal: stateModel.showsAIDCharts,
-                        showsNowRule: Calendar.current.isDateInToday(stateModel.displayedDate)
-                    )
-                        .frame(width: availableWidth * (1 - Layout.agpColumnFraction))
+                        LandscapeBasalChart(snapshot: stateModel.loopalyzerSnapshot,
+                                            showsNowRule: Calendar.current.isDateInToday(stateModel.displayedDate))
+                            .frame(width: availableWidth * (1 - Layout.agpColumnFraction))
+                    }
                 }
+            } else {
+                landscapeAGPChart(lane)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        } else {
-            landscapeAGPColumn
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            LandscapeChartLegend(
+                dayTitle: Calendar.current.isDateInToday(stateModel.displayedDate)
+                    ? Texts_HomeView.legendToday : Texts_HomeView.legendThisDay,
+                showsBaseline: !stateModel.baseline.agpPoints.isEmpty,
+                showsIOB: lane?.iob.isEmpty == false,
+                showsCOB: lane?.cob.isEmpty == false
+            )
         }
     }
 
-    private var landscapeAGPColumn: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if presentation == .standard {
-                comparisonPeriodMenu
-                    .padding(.leading, 8)
-            }
-
-            landscapeAGPChart
-        }
+    /// The day's treatments for the chart, from the source that Home uses; nil while treatments are hidden.
+    private func therapyLane(for day: Date) -> AGPTherapyLane? {
+        guard !hidesTreatments else { return nil }
+        let loopPoints = stateModel.loopalyzerSnapshot?.points ?? []
+        return AGPTherapyLane(
+            iob: usesLocalIOB ? LandscapeTherapy.points(displayedLocalTherapy.iob, on: day)
+                : LandscapeTherapy.points(loopPoints, amount: \.iob),
+            cob: usesLocalCOB ? LandscapeTherapy.points(displayedLocalTherapy.cob, on: day)
+                : LandscapeTherapy.points(loopPoints, amount: \.cob),
+            boluses: AGPTherapyLane.doses(stateModel.insulinDoses.map { ($0.minuteOfDay, $0.amount) }),
+            carbs: AGPTherapyLane.doses(stateModel.carbDoses.map { ($0.minuteOfDay, $0.amount) })
+        )
     }
 
-    private var landscapeAGPChart: some View {
+    private func landscapeAGPChart(_ therapyLane: AGPTherapyLane?) -> some View {
         LandscapeAGPComparisonChart(
             chartState: stateModel.chartState,
             baseline: stateModel.baseline,
@@ -456,40 +486,65 @@ struct LandscapeChartView: View {
             moveBackOneDay: stateModel.moveBackOneDay,
             moveForwardOneDay: stateModel.moveForwardOneDay,
             selectToday: stateModel.selectToday,
-            usesTightRange: rangeMode == .timeInTightRange
+            usesTightRange: rangeMode == .timeInTightRange,
+            therapyLane: therapyLane,
+            showsNavigationHints: false
         )
     }
 
     private var toolbar: some View {
-        HStack(spacing: 12) {
-            Text(stateModel.selectedDateText)
-                .font(.system(size: 18, weight: .heavy))
-                .foregroundStyle(ConstantsAppColors.primaryText)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+        HStack(spacing: presentation == .expandedIPad ? 22 : 10) {
+            dayControl
                 .layoutPriority(1)
-                .onTapGesture(count: 2) {
-                    stateModel.selectToday()
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
-            averageGlucoseLabel
-                .font(.system(size: 15))
-                .foregroundStyle(ConstantsAppColors.primaryText)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel(Texts_Common.statisticsAverageGlucose)
-                .accessibilityValue(averageGlucoseText)
+            if presentation == .standard {
+                comparisonPeriodPicker
+            }
 
-            LandscapeTIRBadge(
+            Spacer(minLength: 0)
+
+            LandscapeRangeSummary(
                 rangeSummary: stateModel.rangeSummary,
+                averageText: presentation == .standard ? averageGlucoseNumber : nil,
+                averageCaption: Texts_HomeView.captionAverage + ", " + (stateModel.baseline.usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol),
+                averageAccessibilityText: averageGlucoseText,
                 isExpandedIPad: presentation == .expandedIPad,
                 rangeMode: $rangeMode
             )
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 8)
         .frame(height: presentation == .expandedIPad ? Layout.expandedToolbarHeight : Layout.toolbarHeight)
-        .background(ConstantsAppColors.homePanelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: ConstantsHomeView.standardCornerRadius, style: .continuous))
+    }
+
+    /// The day with a step back and forward. A double tap on it goes to today; swipes and taps on the chart still work.
+    private var dayControl: some View {
+        HStack(spacing: 2) {
+            dayButton("chevron.left", label: Texts_HomeView.previousDay, isEnabled: true, action: stateModel.moveBackOneDay)
+            Text(stateModel.selectedDateText(isCompact: presentation == .standard))
+                .font(.system(size: presentation == .expandedIPad ? 18 : 14, weight: .semibold))
+                .foregroundStyle(ConstantsAppColors.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .onTapGesture(count: 2) {
+                    stateModel.selectToday()
+                }
+            dayButton("chevron.right", label: Texts_HomeView.nextDay, isEnabled: stateModel.canMoveForward, action: stateModel.moveForwardOneDay)
+        }
+        .frame(height: Layout.controlHeight)
+        .background(ConstantsAppColors.card, in: Capsule())
+    }
+
+    private func dayButton(_ systemImage: String, label: String, isEnabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isEnabled ? ConstantsAppColors.primaryText : ConstantsAppColors.tertiaryText)
+                .frame(width: 32, height: Layout.controlHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .accessibilityLabel(label)
     }
 
     private var expandedSummary: some View {
@@ -499,7 +554,7 @@ struct LandscapeChartView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(ConstantsAppColors.secondaryText)
 
-                comparisonPeriodMenu
+                comparisonPeriodPicker
             }
             .frame(maxWidth: .infinity)
 
@@ -551,14 +606,8 @@ struct LandscapeChartView: View {
         return dailyValuesMgDl.reduce(0, +) / Double(dailyValuesMgDl.count)
     }
 
-    private var averageGlucoseLabel: Text {
-        guard let averageMgDl = stateModel.averageMgDl else { return Text("-").bold() }
-
-        let usesMgDl = stateModel.baseline.usesMgDl
-        let value = averageMgDl.mgDlToMmolAndToString(mgDl: usesMgDl)
-        let unit = usesMgDl ? Texts_Common.mgdl : Texts_Common.mmol
-
-        return Text("\(Text(value).bold()) \(Text(unit).foregroundColor(Color(.colorSecondary)))")
+    private var averageGlucoseNumber: String {
+        stateModel.averageMgDl.map { $0.mgDlToMmolAndToString(mgDl: stateModel.baseline.usesMgDl) } ?? "-"
     }
 
     private var averageGlucoseText: String {
@@ -598,55 +647,40 @@ struct LandscapeChartView: View {
         return min(preferredHeight, heightAfterHeader)
     }
 
-    private var comparisonPeriodMenu: some View {
-        HStack(spacing: presentation == .expandedIPad ? 8 : 6) {
-            Text(Texts_Common.landscapeShowAGPChartData)
-                .foregroundStyle(comparisonPeriodColor)
-                .font(comparisonPeriodFont)
-
-            Menu {
-                ForEach(LandscapeComparisonPeriod.allCases) { period in
-                    Button {
-                        stateModel.selectComparisonPeriod(period)
-                    } label: {
-                        if stateModel.comparisonPeriod == period {
-                            Label(period.title, systemImage: "checkmark")
-                                .font(.system(size: 15))
-                        } else {
-                            Text(period.title)
-                                .font(.system(size: 15))
-                        }
-                    }
+    /// The days that make the typical day, one tap each. The first one hides it.
+    private var comparisonPeriodPicker: some View {
+        HStack(spacing: 0) {
+            ForEach(LandscapeComparisonPeriod.allCases) { period in
+                let isSelected = stateModel.comparisonPeriod == period
+                Button {
+                    stateModel.selectComparisonPeriod(period)
+                } label: {
+                    Text(period.shortTitle)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(ConstantsAppColors.primaryText)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 30)
+                        .frame(height: Layout.controlHeight - 6)
+                        .background(isSelected ? ThemeColor.ink.opacity(0.2) : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
                 }
-            } label: {
-                HStack(spacing: 2) {
-                    Text(stateModel.comparisonPeriod.title)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption.weight(.semibold))
-                }
-                .font(comparisonPeriodFont)
-                .foregroundStyle(comparisonPeriodColor)
+                .buttonStyle(.plain)
+                .accessibilityLabel(period == .none ? Texts_HomeView.legendTypicalDay + ": " + period.title : period.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
-            .buttonStyle(.plain)
-
-            .dynamicTypeSize(.xSmall ... .large)
+            Text(Texts_Common.days)
+                .font(.system(size: 11))
+                .foregroundStyle(ConstantsAppColors.secondaryText)
+                .padding(.leading, 2)
+                .padding(.trailing, 8)
+                .accessibilityHidden(true)
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.8)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.leading, 3)
+        .frame(height: Layout.controlHeight)
+        .background(ConstantsAppColors.card, in: Capsule())
     }
-
-    private var comparisonPeriodColor: Color {
-        presentation == .expandedIPad
-            ? ConstantsAppColors.primaryText
-            : ConstantsAppColors.secondaryText
-    }
-
-    private var comparisonPeriodFont: Font {
-        presentation == .expandedIPad
-            ? .system(size: 18, weight: .semibold)
-            : .system(size: 15)
-    }
-
 }
 
 /// Keep the selected day when returning to the landscape chart or either iPad chart.
@@ -708,37 +742,100 @@ struct IPadHomeAGPView: View {
     }
 }
 
-private struct LandscapeLoopalyzerCharts: View {
+/// The basal a pump or loop delivered against its profile, beside the glucose.
+private struct LandscapeBasalChart: View {
     let snapshot: StatisticsManager.LandscapeLoopalyzerSnapshot?
-    let localIOB: [TherapyChartPoint]?
-    let localCOB: [TherapyChartPoint]?
-    let showsBasal: Bool
     let showsNowRule: Bool
 
     private enum Layout {
         static let chartSpacing: CGFloat = 14
-        static let chartChromeHeight: CGFloat = 112
+        static let chromeHeight: CGFloat = 40
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let count = (showsBasal ? 1 : 0) + (localIOB?.isEmpty == true ? 0 : 1) + (localCOB?.isEmpty == true ? 0 : 1)
-            if count > 0 {
-                LandscapeLoopalyzerChart(
-                    points: snapshot?.points ?? [],
-                    insulinTreatmentMarkers: snapshot?.insulinTreatmentMarkers ?? [],
-                    carbTreatmentMarkers: snapshot?.carbTreatmentMarkers ?? [],
-                    plotHeight: max(
-                        44,
-                        (validLandscapeDimension(geometry.size.height) - Layout.chartChromeHeight * CGFloat(count) / 3) / CGFloat(count)
-                    ),
-                    chartSpacing: Layout.chartSpacing,
-                    showsNowRule: showsNowRule,
-                    localIOB: localIOB,
-                    localCOB: localCOB,
-                    showsBasal: showsBasal
-                )
+            LandscapeLoopalyzerChart(
+                points: snapshot?.points ?? [],
+                insulinTreatmentMarkers: [],
+                carbTreatmentMarkers: [],
+                plotHeight: max(44, validLandscapeDimension(geometry.size.height) - Layout.chromeHeight),
+                chartSpacing: Layout.chartSpacing,
+                showsNowRule: showsNowRule,
+                // Empty, not nil: these two are under the glucose.
+                localIOB: [],
+                localCOB: [],
+                showsBasal: true
+            )
+        }
+    }
+}
+
+/// Turns the curves of a day into the minutes of the chart.
+enum LandscapeTherapy {
+    /// Fractions of a minute are kept, so that a dose keeps its vertical edge. A day of 23 or 25 hours follows the clock.
+    static func points(_ points: [TherapyChartPoint], on day: Date, calendar: Calendar = .current) -> [AGPTherapyLane.Point] {
+        points.enumerated().compactMap { index, point in
+            guard calendar.isDate(point.date, inSameDayAs: day) else { return nil }
+            let parts = calendar.dateComponents([.hour, .minute, .second, .nanosecond], from: point.date)
+            let minute = Double(parts.hour ?? 0) * 60 + Double(parts.minute ?? 0) + Double(parts.second ?? 0) / 60
+                + Double(parts.nanosecond ?? 0) / 60_000_000_000
+            return AGPTherapyLane.Point(id: index, minute: minute, amount: point.amount, segment: point.segment)
+        }
+    }
+
+    /// A loop's quarter-hour values. A quarter without one breaks the curve.
+    static func points(_ points: [GlucoseReportLoopalyzerPoint], amount: KeyPath<GlucoseReportLoopalyzerPoint, Double?>) -> [AGPTherapyLane.Point] {
+        var segment = 0
+        var result: [AGPTherapyLane.Point] = []
+        for (index, point) in points.enumerated() {
+            guard let value = point[keyPath: amount] else {
+                segment += 1
+                continue
             }
+            result.append(AGPTherapyLane.Point(id: index, minute: point.bucketMidpointMinute, amount: value, segment: segment))
+        }
+        return result
+    }
+}
+
+/// What the lines and bands are, under the chart.
+private struct LandscapeChartLegend: View {
+    let dayTitle: String
+    let showsBaseline: Bool
+    let showsIOB: Bool
+    let showsCOB: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
+            line(dayTitle, color: ConstantsAppColors.statisticsInRange, width: 3)
+            if showsBaseline {
+                line(Texts_HomeView.legendTypicalDay, color: ConstantsAppColors.agpMedian, width: 2)
+                band(Texts_HomeView.legendHalfOfDays, color: ConstantsAppColors.agpInnerBand)
+                band(Texts_HomeView.legendMostDays, color: ConstantsAppColors.agpOuterBand)
+            }
+            if showsIOB { band("IOB", color: ConstantsAppColors.insulinOnBoard.opacity(0.5)) }
+            if showsCOB { band("COB", color: ConstantsAppColors.carbsOnBoard.opacity(0.5)) }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(ConstantsAppColors.secondaryText)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 10)
+        .accessibilityHidden(true)
+    }
+
+    private func line(_ title: String, color: Color, width: CGFloat) -> some View {
+        HStack(spacing: 5) {
+            Capsule().fill(color).frame(width: 20, height: width)
+            Text(title)
+        }
+    }
+
+    private func band(_ title: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color).frame(width: 18, height: 11)
+            Text(title)
         }
     }
 }
@@ -760,6 +857,9 @@ private struct LandscapeAGPComparisonChart: View {
     let moveForwardOneDay: () -> Void
     let selectToday: () -> Void
     var usesTightRange = false
+    var therapyLane: AGPTherapyLane? = nil
+    /// The arrows over the chart, where no buttons for the day stand above it.
+    var showsNavigationHints = true
 
     @State private var hasTriggeredSwipe = false
     @State private var contentWidth: CGFloat = 0
@@ -773,17 +873,20 @@ private struct LandscapeAGPComparisonChart: View {
             showsNowRule: Calendar.current.isDateInToday(displayedDate),
             emptyMessage: Texts_Common.statisticsWaitingForGlucoseData,
             usesTightRange: usesTightRange,
-            drawsGlucoseAsLine: UserDefaults.standard.experimentalGlucoseChartStyle == .line
+            drawsGlucoseAsLine: UserDefaults.standard.experimentalGlucoseChartStyle == .line,
+            therapyLane: therapyLane
         )
         .padding(.horizontal, 6)
         .padding(.top, 2)
         .padding(.bottom, 0)
         .overlay {
-            chartNavigationHints
-                .padding(.leading, Layout.navigationAxisSpacing)
-                .padding(.trailing, Layout.navigationAxisSpacing + Layout.trailingAxisLabelWidth)
-                .padding(.top, 28)
-                .padding(.bottom, 28)
+            if showsNavigationHints {
+                chartNavigationHints
+                    .padding(.leading, Layout.navigationAxisSpacing)
+                    .padding(.trailing, Layout.navigationAxisSpacing + Layout.trailingAxisLabelWidth)
+                    .padding(.top, 28)
+                    .padding(.bottom, 28)
+            }
         }
         .background {
             GeometryReader { geometry in
@@ -937,7 +1040,9 @@ private struct LandscapeGlucosePoint: Identifiable {
 
 // MARK: - Toolbar TIR
 
-private struct LandscapeTIRBadge: View {
+/// The day in numbers: the share in range, the average and a bar of the zones, each with its name. A tap on the bar
+/// chooses TIR or TITR.
+private struct LandscapeRangeSummary: View {
 
     enum RangeMode: CaseIterable {
         case timeInRange
@@ -956,79 +1061,102 @@ private struct LandscapeTIRBadge: View {
 
     /// Both distributions come from StatisticsManager's validated selected-calendar-day samples.
     let rangeSummary: GlucoseClinicalRangeSummary
+    /// nil where the average stands elsewhere.
+    let averageText: String?
+    /// With the unit: nothing else on this screen names it.
+    let averageCaption: String
+    let averageAccessibilityText: String
     var isExpandedIPad = false
 
     @Binding var rangeMode: RangeMode
 
     var body: some View {
-        HStack(spacing: isExpandedIPad ? 22 : 8) {
-            tirBar
+        HStack(spacing: 12) {
+            number("\(wholePercentages[1])%", caption: rangeMode == .timeInRange ? Texts_HomeView.captionInRange : rangeMode.title,
+                   color: ConstantsAppColors.statisticsInRange)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(rangeMode.title)
+                .accessibilityValue("\(Texts_Common.lowStatistics) \(wholePercentages[0])%, \(Texts_Common.inRangeStatistics) \(wholePercentages[1])%, \(Texts_Common.highStatistics) \(wholePercentages[2])%")
 
-            HStack(spacing: isExpandedIPad ? 12 : 0) {
-                percentageText(wholePercentages[0], ConstantsAppColors.statisticsLow)
-                separator
-                percentageText(wholePercentages[1], ConstantsAppColors.statisticsInRange, weight: .bold)
-                separator
-                percentageText(wholePercentages[2], ConstantsAppColors.statisticsHigh)
+            if let averageText {
+                number(averageText, caption: averageCaption, color: ConstantsAppColors.primaryText)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Texts_Common.statisticsAverageGlucose)
+                    .accessibilityValue(averageAccessibilityText)
             }
-            .fixedSize(horizontal: true, vertical: false)
 
-            Menu {
-                ForEach(RangeMode.allCases, id: \.self) { mode in
-                    Button {
-                        rangeMode = mode
-                    } label: {
-                        if rangeMode == mode {
-                            Label(mode.title, systemImage: "checkmark")
-                                .font(.system(size: 15))
-                        } else {
-                            Text(mode.title)
-                                .font(.system(size: 15))
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 2) {
-                    Text(rangeMode.title)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption.weight(.semibold))
-                }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(ConstantsAppColors.primaryText)
-            }
-            .buttonStyle(.plain)
-            .dynamicTypeSize(.xSmall ... .large)
+            zones
         }
-        .frame(height: isExpandedIPad ? 48 : 40)
-        .accessibilityLabel(rangeMode.title)
-        .accessibilityValue("\(Texts_Common.lowStatistics) \(percentage(wholePercentages[0])), \(Texts_Common.inRangeStatistics) \(percentage(wholePercentages[1])), \(Texts_Common.highStatistics) \(percentage(wholePercentages[2]))")
+        .lineLimit(1)
+        .dynamicTypeSize(.xSmall ... .large)
     }
 
-    private var tirBar: some View {
+    private func number(_ value: String, caption: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(value)
+                .font(.system(size: isExpandedIPad ? 26 : 21, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+            Text(caption)
+                .font(.system(size: 11))
+                .foregroundStyle(ConstantsAppColors.secondaryText)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var zones: some View {
+        Menu {
+            ForEach(RangeMode.allCases, id: \.self) { mode in
+                Button {
+                    rangeMode = mode
+                } label: {
+                    if rangeMode == mode {
+                        Label(mode.title, systemImage: "checkmark")
+                    } else {
+                        Text(mode.title)
+                    }
+                }
+            }
+        } label: {
+            VStack(spacing: 5) {
+                zoneBar
+                HStack(spacing: 8) {
+                    Text("\(Texts_HomeView.captionLow) \(wholePercentages[0])%")
+                        .foregroundStyle(wholePercentages[0] > 0 ? ConstantsAppColors.statisticsLow : ConstantsAppColors.secondaryText)
+                    Spacer(minLength: 0)
+                    Text("\(Texts_HomeView.captionHigh) \(wholePercentages[2])%")
+                        .foregroundStyle(wholePercentages[2] > 0 ? ConstantsAppColors.statisticsHigh : ConstantsAppColors.secondaryText)
+                }
+                .font(.system(size: 11))
+                .minimumScaleFactor(0.7)
+            }
+            .frame(minWidth: 84, maxWidth: isExpandedIPad ? 200 : 136)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("TIR / TITR")
+        .accessibilityValue(rangeMode.title)
+    }
+
+    private var zoneBar: some View {
         GeometryReader { geometry in
             HStack(spacing: 0) {
                 Rectangle()
                     .fill(ConstantsAppColors.statisticsLow)
-                    .frame(width: segmentWidth(for: lowPercentage, totalWidth: geometry.size.width))
+                    .frame(width: segmentWidth(for: rangeDistribution.belowPercentage, totalWidth: geometry.size.width))
 
                 Rectangle()
                     .fill(ConstantsAppColors.statisticsInRange)
-                    .frame(width: segmentWidth(for: inRangePercentage, totalWidth: geometry.size.width))
+                    .frame(width: segmentWidth(for: rangeDistribution.inRangePercentage, totalWidth: geometry.size.width))
 
                 Rectangle()
                     .fill(ConstantsAppColors.statisticsHigh)
-                    .frame(width: segmentWidth(for: highPercentage, totalWidth: geometry.size.width))
+                    .frame(width: segmentWidth(for: rangeDistribution.abovePercentage, totalWidth: geometry.size.width))
             }
             .background(ThemeColor.ink.opacity(0.14))
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .clipShape(Capsule())
         }
-        .frame(
-            minWidth: isExpandedIPad ? 130 : 35,
-            idealWidth: isExpandedIPad ? 180 : 130,
-            maxWidth: isExpandedIPad ? 180 : 130,
-            minHeight: isExpandedIPad ? 22 : 18,
-            maxHeight: isExpandedIPad ? 22 : 18
-        )
+        .frame(height: 10)
     }
 
     /// One shared calculation supplies the exact bar geometry, visible whole-number labels and
@@ -1042,43 +1170,11 @@ private struct LandscapeTIRBadge: View {
         }
     }
 
-    private var lowPercentage: Double {
-        rangeDistribution.belowPercentage
-    }
-
-    private var inRangePercentage: Double {
-        rangeDistribution.inRangePercentage
-    }
-
-    private var highPercentage: Double {
-        rangeDistribution.abovePercentage
-    }
-
     private var wholePercentages: [Int] {
         rangeDistribution.wholePercentages
     }
 
-    private var separator: some View {
-        Text("·")
-            .font(.system(size: 15, weight: .regular))
-            .foregroundStyle(ConstantsAppColors.tertiaryText)
-            .padding(.horizontal, 4)
-    }
-
     private func segmentWidth(for percentage: Double, totalWidth: CGFloat) -> CGFloat {
         validLandscapeDimension(totalWidth) * CGFloat(max(0, min(100, percentage)) / 100)
-    }
-
-    private func percentage(_ value: Int) -> String {
-        "\(value)%"
-    }
-
-    private func percentageText(_ value: Int, _ color: Color, weight: Font.Weight = .regular) -> some View {
-        Text(percentage(value))
-            .font(.system(size: 15, weight: weight))
-            .foregroundStyle(color)
-            .monospacedDigit()
-            .lineLimit(1)
-            .minimumScaleFactor(0.9)
     }
 }

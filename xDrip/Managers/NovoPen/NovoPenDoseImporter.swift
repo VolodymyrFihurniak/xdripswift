@@ -50,6 +50,21 @@ final class NovoPenDoseImporter {
         var possibleDuplicate = false
     }
 
+    /// Carbs recorded near a dose. They only help the person to recognize the dose.
+    struct Meal: Equatable {
+        let date: Date
+        let carbs: Double
+
+        static let window: TimeInterval = 30 * 60
+
+        /// The recorded meal closest to the dose, at most half an hour away.
+        static func nearest(to date: Date, in meals: [Meal]) -> Meal? {
+            meals.map { (meal: $0, distance: abs($0.date.timeIntervalSince(date))) }
+                .filter { $0.distance <= window }
+                .min { $0.distance < $1.distance }?.meal
+        }
+    }
+
     private struct ReviewBoundary: Codable {
         let relativeTime: UInt32
         let identifiers: Set<String>
@@ -105,6 +120,21 @@ final class NovoPenDoseImporter {
                 guard matches.ambiguous.contains(entry.id) else { return entry }
                 return ReviewEntry(id: entry.id, dose: entry.dose, suggestedImport: false, possibleDuplicate: true)
             }
+        }
+    }
+
+    /// The meals recorded around these doses, or none when they cannot be read.
+    @MainActor
+    func meals(near entries: [ReviewEntry]) -> [Meal] {
+        let dates = entries.map(\.dose.date)
+        guard let first = dates.min(), let last = dates.max() else { return [] }
+        let context = coreDataManager.privateChildManagedObjectContext()
+        return context.performAndWait {
+            let request: NSFetchRequest<TreatmentEntry> = TreatmentEntry.fetchRequest()
+            request.predicate = NSPredicate(format: "treatmentdeleted == NO AND date >= %@ AND date <= %@",
+                                            first.addingTimeInterval(-Meal.window) as NSDate, last.addingTimeInterval(Meal.window) as NSDate)
+            return ((try? context.fetch(request)) ?? []).filter { $0.treatmentType == .Carbs && $0.value > 0 }
+                .map { Meal(date: $0.date, carbs: $0.value) }
         }
     }
 

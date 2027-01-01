@@ -63,6 +63,46 @@ struct DirectWatchCollectionView: View {
         .padding(.top, 8)
     }
 
+    private static func isCollecting(_ status: DirectWatchReadingStatus) -> Bool {
+        status == .current || status == .delayed
+    }
+
+    /// What the connection is good for, and how much came through it.
+    private var collectionMeaning: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(Texts_WatchApp.watchDirectMeaning)
+            Text(String(format: Texts_WatchApp.watchDirectCollectedFormat, collector.readingsWithinSessions.count))
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 6)
+    }
+
+    /// Opens the alerts of the watch and says whether they can sound now.
+    private func alertsButton(isCollecting: Bool) -> some View {
+        let isOn = collector.urgentLowNotificationsEnabled || collector.lowNotificationsEnabled || collector.missedReadingNotificationsEnabled
+        let note = isOn ? (isCollecting ? Texts_WatchApp.watchAlertsHere : Texts_WatchApp.watchAlertsWaiting) : Texts_WatchApp.watchAlertsOff
+        return Button(action: onAlerts) {
+            HStack(spacing: 8) {
+                Image(systemName: isOn ? "bell.fill" : "bell.slash")
+                    .foregroundStyle(isOn && isCollecting ? Color.green : isOn ? .orange : .gray)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(TextsDirectWatch.alerts)
+                        .font(.system(size: 17))
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(DirectWatchButtonStyle())
+        .padding(.top, 8)
+    }
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { timeline in
             ScrollView {
@@ -111,6 +151,9 @@ struct DirectWatchCollectionView: View {
                         } else if status.needsRecovery {
                             Text(TextsDirectWatch.handoffNeedsRecovery).font(.footnote).foregroundStyle(.secondary)
                         }
+                        let isCollecting = connection.map { Self.isCollecting($0.readingStatus(at: timeline.date)) } ?? false
+                        if isCollecting { collectionMeaning }
+                        alertsButton(isCollecting: isCollecting)
                         if let connection {
                             connectionRows(singleLinkRows(connection, at: timeline.date))
                         }
@@ -121,7 +164,7 @@ struct DirectWatchCollectionView: View {
                                                                         isPaused: collector.isPaused,
                                                                         resumedAt: collector.collectionResumedAt,
                                                                         lastConnectedAt: collector.lastConnectedAt)
-                        let isCollecting = collectionStatus == .current || collectionStatus == .delayed
+                        let isCollecting = Self.isCollecting(collectionStatus)
                         let isStarting = collectionStatus == .connecting || collectionStatus == .waiting
 
                         DirectWatchStatusBanner(isConfigured: true, isSuspended: false, isPaused: collector.isPaused,
@@ -129,6 +172,8 @@ struct DirectWatchCollectionView: View {
                                                 resumedAt: collector.collectionResumedAt,
                                                 pausedAt: collector.isPaused ? collector.collectionControl?.changedAt : nil, now: timeline.date)
                             .padding(.top, 10)
+                        if isCollecting { collectionMeaning }
+                        alertsButton(isCollecting: isCollecting)
                         collectionControlButton
 
                         if !collector.isPaused && !isCollecting && !isStarting {
@@ -162,12 +207,8 @@ struct DirectWatchCollectionView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .padding(.top, 6)
+                        alertsButton(isCollecting: false)
                     }
-                    Divider().padding(.vertical, 9)
-                    Button(action: onAlerts) {
-                        actionLabel(TextsDirectWatch.alerts)
-                    }
-                    .buttonStyle(DirectWatchButtonStyle())
                     Divider().padding(.vertical, 9)
                     sectionHeader(TextsDirectWatch.diagnosis)
                     Button(action: onCollectedReadings) {

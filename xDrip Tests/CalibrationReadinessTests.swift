@@ -60,6 +60,24 @@ final class CalibrationReadinessTests: XCTestCase {
         XCTAssertEqual(activitySnapshot.overall, .bad)
     }
 
+    func testTheRecentChangeCoversAQuarterOfAnHour() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func evaluated(_ minutesAgo: [Int]) -> CalibrationReadiness {
+            CalibrationReadinessEvaluator(now: now).evaluate(
+                hasActiveSensor: true,
+                recentReadings: minutesAgo.map {
+                    CalibrationReadinessReading(timeStamp: now.addingTimeInterval(-Double($0) * 60), valueInMgDl: 150 - Double($0))
+                },
+                noiseState: .low
+            )
+        }
+        let change = evaluated([0, 5, 10, 15, 20, 25]).recentChange
+        XCTAssertEqual(change?.mgDl, 15)
+        XCTAssertEqual(change?.minutes, 15)
+        XCTAssertNil(evaluated([0, 5]).recentChange)
+        XCTAssertNil(evaluated([]).recentChange)
+    }
+
     private func readiness(
         stableTrendLevel: CalibrationReadinessLevel = .good,
         sensorNoiseLevel: CalibrationReadinessLevel = .good

@@ -1970,6 +1970,37 @@ enum ExperimentalDoseCalculator {
     }
 }
 
+/// A suggestion written out as a sum that can be followed line by line. It only words what `advice` worked out. The
+/// insulin on board is already taken off `Suggestion.correctionUnits`, so the correction is shown before and after it,
+/// and never as one more part of the total.
+struct DoseCalculation: Equatable {
+    let food: Double
+    /// The correction before the insulin on board is taken off.
+    let fullCorrection: Double
+    /// What the insulin on board takes off the correction.
+    let credit: Double
+    /// What is left of the correction.
+    let correction: Double
+    let total: Double
+    let step: Double
+    /// Carbs the protein and fat count as; zero when they are not logged.
+    let tailCarbs: Double
+
+    init(_ suggestion: ExperimentalDoseCalculator.Suggestion, request: ExperimentalDoseCalculator.Request) {
+        // Rounded first, so that the numbers shown add up.
+        food = Self.hundredths(suggestion.foodUnits)
+        credit = Self.hundredths(suggestion.creditUnits)
+        correction = Self.hundredths(suggestion.correctionUnits)
+        fullCorrection = Self.hundredths(credit + correction)
+        total = suggestion.totalUnits
+        step = request.stepUnits
+        tailCarbs = request.macrosEnabled
+            ? ExperimentalFoodMath.tailEquivalentCarbs(protein: request.protein ?? 0, fat: request.fat ?? 0) : 0
+    }
+
+    private static func hundredths(_ value: Double) -> Double { (value * 100).rounded() / 100 }
+}
+
 // MARK: - Uncovered insulin (Glucy IobCobRisk.java)
 
 /// Insulin acting soon that the carbs absorbing soon do not cover, projected with the sensitivity onto
@@ -2790,6 +2821,8 @@ struct PredictionAccuracySummary: Codable, Hashable, Sendable {
         /// forecast + lowerResidual and forecast + upperResidual eight times in ten.
         let lowerResidual: Double
         let upperResidual: Double
+        /// Mean absolute error, mg/dL. Nil in a summary stored before this was kept.
+        var meanAbsoluteError: Double? = nil
     }
 
     static let key = "experimentalPredictionAccuracySummary"
@@ -2810,7 +2843,8 @@ struct PredictionAccuracySummary: Codable, Hashable, Sendable {
                 let residuals = errors.map { -$0 }.sorted()
                 let meanSquare = errors.reduce(0) { $0 + $1 * $1 } / Double(errors.count)
                 return Horizon(minutes: horizon, count: errors.count, rootMeanSquareError: sqrt(meanSquare),
-                               lowerResidual: quantile(residuals, lowerQuantile), upperResidual: quantile(residuals, upperQuantile))
+                               lowerResidual: quantile(residuals, lowerQuantile), upperResidual: quantile(residuals, upperQuantile),
+                               meanAbsoluteError: errors.reduce(0) { $0 + abs($1) } / Double(errors.count))
             }
         }
         return PredictionAccuracySummary(computedAt: now, models: models)
@@ -2846,7 +2880,8 @@ struct PredictionAccuracySummary: Codable, Hashable, Sendable {
     }
 
     static func isDue(defaults: UserDefaults, now: Date) -> Bool {
-        guard defaults.experimentalPredictionBlend || defaults.experimentalPredictionRange else { return false }
+        // Recording alone is enough: Settings say how far off the forecast is.
+        guard defaults.experimentalPredictionAccuracyEnabled || defaults.experimentalPredictionBlend || defaults.experimentalPredictionRange else { return false }
         guard let summary = stored(defaults: defaults) else { return true }
         return now.timeIntervalSince(summary.computedAt) >= refreshAfter || summary.computedAt > now
     }
@@ -5391,10 +5426,21 @@ extension GlucoseRangePalette {
     /// `bgRangeDescription` does, or the given one where the palette leaves the band alone.
     func color(mgDl: Double, standard: Color, defaults: UserDefaults = .standard) -> Color {
         guard !isStandard else { return standard }
-        let band = GlucoseRangeBand.of(value: mgDl.mgDlToMmol(mgDl: defaults.bloodGlucoseUnitIsMgDl),
-                                       urgentLow: defaults.urgentLowMarkValueInUserChosenUnit, low: defaults.lowMarkValueInUserChosenUnit,
-                                       high: defaults.highMarkValueInUserChosenUnit, urgentHigh: defaults.urgentHighMarkValueInUserChosenUnit)
-        return color(band, standard: standard)
+        return color(GlucoseRangeBand.of(mgDl: mgDl, defaults: defaults), standard: standard)
+    }
+
+    /// The colour of a value against the user's limits.
+    func rangeColor(mgDl: Double, defaults: UserDefaults = .standard) -> Color {
+        color(GlucoseRangeBand.of(mgDl: mgDl, defaults: defaults))
+    }
+}
+
+extension GlucoseRangeBand {
+    /// The band of a value against the user's limits.
+    static func of(mgDl: Double, defaults: UserDefaults = .standard) -> GlucoseRangeBand {
+        of(value: mgDl.mgDlToMmol(mgDl: defaults.bloodGlucoseUnitIsMgDl),
+           urgentLow: defaults.urgentLowMarkValueInUserChosenUnit, low: defaults.lowMarkValueInUserChosenUnit,
+           high: defaults.highMarkValueInUserChosenUnit, urgentHigh: defaults.urgentHighMarkValueInUserChosenUnit)
     }
 }
 

@@ -1210,8 +1210,14 @@ extension UserDefaults {
 // MARK: - The note shown above the meal
 
 enum FoodPhotoNotice {
-    static func text(engine: FoodPhotoEngineKind, measurement: FoodVolumeMeasurement?, volumeFailure: FoodVolumeFailure?, hadDepth: Bool,
-                     meal: FoodPhotoMeal, problems: [String]) -> String {
+    /// Shown beside the amounts for as long as they come from a photo.
+    static var check: String {
+        ExperimentalTexts.text("foodPhoto.notice.check", "This is an estimate and can be well off. Check every amount before you use it.")
+    }
+
+    /// What the amounts rest on, and what could not be used. `check` is not in it: it has its own place.
+    static func details(engine: FoodPhotoEngineKind, measurement: FoodVolumeMeasurement?, volumeFailure: FoodVolumeFailure?, hadDepth: Bool,
+                        meal: FoodPhotoMeal, problems: [String]) -> String {
         var paragraphs: [String] = []
         switch engine {
         case .local:
@@ -1244,7 +1250,6 @@ enum FoodPhotoNotice {
             paragraphs.append(String(format: ExperimentalTexts.text("foodPhoto.notice.unresolved", "Not used, no nutrition values: %@."), meal.unresolved.joined(separator: ", ")))
         }
         for problem in problems { paragraphs.append(problem) }
-        paragraphs.append(ExperimentalTexts.text("foodPhoto.notice.check", "This is an estimate and can be well off. Check every amount before you use it."))
         return paragraphs.joined(separator: "\n")
     }
 }

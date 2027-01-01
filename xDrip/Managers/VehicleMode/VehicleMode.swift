@@ -555,16 +555,20 @@ final class VehicleModeManager {
 
 /// Settings > Alerts and notifications > Vehicle mode.
 struct VehicleModeSettingsProvider: SettingsNativeSectionProvider {
-    enum Group { case main, motion, carAudio, behaviour }
+    enum Group { case main, behaviour, detection, motion, carAudio, explanation }
     let group: Group
 
     static var screen: SettingsScreen {
         SettingsScreen(
             title: VehicleModeText.text("title", "Vehicle mode"),
-            introduction: { VehicleModeText.text("introduction", "Notices when you are driving. While it is on, the low alarm limits can be raised and every reading can be spoken, as in xDrip+.") },
-            providers: { [VehicleModeSettingsProvider(group: .main), VehicleModeSettingsProvider(group: .motion),
-                          VehicleModeSettingsProvider(group: .carAudio), VehicleModeSettingsProvider(group: .behaviour)] }
+            providers: { [VehicleModeSettingsProvider(group: .main), VehicleModeSettingsProvider(group: .behaviour),
+                          VehicleModeSettingsProvider(group: .detection), VehicleModeSettingsProvider(group: .explanation)] }
         )
+    }
+
+    /// One way of noticing the drive, with its switch and what it needs.
+    private static func detectionScreen(_ group: Group, title: String) -> SettingsScreen {
+        SettingsScreen(title: title, providers: { [VehicleModeSettingsProvider(group: group)] })
     }
 
     /// Shown on the Alerts and notifications row.
@@ -584,35 +588,83 @@ struct VehicleModeSettingsProvider: SettingsNativeSectionProvider {
         )
     }
 
+    private static func customRow<Content: View>(id: String, title: String, @ViewBuilder content: @escaping () -> Content) -> SettingsRow {
+        SettingsRow(id: id, title: title, accessory: .none, control: .custom(content: { AnyView(content()) }))
+    }
+
+    private static var carAudioTitle: String {
+        VehicleMode.carAudioName.isEmpty ? VehicleModeText.text("screen.carAudio", "Car audio") : VehicleMode.carAudioName
+    }
+
     func settingsRows(sectionID: Int) -> [SettingsRow] {
-        let enabled = VehicleMode.isEnabled
         switch group {
         case .main:
+            return [Self.customRow(id: "vehicleMode.enabled", title: VehicleModeText.text("enable", "Vehicle mode")) { VehicleModeStateRow() }]
+        case .behaviour:
             return [
-                Self.toggleRow(id: "vehicleMode.enabled", title: VehicleModeText.text("enable", "Vehicle mode"),
-                               key: VehicleModeKey.enabled, defaultValue: false, reloads: true),
-                SettingsRow(id: "vehicleMode.now", title: VehicleModeText.text("now", "Now"),
-                            detail: VehicleMode.isActive ? VehicleModeText.text("driving", "Driving") : VehicleModeText.text("notDriving", "Not driving"),
-                            accessory: .none, isVisible: enabled)
+                Self.customRow(id: "vehicleMode.raiseLow", title: VehicleModeText.text("raiseLow", "Raise low alarm limits")) {
+                    VehicleModeToggleRow(title: VehicleModeText.text("screen.raiseLow", "Lows sound earlier"), detail: VehicleModeFormat.raisedLimits(),
+                                         key: VehicleModeKey.raiseLow, defaultValue: false)
+                },
+                Self.customRow(id: "vehicleMode.speak", title: VehicleModeText.text("speak", "Speak readings")) {
+                    VehicleModeToggleRow(title: VehicleModeText.text("speak", "Speak readings"),
+                                         detail: VehicleModeText.text("screen.speakDetail", "every reading, in the voice of the Speak readings settings"),
+                                         key: VehicleModeKey.speak, defaultValue: false)
+                },
+                Self.customRow(id: "vehicleMode.notify", title: VehicleModeText.text("notify", "Notify when it starts")) {
+                    VehicleModeToggleRow(title: VehicleModeText.text("notify", "Notify when it starts"), key: VehicleModeKey.notify, defaultValue: true)
+                },
+                Self.customRow(id: "vehicleMode.repeatNotice", title: VehicleModeText.text("repeatNotice", "Remind every 90 minutes")) {
+                    VehicleModeToggleRow(title: VehicleModeText.text("repeatNotice", "Remind every 90 minutes"), key: VehicleModeKey.repeatNotice,
+                                         defaultValue: true, needsStartNotice: true)
+                }
             ]
+        case .detection:
+            let motionTitle = VehicleModeText.text("screen.motion", "Movement of the phone")
+            let motionWorks = !VehicleMode.detectsMotion || VehicleModeMotionAccess.isUsable
+            return [
+                SettingsRow(id: "vehicleMode.motion", title: motionTitle,
+                            detail: motionWorks ? (VehicleMode.detectsMotion ? Texts_Common.on : Texts_Common.off) : VehicleModeText.text("screen.noAccess", "no access"),
+                            icon: SettingsIcon(symbolName: "figure.walk.motion", color: ConstantsAppColors.accent),
+                            detailColor: motionWorks ? nil : ConstantsAppColors.caution, accessory: .disclosure,
+                            action: .settingsScreen { Self.detectionScreen(.motion, title: motionTitle) }),
+                SettingsRow(id: "vehicleMode.carAudio", title: Self.carAudioTitle,
+                            detail: VehicleMode.detectsCarAudio ? Texts_Common.on : Texts_Common.off,
+                            icon: SettingsIcon(symbolName: "car.fill", color: ConstantsAppColors.accent), accessory: .disclosure,
+                            action: .settingsScreen { Self.detectionScreen(.carAudio, title: VehicleModeText.text("screen.carAudio", "Car audio")) }),
+                SettingsRow(id: "vehicleMode.carPlay", title: VehicleModeText.text("screen.carPlay", "CarPlay or a cable"),
+                            detail: VehicleMode.detectsCarAudio ? VehicleModeText.text("screen.byItself", "by itself") : Texts_Common.off,
+                            icon: SettingsIcon(symbolName: "cable.connector", color: ConstantsAppColors.accent), accessory: .none)
+            ]
+        case .explanation:
+            return [Self.customRow(id: "vehicleMode.explanation", title: VehicleModeText.text("screen.explain", "How it works")) {
+                DisclosureGroup(VehicleModeText.text("screen.explain", "How it works")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(VehicleModeText.text("enableFooter", "When this is on, the phone looks for the signs of driving you chose. The motion type is read on the phone only, nothing is sent anywhere."))
+                        Text(VehicleModeText.text("behaviourFooter", "Raise low alarm limits: while driving the Very low, Low and Predicted low alarms go off 18 mg/dL (1 mmol/L) earlier, as in xDrip+. The High alarms and the chart do not change. Speak readings: every new reading is spoken while driving, even when Speak readings is off and outside its daily schedule; the language, trend, delta and interval come from the Speak readings settings."))
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+            }]
         case .motion:
             return [
                 Self.toggleRow(id: "vehicleMode.detectMotion", title: VehicleModeText.text("detectMotion", "Detect driving by motion"),
-                               key: VehicleModeKey.detectMotion, defaultValue: true, reloads: true, isVisible: enabled),
+                               key: VehicleModeKey.detectMotion, defaultValue: true, reloads: true),
                 SettingsRow(id: "vehicleMode.motionAccess", title: VehicleModeText.text("motionAccess", "Motion & Fitness access"),
                             detail: VehicleModeMotionAccess.statusText, accessory: .none,
-                            isVisible: enabled && VehicleMode.detectsMotion, reloadScope: .all,
+                            isVisible: VehicleMode.detectsMotion, reloadScope: .all,
                             action: .run { VehicleModeMotionAccess.openSettings() })
             ]
         case .carAudio:
             return [
                 Self.toggleRow(id: "vehicleMode.detectCarAudio", title: VehicleModeText.text("detectCarAudio", "Detect car audio"),
-                               key: VehicleModeKey.detectCarAudio, defaultValue: false, reloads: true, isVisible: enabled),
+                               key: VehicleModeKey.detectCarAudio, defaultValue: false, reloads: true),
                 Self.toggleRow(id: "vehicleMode.speakOnConnect", title: VehicleModeText.text("speakOnConnect", "Speak the value on connecting"),
-                               key: VehicleModeKey.speakOnConnect, defaultValue: false, isVisible: enabled && VehicleMode.detectsCarAudio),
+                               key: VehicleModeKey.speakOnConnect, defaultValue: false, isVisible: VehicleMode.detectsCarAudio),
                 SettingsRow(id: "vehicleMode.carDevice", title: VehicleModeText.text("carDevice", "Car Bluetooth device"),
                             detail: VehicleMode.carAudioName.isEmpty ? VehicleModeText.text("notSet", "Not set") : VehicleMode.carAudioName,
-                            accessory: .disclosure, isVisible: enabled && VehicleMode.detectsCarAudio, reloadScope: .all,
+                            accessory: .disclosure, isVisible: VehicleMode.detectsCarAudio, reloadScope: .all,
                             action: .textEntry {
                                 SettingsTextEntryContent(
                                     title: VehicleModeText.text("carDevice", "Car Bluetooth device"),
@@ -628,42 +680,27 @@ struct VehicleModeSettingsProvider: SettingsNativeSectionProvider {
                                     cancel: nil, validator: nil)
                             })
             ]
-        case .behaviour:
-            return [
-                Self.toggleRow(id: "vehicleMode.raiseLow", title: VehicleModeText.text("raiseLow", "Raise low alarm limits"),
-                               key: VehicleModeKey.raiseLow, defaultValue: false, isVisible: enabled),
-                Self.toggleRow(id: "vehicleMode.speak", title: VehicleModeText.text("speak", "Speak readings"),
-                               key: VehicleModeKey.speak, defaultValue: false, isVisible: enabled),
-                Self.toggleRow(id: "vehicleMode.notify", title: VehicleModeText.text("notify", "Notify when it starts"),
-                               key: VehicleModeKey.notify, defaultValue: true, reloads: true, isVisible: enabled),
-                Self.toggleRow(id: "vehicleMode.repeatNotice", title: VehicleModeText.text("repeatNotice", "Remind every 90 minutes"),
-                               key: VehicleModeKey.repeatNotice, defaultValue: true, isVisible: enabled && VehicleMode.notifiesOnStart)
-            ]
         }
     }
 
     func sectionTitle() -> String? {
         switch group {
-        case .main: return nil
-        case .motion: return VehicleMode.isEnabled ? VehicleModeText.text("sectionDetection", "Detection") : nil
-        case .carAudio: return nil
-        case .behaviour: return VehicleMode.isEnabled ? VehicleModeText.text("sectionBehaviour", "While driving") : nil
+        case .behaviour: return VehicleModeText.text("screen.behaviour", "What changes while driving")
+        case .detection: return VehicleModeText.text("screen.detection", "How the phone notices")
+        case .main, .motion, .carAudio, .explanation: return nil
         }
     }
 
     func sectionFooter() -> String? {
-        guard VehicleMode.isEnabled else {
-            return group == .main ? VehicleModeText.text("enableFooter", "When this is on, the phone looks for the signs of driving chosen below. The motion type is read on the phone only, nothing is sent anywhere.") : nil
-        }
         switch group {
-        case .main:
-            return VehicleModeText.text("enableFooter", "When this is on, the phone looks for the signs of driving chosen below. The motion type is read on the phone only, nothing is sent anywhere.")
+        case .main, .behaviour, .explanation:
+            return nil
+        case .detection:
+            return VehicleModeText.text("screen.detectionFooter", "Walking, or a stop of five minutes or more, ends the mode.")
         case .motion:
             return VehicleModeText.text("motionFooter", "iOS recognises the motion type (walking, running, cycling, driving) on the phone and needs access to Motion & Fitness. Walking, or a stop of five minutes or more, ends vehicle mode.")
         case .carAudio:
             return VehicleModeText.text("carAudioFooter", "CarPlay and a wired car connection are recognised by themselves. A car that connects by Bluetooth is recognised by the name above. Vehicle mode is on while the phone plays to the car.")
-        case .behaviour:
-            return VehicleModeText.text("behaviourFooter", "Raise low alarm limits: while driving the Very low, Low and Predicted low alarms go off 18 mg/dL (1 mmol/L) earlier, as in xDrip+. The High alarms and the chart do not change. Speak readings: every new reading is spoken while driving, even when Speak readings is off and outside its daily schedule; the language, trend, delta and interval come from the Speak readings settings.")
         }
     }
 
@@ -681,4 +718,102 @@ struct VehicleModeSettingsProvider: SettingsNativeSectionProvider {
     func completeSettingsViewRefreshNeeded(index: Int) -> Bool { false }
     func storeMessageHandler(messageHandler: @escaping ((String, String) -> Void)) {}
     func storeRowReloadClosure(rowReloadClosure: @escaping ((Int) -> Void)) {}
+}
+
+// MARK: - Settings rows
+
+enum VehicleModeFormat {
+    /// "by 1.0 mmol/L: 3.0 becomes 4.0, 3.9 becomes 4.9", with the limits of this time of day.
+    static func raisedLimits(limits: [Double]? = nil, isMgDl: Bool = UserDefaults.standard.bloodGlucoseUnitIsMgDl) -> String {
+        func text(_ mgDl: Double) -> String { mgDl.mgDlToMmolAndToString(mgDl: isMgDl) }
+        let offset = VehicleModeRules.lowThresholdOffsetMgDl
+        let head = String(format: VehicleModeText.text("screen.raisedByFormat", "by %1$@ %2$@"), text(offset), isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
+        let current = limits ?? [AlertKind.verylow, .low].compactMap { AlarmLimitLookup.currentMgDl($0) }
+        guard !current.isEmpty else { return head }
+        let steps = current.map { String(format: VehicleModeText.text("screen.becomesFormat", "%1$@ becomes %2$@"), text($0), text($0 + offset)) }
+        return head + ": " + steps.joined(separator: ", ")
+    }
+
+    /// Since when, and what said so. Nil while not driving.
+    static func since(_ snapshot: VehicleModeSnapshot, time: (Date) -> String) -> String? {
+        guard snapshot.isActive, let start = snapshot.activeSince else { return nil }
+        let source = snapshot.motionActive ? VehicleModeText.text("screen.byMotion", "by the movement of the phone") : VehicleModeText.text("screen.byAudio", "by the car audio")
+        return String(format: VehicleModeText.text("screen.sinceFormat", "since %1$@, %2$@"), time(start), source)
+    }
+}
+
+/// The state now, with the master switch.
+private struct VehicleModeStateRow: View {
+    @AppStorage(VehicleModeKey.enabled) private var isEnabled = false
+    @State private var snapshot = VehicleMode.snapshot()
+
+    private var isDriving: Bool { isEnabled && snapshot.isActive }
+
+    private var title: String {
+        if !isEnabled { return Texts_Common.disabled }
+        return isDriving ? VehicleModeText.text("screen.drivingNow", "Driving now") : VehicleModeText.text("screen.notDrivingNow", "Not driving now")
+    }
+
+    private var detail: String {
+        if !isEnabled { return VehicleModeText.text("screen.offDetail", "nothing changes while you drive") }
+        if let since = VehicleModeFormat.since(snapshot, time: { $0.formatted(date: .omitted, time: .shortened) }) { return since }
+        let canNotice = VehicleMode.detectsCarAudio || (VehicleMode.detectsMotion && VehicleModeMotionAccess.isUsable)
+        return canNotice ? VehicleModeText.text("screen.waiting", "starts by itself when you drive") : VehicleModeText.text("screen.cannotNotice", "the phone cannot notice: see below")
+    }
+
+    var body: some View {
+        Toggle(isOn: $isEnabled) {
+            HStack(spacing: 14) {
+                Image(systemName: "car.fill")
+                    .font(.title2)
+                    .foregroundStyle(isDriving ? ConstantsAppColors.normal : ConstantsAppColors.secondaryText)
+                    .frame(width: 52, height: 52)
+                    .background((isDriving ? ConstantsAppColors.normal : ConstantsAppColors.secondaryText).opacity(0.18), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(isDriving ? ConstantsAppColors.normal : ConstantsAppColors.primaryText)
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .onAppear { snapshot = VehicleMode.snapshot() }
+        .onReceive(NotificationCenter.default.publisher(for: .vehicleModeDidChange)) { _ in snapshot = VehicleMode.snapshot() }
+    }
+}
+
+/// A switch with a line that says what it does. Dimmed while vehicle mode is off.
+private struct VehicleModeToggleRow: View {
+    let title: String
+    var detail: String?
+    /// The reminder repeats the start notice, so it needs that one.
+    var needsStartNotice = false
+    @AppStorage private var isOn: Bool
+    @AppStorage(VehicleModeKey.enabled) private var isEnabled = false
+    @AppStorage(VehicleModeKey.notify) private var notifiesOnStart = true
+
+    init(title: String, detail: String? = nil, key: String, defaultValue: Bool, needsStartNotice: Bool = false) {
+        self.title = title
+        self.detail = detail
+        self.needsStartNotice = needsStartNotice
+        _isOn = AppStorage(wrappedValue: defaultValue, key)
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .disabled(!isEnabled || (needsStartNotice && !notifiesOnStart))
+    }
 }

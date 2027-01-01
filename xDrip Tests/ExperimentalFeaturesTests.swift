@@ -1067,12 +1067,39 @@ final class ExperimentalFeaturesTests: XCTestCase {
                           try XCTUnwrap(rootRows.firstIndex(of: "settingsRoot.aboutAndHelp")))
         let sections = SettingsListFactory.makeGroupSections(.experimental, coreDataManager: nil, selectedFollowerActions: .none,
                                                              presenter: SettingsActionPresenter(router: SettingsRouter()))
-        XCTAssertEqual(sections.map(\.id), [SettingsRootSection.experimental.rawValue * 10])
-        // The screen is named after the group, so the section does not repeat it.
-        XCTAssertNil(sections.first?.section().title)
-        XCTAssertEqual(sections.first?.section().rows.map(\.id),
-                       ["experimental.recommended", "experimental.chartAndHome", "experimental.trend", "experimental.prediction",
+        // What is on, what is worth trying, every theme.
+        let base = SettingsRootSection.experimental.rawValue * 10
+        XCTAssertEqual(sections.map(\.id), [base, base + 1, base + 2])
+        XCTAssertTrue(sections.allSatisfy { $0.section().title != nil })
+        XCTAssertEqual(sections[1].section().rows.last?.id, "experimental.recommended")
+        XCTAssertLessThanOrEqual(sections[1].section().rows.count, ExperimentalOverview.maximumCandidates + 1)
+        XCTAssertEqual(sections[2].section().rows.map(\.id),
+                       ["experimental.chartAndHome", "experimental.trend", "experimental.prediction",
                         "experimental.treatments", "experimental.alerts", "experimental.restricted", "experimental.powerSaving"])
+        // Shortcuts are not listed twice in Settings search.
+        XCTAssertTrue(sections[0].section().rows.allSatisfy { !$0.isSearchable })
+    }
+
+    /// The overview lists what is on, and a switch turned on there stays in place.
+    @MainActor
+    func testExperimentalOverviewFollowsTheSwitches() {
+        let defaults = UserDefaults.standard
+        let keys = ["experimentalPredictionEnabled", "experimentalSmartAlerting"]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+        defaults.experimentalPredictionEnabled = false
+        defaults.experimentalSmartAlerting = false
+        let sections = SettingsListFactory.makeGroupSections(.experimental, coreDataManager: nil, selectedFollowerActions: .none,
+                                                             presenter: SettingsActionPresenter(router: SettingsRouter()))
+        XCTAssertFalse(sections[0].section().rows.contains { $0.id == "experimental.on.prediction" })
+        defaults.experimentalPredictionEnabled = true
+        XCTAssertTrue(sections[0].section().rows.contains { $0.id == "experimental.on.prediction" })
+        XCTAssertTrue(sections[1].section().rows.contains { $0.id == "experimental.alerts.smartAlerting" })
+        defaults.experimentalSmartAlerting = true
+        XCTAssertTrue(sections[1].section().rows.contains { $0.id == "experimental.alerts.smartAlerting" })
+        XCTAssertTrue(sections[0].section().rows.contains { $0.id == "experimental.on.alerts" })
+        XCTAssertEqual(ExperimentalOverview.shortList(["a", "b"]), "a, b")
+        XCTAssertTrue(ExperimentalOverview.shortList(["a", "b", "c", "d"]).hasPrefix("a, b"))
     }
 
     /// The settings that used to sit on the root list now live on three themed screens, each exactly once.
@@ -1093,7 +1120,19 @@ final class ExperimentalFeaturesTests: XCTestCase {
                        ["experimental.insulins", "experimental.pens", "experimental.meters", "experimental.glucoMen",
                         "experimental.journalCalibration", "experimental.nightscoutIob", "experimental.foodPhoto",
                         "experimental.doseCalculator", "experimental.healthActivity"])
-        XCTAssertTrue(rowIDs(ExperimentalSettingsViewModel.predictionScreen).contains("experimental.prediction.bodyWeightHealth"))
+        XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.predictionScreen),
+                       ["experimental.prediction.enabled", "experimental.prediction.preview", "experimental.prediction.horizon",
+                        "experimental.accuracy.show", "experimental.accuracy.enabled", "experimental.accuracy.range",
+                        "experimental.prediction.sensitivity", "experimental.prediction.carbRatio", "experimental.prediction.absorption",
+                        "experimental.prediction.suggest", "experimental.prediction.more", "experimental.prediction.alerts",
+                        "experimental.prediction.doseHints", "experimental.prediction.nightscoutUpload"])
+        let more = rowIDs(ExperimentalSettingsViewModel.predictionMoreScreen)
+        for id in ["momentum", "adaptive", "blend", "periods", "bodyWeight", "bodyWeightHealth", "macros"] {
+            XCTAssertTrue(more.contains("experimental.prediction." + id), id)
+        }
+        XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.predictionAlertsScreen),
+                       ["experimental.predictedLow.lead", "experimental.predictedLow.evidence", "experimental.predictedHigh.lead",
+                        "experimental.predictedHigh.iobCoverage"])
         XCTAssertEqual(rowIDs(ExperimentalSettingsViewModel.doseCalculatorScreen),
                        ["experimental.doseCalculator.enabled", "experimental.doseCalculator.warning", "experimental.doseCalculator.warningNoCarbs",
                         "experimental.doseCalculator.carbRatio", "experimental.doseCalculator.sensitivity", "experimental.doseCalculator.target",
@@ -1448,6 +1487,33 @@ final class FoodLibraryTests: XCTestCase {
         XCTAssertEqual(FoodLibrary.defaultGrams(for: foods[0], recent: []), 100)
     }
 
+    func testFrequentFoodsAreThoseOfTheMostMeals() throws {
+        let foods = ["a", "b", "c", "d"].map { FoodItem(key: $0, name: $0, carbsPer100: 10, proteinPer100: 0, fatPer100: 0) }
+        // The order of use, the last one first. "d" was remembered before meals were counted; "x" is gone from the library.
+        let recent = [FoodLibrary.Recent(key: "x", grams: 5, uses: 9), .init(key: "a", grams: 5, uses: 1), .init(key: "b", grams: 5, uses: 3),
+                      .init(key: "d", grams: 5)]
+        XCTAssertEqual(FoodLibrary.frequent(foods, recent: recent).map(\.key), ["b", "a", "d"])
+        XCTAssertEqual(FoodLibrary.frequent(foods, recent: recent, limit: 1).map(\.key), ["b"])
+        XCTAssertTrue(FoodLibrary.frequent(foods, recent: []).isEmpty)
+
+        let suite = "FoodLibraryFrequent"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for grams in [50.0, 60] { FoodLibrary.remember([MealIngredient(food: foods[0], grams: grams)], defaults: defaults) }
+        XCTAssertEqual(FoodLibrary.recentGrams(defaults: defaults), [FoodLibrary.Recent(key: "a", grams: 60, uses: 2)])
+        // What earlier versions stored still reads.
+        let old = Data("[{\"key\":\"a\",\"grams\":80}]".utf8)
+        XCTAssertEqual(try JSONDecoder().decode([FoodLibrary.Recent].self, from: old), [FoodLibrary.Recent(key: "a", grams: 80)])
+    }
+
+    func testTheButtonsBesideAnAmountGoToRoundGrams() {
+        func up(_ grams: Double) -> Double { MealIngredient.steppedGrams(grams, up: true) }
+        func down(_ grams: Double) -> Double { MealIngredient.steppedGrams(grams, up: false) }
+        XCTAssertEqual([0, 3, 25, 30, 182, 180].map(up), [5, 5, 30, 40, 190, 190])
+        XCTAssertEqual([182, 180, 40, 30, 12, 5, 3, 0].map(down), [180, 170, 30, 25, 10, 0, 0, 0])
+        XCTAssertEqual(up(.nan), 5)
+    }
+
     func testOpenFoodFactsProductParsing() throws {
         let json = #"{"status":1,"product":{"code":"4820000000017","product_name":"Biscuits","product_name_uk":"Печиво","brands":"Roshen, Other","serving_quantity":"30","nutriments":{"carbohydrates_100g":"66,5","proteins_100g":7,"fat_100g":18.2}}}"#
         let food = try XCTUnwrap(OpenFoodFacts.parseProduct(Data(json.utf8), language: "uk"))
@@ -1488,7 +1554,7 @@ final class FoodLibraryTests: XCTestCase {
         FoodLibrary.save(FoodItem(key: "custom:1", name: "Borscht", carbsPer100: 7, proteinPer100: 2, fatPer100: 3), defaults: defaults)
         XCTAssertEqual(FoodLibrary.custom(defaults: defaults).map(\.carbsPer100), [7])
         FoodLibrary.remember([MealIngredient(food: food, grams: 350)], defaults: defaults)
-        XCTAssertEqual(FoodLibrary.recentGrams(defaults: defaults), [FoodLibrary.Recent(key: "custom:1", grams: 350)])
+        XCTAssertEqual(FoodLibrary.recentGrams(defaults: defaults), [FoodLibrary.Recent(key: "custom:1", grams: 350, uses: 1)])
         FoodLibrary.delete(key: "custom:1", defaults: defaults)
         XCTAssertTrue(FoodLibrary.custom(defaults: defaults).isEmpty)
         XCTAssertTrue(FoodLibrary.recentGrams(defaults: defaults).isEmpty)
@@ -2919,6 +2985,122 @@ final class TreatmentAmountAssistTests: XCTestCase {
         // A dose 70 minutes ago covers food up to 30 minutes after it.
         XCTAssertEqual(TreatmentAmountAssist.uncoveredCarbs(carbs: carbs, doses: [minutesAgo(70, 3)], at: now), 10)
         XCTAssertNil(TreatmentAmountAssist.uncoveredCarbs(carbs: carbs, doses: [minutesAgo(10, 0.5)], at: now))
+    }
+}
+
+// MARK: - Entry panel
+
+/// The ruler of the entry panel over Home. Expectations worked out by hand: 17 points move the scale one step.
+final class TreatmentAmountRulerTests: XCTestCase {
+    private func drag(from start: Double, by translation: Double, step: Double, maximum: Double = 50) -> Double {
+        let position = TreatmentAmountRuler.position(from: start, translation: translation, step: step, maximum: maximum)
+        return TreatmentAmountRuler.amount(at: position, step: step, maximum: maximum)
+    }
+
+    func testADragToTheLeftAddsStepsAndToTheRightTakesThemAway() {
+        XCTAssertEqual(drag(from: 3.5, by: -34, step: 0.5), 4.5)
+        XCTAssertEqual(drag(from: 3.5, by: 34, step: 0.5), 2.5)
+        XCTAssertEqual(drag(from: 45, by: -51, step: 5, maximum: 300), 60)
+        // Less than half a mark changes nothing.
+        XCTAssertEqual(drag(from: 3.5, by: -8, step: 0.5), 3.5)
+    }
+
+    func testTheAmountIsAlwaysOnTheStepsGrid() {
+        // 3 x 0.1 is 0.30000000000000004 in binary.
+        XCTAssertEqual(drag(from: 0.2, by: -17, step: 0.1), 0.3)
+        XCTAssertEqual(drag(from: 1, by: -17 * 7, step: 0.1), 1.7)
+        // A typed 2.3 U moves to the grid of half units.
+        XCTAssertEqual(drag(from: 2.3, by: -4, step: 0.5), 2.5)
+    }
+
+    func testTheScaleEndsAtZeroAndAtItsMaximum() {
+        XCTAssertEqual(drag(from: 1, by: 400, step: 0.5), 0)
+        XCTAssertEqual(drag(from: 49, by: -400, step: 0.5), 50)
+        XCTAssertEqual(TreatmentAmountRuler.stepped(0, direction: -1, step: 0.5, maximum: 50), 0)
+        XCTAssertEqual(TreatmentAmountRuler.stepped(50, direction: 1, step: 0.5, maximum: 50), 50)
+        XCTAssertEqual(TreatmentAmountRuler.stepped(0.2, direction: 1, step: 0.1, maximum: 50), 0.3)
+        XCTAssertEqual(TreatmentAmountRuler.stepped(2.3, direction: -1, step: 0.5, maximum: 50), 2)
+    }
+
+    func testMarksAreLabelledAndStopAtTheEndsOfTheScale() {
+        let marks = TreatmentAmountRuler.marks(around: 3.5, step: 0.5, maximum: 50, reach: 2.2)
+        XCTAssertEqual(marks.map(\.offset), [-2, -1, 0, 1, 2])
+        XCTAssertEqual(marks.map { $0.label ?? "" }, ["", "3", "", "4", ""])
+        XCTAssertEqual(TreatmentAmountRuler.marks(around: 0, step: 5, maximum: 300, reach: 3).map { $0.label ?? "" }, ["0", "", "10", ""])
+        XCTAssertEqual(TreatmentAmountRuler.marks(around: 50, step: 1, maximum: 50, reach: 2).map(\.offset), [-2, -1, 0])
+        XCTAssertEqual(TreatmentAmountRuler.marks(around: 3, step: 1, maximum: 50, reach: 3).compactMap(\.label), ["0", "5"])
+    }
+
+    func testWhichTypesHaveARuler() {
+        XCTAssertEqual(TreatmentAmountRuler.step(for: .Insulin, habitStep: 0.1), 0.1)
+        XCTAssertEqual(TreatmentAmountRuler.step(for: .Insulin, habitStep: nil), 0.5)
+        // The editor refuses basal injections that are not whole or half units.
+        XCTAssertEqual(TreatmentAmountRuler.step(for: .BasalInjection, habitStep: 0.1), 0.5)
+        XCTAssertEqual(TreatmentAmountRuler.step(for: .BasalInjection, habitStep: 1), 1)
+        XCTAssertEqual(TreatmentAmountRuler.step(for: .Carbs, habitStep: 10), 10)
+        XCTAssertEqual(TreatmentAmountRuler.step(for: .Exercise, habitStep: nil), 5)
+        for type in [TreatmentType.BgCheck, .Ketones, .Note] {
+            XCTAssertNil(TreatmentAmountRuler.step(for: type, habitStep: nil))
+        }
+    }
+
+    func testTheAmountIsWrittenWithTheKeyboardsSeparator() {
+        XCTAssertEqual(TreatmentAmountRuler.text(3.5, locale: Locale(identifier: "uk_UA")), "3,5")
+        XCTAssertEqual(TreatmentAmountRuler.text(3.5, locale: Locale(identifier: "en_US")), "3.5")
+        XCTAssertEqual(TreatmentAmountRuler.text(45, locale: Locale(identifier: "uk_UA")), "45")
+        XCTAssertEqual("3,5".toDouble(), 3.5)
+    }
+}
+
+/// The entry panel uses the editor's own draft, so the ruler meets the same limits as the keyboard.
+final class TreatmentEntryPanelTests: XCTestCase {
+    @MainActor private func newDraft(_ type: TreatmentType) -> TreatmentEditorViewModel {
+        TreatmentEditorViewModel(coreDataManager: nil, treatmentToEdit: nil, initialType: type)
+    }
+
+    @MainActor func testTheRulerFillsTheSameFieldAsTheKeyboard() {
+        let ruler = newDraft(.Insulin), keyboard = newDraft(.Insulin)
+        ruler.enterAmount(3.5)
+        keyboard.enteredValue = "3.5"
+        XCTAssertEqual(ruler.enteredAmount, 3.5)
+        XCTAssertEqual(keyboard.enteredAmount, 3.5)
+        XCTAssertEqual(ruler.amountToSaveText, TreatmentAmountRuler.text(3.5))
+        XCTAssertEqual(keyboard.amountToSaveText, ruler.amountToSaveText)
+        XCTAssertTrue(ruler.canSaveTreatment)
+    }
+
+    @MainActor func testZeroOnTheRulerCannotBeSaved() {
+        let draft = newDraft(.Carbs)
+        draft.enterAmount(20)
+        draft.enterAmount(0)
+        XCTAssertEqual(draft.enteredValue, "")
+        XCTAssertEqual(draft.enteredAmount, 0)
+        XCTAssertNil(draft.amountToSaveText)
+        XCTAssertNil(draft.helperText)
+        XCTAssertFalse(draft.canSaveTreatment)
+    }
+
+    @MainActor func testAnAmountTheEditorRefusesIsNotNamedOnTheButton() {
+        let draft = newDraft(.BasalInjection)
+        draft.enteredInsulinDescription = "Lantus"
+        for refused in ["14.3", "150.5", "-1", "abc"] {
+            draft.enteredValue = refused
+            XCTAssertNil(draft.amountToSaveText, refused)
+            XCTAssertNotNil(draft.helperText, refused)
+            XCTAssertFalse(draft.canSaveTreatment, refused)
+        }
+        draft.enterAmount(14.5)
+        XCTAssertEqual(draft.amountToSaveText, TreatmentAmountRuler.text(14.5))
+        XCTAssertTrue(draft.canSaveTreatment)
+        // Not without its insulin.
+        draft.enteredInsulinDescription = " "
+        XCTAssertFalse(draft.canSaveTreatment)
+    }
+
+    @MainActor func testTheScaleEndsWhereTheOtherWaysOfEnteringDo() {
+        XCTAssertEqual(TreatmentAmountRuler.maximum(for: .BasalInjection), TreatmentEditorViewModel.maximumBasalInjectionUnits)
+        XCTAssertEqual(TreatmentAmountRuler.maximum(for: .Insulin), QuickTreatmentLog.insulinRange.upperBound)
+        XCTAssertEqual(TreatmentAmountRuler.maximum(for: .Carbs), QuickTreatmentLog.carbRange.upperBound)
     }
 }
 
@@ -4706,6 +4888,42 @@ final class ExperimentalDoseCalculatorTests: XCTestCase {
         XCTAssertEqual(try suggestion(meal(mealDate: now.addingTimeInterval(15 * 60))).totalUnits, 5.5, accuracy: 1e-9)
     }
 
+    private func calculation(_ request: ExperimentalDoseCalculator.Request) throws -> DoseCalculation {
+        DoseCalculation(try suggestion(request), request: request)
+    }
+
+    /// 62 g at 10 g per unit, glucose 198 to target 90 at 54 mg/dL per unit, 1.2 U on board: 6.2 + (2 - 1.2) = 7.
+    func testTheWrittenSumAddsUpToTheDose() throws {
+        let sum = try calculation(meal(carbs: 62, reading: (60, 198), onBoard: 1.2))
+        XCTAssertEqual(sum.food, 6.2)
+        XCTAssertEqual(sum.fullCorrection, 2)
+        XCTAssertEqual(sum.credit, 1.2)
+        XCTAssertEqual(sum.correction, 0.8)
+        XCTAssertEqual(sum.total, 7, accuracy: 1e-9)
+        XCTAssertEqual(sum.tailCarbs, 0)
+        // More on board than the correction takes: nothing is left of it, and the food stays whole.
+        let covered = try calculation(meal(carbs: 62, reading: (60, 198), onBoard: 5))
+        XCTAssertEqual(covered.credit, 2)
+        XCTAssertEqual(covered.correction, 0)
+        XCTAssertEqual(covered.total, 6, accuracy: 1e-9)
+        // Protein 30 g and fat 20 g count as 16.5 g.
+        XCTAssertEqual(try calculation(meal(carbs: 40, macros: (30, 20))).tailCarbs, 16.5, accuracy: 1e-9)
+    }
+
+    /// The insulin on board must not read as if it came off twice, whatever the numbers round to.
+    func testTheWrittenSumAgreesWithTheDoseForManyMeals() throws {
+        for carbs in stride(from: 7.0, through: 127, by: 15) {
+            for glucose in stride(from: 75.0, through: 335, by: 13) {
+                for onBoard in [0, 0.37, 1.2, 4] {
+                    let sum = try calculation(meal(carbs: carbs, reading: (60, glucose), onBoard: onBoard, ratio: 7, step: 0.5))
+                    XCTAssertEqual(sum.fullCorrection, sum.credit + sum.correction, accuracy: 1e-9)
+                    XCTAssertLessThanOrEqual(sum.total, sum.food + sum.correction + 0.02)
+                    XCTAssertGreaterThan(sum.total, sum.food + sum.correction - 0.52)
+                }
+            }
+        }
+    }
+
     func testWithoutARecentReadingOnlyTheFoodIsCounted() throws {
         for request in [meal(reading: nil), meal(reading: (16 * 60, 180))] {
             let food = try suggestion(request)
@@ -5519,5 +5737,355 @@ final class GlucoseChartNowMarkerTests: XCTestCase {
         }
         XCTAssertEqual(values, [1, 1.5, 3, 4, 4, nil, 2, 1, nil, 1, nil])
         XCTAssertNil(GlucoseChartNowMarker.value(at: start, on: []))
+    }
+}
+
+// MARK: - New look of the lists, alarms and the sensor's device screen
+
+final class TreatmentListTests: XCTestCase {
+    /// 1 January 2027, 00:00 UTC.
+    private let day = Date(timeIntervalSince1970: 1_798_761_600)
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+
+    private let coreData = CoreDataManager(inMemoryModelName: ConstantsCoreData.modelName)
+
+    private func item(_ type: TreatmentType, _ value: Double, atMinute minute: Double) -> TreatmentListItem {
+        let entry = TreatmentEntry(date: day.addingTimeInterval(minute * 60), value: value, treatmentType: type, nightscoutEventType: nil,
+                                   enteredBy: nil, notes: nil, nsManagedObjectContext: coreData.mainManagedObjectContext)
+        return .treatment(TreatmentSnapshot(treatmentEntry: entry))
+    }
+
+    func testCarbsAndABolusWithinTwentyMinutesAreAMeal() {
+        let cards = TreatmentListCard.cards(of: [
+            item(.Insulin, 1, atMinute: 800), item(.Carbs, 45, atMinute: 620), item(.Insulin, 4.5, atMinute: 600),
+            item(.Carbs, 10, atMinute: 579), item(.Note, 0, atMinute: 500)
+        ])
+        XCTAssertEqual(cards.map(\.isMeal), [false, true, false])
+        XCTAssertEqual(cards.map(\.items.count), [1, 2, 2])
+    }
+
+    func testPartsOfTheDayAreNewestFirstWithWhatWasTaken() {
+        let sections = TreatmentListSection.sections(of: [
+            item(.Carbs, 30, atMinute: 1205), item(.Insulin, 2.5, atMinute: 1200), item(.BasalInjection, 12, atMinute: 1100),
+            item(.Carbs, 20, atMinute: 400), item(.BgCheck, 110, atMinute: 390)
+        ], calendar: calendar, now: day.addingTimeInterval(1202 * 60))
+        XCTAssertEqual(sections.map(\.part), [.evening, .morning])
+        // The carbs of 20:05 are planned for later than "now" and do not count yet.
+        var evening = TreatmentTotals(), morning = TreatmentTotals()
+        evening.bolus = 2.5
+        evening.basal = 12
+        morning.carbs = 20
+        XCTAssertEqual(sections.map(\.totals), [evening, morning])
+        XCTAssertNil(TreatmentTotals().text)
+        // Bolus and basal insulin are two parts of the text, never one number.
+        XCTAssertEqual(evening.text?.components(separatedBy: " · ").count, 2)
+        XCTAssertEqual(evening.text?.contains(TreatmentTotals.amount(14.5)), false)
+    }
+
+    func testAPartOfTheDaySaysWhichDosesAreHidden() {
+        let hidden = [item(.Insulin, 0.3, atMinute: 1210), item(.Insulin, 0.2, atMinute: 1190), item(.Insulin, 0.4, atMinute: 100)].compactMap(\.snapshot)
+        let sections = TreatmentListSection.sections(of: [item(.Insulin, 2.5, atMinute: 1200), item(.Carbs, 20, atMinute: 400)],
+                                                     hidden: hidden, calendar: calendar, now: day.addingTimeInterval(1440 * 60))
+        XCTAssertEqual(sections.map(\.part), [.evening, .morning])
+        XCTAssertEqual(sections[0].totals.bolus, 2.5)
+        XCTAssertEqual(sections[0].hiddenTotals.bolus, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(sections[1].hiddenTotals, TreatmentTotals())
+    }
+
+    func testTheAgeOfTheSensorValueOnTheCalibrationScreen() {
+        func value(secondsOld: TimeInterval) -> SensorManagementEnteredBgValue {
+            SensorManagementEnteredBgValue(rawValue: "100", valueInMgDl: 100, timeStamp: day.addingTimeInterval(-secondsOld), now: day)
+        }
+        let limit = ActiveSensorStatus.staleAfter
+        XCTAssertFalse(value(secondsOld: limit).isOld)
+        XCTAssertTrue(value(secondsOld: limit + 1).isOld)
+        XCTAssertEqual(value(secondsOld: 25 * 60 + 59).minutesOld, 25)
+        XCTAssertEqual(value(secondsOld: -30).minutesOld, 0)
+    }
+}
+
+final class GlucoseListTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func defaults() throws -> UserDefaults {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "GlucoseListTests"))
+        defaults.removePersistentDomain(forName: "GlucoseListTests")
+        return defaults
+    }
+
+    func testTheLineChangesColourWithTheRangeAndBreaksAtASilence() throws {
+        let points = [(0.0, 100.0), (5, 110), (10, 200), (15, 120), (36, 125), (58, 130)].map {
+            DayGlucosePoint(date: start.addingTimeInterval($0.0 * 60), mgDl: $0.1)
+        }
+        let runs = DayGlucoseCurve.runs(of: points, defaults: try defaults())
+        XCTAssertEqual(runs.map(\.band), [.inRange, .high, .inRange, .inRange])
+        // A run starts at the last point of the one before it, so that the line has no holes; 22 minutes break it.
+        XCTAssertEqual(runs.map { $0.points.map(\.mgDl) }, [[100, 110], [110, 200], [200, 120, 125], [130]])
+    }
+
+    func testEpisodesAreRunsOnOneSideOfTheRange() {
+        // Newest first.
+        let minutes = [60.0, 55, 50, 45, 40, 10, 5]
+        let bands: [GlucoseRangeBand] = [.low, .urgentLow, .inRange, .high, .low, .low, .urgentHigh]
+        let ranges = BgReadingsDay.episodeRanges(dates: minutes.map { start.addingTimeInterval($0 * 60) }, bands: bands)
+        XCTAssertEqual(ranges.map { $0.0 }, [0..<2, 3..<4, 4..<5, 5..<6, 6..<7])
+        XCTAssertEqual(ranges.map { $0.1 }, [.low, .high, .low, .low, .high])
+    }
+
+    func testTheSensorStatusTurnsSilentAfterElevenMinutes() {
+        var status = ActiveSensorStatus(startDate: start, expiryDate: start.addingTimeInterval(14 * 86400),
+                                        warmupEnd: start.addingTimeInterval(3600), lastReadingAt: nil)
+        func phase(_ minutes: Double) -> ActiveSensorStatus.Phase { status.phase(at: start.addingTimeInterval(minutes * 60)) }
+        XCTAssertEqual(phase(59), .warmingUp(until: start.addingTimeInterval(3600)))
+        XCTAssertEqual(phase(71), .waitingForFirstReading)
+        XCTAssertEqual(phase(72), .silent(minutes: 12))
+        status.lastReadingAt = start.addingTimeInterval(100 * 60)
+        XCTAssertEqual(phase(111), .reading(minutesAgo: 11))
+        XCTAssertEqual(phase(112), .silent(minutes: 12))
+        XCTAssertEqual(status.remainingFraction(at: start.addingTimeInterval(7 * 86400)), 0.5)
+        status.startDate = nil
+        XCTAssertEqual(phase(0), .notStarted)
+    }
+
+    func testTheWorseOfTrendAndNoiseDecidesWhetherToCalibrate() {
+        func level(_ trend: CalibrationReadinessLevel, _ noise: CalibrationReadinessLevel) -> CalibrationReadinessLevel {
+            CalibrationReadiness(stableTrend: .init(level: trend, detail: ""), sensorNoise: .init(level: noise, detail: "")).conditionsLevel
+        }
+        XCTAssertEqual([level(.good, .good), level(.good, .caution), level(.bad, .caution), level(.good, .bad)], [.good, .caution, .bad, .bad])
+    }
+}
+
+/// Numbers from a Python port of the same arithmetic.
+final class AlarmSettingsLookTests: XCTestCase {
+    func testAPeriodLastsUntilTheNextOne() {
+        let steps = AlarmDayLine.steps(of: [(start: 0, mgDl: 70, sound: .silent), (start: 420, mgDl: 80, sound: .on), (start: 1380, mgDl: 70, sound: .off)])
+        XCTAssertEqual(steps.map(\.end), [420, 1380, 1440])
+        XCTAssertEqual(steps.map(\.sound), [.silent, .on, .off])
+    }
+
+    func testMinusAndPlusMoveTheShownValueByOneStep() {
+        func step(_ value: Int, _ isMgDl: Bool) -> [Int?] { [true, false].map { AlertKind.low.steppedValue(from: value, up: $0, isMgDl: isMgDl) } }
+        XCTAssertEqual(step(70, true), [71, 69])
+        XCTAssertEqual(step(70, false), [72, 68])
+        XCTAssertEqual(step(180, false), [182, 178])
+        XCTAssertEqual(step(399, true), [nil, 398])
+        var value = 70, shown = [Double]()
+        for _ in 0..<8 {
+            value = AlertKind.low.steppedValue(from: value, up: true, isMgDl: false) ?? 0
+            shown.append(Double(value).mgDlToMmol(mgDl: false).round(toDecimalPlaces: 1))
+        }
+        XCTAssertEqual(shown, [4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7])
+        XCTAssertEqual(AlertKind.missedreading.steppedValue(from: 30, up: true, isMgDl: true), 35)
+        XCTAssertNil(AlertKind.missedreading.steppedValue(from: 5, up: false, isMgDl: true))
+    }
+
+    func testHowOftenTheLimitWasPassed() {
+        let readings: [(minute: Int, mgDl: Double)] = [(10, 80), (20, 68), (30, 72), (40, 66), (50, 85), (60, 69), (70, 0), (80, 90)]
+        func times(_ minutes: Range<Int>) -> Int? { AlertKind.low.timesPast(limitMgDl: 70, readings: readings, minutes: minutes, isMgDl: true) }
+        // 72 is not back by the margin of 9 mg/dL, so 66 belongs to the same episode.
+        XCTAssertEqual(times(0..<1440), 2)
+        // An episode under way when the period starts sounds in it.
+        XCTAssertEqual(times(35..<1440), 2)
+        XCTAssertEqual(times(0..<45), 1)
+        XCTAssertEqual(AlertKind.high.timesPast(limitMgDl: 180, readings: [(10, 185), (20, 175), (30, 186), (40, 171), (50, 181)],
+                                                minutes: 0..<1440, isMgDl: true), 2)
+        XCTAssertNil(AlertKind.fastdrop.timesPast(limitMgDl: 70, readings: readings, minutes: 0..<1440, isMgDl: true))
+    }
+
+    func testThePeriodsFillTheStrip() {
+        let widths = AlertEntryEditorView.widths(of: [420, 960, 60], total: 320)
+        for (width, expected) in zip(widths, [98.8333, 169.3333, 51.8333]) { XCTAssertEqual(width, expected, accuracy: 0.001) }
+        XCTAssertEqual(AlertEntryEditorView.widths(of: Array(repeating: 1, count: 10), total: 320), Array(repeating: 32, count: 10))
+    }
+}
+
+final class BluetoothPeripheralDetailGroupTests: XCTestCase {
+    private func section(_ id: String, _ rows: [String]) -> BluetoothPeripheralDetailSection {
+        BluetoothPeripheralDetailSection(id: id, title: id, footer: id, rows: rows.map {
+            BluetoothPeripheralDetailRow(id: $0, title: $0, detail: nil, detailIndicator: nil, detailSymbol: nil, detailLineLimit: 1,
+                                         showsDisclosure: false, isEnabled: true, toggle: nil, action: nil)
+        })
+    }
+
+    func testNoRowOfASibionicsSensorIsLost() {
+        let sections = [
+            section("bluetooth", ["name", "connection-date", "signal-strength"]),
+            section("sibionics-device-info", ["sibionics-battery", "something-new"]),
+            section("sibionics2-settings", ["sibionics-glucose-model", "sibionics2-probe-code", "sibionics2-reset", "sibionics2-auto-reset"]),
+            section("sibionics-connection-log", ["sibionics-log-0"]),
+            section("next-sensor", ["next"])
+        ]
+        let (screen, groups) = BluetoothPeripheralDetailGroup.make(from: sections)
+        XCTAssertEqual(screen.map(\.id), ["next-sensor"])
+        XCTAssertEqual(groups.map(\.kind), [.algorithm, .code, .sensorData, .log, .reset])
+        XCTAssertEqual(groups.map { $0.rows.map(\.id) }, [
+            ["sibionics-glucose-model"], ["sibionics2-probe-code"], ["name", "sibionics-battery", "something-new"],
+            ["connection-date", "signal-strength", "sibionics-log-0"], ["sibionics2-reset", "sibionics2-auto-reset"]
+        ])
+        XCTAssertEqual(Set(screen.flatMap(\.rows).map(\.id) + groups.flatMap(\.rows).map(\.id)), Set(sections.flatMap(\.rows).map(\.id)))
+        // The settings' footer explains the reset and stands with it alone.
+        XCTAssertEqual(groups.first { $0.kind == .reset }?.sections.first?.footer, "sibionics2-settings")
+        XCTAssertNil(groups.first { $0.kind == .algorithm }?.sections.first?.footer)
+    }
+
+    func testOtherDevicesKeepTheirSections() {
+        let sections = [section("bluetooth", ["name"]), section("libre-2", ["serial"])]
+        let (screen, groups) = BluetoothPeripheralDetailGroup.make(from: sections)
+        XCTAssertEqual(screen.map(\.id), ["bluetooth", "libre-2"])
+        XCTAssertTrue(groups.isEmpty)
+    }
+}
+
+final class BgReadingStepTests: XCTestCase {
+    func testTheStepsAddUpToTheShownValue() {
+        let steps = BgReadingStep.steps(raw: 150, calibrated: 160, isCalibrated: true, adjusted: 158, smoothed: 155, final: 155, isMgDl: false)
+        XCTAssertEqual(steps.map(\.kind), [.raw, .calibration, .adjustment, .smoothing])
+        XCTAssertEqual(steps.map(\.value), [8.3, 8.9, 8.8, 8.6])
+        XCTAssertEqual(steps.map(\.change), [nil, 0.6, -0.1, -0.2])
+        XCTAssertEqual(steps.map(\.isApplied), [true, true, true, true])
+    }
+
+    func testAnUnusedStepChangesNothingAndAMissingRawValueIsNotShown() {
+        let steps = BgReadingStep.steps(raw: 0, calibrated: 160, isCalibrated: false, adjusted: nil, smoothed: nil, final: 160, isMgDl: true)
+        XCTAssertEqual(steps.map(\.value), [nil, 160, 160, 160])
+        XCTAssertEqual(steps.map(\.change), [nil, nil, 0, 0])
+        XCTAssertEqual(steps.map(\.isApplied), [true, false, false, false])
+    }
+
+    @MainActor func testTheCurveEndsNowForANewReading() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = now.addingTimeInterval(-10_000), new = now.addingTimeInterval(-60)
+        XCTAssertEqual(BgReadingsDetailView.curveInterval(around: old, now: now),
+                       DateInterval(start: old.addingTimeInterval(-7_200), end: old.addingTimeInterval(7_200)))
+        XCTAssertEqual(BgReadingsDetailView.curveInterval(around: new, now: now), DateInterval(start: new.addingTimeInterval(-7_200), end: now))
+    }
+
+    func testTheLongestSilence() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
+        XCTAssertEqual(BluetoothSignalStrengthView.longestSilence(of: [at(40), at(35), at(15), at(10), at(5)], until: now, period: 300),
+                       DateInterval(start: at(35), end: at(15)))
+        // The silence may still last.
+        XCTAssertEqual(BluetoothSignalStrengthView.longestSilence(of: [at(40), at(35), at(30)], until: now, period: 300),
+                       DateInterval(start: at(30), end: now))
+        // One reading late by two minutes is no silence.
+        XCTAssertNil(BluetoothSignalStrengthView.longestSilence(of: [at(17), at(10), at(5)], until: now, period: 300))
+        XCTAssertNil(BluetoothSignalStrengthView.longestSilence(of: [], until: now, period: 300))
+    }
+}
+
+final class AddDeviceTests: XCTestCase {
+    private let sensorTypes = BluetoothPeripheralType.allCases.filter { $0.category() == .CGM && $0 != .Libre2Gen2Type }
+
+    func testEverySensorIsInOneBrandAndTheInternationalGs3ComesFirst() {
+        let all = SensorChoice.choices(for: sensorTypes)
+        XCTAssertEqual(all.count, sensorTypes.count + 1)
+        XCTAssertEqual(Set(all.map(\.id)).count, all.count)
+        let byBrand = SensorBrand.allCases.flatMap { brand in SensorChoice.choices(for: sensorTypes.filter { SensorBrand($0) == brand }) }
+        XCTAssertEqual(Set(byBrand), Set(all))
+        XCTAssertEqual(SensorChoice.choices(for: [.sibionicsGs3ChinaType]).map(\.isInternationalGs3), [true, false])
+    }
+
+    func testASearchByTheNameOnTheBox() {
+        func found(_ search: String) -> Set<BluetoothPeripheralType> {
+            Set(SensorChoice.choices(for: sensorTypes).filter { $0.matches(search) }.map(\.type))
+        }
+        XCTAssertEqual(found("libre 3"), [.Libre3Type])
+        XCTAssertEqual(found("stelo"), [.DexcomG7Type])
+        XCTAssertEqual(found("  ONE+ "), [.DexcomG7Type])
+        XCTAssertEqual(found("accu-chek"), [.smartGuideType])
+        XCTAssertEqual(found("nothing like this"), [])
+    }
+
+    func testAMeterIsFoundByTheNameOnTheBox() {
+        for name in ["contour", "OneTouch", "one touch verio", "accu-chek", "CareSens", "glucomen", "satellite"] {
+            XCTAssertTrue(SensorChoice.matches(name, in: AddDeviceView.meterNames), name)
+        }
+        XCTAssertFalse(SensorChoice.matches("libre", in: AddDeviceView.meterNames))
+    }
+
+    func testTheSourceOfTheReadingsNamesTheSensor() {
+        XCTAssertEqual(SensorChoice(source: "Dexcom ONE+")?.type, .DexcomG7Type)
+        XCTAssertEqual(SensorChoice(source: "Dexcom ONE")?.type, .DexcomType)
+        XCTAssertEqual(SensorChoice(source: "Libre 2 Plus EU")?.type, .Libre2Type)
+        XCTAssertEqual(SensorChoice(source: "Sibionics GS3"), SensorChoice(type: .Sibionics1Type, isInternationalGs3: true))
+        XCTAssertEqual(SensorChoice(source: "Sibionics GS3 China")?.type, .sibionicsGs3ChinaType)
+        XCTAssertNil(SensorChoice(source: "Something else"))
+        for type in CGMTransmitterType.allCases {
+            XCTAssertNotNil(SensorChoice(source: type.detailedDescription(transmitterID: nil)), type.rawValue)
+        }
+    }
+
+    func testUsedTypesAreNewestFirstAndSavedOnesFollow() {
+        func day(_ number: Double) -> Date { Date(timeIntervalSince1970: number * 86_400) }
+        let used = UsedSensorType.make(sensors: [
+            ("Libre 2 EU", day(10), false), ("Sibionics 2", day(20), false), ("Sibionics 2", day(40), true), ("?", day(50), false)
+        ], savedTypes: [SensorChoice(type: .Sibionics2Type), SensorChoice(type: .iCanType)])
+        XCTAssertEqual(used.map(\.choice.type), [.Sibionics2Type, .Libre2Type, .iCanType])
+        XCTAssertEqual(used.map(\.count), [2, 1, 0])
+        XCTAssertEqual(used.map(\.isWornNow), [true, false, false])
+        XCTAssertEqual(used.map(\.lastStart), [day(40), day(10), nil])
+    }
+
+    func testOnlyAPrimaryG7AsksForTheCode() {
+        XCTAssertEqual(AddDeviceProgress.mode(.DexcomG7Type, .primary), AddDeviceProgress(step: 1, count: 3))
+        XCTAssertEqual(AddDeviceProgress.mode(.DexcomG7Type, .coexistence), AddDeviceProgress(step: 1, count: 2))
+        XCTAssertEqual(AddDeviceProgress.search(.DexcomG7Type, .primary), AddDeviceProgress(step: 3, count: 3))
+        XCTAssertEqual(AddDeviceProgress.search(.DexcomType, .primary), AddDeviceProgress(step: 2, count: 2))
+    }
+}
+
+final class PensAndMetersTests: XCTestCase {
+    private let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        return calendar
+    }()
+    /// 2026-12-08 12:00 UTC.
+    private let now = Date(timeIntervalSince1970: 1_796_731_200)
+
+    func testWhatIsMissingTodayFromABasalPen() {
+        func note(_ dose: TimeInterval?, _ read: TimeInterval?, _ kind: NovoPenPenKind = .basal) -> NovoPenActivity.BasalNote? {
+            NovoPenActivity(lastDose: dose.map { .init(units: 14, date: now.addingTimeInterval(-$0 * 3600)) },
+                            lastRead: read.map { now.addingTimeInterval(-$0 * 3600) })
+                .basalNote(kind: kind, now: now, calendar: calendar)
+        }
+        XCTAssertEqual(note(14, 13), .notReadToday)
+        XCTAssertEqual(note(14, 1), .noDoseToday)
+        XCTAssertNil(note(3, 1))
+        XCTAssertNil(note(nil, nil))
+        XCTAssertNil(note(14, 13, .bolus))
+    }
+
+    func testTheNearestMealWithinHalfAnHour() {
+        let meals = [-40.0, -25, 10].map { NovoPenDoseImporter.Meal(date: now.addingTimeInterval($0 * 60), carbs: abs($0)) }
+        XCTAssertEqual(NovoPenDoseImporter.Meal.nearest(to: now, in: meals)?.carbs, 10)
+        XCTAssertEqual(NovoPenDoseImporter.Meal.nearest(to: now.addingTimeInterval(-1_800), in: meals)?.carbs, 25)
+        XCTAssertNil(NovoPenDoseImporter.Meal.nearest(to: now.addingTimeInterval(2_460), in: meals))
+    }
+}
+
+final class WatchBigNumberTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
+
+    func testThePeriodIsNamedOnlyForItsOwnChange() {
+        // 155 and 153 mg/dL are 8.6 and 8.5 mmol/L.
+        XCTAssertEqual(WatchBigNumber.changePeriod(dates: [at(1), at(6)], values: [155, 153], changeInUserUnit: 0.1, isMgDl: false), 5)
+        XCTAssertEqual(WatchBigNumber.changePeriod(dates: [at(1), at(2)], values: [155, 153], changeInUserUnit: 2, isMgDl: true), 1)
+        // The iPhone took the change from a reading that it did not send.
+        XCTAssertNil(WatchBigNumber.changePeriod(dates: [at(1), at(6)], values: [155, 153], changeInUserUnit: 1, isMgDl: true))
+        XCTAssertNil(WatchBigNumber.changePeriod(dates: [at(1), at(31)], values: [155, 153], changeInUserUnit: 2, isMgDl: true))
+        XCTAssertNil(WatchBigNumber.changePeriod(dates: [at(1)], values: [155], changeInUserUnit: 0, isMgDl: true))
+    }
+
+    func testTheLastHourBreaksAtASilence() {
+        let parts = WatchBigNumber.lastHour(dates: [at(2), at(7), at(30), at(35), at(61)], values: [150, 148, 9, 140, 130], now: now)
+        // The value 9 is an error of the sensor, and the oldest reading is over an hour old.
+        XCTAssertEqual(parts.map { $0.map(\.value) }, [[140], [148, 150]])
     }
 }

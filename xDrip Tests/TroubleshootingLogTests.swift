@@ -43,8 +43,9 @@ final class TroubleshootingLogTests: XCTestCase {
 
     private let referenceDate = Date(timeIntervalSince1970: 1_800_000_000)
 
+    /// Help opens with the version, then what to look at, the report and the app; the developer's rows stay hidden.
     @MainActor
-    func testIssueReportExistsOnlyInsideRevealedAdvancedRows() throws {
+    func testHelpShowsVersionLogCheckAndReportAboveAdvanced() throws {
         let previousAdvancedVisibility = UserDefaults.standard.showDeveloperSettings
         UserDefaults.standard.showDeveloperSettings = false
         defer { UserDefaults.standard.showDeveloperSettings = previousAdvancedVisibility }
@@ -58,43 +59,25 @@ final class TroubleshootingLogTests: XCTestCase {
         let troubleshootingID = SettingsRootSection.troubleshooting.rawValue * 10
         let aboutID = SettingsRootSection.about.rawValue * 10
         let advancedID = SettingsRootSection.advanced.rawValue * 10
-        let troubleshootingIndex = try XCTUnwrap(sections.firstIndex { $0.id == troubleshootingID })
-        let aboutIndex = try XCTUnwrap(sections.firstIndex { $0.id == aboutID })
-        let advancedIndex = try XCTUnwrap(sections.firstIndex { $0.id == advancedID })
-
-        XCTAssertLessThan(troubleshootingIndex, aboutIndex)
-        XCTAssertLessThan(aboutIndex, advancedIndex)
-        XCTAssertFalse(sections.contains { $0.id == troubleshootingID + 1 })
-
-        let activityLogSection = sections[troubleshootingIndex].section()
-        XCTAssertEqual(activityLogSection.title, Texts_SettingsView.troubleshootingTitle)
-        XCTAssertEqual(activityLogSection.iconSymbolName, ConstantsSettingsIcons.troubleshootingSettingsIcon)
-        XCTAssertEqual(activityLogSection.rows.map(\.id), ["trace.troubleshootingLog"])
-        XCTAssertEqual(activityLogSection.rows.first?.title, Texts_SettingsView.viewActivityLog)
-        XCTAssertNil(activityLogSection.footer)
-
-        let advancedSectionModel = try XCTUnwrap(sections.first { $0.id == advancedID })
-        let advancedSection = advancedSectionModel.section()
-        XCTAssertEqual(
-            advancedSection.rows.filter(\.isVisible).map(\.id),
+        XCTAssertEqual(sections.map(\.id), [aboutID, troubleshootingID, troubleshootingID + 1, aboutID + 1, advancedID, advancedID + 1, advancedID + 2])
+        XCTAssertEqual(sections.prefix(5).map { $0.section().rows.filter(\.isVisible).map(\.id) }, [
+            ["info.versionNumber"], ["trace.troubleshootingLog", "help.reliability"],
+            ["trace.warning", "trace.includeWatchLogs", "trace.send"], ["info.licenseInfo", "info.showGitHub"],
             ["developer.showDeveloperSettings"]
-        )
+        ])
+        XCTAssertEqual(sections[1].section().rows.first?.title, Texts_SettingsView.viewActivityLog)
 
-        let reportingModel = try XCTUnwrap(sections.first { $0.id == advancedID + 1 })
-        let optionsModel = try XCTUnwrap(sections.first { $0.id == advancedID + 2 })
+        let advancedSectionModel = sections[4], reportingModel = sections[5], optionsModel = sections[6]
         XCTAssertTrue(reportingModel.section().rows.filter(\.isVisible).isEmpty)
         XCTAssertTrue(optionsModel.section().rows.filter(\.isVisible).isEmpty)
-        XCTAssertNotNil(advancedSection.title)
-        XCTAssertNotNil(advancedSection.iconSymbolName)
+        XCTAssertNotNil(advancedSectionModel.section().title)
         XCTAssertNil(reportingModel.section().title)
-        XCTAssertNil(reportingModel.section().iconSymbolName)
         XCTAssertNil(optionsModel.section().title)
-        XCTAssertNil(optionsModel.section().iconSymbolName)
 
         UserDefaults.standard.showDeveloperSettings = true
         XCTAssertEqual(advancedSectionModel.section().rows.map(\.id), ["developer.showDeveloperSettings"])
         let reportRows = reportingModel.section().rows.filter(\.isVisible)
-        XCTAssertEqual(reportRows.map(\.id), ["trace.debugLevel", "developer.issueReport"])
+        XCTAssertEqual(reportRows.map(\.id), ["trace.debugLevel"])
         let previousDebugLevel = UserDefaults.standard.addDebugLevelLogsInTraceFileAndNSLog
         defer { UserDefaults.standard.addDebugLevelLogsInTraceFileAndNSLog = previousDebugLevel }
         guard case let .toggle(isOn, setIsOn, _) = reportRows[0].control else {
@@ -105,23 +88,76 @@ final class TroubleshootingLogTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.addDebugLevelLogsInTraceFileAndNSLog, !previousDebugLevel)
         let options = optionsModel.section().rows.filter(\.isVisible).map(\.id)
         XCTAssertTrue(options.contains("developer.translateOnlineHelp"))
-        XCTAssertFalse(options.contains("developer.issueReport"))
         XCTAssertFalse(options.contains("trace.debugLevel"))
-        let issueReportRow = try XCTUnwrap(reportRows.last)
-        XCTAssertEqual(issueReportRow.title, Texts_SettingsView.shareIssueReport)
-        guard case let .settingsScreen(makeScreen)? = issueReportRow.action else {
-            return XCTFail("Issue Report must open a child Settings screen")
-        }
+    }
 
-        let issueReportScreen = makeScreen()
-        XCTAssertEqual(issueReportScreen.title, Texts_SettingsView.issueReportTitle)
-        let reportSections = issueReportScreen.makeSections(SettingsActionPresenter(router: SettingsRouter()))
-        XCTAssertEqual(reportSections.count, 4)
-        XCTAssertEqual(reportSections.flatMap { $0.section().rows.map(\.id) },
-                       ["trace.warning", "trace.includeWatchLogs", "trace.sendTraceFile", "trace.shareReport"])
-        XCTAssertEqual(reportSections[1].section().footer, Texts_SettingsView.reportWatchFooter)
-        XCTAssertEqual(reportSections[2].section().footer, Texts_SettingsView.reportSendFooter)
-        XCTAssertEqual(reportSections[3].section().footer, Texts_SettingsView.reportShareFooter)
+    // MARK: Summary of the last day
+
+    private func digest(_ kinds: [(minutes: Double, kind: TroubleshootingLogKind)], nowMinutes: Double) -> ActivityDigest {
+        let entries = kinds.map { TroubleshootingLogEntry.standard($0.kind, timestamp: referenceDate.addingTimeInterval($0.minutes * 60)) }
+        return ActivityDigest(entries: entries.reversed(), now: referenceDate.addingTimeInterval(nowMinutes * 60), usesMgDl: true, otherText: { _ in "" })
+    }
+
+    private func reading(_ minutes: Double, _ mgDl: Double = 120) -> (minutes: Double, kind: TroubleshootingLogKind) {
+        (minutes, .glucoseAccepted(mgDl: mgDl, source: .sibionics2, measuredAt: referenceDate.addingTimeInterval(minutes * 60)))
+    }
+
+    func testDigestFoldsEqualReadingsAndCountsNoFailure() {
+        let result = digest([reading(0), reading(5), reading(10), reading(15, 130)], nowMinutes: 17)
+        XCTAssertEqual(result.events.count, 1)
+        XCTAssertEqual(result.failures, 0)
+        XCTAssertEqual(result.readingCoverage, 1)
+        XCTAssertEqual(result.events.first?.start, referenceDate)
+        XCTAssertEqual(result.events.first?.end, referenceDate.addingTimeInterval(15 * 60))
+    }
+
+    func testDigestShowsAGapAndOneThatIsStillGoingOn() {
+        let result = digest([reading(0), reading(5), reading(35), reading(40)], nowMinutes: 60)
+        XCTAssertEqual(result.failures, 2)
+        XCTAssertEqual(result.openFailures, 1)
+        let coverage = result.readingCoverage ?? 0
+        XCTAssertEqual(coverage, 1 - 50.0 / 60, accuracy: 0.001)
+        XCTAssertTrue(result.events.first?.isOpen == true)
+    }
+
+    func testDigestPairsAFailureWithItsRecovery() {
+        let failed = TroubleshootingLogKind.integration(name: .nightscout, activity: .failed)
+        let passed = digest([(0, failed), (3, failed), (7, .integration(name: .nightscout, activity: .recovered))], nowMinutes: 8)
+        XCTAssertEqual(passed.events.count, 2)
+        XCTAssertEqual(passed.failures, 1)
+        XCTAssertEqual(passed.openFailures, 0)
+        XCTAssertEqual(digest([(0, failed)], nowMinutes: 8).openFailures, 1)
+        XCTAssertEqual(passed.events(of: .exchange).count, 2)
+        XCTAssertTrue(passed.events(of: .alarms).isEmpty)
+    }
+
+    func testDigestLeavesOutBluetoothThatCameBackSoon() {
+        let failed = TroubleshootingLogKind.bluetooth(.connectionFailed), back = TroubleshootingLogKind.bluetooth(.connectionRestored)
+        XCTAssertTrue(digest([(0, failed), (2, back)], nowMinutes: 3).events.isEmpty)
+        XCTAssertEqual(digest([(0, failed), (9, back)], nowMinutes: 10).failures, 1)
+        // away for a moment so far, and away for long enough
+        XCTAssertEqual(digest([(0, failed)], nowMinutes: 2).openFailures, 0)
+        XCTAssertEqual(digest([(0, failed)], nowMinutes: 9).openFailures, 1)
+        // a reading shows that the connection is back
+        XCTAssertEqual(digest([(0, failed), (9, reading(9).kind)], nowMinutes: 10).openFailures, 0)
+    }
+
+    func testDigestOfASilentDayDoesNotReassure() {
+        let silent = digest([(0, .app(.started))], nowMinutes: 1_000)
+        XCTAssertTrue(silent.hasNoReadings)
+        XCTAssertEqual(silent.failures, 0)
+        XCTAssertTrue(silent.title != digest([reading(0)], nowMinutes: 1).title)
+        XCTAssertTrue(silent.coverageText == nil)
+        XCTAssertTrue(digest([(0, .integration(name: .nightscout, activity: .failed))], nowMinutes: 8).coverageText != nil)
+        XCTAssertTrue(!digest([reading(0)], nowMinutes: 1).hasNoReadings)
+    }
+
+    func testDigestJoinsRepeatsOfOneAlarm() {
+        let raised = TroubleshootingLogKind.alert(kindRawValue: AlertKind.high.rawValue, activity: .raised)
+        let result = digest([(0, raised), (10, raised), (11, .alert(kindRawValue: AlertKind.high.rawValue, activity: .snoozed(minutes: 60)))], nowMinutes: 12)
+        XCTAssertEqual(result.events.count, 1)
+        XCTAssertEqual(result.events.first?.topic, .alarms)
+        XCTAssertEqual(result.failures, 0)
     }
 
     func testTwentyFourHourRetentionRemovesOnlyOlderEntries() {

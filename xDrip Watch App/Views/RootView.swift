@@ -175,17 +175,12 @@ struct WatchJournalView: View {
     var body: some View {
         let rows = watchState.treatmentJournal.rows(now: Date())
         List {
-            Button { entryKind = .carbs } label: {
-                Label(Texts_WatchApp.watchLogCarbs, systemImage: GlucoseChartTreatmentStyle.carbsSymbol)
-                    .foregroundStyle(GlucoseChartTreatmentStyle.carbsColor)
-            }
-            Button { entryKind = .insulin } label: {
-                Label(Texts_WatchApp.watchLogInsulin, systemImage: GlucoseChartTreatmentStyle.bolusSymbol)
-                    .foregroundStyle(GlucoseChartTreatmentStyle.bolusColor)
-            }
-            Button { showsAlarms = true } label: {
-                Label(Texts_WatchApp.watchAlarms,
-                      systemImage: watchState.snoozeAllUntil.map { $0 > Date() } == true ? "bell.slash.fill" : "bell.fill")
+            Section(Texts_WatchApp.watchLogTitle) {
+                action(Texts_WatchApp.watchLogCarbs, symbol: GlucoseChartTreatmentStyle.carbsSymbol, color: GlucoseChartTreatmentStyle.carbsColor,
+                       note: lastText(.carbs, format: Texts_WatchApp.watchLastCarbsFormat, in: rows)) { entryKind = .carbs }
+                action(Texts_WatchApp.watchLogInsulin, symbol: GlucoseChartTreatmentStyle.bolusSymbol, color: GlucoseChartTreatmentStyle.bolusColor,
+                       note: lastText(.insulin, format: Texts_WatchApp.watchLastInsulinFormat, in: rows)) { entryKind = .insulin }
+                alarmsButton
             }
             if rows.isEmpty {
                 Text(Texts_WatchApp.watchLogEmpty)
@@ -209,6 +204,52 @@ struct WatchJournalView: View {
                 if let commandID = treatment.commandID { watchState.deleteTreatment(commandID: commandID) }
             }
         }
+    }
+
+    private func action(_ title: String, symbol: String, color: Color, note: String?, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.footnote)
+                    .foregroundStyle(color)
+                    .frame(width: 30, height: 30)
+                    .background(color.opacity(0.28), in: Circle())
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(.headline)
+                    if let note {
+                        Text(note)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+            }
+        }
+    }
+
+    private func lastText(_ kind: WatchTreatment.Kind, format: String, in rows: [WatchTreatmentJournal.Row]) -> String {
+        guard let last = rows.first(where: { $0.treatment.kind == kind })?.treatment else { return Texts_WatchApp.watchLastNone }
+        return String(format: format, watchState.amountText(last.value, kind),
+                      Date(timeIntervalSince1970: last.date).formatted(date: .omitted, time: .shortened))
+    }
+
+    private var alarmsButton: some View {
+        let state = WatchAlarmState(alarms: watchState.alarms, snoozeAllUntil: watchState.snoozeAllUntil, now: Date())
+        let note: String?, symbol: String, color: Color
+        switch state {
+        case .unknown:
+            (note, symbol, color) = (nil, "bell", .gray)
+        case let .allSnoozed(until):
+            let time = until.formatted(date: Calendar.current.isDateInToday(until) ? .omitted : .abbreviated, time: .shortened)
+            (note, symbol, color) = ("\(Texts_WatchApp.watchSnoozedUntil) \(time)", "bell.slash.fill", .red)
+        case let .snoozed(titles):
+            (note, symbol, color) = (String(format: Texts_WatchApp.watchAlarmsSilentFormat, titles.joined(separator: ", ")), "bell.badge.slash", .yellow)
+        case let .on(count):
+            (note, symbol, color) = (String(format: Texts_WatchApp.watchAlarmsOnFormat, count), "bell", .green)
+        }
+        return action(Texts_WatchApp.watchAlarms, symbol: symbol, color: color, note: note) { showsAlarms = true }
     }
 }
 
@@ -272,53 +313,130 @@ struct WatchJournalRow: View {
     }
 }
 
-/// One amount, set with the buttons or the Digital Crown.
+/// Carbs or insulin, set with the buttons or the Digital Crown. The button that saves names the amount.
 struct WatchTreatmentEntryView: View {
-    let kind: WatchTreatment.Kind
     @EnvironmentObject var watchState: WatchStateModel
     @Environment(\.dismiss) private var dismiss
-    @State private var amount: Double
+    @State private var kind: WatchTreatment.Kind
+    // Kept apart, so that a look at the other kind does not lose the amount.
+    @State private var carbs = WatchTreatmentInput.defaultAmount(.carbs)
+    @State private var insulin = WatchTreatmentInput.defaultAmount(.insulin)
+    @FocusState private var crownIsFocused: Bool
+
+    private let isSmallScreen = ConstantsAppleWatch.isSmallScreen()
 
     init(kind: WatchTreatment.Kind) {
-        self.kind = kind
-        _amount = State(initialValue: WatchTreatmentInput.defaultAmount(kind))
+        _kind = State(initialValue: kind)
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            Text(kind == .insulin ? Texts_WatchApp.watchLogInsulin : Texts_WatchApp.watchLogCarbs)
-                .font(.headline)
-            HStack {
-                Button { amount = WatchTreatmentInput.stepped(amount, kind, up: false) } label: {
-                    Image(systemName: "minus")
-                }
-                Text(amountText)
-                    .font(.title3.monospacedDigit())
-                    .frame(maxWidth: .infinity)
-                    .focusable()
-                    .digitalCrownRotation($amount, from: WatchTreatmentInput.range(kind).lowerBound,
-                                          through: WatchTreatmentInput.range(kind).upperBound,
-                                          by: WatchTreatmentInput.crownStep(kind), sensitivity: .medium,
-                                          isContinuous: false, isHapticFeedbackEnabled: true)
-                Button { amount = WatchTreatmentInput.stepped(amount, kind, up: true) } label: {
-                    Image(systemName: "plus")
-                }
+        VStack(spacing: isSmallScreen ? 3 : 5) {
+            HStack(spacing: 6) {
+                kindButton(.carbs, title: Texts_WatchApp.watchLogCarbs)
+                kindButton(.insulin, title: Texts_WatchApp.watchLogInsulin)
             }
-            Button(Texts_WatchApp.watchLogSave) {
-                watchState.logTreatment(kind, value: amount)
+            HStack(spacing: 4) {
+                stepButton(up: false)
+                VStack(spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(WatchTreatmentInput.rounded(amount.wrappedValue, kind).formatted(.number.precision(.fractionLength(0...1))))
+                            .font(.system(size: isSmallScreen ? 32 : 40, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(color)
+                        Text(kind == .insulin ? Texts_WatchApp.watchLogUnits : Texts_WatchApp.watchLogGrams)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    if !isSmallScreen {
+                        Text(String(format: Texts_WatchApp.watchCrownStepFormat, watchState.amountText(WatchTreatmentInput.crownStep(kind), kind)))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .focusable()
+                .focused($crownIsFocused)
+                .digitalCrownRotation(amount, from: WatchTreatmentInput.range(kind).lowerBound,
+                                      through: WatchTreatmentInput.range(kind).upperBound,
+                                      by: WatchTreatmentInput.crownStep(kind), sensitivity: .medium,
+                                      isContinuous: false, isHapticFeedbackEnabled: true)
+                // The crown's range belongs to the kind, so each kind gets a field of its own.
+                .id(kind)
+                .onAppear { crownIsFocused = true }
+                stepButton(up: true)
+            }
+            Text(nowText)
+                .font(.system(size: isSmallScreen ? 11 : 13))
+                .foregroundStyle(watchState.minutesWithoutReading() == nil ? Color.primary : .red)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Button {
+                watchState.logTreatment(kind, value: amount.wrappedValue)
                 #if os(watchOS)
                 WKInterfaceDevice.current().play(.success)
                 #endif
                 dismiss()
+            } label: {
+                Text("\(Texts_WatchApp.watchLogSave) \(watchState.amountText(WatchTreatmentInput.rounded(amount.wrappedValue, kind), kind))")
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
             .buttonStyle(.borderedProminent)
+            .tint(color)
         }
     }
 
-    private var amountText: String {
-        let value = WatchTreatmentInput.rounded(amount, kind)
-        let unit = kind == .insulin ? Texts_WatchApp.watchLogUnits : Texts_WatchApp.watchLogGrams
-        return "\(value.formatted(.number.precision(.fractionLength(0...1)))) \(unit)"
+    private var amount: Binding<Double> { kind == .insulin ? $insulin : $carbs }
+    private var color: Color { color(of: kind) }
+
+    private func color(of kind: WatchTreatment.Kind) -> Color {
+        kind == .insulin ? GlucoseChartTreatmentStyle.bolusColor : GlucoseChartTreatmentStyle.carbsColor
+    }
+
+    private func kindButton(_ option: WatchTreatment.Kind, title: String) -> some View {
+        let isSelected = option == kind
+        return Button { kind = option } label: {
+            Text(title)
+                .font(.system(size: isSmallScreen ? 12 : 14, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: isSmallScreen ? 26 : 30)
+                .background(isSelected ? color(of: option).opacity(0.32) : Color.white.opacity(0.14), in: Capsule())
+                .overlay { if isSelected { Capsule().strokeBorder(color(of: option), lineWidth: 1.5) } }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func stepButton(up: Bool) -> some View {
+        Button { amount.wrappedValue = WatchTreatmentInput.stepped(amount.wrappedValue, kind, up: up) } label: {
+            Image(systemName: up ? "plus" : "minus")
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: isSmallScreen ? 36 : 42, height: isSmallScreen ? 36 : 42)
+                .background(Color.white.opacity(0.16), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel((up ? "+" : "−") + watchState.amountText(WatchTreatmentInput.buttonStep(kind), kind))
+    }
+
+    /// "Now 8.6 → · 2.3 U active". A value that is no longer current is given with its time.
+    private var nowText: String {
+        let glucose: String?
+        if watchState.minutesWithoutReading() != nil {
+            glucose = watchState.lastValueText()
+        } else {
+            glucose = watchState.bgReadingDate() == nil ? nil
+                : "\(Texts_WatchApp.watchNow) \(watchState.bgValueStringInUserChosenUnit()) \(watchState.trendArrow())"
+        }
+        let iob = watchState.resolvedTherapyMetrics.iob
+        let active = iob.value() == nil ? nil : String(format: Texts_WatchApp.watchActiveFormat, watchState.aidStatusIOBString())
+        return [glucose, active].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -386,12 +504,17 @@ struct WatchReadingsView: View {
     /// Sent once the entry sheet is gone, so that the answer's alert can be shown.
     @State private var confirmedCalibration: Double?
 
+    /// How many readings stand above the calibration button.
+    private static let firstReadings = 3
+
     var body: some View {
+        let rows = WatchReadingRow.rows(dates: watchState.bgReadingDates, values: watchState.bgReadingValues)
         List {
             Section(Texts_WatchApp.watchSensor) {
-                if !watchState.activeSensorDescription.isEmpty {
-                    Text(watchState.activeSensorDescription)
+                TimelineView(.periodic(from: .now, by: 30)) { timeline in
+                    sensorCard(now: timeline.date)
                 }
+                .listRowBackground(Color.clear)
                 if let issue = watchState.sensorIssue {
                     Label(issue, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.yellow)
@@ -401,41 +524,17 @@ struct WatchReadingsView: View {
                     Label(Texts_WatchApp.watchNoisySignal, systemImage: "waveform.path")
                         .foregroundStyle(.yellow)
                 }
-                if watchState.sensorAgeInMinutes > 0 {
-                    LabeledContent(Texts_WatchApp.watchSensorAge, value: duration(watchState.sensorAgeInMinutes))
-                }
-                if watchState.sensorAgeInMinutes > 0, watchState.sensorMaxAgeInMinutes > watchState.sensorAgeInMinutes {
-                    LabeledContent(Texts_WatchApp.watchSensorRemaining,
-                                   value: duration(watchState.sensorMaxAgeInMinutes - watchState.sensorAgeInMinutes))
-                }
-                if let lastReading = watchState.bgReadingDate() {
-                    LabeledContent(Texts_WatchApp.lastReading) {
-                        Text(lastReading, style: .time)
-                    }
-                }
+            }
+            Section(Texts_WatchApp.watchReadings) {
+                ForEach(rows.prefix(Self.firstReadings)) { readingRow($0) }
                 if watchState.calibrationOffer != nil {
                     Button { showsCalibration = true } label: {
                         Label(Texts_WatchApp.watchCalibrate, systemImage: "drop.fill")
+                            .foregroundStyle(.blue)
+                            .frame(maxWidth: .infinity)
                     }
                 }
-            }
-            Section(Texts_WatchApp.watchReadings) {
-                ForEach(WatchReadingRow.rows(dates: watchState.bgReadingDates, values: watchState.bgReadingValues)) { row in
-                    HStack {
-                        Text(row.date, style: .time)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        if let change = row.change {
-                            Text(changeText(change))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(row.value.mgDlToMmolAndToString(mgDl: watchState.isMgDl))
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(color(row.value))
-                    }
-                }
+                ForEach(rows.dropFirst(Self.firstReadings)) { readingRow($0) }
             }
         }
         .sheet(isPresented: $showsCalibration, onDismiss: sendConfirmedCalibration) {
@@ -457,11 +556,93 @@ struct WatchReadingsView: View {
         watchState.calibrate(value: value)
     }
 
-    private func duration(_ minutes: Double) -> String {
-        let total = Int(minutes)
-        let days = total / (24 * 60), hours = total % (24 * 60) / 60
-        if days > 0 { return "\(days) \(Texts_WatchApp.watchDays) \(hours) \(Texts_WatchApp.watchHours)" }
-        return "\(hours) \(Texts_WatchApp.watchHours) \(total % 60) \(Texts_WatchApp.watchMinutes)"
+    /// The term as a ring, the day it ends and whether readings arrive.
+    private func sensorCard(now: Date) -> some View {
+        let hasTerm = watchState.sensorAgeInMinutes > 0 && watchState.sensorMaxAgeInMinutes > 0
+        return HStack(spacing: 12) {
+            if hasTerm {
+                let progress = watchState.activeSensorProgress()
+                ZStack {
+                    Circle().stroke(Color.white.opacity(0.2), lineWidth: 6)
+                    Circle().trim(from: 0, to: CGFloat(progress.progress))
+                        .stroke(ringColor(now: now), style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    VStack(spacing: -1) {
+                        Text(watchState.activeSensorLifetimeText())
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(watchState.preferSensorCountdown ? Texts_WatchApp.watchSensorRemaining : Texts_WatchApp.watchSensorAge)
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 8)
+                }
+                .frame(width: 62, height: 62)
+                .padding(3)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                if !watchState.activeSensorDescription.isEmpty {
+                    Text(watchState.activeSensorDescription)
+                        .font(.headline)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                }
+                if hasTerm {
+                    Text(endText(now: now))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                dataText(now: now)
+                    .font(.footnote.weight(.medium))
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func remainingMinutes(now: Date) -> Double { watchState.sensorEndDate().timeIntervalSince(now) / 60 }
+
+    private func ringColor(now: Date) -> Color {
+        let remainingMinutes = remainingMinutes(now: now)
+        // The age of the last contact does not know yet that the term is over.
+        guard remainingMinutes > 0 else { return ConstantsHomeView.sensorProgressExpiredSwiftUI }
+        // The color of the text is white while there is time.
+        return remainingMinutes > ConstantsHomeView.sensorProgressViewWarningInMinutes ? .green : watchState.activeSensorProgress().textColor
+    }
+
+    private func endText(now: Date) -> String {
+        let remainingMinutes = remainingMinutes(now: now)
+        guard remainingMinutes > 0 else { return Texts_WatchApp.watchSensorEnded }
+        let end = watchState.sensorEndDate()
+        // In the last two days the hour matters too.
+        let text = remainingMinutes < 2 * 24 * 60
+            ? end.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+            : end.formatted(.dateTime.day().month(.wide))
+        return String(format: Texts_WatchApp.watchSensorUntilFormat, text)
+    }
+
+    private func dataText(now: Date) -> Text {
+        guard watchState.bgReadingDate() != nil else { return Text(Texts_WatchApp.watchNoReadings).foregroundColor(.red) }
+        guard let minutes = watchState.minutesWithoutReading(at: now) else { return Text(Texts_WatchApp.watchDataComing).foregroundColor(.green) }
+        return Text("\(Double(minutes).minutesToDaysAndHours()) \(Texts_WatchApp.watchNoReading)").foregroundColor(.red)
+    }
+
+    private func readingRow(_ row: WatchReadingRow) -> some View {
+        HStack {
+            Text(row.date, style: .time)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(row.value.mgDlToMmolAndToString(mgDl: watchState.isMgDl))
+                .font(.body.weight(.semibold).monospacedDigit())
+                .foregroundStyle(color(row.value))
+            Text(row.change.map(changeText) ?? "")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
     }
 
     private func changeText(_ change: Double) -> String {

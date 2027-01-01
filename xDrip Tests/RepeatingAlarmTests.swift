@@ -460,6 +460,43 @@ final class RepeatingAlarmTests: XCTestCase {
         XCTAssertTrue(again)
     }
 
+    func testTurnAllOnEndsEverySnoozeAndTheQuietWindow() {
+        let defaults = UserDefaults.standard
+        let saved = (defaults.snoozeAllAlertsFromDate, defaults.snoozeAllAlertsUntilDate)
+        defer {
+            defaults.snoozeAllAlertsFromDate = saved.0
+            defaults.snoozeAllAlertsUntilDate = saved.1
+            ExperimentalQuietWindow.end()
+        }
+        let (core, manager, _, _) = setupAlarm()
+        defer { withExtendedLifetime(core) {} }
+        manager.snooze(alertKind: .verylow, snoozePeriodInMinutes: 60, response: nil)
+        manager.snooze(alertKind: .high, snoozePeriodInMinutes: 60, response: nil)
+        defaults.snoozeAllAlertsFromDate = Date()
+        defaults.snoozeAllAlertsUntilDate = Date().addingTimeInterval(600)
+        ExperimentalQuietWindow.start(minutes: 30)
+        XCTAssertEqual(manager.snoozeStatus(), AlertSnoozeStatus.allSnoozed)
+
+        manager.turnAllAlarmsOn()
+        XCTAssertEqual(manager.snoozeStatus(), AlertSnoozeStatus.inactive)
+        XCTAssertNil(ExperimentalQuietWindow.until())
+    }
+
+    func testTheUrgentLowTellsWhyItCannotSound() {
+        let (core, manager, _, _) = setupAlarm()
+        defer { withExtendedLifetime(core) {} }
+        let entry = manager.currentAlertEntry(forAlertKind: .verylow)
+        entry.isDisabled = false
+        entry.alertType.enabled = true
+        XCTAssertEqual(manager.urgentLowState(), UrgentLowAlarmState.works)
+        manager.snooze(alertKind: .verylow, snoozePeriodInMinutes: 60, response: nil)
+        guard case .snoozed = manager.urgentLowState() else { return XCTFail("the snooze is not seen") }
+        entry.alertType.enabled = false
+        XCTAssertEqual(manager.urgentLowState(), UrgentLowAlarmState.typeOff)
+        entry.isDisabled = true
+        XCTAssertEqual(manager.urgentLowState(), UrgentLowAlarmState.off)
+    }
+
     func testSameRepeatingAlarmRecoversWithoutInterruptionEnd() {
         let (core, manager, type, h) = setupAlarm()
         defer {
@@ -712,6 +749,23 @@ final class RepeatingAlarmTests: XCTestCase {
         let draft = AlertTypeEditorViewModel(alertType: nil, coreDataManager: core, close: {})
         XCTAssertFalse(draft.repeatSound)
         XCTAssertFalse(draft.rows.contains(.repeatSound))
+    }
+
+    /// The list says who uses a type and whether the mute switch silences it.
+    @MainActor
+    func testAlarmTypeSummaryNamesAlarmsOnceAndSaysWhetherMuteSilencesIt() {
+        let loud = AlertTypeSummary(kinds: [.low, .low, .verylow], enabled: true, soundName: "Siren", vibrate: true, overrideMute: true, repeatSound: true)
+        XCTAssertEqual(loud.chips.count, 4)
+        XCTAssertEqual(loud.chips.last?.look, .good)
+        XCTAssertEqual(AlertTypeSummary.usage([.low, .low]), AlertTypeSummary.usage([.low]))
+        let quiet = AlertTypeSummary(kinds: [], enabled: true, soundName: nil, vibrate: false, overrideMute: false, repeatSound: true)
+        XCTAssertEqual(quiet.chips.map(\.look), [.plain, .caution])
+        // Without a sound there is nothing for the mute switch to silence.
+        XCTAssertEqual(AlertTypeSummary(kinds: [], enabled: true, soundName: "", vibrate: true, overrideMute: true, repeatSound: true).chips.count, 2)
+        XCTAssertEqual(AlertTypeSummary(kinds: [.high], enabled: false, soundName: nil, vibrate: true, overrideMute: true, repeatSound: true).chips.count, 1)
+        // The sound in use is always among the quick ones.
+        XCTAssertTrue(AlertTypeEditorViewModel.quickSounds(opened: nil).contains(nil))
+        XCTAssertEqual(AlertTypeEditorViewModel.quickSounds(opened: "mine").count, AlertTypeEditorViewModel.quickSoundCount)
     }
 
     func testForegroundEntryAcknowledgesPendingLoop() {

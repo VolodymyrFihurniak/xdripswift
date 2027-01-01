@@ -19,6 +19,8 @@ struct GenerateReportView: View {
     @StateObject private var viewModel: GenerateReportViewModel
     private let presentation: GenerateReportPresentation
     private let statisticsManager: StatisticsManager
+    @State private var showsExplanation = false
+    @State private var showsCSVExport = false
 
     init(statisticsManager: StatisticsManager, presentation: GenerateReportPresentation = .modal) {
         self.presentation = presentation
@@ -32,14 +34,12 @@ struct GenerateReportView: View {
             NavigationStack {
                 reportForm
                     .navigationTitle(Texts_Common.reportGenerateTitle)
-                    .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button(Texts_Common.Cancel) {
-                                dismiss()
-                            }
-                            .foregroundStyle(ConstantsAppColors.toolbarNeutralAction)
-                            .disabled(viewModel.isGenerating)
+                            Button { dismiss() } label: { Image(systemName: "xmark") }
+                                .tint(ConstantsAppColors.toolbarNeutralAction)
+                                .accessibilityLabel(Texts_Common.close)
+                                .disabled(viewModel.isGenerating)
                         }
                     }
             }
@@ -61,11 +61,22 @@ struct GenerateReportView: View {
 
     private var reportFormContent: some View {
         Form {
-            patientSection
-            reportDataSection
-            pagesSection
-            outputOptionsSection
-            csvExportSection
+            kindSection
+            periodSection
+            if viewModel.kind == .doctor { pagesSection }
+            detailsSection
+            actionsSection
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { showsExplanation = true } label: { Image(systemName: "questionmark") }
+                    .tint(ConstantsAppColors.toolbarAction)
+                    .accessibilityLabel(Texts_Common.reportExplain)
+            }
+        }
+        .sheet(isPresented: $showsExplanation) { ReportExplanationView() }
+        .navigationDestination(isPresented: $showsCSVExport) {
+            GlucoseCSVExportView(statisticsManager: statisticsManager)
         }
         .ipadReadableContentWidth(760)
         .disabled(viewModel.isGenerating)
@@ -101,148 +112,454 @@ struct GenerateReportView: View {
 
     private func reportPreview(_ report: GlucoseReport) -> some View {
         NavigationStack {
-            GlucoseReportPreviewView(report: report)
+            GlucoseReportPreviewView(report: report, password: $viewModel.passwordToOpen)
         }
     }
 
-    private var patientSection: some View {
-        Section {
-            NavigationLink {
-                ReportTextFieldEditView(
-                    title: Texts_Common.reportPatientName,
-                    placeholder: Texts_Common.reportPatientNamePlaceholder,
-                    text: $viewModel.patientName,
-                    capitalization: .words
-                )
-            } label: {
-                ReportSettingRow(title: Texts_Common.reportPatientName, value: viewModel.patientName, placeholder: Texts_Common.reportNotSet)
-            }
+    // MARK: what it looks like
 
-            NavigationLink {
-                ReportTextFieldEditView(
-                    title: Texts_Common.reportPatientID,
-                    placeholder: Texts_Common.reportPatientIDPlaceholder,
-                    text: $viewModel.patientID,
-                    capitalization: .characters
-                )
-            } label: {
-                ReportSettingRow(title: Texts_Common.reportPatientID, value: viewModel.patientID, placeholder: Texts_Common.reportNotSet)
+    /// Who the report is for, and its pages in small.
+    private var kindSection: some View {
+        Section {
+            Picker(Texts_Common.reportFor, selection: $viewModel.kind) {
+                Text(Texts_Common.reportForDoctor).tag(GlucoseReportKind.doctor)
+                Text(Texts_Common.reportForMe).tag(GlucoseReportKind.personal)
             }
-        } header: {
-            Text(Texts_Common.reportPatientSection)
-        } footer: {
-            Text(Texts_Common.reportPatientFooter)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(shownPages, id: \.self) { page in
+                        ReportPageThumbnail(page: page)
+                    }
+                }
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .accessibilityHidden(true)
         }
     }
 
-    private var reportDataSection: some View {
+    private var shownPages: [ReportPageThumbnail.Page] {
+        guard viewModel.kind == .doctor else { return [.personal] }
+        return [.summary] + offeredSections.filter { viewModel.sections.contains($0.section) }.map(\.page)
+    }
+
+    // MARK: period
+
+    private var periodSection: some View {
         Section {
-            NavigationLink {
-                ReportPeriodPickerView(
-                    selectedPeriod: $viewModel.selectedPeriod,
-                    isPeriodAvailable: viewModel.isPeriodAvailable
-                )
-            } label: {
-                ReportSettingRow(title: Texts_Common.reportPeriod, value: viewModel.selectedPeriod.optionTitle)
+            HStack(spacing: 2) {
+                ForEach(GlucoseReportPeriod.allCases) { period in
+                    periodButton(period)
+                }
             }
+            .padding(3)
+            .background(Color(.tertiarySystemFill), in: Capsule())
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
             .disabled(viewModel.isLoadingAvailability)
-
         } header: {
-            Text(Texts_Common.reportOptions)
+            HStack(alignment: .firstTextBaseline) {
+                Text(Texts_Common.reportDays)
+                Spacer(minLength: 8)
+                Text(dates)
+                    .monospacedDigit()
+            }
+        } footer: {
+            if !viewModel.isLoadingAvailability, GlucoseReportPeriod.allCases.contains(where: { !viewModel.isPeriodAvailable($0) }) {
+                Text(Texts_Common.reportGrayPeriods)
+            }
         }
+    }
+
+    private func periodButton(_ period: GlucoseReportPeriod) -> some View {
+        let isSelected = viewModel.selectedPeriod == period
+        let isAvailable = viewModel.isPeriodAvailable(period)
+        return Button { viewModel.selectedPeriod = period } label: {
+            Text(String(period.rawValue))
+                .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Color.white : (isAvailable ? Color(.colorPrimary) : Color(.colorTertiary)))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(Capsule().fill(isSelected ? ConstantsAppColors.accent : Color.clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!isAvailable)
+        .accessibilityLabel(period.optionTitle)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// The days the report will cover, as the report itself counts them.
+    private var dates: String {
+        let window = GlucoseReportWindow.completeDays(viewModel.selectedPeriod.rawValue, now: Date())
+        return GlucoseReportFormatting.dateInterval(from: window.start, to: window.lastDay, language: .defaultLanguage)
+    }
+
+    // MARK: pages
+
+    private struct OfferedSection: Identifiable {
+        let section: GlucoseReportSections
+        let title: String
+        let page: ReportPageThumbnail.Page
+        var id: Int { section.rawValue }
+    }
+
+    private var offeredSections: [OfferedSection] {
+        var result = [
+            OfferedSection(section: .lastSevenDays, title: Texts_Common.reportSectionLastSevenDays, page: .lastSevenDays),
+            OfferedSection(section: .dailySummary, title: Texts_Common.reportSectionDailySummary, page: .dailySummary),
+            OfferedSection(section: .patterns, title: Texts_Common.reportSectionPatterns, page: .patterns),
+            OfferedSection(section: .everyDay, title: Texts_Common.reportSectionEveryDay, page: .everyDay),
+            OfferedSection(section: .dataTables, title: Texts_Common.reportSectionDataTables, page: .dataTables)
+        ]
+        if viewModel.aidReportIsAvailable {
+            result.append(OfferedSection(section: .insulinDelivery, title: Texts_Common.reportSectionInsulinDelivery, page: .insulinDelivery))
+        }
+        return result
     }
 
     private var pagesSection: some View {
         Section {
-            pageToggle(Texts_Common.reportSectionLastSevenDays, .lastSevenDays)
-            pageToggle(Texts_Common.reportSectionDailySummary, .dailySummary)
-            pageToggle(Texts_Common.reportSectionPatterns, .patterns)
-            pageToggle(Texts_Common.reportSectionEveryDay, .everyDay)
-            pageToggle(Texts_Common.reportSectionDataTables, .dataTables)
-            if viewModel.aidReportIsAvailable {
-                pageToggle(Texts_Common.reportSectionInsulinDelivery, .insulinDelivery)
+            ForEach(offeredSections) { offered in
+                pageRow(offered)
             }
         } header: {
-            Text(Texts_Common.reportSections)
-        } footer: {
-            Text(Texts_Common.reportSectionsFooter)
-        }
-    }
-
-    private func pageToggle(_ title: String, _ section: GlucoseReportSections) -> some View {
-        Toggle(title, isOn: Binding(
-            get: { viewModel.sections.contains(section) },
-            set: { isIncluded in
-                if isIncluded {
-                    viewModel.sections.insert(section)
-                } else {
-                    viewModel.sections.remove(section)
-                }
-            }
-        ))
-    }
-
-    private var outputOptionsSection: some View {
-        Section {
-            NavigationLink {
-                ReportPaperSizePickerView(paperSize: $viewModel.paperSize)
-            } label: {
-                ReportSettingRow(title: Texts_Common.reportPaperSize, value: viewModel.paperSize.title)
-            }
-
-            NavigationLink {
-                ReportLanguagePickerView(language: $viewModel.language)
-            } label: {
-                ReportSettingRow(title: Texts_Common.reportLanguage, value: viewModel.language.title)
-            }
-
-            NavigationLink {
-                ReportPasswordEditView(password: $viewModel.passwordToOpen)
-            } label: {
-                ReportSettingRow(title: Texts_Common.reportPasswordToOpen, value: viewModel.passwordToOpen, placeholder: Texts_Common.reportNone, isPassword: true)
-            }
-        } footer: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    passwordStatusIcon
-                    Text(viewModel.hasPasswordToOpen ? Texts_Common.reportWillBePasswordProtected : Texts_Common.reportWillNotBePasswordProtected)
-                }
-
-                generateButton
-            }
-            .padding(.top, 6)
-        }
-    }
-
-    private var csvExportSection: some View {
-        Section {
-            NavigationLink(Texts_Common.csvExport) {
-                GlucoseCSVExportView(statisticsManager: statisticsManager)
+            HStack(alignment: .firstTextBaseline) {
+                Text(Texts_Common.reportWhatToAdd)
+                Spacer(minLength: 8)
+                Text(Texts_Common.reportSummaryAlways)
             }
         }
     }
 
-    private var generateButton: some View {
-        Button {
-            viewModel.generateReport()
+    private func pageRow(_ offered: OfferedSection) -> some View {
+        let isIncluded = viewModel.sections.contains(offered.section)
+        let count = ReportPageCount.of(offered.section, period: viewModel.selectedPeriod, paperSize: viewModel.paperSize)
+        return Button {
+            if isIncluded { viewModel.sections.remove(offered.section) } else { viewModel.sections.insert(offered.section) }
         } label: {
-            Text(Texts_Common.reportGenerateTitle)
-                .font(.headline)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 12) {
+                Image(systemName: isIncluded ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isIncluded ? ConstantsAppColors.accent : Color(.colorTertiary))
+                    .accessibilityHidden(true)
+                Text(offered.title)
+                    .foregroundStyle(Color(.colorPrimary))
+                Spacer(minLength: 8)
+                Text(ReportPageCount.text(count, isUpperLimit: ReportPageCount.dependsOnReadings(offered.section)))
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorSecondary))
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.borderedProminent)
-        .tint(ConstantsAppColors.navigationTint)
-        .disabled(!viewModel.isPeriodAvailable(viewModel.selectedPeriod) || viewModel.isLoadingAvailability)
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isIncluded ? .isSelected : [])
     }
 
-    private var passwordStatusIcon: some View {
-        if viewModel.hasPasswordToOpen {
-            Image(systemName: "lock.fill")
-                .foregroundStyle(.green)
-        } else {
-            Image(systemName: "lock.slash")
-                .foregroundStyle(Color(.colorTertiary))
+    // MARK: name, paper, language, password
+
+    private var detailsSection: some View {
+        Section {
+            NavigationLink {
+                ReportDetailsView(viewModel: viewModel)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Texts_Common.reportDetails)
+                    Text(detailsText)
+                        .font(.footnote)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
+            }
         }
+    }
+
+    private var detailsText: String {
+        let name = viewModel.patientName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return [name.isEmpty ? Texts_Common.reportNoName : name, viewModel.paperSize.title, viewModel.language.title,
+                viewModel.hasPasswordToOpen ? Texts_Common.reportWithPassword : Texts_Common.reportWithoutPassword].joined(separator: ", ")
+    }
+
+    // MARK: actions
+
+    private var actionsSection: some View {
+        Section {
+            HStack(spacing: 10) {
+                Button { viewModel.generateReport() } label: {
+                    Text(generateTitle)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(ConstantsAppColors.navigationTint, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.borderless)
+                .disabled(!canGenerate)
+                .opacity(canGenerate ? 1 : 0.5)
+                Button { showsCSVExport = true } label: {
+                    Text(verbatim: "CSV")
+                        .font(.headline)
+                        .foregroundStyle(ConstantsAppColors.accent)
+                        .frame(width: 104, height: 52)
+                        .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Texts_Common.csvExport)
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private var canGenerate: Bool {
+        viewModel.isPeriodAvailable(viewModel.selectedPeriod) && !viewModel.isLoadingAvailability
+    }
+
+    private var generateTitle: String {
+        guard viewModel.kind == .doctor else {
+            return String(format: Texts_Common.reportGeneratePagesFormat, ReportPageCount.text(1, isUpperLimit: false))
+        }
+        let chosen = offeredSections.map(\.section).filter { viewModel.sections.contains($0) }
+        let count = ReportPageCount.total(GlucoseReportSections(chosen), period: viewModel.selectedPeriod, paperSize: viewModel.paperSize)
+        return String(format: Texts_Common.reportGeneratePagesFormat,
+                      ReportPageCount.text(count, isUpperLimit: chosen.contains { ReportPageCount.dependsOnReadings($0) }))
+    }
+}
+
+/// How many pages the chosen sections take, counted before the report exists.
+enum ReportPageCount {
+    /// The pages of these sections with the summary, if every day of the period has readings.
+    static func total(_ sections: GlucoseReportSections, period: GlucoseReportPeriod, paperSize: GlucoseReportPaperSize) -> Int {
+        GlucoseReportPage.plan(sections: sections, paperSize: paperSize, hasReadings: true,
+                               chartDayCount: min(period.rawValue, GlucoseReportDetail.maximumChartDays),
+                               logDayCount: period.rawValue, hasInsulinDelivery: true).count
+    }
+
+    static func of(_ section: GlucoseReportSections, period: GlucoseReportPeriod, paperSize: GlucoseReportPaperSize) -> Int {
+        total(section, period: period, paperSize: paperSize) - total([], period: period, paperSize: paperSize)
+    }
+
+    /// Days without readings take no room, and a loop's page needs enough of its data, so these can be shorter.
+    static func dependsOnReadings(_ section: GlucoseReportSections) -> Bool {
+        !section.isDisjoint(with: [.everyDay, .dataTables, .insulinDelivery])
+    }
+
+    static func text(_ count: Int, isUpperLimit: Bool) -> String {
+        String(format: isUpperLimit ? Texts_Common.reportUpToPagesFormat : Texts_Common.reportPagesFormat, count)
+    }
+}
+
+/// A page of the report in small: what kind of picture it holds, not its figures.
+private struct ReportPageThumbnail: View {
+    enum Page: Hashable {
+        case summary, lastSevenDays, dailySummary, patterns, everyDay, dataTables, insulinDelivery, personal
+    }
+
+    let page: Page
+
+    private static let size = CGSize(width: 100, height: 141)
+
+    private var title: String {
+        switch page {
+        case .summary: return Texts_Common.reportPageSummary
+        case .lastSevenDays: return Texts_Common.reportPageSevenDays
+        case .dailySummary: return Texts_Common.reportPageDays
+        case .patterns: return Texts_Common.reportPagePatterns
+        case .everyDay: return Texts_Common.reportPageEveryDay
+        case .dataTables: return Texts_Common.reportPageTables
+        case .insulinDelivery: return Texts_Common.reportPageLoop
+        case .personal: return Texts_Common.reportPagePersonal
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Canvas { context, size in
+                draw(in: &context, size: size)
+            }
+            .frame(width: Self.size.width, height: Self.size.height)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(.separator), lineWidth: 0.5))
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(Color(.colorSecondary))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: Self.size.width)
+        }
+    }
+
+    // The colours of the printed page, in both themes.
+    private static let green = Color(red: 0.13, green: 0.64, blue: 0.29)
+    private static let amber = Color(red: 0.79, green: 0.54, blue: 0)
+    private static let red = Color(red: 0.84, green: 0.19, blue: 0.19)
+    private static let gray = Color(white: 0.9)
+
+    private func draw(in context: inout GraphicsContext, size: CGSize) {
+        func bar(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ color: Color) {
+            context.fill(Path(roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: min(2, height / 2)), with: .color(color))
+        }
+        func wave(_ frame: CGRect, phase: CGFloat, color: Color) {
+            var path = Path()
+            for step in 0...24 {
+                let share = CGFloat(step) / 24
+                let height = sin(share * .pi * 4 + phase) * 0.32 + sin(share * .pi * 9 + phase) * 0.14
+                let point = CGPoint(x: frame.minX + frame.width * share, y: frame.midY - frame.height * height)
+                if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            context.stroke(path, with: .color(color), lineWidth: 1.2)
+        }
+
+        bar(8, 9, 42, 5, Color(white: 0.15))
+        bar(8, 17, 26, 3, Color(white: 0.7))
+        let inner = size.width - 16
+        switch page {
+        case .summary, .personal:
+            bar(8, 27, inner * 0.06, 7, Self.red)
+            bar(8 + inner * 0.07, 27, inner * 0.76, 7, Self.green)
+            bar(8 + inner * 0.84, 27, inner * 0.16, 7, Self.amber)
+            bar(8, 41, inner, page == .personal ? 30 : 48, Color(white: 0.96))
+            bar(8, page == .personal ? 51 : 58, inner, 13, Self.green.opacity(0.2))
+            wave(CGRect(x: 8, y: page == .personal ? 43 : 46, width: inner, height: page == .personal ? 26 : 38), phase: 0, color: Self.green)
+            let top: CGFloat = page == .personal ? 78 : 96
+            for column in 0..<3 { bar(8 + CGFloat(column) * (inner / 3 + 1), top, inner / 3 - 3, 16, Self.gray) }
+            for line in 0..<(page == .personal ? 4 : 2) { bar(8, top + 23 + CGFloat(line) * 7, inner * (line.isMultiple(of: 2) ? 0.85 : 0.65), 3, Self.gray) }
+        case .lastSevenDays, .everyDay:
+            let rows = page == .lastSevenDays ? 7 : 6, columns = page == .lastSevenDays ? 1 : 3
+            let width = inner / CGFloat(columns), height = (size.height - 36) / CGFloat(rows)
+            for row in 0..<rows {
+                for column in 0..<columns {
+                    let label: CGFloat = columns == 1 ? 13 : 0
+                    let frame = CGRect(x: 8 + CGFloat(column) * width + label, y: 27 + CGFloat(row) * height, width: width - label - (columns == 1 ? 0 : 4), height: height - 4)
+                    if label > 0 { bar(8, frame.midY - 2, 9, 3, Color(white: 0.5)) }
+                    bar(frame.minX, frame.minY, frame.width, frame.height, Self.green.opacity(0.1))
+                    wave(frame, phase: CGFloat(row * 2 + column), color: Self.green)
+                }
+            }
+        case .dailySummary:
+            for day in 0..<14 {
+                let height = 24 + CGFloat((day * 7) % 11)
+                bar(8 + CGFloat(day) * inner / 14, 66 - height, inner / 14 - 1.5, height, Self.green)
+            }
+            for line in 0..<8 { bar(8, 74 + CGFloat(line) * 7.5, inner, 4.5, Self.gray) }
+        case .patterns:
+            bar(8, 27, inner, 46, Color(white: 0.96))
+            for day in 0..<8 {
+                let y = 30 + CGFloat(day) * 5.3
+                bar(12 + CGFloat((day * 13) % 60), y, 10 + CGFloat((day * 5) % 9), 3, day.isMultiple(of: 4) ? Self.red : Self.amber)
+            }
+            for line in 0..<7 { bar(8, 82 + CGFloat(line) * 7.5, inner * (line.isMultiple(of: 3) ? 0.6 : 0.95), 4, Self.gray) }
+        case .dataTables:
+            for row in 0..<12 {
+                for column in 0..<5 {
+                    bar(8 + CGFloat(column) * inner / 5, 27 + CGFloat(row) * 9, inner / 5 - 3, 5, row == 0 ? Color(white: 0.6) : Self.gray)
+                }
+            }
+        case .insulinDelivery:
+            for row in 0..<3 {
+                let frame = CGRect(x: 8, y: 27 + CGFloat(row) * 36, width: inner, height: 31)
+                bar(frame.minX, frame.minY, frame.width, frame.height, Color(white: 0.96))
+                wave(frame, phase: CGFloat(row) * 1.7, color: row == 0 ? Self.green : (row == 1 ? Color.blue : Self.amber))
+            }
+        }
+    }
+}
+
+/// What the report holds and where its figures come from, behind the question mark.
+private struct ReportExplanationView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Text(Texts_Common.reportSectionsFooter)
+                Text(Texts_Common.reportPeriodFooter)
+                Text(Texts_Common.reportPatientFooter)
+                Text(Texts_Common.reportPasswordFooter)
+                Text(Texts_Common.reportWhereItGoes)
+            }
+            .navigationTitle(Texts_Common.reportExplain)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Texts_Common.Ok) { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+/// Name, paper, language and password. All but the password are remembered.
+private struct ReportDetailsView: View {
+    @ObservedObject var viewModel: GenerateReportViewModel
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink {
+                    ReportTextFieldEditView(
+                        title: Texts_Common.reportPatientName,
+                        placeholder: Texts_Common.reportPatientNamePlaceholder,
+                        text: $viewModel.patientName,
+                        capitalization: .words
+                    )
+                } label: {
+                    ReportSettingRow(title: Texts_Common.reportPatientName, value: viewModel.patientName, placeholder: Texts_Common.reportNotSet)
+                }
+
+                NavigationLink {
+                    ReportTextFieldEditView(
+                        title: Texts_Common.reportPatientID,
+                        placeholder: Texts_Common.reportPatientIDPlaceholder,
+                        text: $viewModel.patientID,
+                        capitalization: .characters
+                    )
+                } label: {
+                    ReportSettingRow(title: Texts_Common.reportPatientID, value: viewModel.patientID, placeholder: Texts_Common.reportNotSet)
+                }
+            } header: {
+                Text(Texts_Common.reportPatientSection)
+            } footer: {
+                Text(Texts_Common.reportPatientFooter)
+            }
+
+            Section {
+                Picker(Texts_Common.reportPaperSize, selection: $viewModel.paperSize) {
+                    ForEach(GlucoseReportPaperSize.allCases) { size in
+                        Text(size.title).tag(size)
+                    }
+                }
+                Picker(Texts_Common.reportLanguage, selection: $viewModel.language) {
+                    ForEach(GlucoseReportLanguage.allCases) { language in
+                        Text(language.title).tag(language)
+                    }
+                }
+            }
+
+            Section {
+                NavigationLink {
+                    ReportPasswordEditView(password: $viewModel.passwordToOpen)
+                } label: {
+                    ReportSettingRow(title: Texts_Common.reportPasswordToOpen, value: viewModel.passwordToOpen, placeholder: Texts_Common.reportNone, isPassword: true)
+                }
+            } footer: {
+                Label(viewModel.hasPasswordToOpen ? Texts_Common.reportWillBePasswordProtected : Texts_Common.reportWillNotBePasswordProtected,
+                      systemImage: viewModel.hasPasswordToOpen ? "lock.fill" : "lock.slash")
+            }
+        }
+        .ipadReadableContentWidth(760)
+        .navigationTitle(Texts_Common.reportDetails)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -297,7 +614,8 @@ private struct ReportTextFieldEditView: View {
     }
 }
 
-private struct ReportPasswordEditView: View {
+/// Also opened from the finished report.
+struct ReportPasswordEditView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var password: String
     @State private var passwordEntry: String
@@ -340,128 +658,8 @@ private struct ReportPasswordEditView: View {
     private var passwordIsValid: Bool {
         let trimmedPassword = passwordEntry.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedConfirmation = confirmationEntry.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmedPassword.isEmpty && trimmedPassword == trimmedConfirmation
-    }
-}
-
-private struct ReportPeriodPickerView: View {
-    @Binding var selectedPeriod: GlucoseReportPeriod
-    let isPeriodAvailable: (GlucoseReportPeriod) -> Bool
-    private let dateRangeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .short
-        formatter.timeStyle = .none
-        return formatter
-    }()
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(GlucoseReportPeriod.allCases) { period in
-                    Button {
-                        selectedPeriod = period
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                    Text(period.optionTitle)
-                                        .foregroundStyle(Color(.colorPrimary))
-
-                                    if isPeriodAvailable(period) {
-                                        Text("(\(dateRangeText(for: period)))")
-                                            .font(.system(size: 15))
-                                            .foregroundStyle(Color(.colorSecondary))
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.7)
-                                    } else {
-                                        Text("(\(Texts_Common.reportNotEnoughData))")
-                                            .font(.system(size: 15))
-                                            .foregroundStyle(Color(.colorSecondary))
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.7)
-                                    }
-                                }
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            if selectedPeriod == period {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.green)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                        .opacity(isPeriodAvailable(period) ? 1 : 0.45)
-                    }
-                    .disabled(!isPeriodAvailable(period))
-                    .buttonStyle(.plain)
-                }
-            } footer: {
-                Text(Texts_Common.reportPeriodFooter)
-            }
-        }
-        .navigationTitle(Texts_Common.reportPeriod)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func dateRangeText(for period: GlucoseReportPeriod) -> String {
-        let endDate = Date()
-        let startDate = Calendar.current.date(byAdding: .day, value: -period.rawValue, to: endDate) ?? endDate
-        return "\(dateRangeFormatter.string(from: startDate)) - \(dateRangeFormatter.string(from: endDate))"
-    }
-
-}
-
-private struct ReportPaperSizePickerView: View {
-    @Binding var paperSize: GlucoseReportPaperSize
-
-    var body: some View {
-        List {
-            ForEach(GlucoseReportPaperSize.allCases) { size in
-                Button {
-                    paperSize = size
-                } label: {
-                    selectionRow(title: size.title, isSelected: paperSize == size)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .navigationTitle(Texts_Common.reportPaperSize)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct ReportLanguagePickerView: View {
-    @Binding var language: GlucoseReportLanguage
-
-    var body: some View {
-        List {
-            ForEach(GlucoseReportLanguage.allCases) { reportLanguage in
-                Button {
-                    language = reportLanguage
-                } label: {
-                    selectionRow(title: reportLanguage.title, isSelected: language == reportLanguage)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .navigationTitle(Texts_Common.reportLanguage)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private func selectionRow(title: String, isSelected: Bool) -> some View {
-    HStack {
-        Text(title)
-            .foregroundStyle(Color(.colorPrimary))
-        Spacer()
-        if isSelected {
-            Image(systemName: "checkmark")
-                .foregroundStyle(.green)
-        }
+        // Two empty fields take away a password that was set.
+        return trimmedPassword == trimmedConfirmation && !(trimmedPassword.isEmpty && password.isEmpty)
     }
 }
 

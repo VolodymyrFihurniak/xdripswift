@@ -578,3 +578,88 @@ final class MorningSummaryTests: XCTestCase {
         XCTAssertEqual(MorningSummarySettings.load(from: defaults), saved)
     }
 }
+
+/// The choices of the editor and the words of the list.
+final class CustomReminderChoicesTests: XCTestCase {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    /// Friday 1 January 2027, 21:00 UTC.
+    private let friday = Date(timeIntervalSince1970: 1_798_837_200)
+
+    func testTheFrequencyIsReadFromTheStoredPeriod() {
+        XCTAssertEqual(CustomReminderFrequency(repeating: false, period: 86_400), .once)
+        XCTAssertEqual(CustomReminderFrequency(repeating: true, period: 86_400), .daily)
+        XCTAssertEqual(CustomReminderFrequency(repeating: true, period: 259_200), .everyThreeDays)
+        XCTAssertEqual(CustomReminderFrequency(repeating: true, period: 604_800), .weekly)
+        XCTAssertEqual(CustomReminderFrequency(repeating: true, period: 14_400), .own)
+        for choice in CustomReminderFrequency.allCases {
+            guard let period = choice.period else { continue }
+            XCTAssertEqual(CustomReminderFrequency(repeating: true, period: period), choice)
+        }
+    }
+
+    func testEveryStoredAlertIsKeptByItsOwnStyle() {
+        for chimeOnly in [false, true] {
+            for silent in [false, true] {
+                var reminder = CustomReminder.make(title: "Needle", period: 86_400, now: friday)
+                reminder.chimeOnly = chimeOnly
+                reminder.silent = silent
+                let before = reminder
+                CustomReminderAlertStyle(reminder).apply(to: &reminder)
+                XCTAssertEqual(reminder, before)
+            }
+        }
+    }
+
+    func testTheDaysAreKeptAndBothOffCountsAsEveryDay() {
+        var reminder = CustomReminder.make(title: "Needle", period: 86_400, now: friday)
+        for days in CustomReminderDays.allCases {
+            days.apply(to: &reminder)
+            XCTAssertEqual(CustomReminderDays(reminder), days)
+        }
+        reminder.weekdays = false
+        reminder.weekends = false
+        XCTAssertEqual(CustomReminderDays(reminder), .every)
+    }
+
+    func testTheNextDatesSkipTheWeekend() {
+        var reminder = CustomReminder.make(title: "Needle", period: 86_400, now: friday)
+        reminder.nextDue = friday
+        XCTAssertEqual(reminder.upcoming(2, calendar: calendar), [friday.addingTimeInterval(86_400), friday.addingTimeInterval(2 * 86_400)])
+        reminder.weekends = false
+        XCTAssertEqual(reminder.upcoming(2, calendar: calendar), [friday.addingTimeInterval(3 * 86_400), friday.addingTimeInterval(4 * 86_400)])
+        reminder.repeating = false
+        XCTAssertEqual(reminder.upcoming(2, calendar: calendar), [])
+    }
+
+    func testTheOtherTitleIsNamedOnlyWhenTwoTakeTurns() {
+        var reminder = CustomReminder.make(title: "Left arm", period: 86_400, now: friday)
+        XCTAssertNil(CustomReminderFormat.nextTitle(reminder))
+        reminder.alternating = true
+        XCTAssertNil(CustomReminderFormat.nextTitle(reminder))
+        reminder.alternateTitle = "Right arm"
+        XCTAssertEqual(CustomReminderFormat.nextTitle(reminder), "Right arm")
+        reminder.alternate = true
+        XCTAssertEqual(CustomReminderFormat.nextTitle(reminder), "Left arm")
+    }
+
+    func testThePictureFollowsTheWords() {
+        XCTAssertEqual(CustomReminderFormat.symbol(for: "Замінити голку"), "syringe.fill")
+        XCTAssertEqual(CustomReminderFormat.symbol(for: "Замовити сенсори"), "cart.fill")
+        XCTAssertEqual(CustomReminderFormat.symbol(for: "Call the doctor"), "bell.fill")
+    }
+
+    func testTheLastNightEndsAtTheLastSendTime() throws {
+        let settings = MorningSummarySettings(enabled: true, nightStartMinutes: 23 * 60, sendMinutes: 7 * 60)
+        let evening = try XCTUnwrap(MorningSummaryPlanner.lastNight(before: friday, settings: settings, calendar: calendar))
+        XCTAssertEqual(evening.send, friday.addingTimeInterval(-14 * 3600))
+        XCTAssertEqual(evening.start, friday.addingTimeInterval(-22 * 3600))
+        // during the next night it is still the night before
+        let atNight = try XCTUnwrap(MorningSummaryPlanner.lastNight(before: friday.addingTimeInterval(5 * 3600), settings: settings, calendar: calendar))
+        XCTAssertEqual(atNight, evening)
+    }
+}

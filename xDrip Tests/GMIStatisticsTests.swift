@@ -1669,15 +1669,33 @@ final class StatisticsEpisodeAndInsightTests: XCTestCase {
 final class StatisticsCardLayoutTests: XCTestCase {
 
     func testStoredOrderComesFirstAndNewCardsFollowInDefaultOrder() {
-        let layout = StatisticsCardLayout(order: ["agp", "insights", "timeInRange", "gone", "insights"], hidden: ["tightRange"])
-        XCTAssertEqual(layout.arranged(StatisticsCardKind.summaryPage),
-                       [.insights, .timeInRange, .tightRange, .dayParts, .weekdays, .episodes, .skinTemperature, .sensorAccuracy, .summary, .advanced,
-                        .restingHeartRate])
-        XCTAssertEqual(layout.shown(StatisticsCardKind.summaryPage),
-                       [.insights, .timeInRange, .dayParts, .weekdays, .episodes, .skinTemperature, .sensorAccuracy, .summary, .advanced,
-                        .restingHeartRate])
-        XCTAssertEqual(layout.arranged(StatisticsCardKind.trendsPage), [.agp, .calendar, .trend, .dailyPattern])
-        XCTAssertEqual(StatisticsCardLayout().shown(StatisticsCardKind.summaryPage), StatisticsCardKind.summaryPage)
+        let layout = StatisticsCardLayout(order: ["agp", "insights", "timeInRange", "gone", "insights"], hidden: ["weekdays", "tightRange"])
+        XCTAssertEqual(layout.arranged(StatisticsCardKind.feed),
+                       [.agp, .insights, .timeInRange, .summary, .dayParts, .weekdays, .episodes, .calendar, .trend, .dailyPattern,
+                        .sensorAccuracy, .advanced, .skinTemperature, .restingHeartRate])
+        XCTAssertEqual(layout.shown(StatisticsCardKind.feed),
+                       [.agp, .insights, .timeInRange, .summary, .dayParts, .episodes, .calendar, .trend, .dailyPattern,
+                        .sensorAccuracy, .advanced, .skinTemperature, .restingHeartRate])
+        XCTAssertEqual(StatisticsCardLayout().shown(StatisticsCardKind.feed), StatisticsCardKind.feed)
+        // The tight range shares the time in range card; every other card is on the screen once.
+        XCTAssertEqual(StatisticsCardKind.feed.count, StatisticsCardKind.allCases.count - 1)
+        XCTAssertEqual(Set(StatisticsCardKind.feed), Set(StatisticsCardKind.allCases).subtracting([.tightRange]))
+    }
+
+    func testZonesAddUpToTheWholeNumbersOfTheReport() {
+        // 4% low, 68% in range and 28% high, as the three columns show them.
+        let distribution = GlucoseReportRangeDistribution(veryLow: 1, low: 3, target: 68, high: 22, veryHigh: 6)
+        let zones = distribution.zones(totalMinutes: 1440, splitsEnds: true)
+        XCTAssertEqual(zones.map(\.percent), [1, 3, 68, 22, 6])
+        XCTAssertEqual(zones.map(\.minutes), [15, 43, 979, 317, 86])
+        XCTAssertEqual(zones.reduce(0) { $0 + $1.minutes }, 1440)
+
+        // A low that rounds to nothing is still told.
+        let rare = GlucoseReportRangeDistribution(veryLow: 0.2, low: 0.2, target: 80, high: 19.6, veryHigh: 0).zones(totalMinutes: 1440, splitsEnds: true)
+        XCTAssertEqual(rare.map(\.percentText), ["<1%", "<1%", "80%", "20%", "0%"])
+
+        let tight = GlucoseReportRangeDistribution.tightRange(below: 4, target: 46, above: 50).zones(totalMinutes: 1440, splitsEnds: false)
+        XCTAssertEqual(tight.map(\.percent), [4, 46, 50])
     }
 
     func testNewOrderOfOnePageKeepsTheOther() {
@@ -1703,10 +1721,10 @@ final class StatisticsCardLayoutTests: XCTestCase {
     }
 
     func testPairsStandSideBySideOnlyWhenNextToEachOther() {
-        XCTAssertEqual(StatisticsCardKind.rows([.tightRange, .timeInRange, .dayParts, .trend, .dailyPattern, .summary]),
-                       [[.tightRange, .timeInRange], [.dayParts], [.trend, .dailyPattern], [.summary]])
-        XCTAssertEqual(StatisticsCardKind.rows([.timeInRange, .dayParts, .tightRange]),
-                       [[.timeInRange], [.dayParts], [.tightRange]])
+        XCTAssertEqual(StatisticsCardKind.rows([.timeInRange, .dayParts, .dailyPattern, .trend, .summary]),
+                       [[.timeInRange], [.dayParts], [.dailyPattern, .trend], [.summary]])
+        XCTAssertEqual(StatisticsCardKind.rows([.trend, .dayParts, .dailyPattern]),
+                       [[.trend], [.dayParts], [.dailyPattern]])
     }
 }
 
@@ -1745,16 +1763,40 @@ final class GlucoseReportDetailTests: XCTestCase {
         XCTAssertEqual(
             GlucoseReportPage.plan(sections: every, paperSize: .a4, hasReadings: true, chartDayCount: 30, logDayCount: 30,
                                    hasInsulinDelivery: true),
-            [.summary, .lastSevenDays, .dailySummary, .patterns, .dayCharts(0..<14), .dayCharts(14..<28), .dayCharts(28..<30),
-             .hourlyTables, .dayLog(0..<30), .insulinDelivery])
+            [.summary, .lastSevenDays, .dailySummary, .patterns, .dayCharts(0..<30), .hourlyTables, .dayLog(0..<30), .insulinDelivery])
     }
 
-    func testLetterHoldsFewerChartsAndRows() {
+    func testLetterHoldsTheSameChartsAndRows() {
         XCTAssertEqual(
             GlucoseReportPage.plan(sections: [.everyDay, .dataTables], paperSize: .usLetter, hasReadings: true, chartDayCount: 30,
                                    logDayCount: 90, hasInsulinDelivery: true),
-            [.summary, .dayCharts(0..<12), .dayCharts(12..<24), .dayCharts(24..<30), .hourlyTables, .dayLog(0..<38),
-             .dayLog(38..<76), .dayLog(76..<90)])
+            [.summary, .dayCharts(0..<30), .hourlyTables, .dayLog(0..<35), .dayLog(35..<70), .dayLog(70..<90)])
+    }
+
+    func testAPageHoldsSixCalendarWeeks() {
+        // 90 days from Saturday 3 October 2026, weeks from Monday: two days, twelve whole weeks and four days.
+        var calendar = calendar
+        calendar.firstWeekday = 2
+        let first = calendar.date(from: DateComponents(year: 2026, month: 10, day: 3))!
+        let days = (0..<90).map { calendar.date(byAdding: .day, value: $0, to: first)! }
+        let weeks = GlucoseReportDetail.weekRanges(of: days, calendar: calendar)
+        XCTAssertEqual(weeks.count, 14)
+        XCTAssertEqual(weeks.first, 0..<2)
+        XCTAssertEqual(weeks.last, 86..<90)
+        XCTAssertEqual(
+            GlucoseReportPage.plan(sections: [.everyDay], paperSize: .a4, hasReadings: true, chartDayCount: 90, logDayCount: 90,
+                                   hasInsulinDelivery: false, chartWeeks: weeks),
+            [.summary, .dayCharts(0..<37), .dayCharts(37..<79), .dayCharts(79..<90)])
+        // A week without readings takes no row.
+        XCTAssertEqual(GlucoseReportDetail.weekRanges(of: [days[0], days[1], days[20]], calendar: calendar), [0..<2, 2..<3])
+        XCTAssertEqual(GlucoseReportDetail.weekRanges(of: [], calendar: calendar), [])
+    }
+
+    func testThePersonalReportIsOnePage() {
+        XCTAssertEqual(
+            GlucoseReportPage.plan(sections: every, paperSize: .a4, hasReadings: true, chartDayCount: 90, logDayCount: 90,
+                                   hasInsulinDelivery: true, kind: .personal),
+            [.personal])
     }
 
     func testNoReadingsMeansNoPagesAboutThem() {
@@ -1842,17 +1884,274 @@ final class GlucoseReportDetailTests: XCTestCase {
         XCTAssertEqual(GlucoseReportDetail.coveragePercentage(of: summary(minutes: 800), periodEnd: at(720), calendar: calendar), 100)
     }
 
-    func testBothWordingsFillTheSameArguments() throws {
-        let specifier = try NSRegularExpression(pattern: "%(\\d+\\$)?(ld|@)")
-        func specifiers(_ text: String) -> [String] {
-            specifier.matches(in: text, range: NSRange(text.startIndex..., in: text))
-                .map { String(text[Range($0.range, in: text)!]) }
-                .sorted()
+    func testHoursOfADayAreNamedByTimePastTheLimits() {
+        // Twelve readings an hour: two low ones are less than 15 minutes, three are enough; high needs half of the hour.
+        let hours: [[Double]] = [
+            Array(repeating: 100, count: 10) + [65, 65],
+            Array(repeating: 100, count: 9) + [65, 65, 65],
+            Array(repeating: 100, count: 9) + [50, 50, 50],
+            Array(repeating: 100, count: 9) + [65, 65, 50],
+            Array(repeating: 100, count: 7) + Array(repeating: 200, count: 5),
+            Array(repeating: 100, count: 6) + Array(repeating: 200, count: 6),
+            Array(repeating: 200, count: 6) + Array(repeating: 260, count: 6)
+        ]
+        let states = GlucoseReportDetail.hourStates(samples: series(hours.flatMap { $0 }), cadence: 300, calendar: calendar)
+        XCTAssertEqual(Array(states.prefix(8)), [.inRange, .low, .veryLow, .low, .inRange, .high, .veryHigh, .noData])
+        XCTAssertEqual(states.count, 24)
+        // A reading every minute: 14 low ones are not 15 minutes.
+        let minutes = Array(repeating: 100.0, count: 46) + Array(repeating: 65.0, count: 14)
+        XCTAssertEqual(GlucoseReportDetail.hourStates(samples: series(minutes, step: 1), cadence: 60, calendar: calendar).first, .inRange)
+        XCTAssertEqual(GlucoseReportDetail.hourStates(samples: series(minutes + [65], step: 1), cadence: 60, calendar: calendar).first, .inRange)
+        XCTAssertEqual(GlucoseReportDetail.hourStates(samples: series([65.0] + minutes, step: 1), cadence: 60, calendar: calendar).first, .inRange)
+        XCTAssertEqual(GlucoseReportDetail.hourStates(samples: series(Array(repeating: 65.0, count: 15), step: 1), cadence: 60, calendar: calendar).first, .low)
+    }
+
+    func testDaysPastTheLimitsByHour() {
+        let first = series([50, 65, 200]), second = series([65, 260, 200]), third = series([100, 100])
+        let hours = GlucoseReportDetail.hourDays([first, second, third], calendar: calendar)
+        XCTAssertEqual(hours.count, 24)
+        XCTAssertEqual(hours[0], GlucoseReportHourDays(veryLow: 1, low: 1, high: 1, veryHigh: 1))
+        XCTAssertEqual(hours[1], GlucoseReportHourDays())
+    }
+
+    func testCarbsWithinHalfAnHourAreOneMeal() {
+        let meals = GlucoseReportDetail.meals([(date: at(31), grams: 5), (date: at(0), grams: 20), (date: at(30), grams: 10), (date: at(90), grams: 0)])
+        XCTAssertEqual(meals, [GlucoseReportMeal(date: at(0), grams: 30), GlucoseReportMeal(date: at(31), grams: 5)])
+    }
+
+    func testATraceOfEveryMinuteKeepsItsExtremes() {
+        let points = [100, 101, 99, 102, 100, 65, 66, 64, 66, 65, 120].enumerated().map {
+            GlucoseReportDayChart.Point(minuteOfDay: $0.offset, mgDl: Double($0.element))
         }
-        for key in GlucoseReportDetailText.allCases {
-            XCTAssertFalse(key.wording.english.isEmpty)
-            XCTAssertFalse(key.wording.ukrainian.isEmpty)
-            XCTAssertEqual(specifiers(key.wording.english), specifiers(key.wording.ukrainian), "\(key)")
+        let thinned = GlucoseReportDetail.thinned(points)
+        XCTAssertEqual(thinned.map(\.minuteOfDay), [2, 3, 6, 7, 10])
+        XCTAssertEqual(thinned.map(\.mgDl), [99, 102, 66, 64, 120])
+    }
+
+    func testTheReportCoversWholeDaysBeforeToday() {
+        // 3 November 2026, 10:00: the clock went back on 25 October.
+        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 3, hour: 10))!
+        let window = GlucoseReportWindow.completeDays(14, now: now, calendar: calendar)
+        XCTAssertEqual(window.start, calendar.date(from: DateComponents(year: 2026, month: 10, day: 20)))
+        XCTAssertEqual(window.end, calendar.date(from: DateComponents(year: 2026, month: 11, day: 3)))
+        XCTAssertEqual(window.lastDay, calendar.date(from: DateComponents(year: 2026, month: 11, day: 2)))
+        XCTAssertEqual(window.dayCount, 14)
+        XCTAssertFalse(window.isRunningDay)
+        XCTAssertEqual(window.end.timeIntervalSince(window.start), 14 * 86_400 + 3600)
+    }
+
+    func testTheRepeatedHourIsALineOfItsOwn() {
+        let day = calendar.date(from: DateComponents(year: 2026, month: 10, day: 25))!
+        let samples = (0..<300).map { (date: day.addingTimeInterval(Double($0) * 300), mgDl: 100.0) }
+        let chart = GlucoseReportDetail.dayChart(date: day, samples: samples, cadence: 300, calendar: calendar)
+        XCTAssertEqual(chart.segments.map(\.count), [48, 252])
+        XCTAssertEqual(chart.segments.last?.first?.minuteOfDay, 180)
+    }
+
+    func testMeasuredTimeOfSensorsWithOtherIntervals() {
+        func measured(step: Int, count: Int) -> TimeInterval {
+            let dates = (0..<count).map { at($0 * step) }
+            return GlucoseReportDailySummary.measuredSeconds(
+                dates: dates, end: at(1440), maximumGap: GlucoseReportDailySummary.readingGap(cadence: GlucoseReportEpisodes.cadence(dates)))
         }
+        // Every minute for six hours is a quarter of the day, though it is more than 288 readings.
+        XCTAssertEqual(measured(step: 1, count: 360), 359 * 60 + 330)
+        XCTAssertEqual(measured(step: 5, count: 288), 86_400)
+        XCTAssertEqual(measured(step: 15, count: 96), 86_400)
+    }
+
+    func testMidnightOfTheProfileIsOneMoment() {
+        func point(_ minute: Int, _ value: Double) -> GlucoseReportAGPPoint {
+            GlucoseReportAGPPoint(minuteOfDay: minute, p5MgDl: value, p25MgDl: value, medianMgDl: value, p75MgDl: value, p95MgDl: value)
+        }
+        let whole = (0..<48).map { point($0 * 30 + 15, $0 == 0 ? 130 : $0 == 47 ? 160 : 100) }
+        let shown = GlucoseReportAGPDisplayPoints.smoothedDisplayPoints(from: whole)
+        XCTAssertEqual(shown.count, 50)
+        XCTAssertEqual(shown.map(\.minuteOfDay).prefix(3), [0, 15, 45])
+        XCTAssertEqual(shown.last?.minuteOfDay, 1440)
+        // (160 + 130 + 100) / 3 on both sides.
+        XCTAssertEqual(shown[1].medianMgDl, 130, accuracy: 1e-9)
+        XCTAssertEqual(shown[48].medianMgDl, 130, accuracy: 1e-9)
+        XCTAssertEqual(shown[0].medianMgDl, 130, accuracy: 1e-9)
+        XCTAssertEqual(shown[49].medianMgDl, 130, accuracy: 1e-9)
+    }
+
+    // MARK: Pages
+
+    private func allTexts(_ marks: [GlucoseReportMark]) -> [(text: String, x: Double, width: Double)] {
+        marks.flatMap { mark -> [(text: String, x: Double, width: Double)] in
+            switch mark {
+            case let .text(string, x, _, size, _, _): return [(string, x, Double(string.count) * size * 0.56)]
+            case let .clipped(_, inner): return allTexts(inner)
+            default: return []
+            }
+        }
+    }
+
+    private func makeComposer(days: Int, kind: GlucoseReportKind, usesMgDl: Bool, language: GlucoseReportLanguage) -> (GlucoseReportPageComposer, [GlucoseReportPage]) {
+        let window = GlucoseReportWindow.completeDays(days, now: calendar.date(byAdding: .day, value: days, to: monday)!, calendar: calendar)
+        // A low every night and a very high every evening.
+        let samples = (0 ..< days * 288).map { index -> (date: Date, mgDl: Double) in
+            let hour = index % 288 / 12
+            return (at(index * 5), hour == 3 ? 50 : hour == 20 ? 260 : hour == 9 ? 190 : 110)
+        }
+        let summaries = (0..<days).map { day -> GlucoseReportDailySummary in
+            GlucoseReportDailySummary(
+                date: calendar.date(byAdding: .day, value: day, to: monday)!, averageMgDl: 117, targetPercentage: 87.5, lowPercentage: 100 / 24, highPercentage: 200 / 24,
+                sampleCount: 288, minimumMgDl: 50, maximumMgDl: 260, measuredMinutes: 1440,
+                ranges: GlucoseReportHourRanges(veryLow: 12, low: 0, target: 252, high: 12, veryHigh: 12), standardDeviationMgDl: 37)
+        }
+        let insights = GlucoseReportInsights.make(samples: samples, carbs: [], calendar: calendar)
+        let episodes = GlucoseReportEpisodes.detect(samples: samples)
+        let analytics = GlucoseReportAnalytics(
+            periodStart: window.start, periodEnd: window.end, firstReading: samples.first?.date, lastReading: samples.last?.date,
+            sampleCount: samples.count, dataCapturePercentage: 100, readingsPerDay: 288, usesMgDl: usesMgDl, averageMgDl: 117,
+            standardDeviationMgDl: 37, coefficientOfVariation: 31.6, gmiPercentage: GlucoseReportClinicalMath.gmiPercentage(forAverageMgDl: 117),
+            rangeDistribution: GlucoseReportRangeDistribution(veryLow: 4.2, low: 0, target: 87.5, high: 4.2, veryHigh: 4.1),
+            tightRangeDistribution: .tightRange(below: 4.2, target: 87.5, above: 8.3), agpPoints: [], dailyGlucoseProfiles: [],
+            dailySummaries: summaries, trendPoints: [], sensorCount: 1, averageSensorDuration: nil, calibrationCount: 0, aidAnalytics: nil,
+            lowEventCount: days, veryLowEventCount: days, highEventCount: 2 * days, veryHighEventCount: days,
+            hourlyRanges: GlucoseReportHourRanges.make(samples: samples, calendar: calendar), insights: insights, episodes: episodes,
+            lowEpisodes: GlucoseReportEpisodes.summary(episodes, kind: .low, days: Double(days), calendar: calendar),
+            highEpisodes: GlucoseReportEpisodes.summary(episodes, kind: .high, days: Double(days), calendar: calendar),
+            weekdays: GlucoseReportWeekday.make(samples: samples, calendar: calendar))
+        let detail = GlucoseReportDetail.make(samples: samples, firstDay: monday, lastDay: window.lastDay, averagingDays: Double(days), calendar: calendar)
+        let configuration = GlucoseReportConfiguration(
+            patientName: "QA", patientID: "", period: .fourteen, aidPeriod: .notIncluded, paperSize: .a4, language: language, window: window,
+            sections: every, kind: kind)
+        let pages = GlucoseReportPage.plan(sections: every, paperSize: .a4, hasReadings: true, chartDayCount: detail.dayCharts.count, logDayCount: days,
+                                           hasInsulinDelivery: false, kind: kind, chartWeeks: detail.chartWeeks)
+        return (GlucoseReportPageComposer(configuration: configuration, analytics: analytics, detail: detail, generatedAt: window.end, source: "Sensor",
+                                          application: "App 1.0", calendar: calendar, measure: { text, size, _ in Double(text.count) * size * 0.56 }), pages)
+    }
+
+    /// Nothing runs over the footer or the edge of the paper, whatever the length of the report, its language or unit.
+    func testEveryPageFitsOnItsPaper() {
+        for days in [1, 7, 14, 30, 60, 90] {
+            for kind in GlucoseReportKind.allCases {
+                for (language, usesMgDl) in [(GlucoseReportLanguage.ukrainian, false), (.english, true)] {
+                    var (composer, pages) = makeComposer(days: days, kind: kind, usesMgDl: usesMgDl, language: language)
+                    for (index, page) in pages.enumerated() {
+                        let marks = composer.compose(page, number: index + 1, count: pages.count)
+                        XCTAssertLessThanOrEqual(composer.bottom, GlucoseReportPageComposer.contentLimit, "\(days) \(kind) \(page)")
+                        for item in allTexts(marks) {
+                            XCTAssertGreaterThanOrEqual(item.x, 20, "\(days) \(page) \(item.text)")
+                            XCTAssertLessThanOrEqual(item.x + item.width, GlucoseReportPageComposer.pageWidth - 20, "\(days) \(page) \(item.text)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testTheSummaryNamesItsFiguresInTheChosenUnitAndLanguage() {
+        var (ukrainian, pages) = makeComposer(days: 14, kind: .doctor, usesMgDl: false, language: .ukrainian)
+        let first = allTexts(ukrainian.compose(pages[0], number: 1, count: pages.count)).map(\.text)
+        for text in ["6,5", "ммоль/л", "нижче 3,0", "3,0–3,8", "3,9–10,0", "10,1–13,9", "вище 13,9", "87,5%", "31,6%", "1 з \(pages.count)"] {
+            XCTAssertTrue(first.contains(text), text)
+        }
+        XCTAssertTrue(first.contains { $0.hasSuffix(", 14 повних днів") })
+        XCTAssertFalse(first.contains { $0.contains("mmol") || $0.contains("Median") })
+
+        var (english, englishPages) = makeComposer(days: 14, kind: .doctor, usesMgDl: true, language: .english)
+        let second = allTexts(english.compose(englishPages[0], number: 1, count: englishPages.count)).map(\.text)
+        for text in ["117", "mg/dL", "below 54", "54–69", "70–180", "181–250", "above 250", "87.5%"] {
+            XCTAssertTrue(second.contains(text), text)
+        }
+    }
+
+    func testThePersonalPageTellsWhatRepeats() {
+        var (composer, pages) = makeComposer(days: 14, kind: .personal, usesMgDl: false, language: .ukrainian)
+        XCTAssertEqual(pages, [.personal])
+        let texts = allTexts(composer.compose(.personal, number: 1, count: 1)).map(\.text)
+        for text in ["Мої 14 днів", "Низька вночі", "Дуже висока увечері", "14 з 14 днів", "Починалася між 02:00 і 04:00"] {
+            XCTAssertTrue(texts.contains(text), text)
+        }
+    }
+
+    func testAReportWithoutReadingsSaysSo() {
+        let window = GlucoseReportWindow.completeDays(14, now: monday, calendar: calendar)
+        let analytics = GlucoseReportAnalytics(
+            periodStart: window.start, periodEnd: window.end, firstReading: nil, lastReading: nil, sampleCount: 0, dataCapturePercentage: 0,
+            readingsPerDay: 0, usesMgDl: false, averageMgDl: 0, standardDeviationMgDl: 0, coefficientOfVariation: 0, gmiPercentage: 0,
+            rangeDistribution: GlucoseReportRangeDistribution(veryLow: 0, low: 0, target: 0, high: 0, veryHigh: 0),
+            tightRangeDistribution: .tightRange(below: 0, target: 0, above: 0), agpPoints: [], dailyGlucoseProfiles: [], dailySummaries: [],
+            trendPoints: [], sensorCount: 0, averageSensorDuration: nil, calibrationCount: 0, aidAnalytics: nil, lowEventCount: 0,
+            veryLowEventCount: 0, highEventCount: 0, veryHighEventCount: 0)
+        let configuration = GlucoseReportConfiguration(patientName: "", patientID: "", period: .fourteen, aidPeriod: .notIncluded, paperSize: .a4,
+                                                       language: .ukrainian, window: window)
+        var composer = GlucoseReportPageComposer(configuration: configuration, analytics: analytics, detail: GlucoseReportDetail(), generatedAt: monday,
+                                                 source: "Sensor", application: "App 1.0", calendar: calendar, measure: { text, size, _ in Double(text.count) * size * 0.56 })
+        for page in [GlucoseReportPage.summary, .lastSevenDays, .dailySummary, .personal] {
+            let texts = allTexts(composer.compose(page, number: 1, count: 4)).map(\.text)
+            XCTAssertTrue(texts.contains("За цей період немає показників."), "\(page)")
+        }
+    }
+}
+
+/// The map of episodes, the meal beside a high and the marks under the day's curve.
+final class StatisticsEpisodeScreenTests: XCTestCase {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    /// Thursday 31 December 2026, 00:00 UTC.
+    private let day = Date(timeIntervalSince1970: 1_798_675_200)
+
+    private func at(_ hour: Double) -> Date { day.addingTimeInterval(hour * 3600) }
+
+    private func episode(_ kind: GlucoseReportEpisode.Kind, from start: Double, to end: Double, severe: Bool = false) -> GlucoseReportEpisode {
+        GlucoseReportEpisode(kind: kind, start: at(start), end: at(end), extremeMgDl: kind == .low ? 60 : 200, isSevere: severe)
+    }
+
+    func testAnEpisodeStandsAtItsTimeOfDay() {
+        let rows = StatisticsEpisodeMap.rows([episode(.high, from: 18.5, to: 21, severe: true)], days: [day, at(-24)], calendar: calendar)
+        XCTAssertEqual(rows.map(\.day), [day, at(-24)])
+        XCTAssertEqual(rows[0].bars, [StatisticsEpisodeMap.Bar(start: 1110, end: 1260, kind: .high, isSevere: true)])
+        XCTAssertEqual(rows[1].bars, [])
+    }
+
+    func testAnEpisodeOverMidnightIsInBothDays() {
+        let rows = StatisticsEpisodeMap.rows([episode(.low, from: -1, to: 2)], days: [day, at(-24)], calendar: calendar)
+        XCTAssertEqual(rows[0].bars, [StatisticsEpisodeMap.Bar(start: 0, end: 120, kind: .low, isSevere: false)])
+        XCTAssertEqual(rows[1].bars, [StatisticsEpisodeMap.Bar(start: 1380, end: 1440, kind: .low, isSevere: false)])
+    }
+
+    func testAHighIsGivenTheLastMealBeforeIt() {
+        let high = episode(.high, from: 18.5, to: 21)
+        let carbs = [StatisticsMeal(date: at(18.25), grams: 12), StatisticsMeal(date: at(18), grams: 50),
+                     StatisticsMeal(date: at(16), grams: 20), StatisticsMeal(date: at(19), grams: 30)]
+        XCTAssertEqual(StatisticsMeal.before(high, carbs: carbs), StatisticsMeal(date: at(18), grams: 62))
+        XCTAssertNil(StatisticsMeal.before(high, carbs: [StatisticsMeal(date: at(15), grams: 40)]))
+        XCTAssertNil(StatisticsMeal.before(episode(.low, from: 18.5, to: 19), carbs: carbs))
+    }
+
+    func testAMealAndItsBolusShareAMark() {
+        let marks = StatisticsDayMark.make([(date: at(13.1), carbs: 0, bolus: 5), (date: at(13), carbs: 50, bolus: 0),
+                                            (date: at(9), carbs: 45, bolus: 4.5), (date: at(20), carbs: 0, bolus: 0)])
+        XCTAssertEqual(marks, [StatisticsDayMark(date: at(9), carbs: 45, bolus: 4.5), StatisticsDayMark(date: at(13), carbs: 50, bolus: 5)])
+    }
+}
+
+/// The page counts of the report's setup screen come from the plan of the report itself.
+final class ReportPageCountTests: XCTestCase {
+    func testTheSummaryIsAlwaysCounted() {
+        XCTAssertEqual(ReportPageCount.total([], period: .fourteen, paperSize: .a4), 1)
+        XCTAssertEqual(ReportPageCount.total([.lastSevenDays, .dailySummary, .patterns], period: .fourteen, paperSize: .a4), 4)
+    }
+
+    func testASectionIsCountedWithoutTheSummary() {
+        XCTAssertEqual(ReportPageCount.of(.lastSevenDays, period: .ninety, paperSize: .a4), 1)
+        let charts = GlucoseReportPage.chartsPerPage(.a4), rows = GlucoseReportPage.logRowsPerPage(.a4)
+        XCTAssertEqual(ReportPageCount.of(.everyDay, period: .oneYear, paperSize: .a4), (90 + charts - 1) / charts)
+        XCTAssertEqual(ReportPageCount.of(.dataTables, period: .ninety, paperSize: .a4), 1 + (90 + rows - 1) / rows)
+    }
+
+    func testOnlySectionsThatFollowTheReadingsAreUpperLimits() {
+        XCTAssertFalse(ReportPageCount.dependsOnReadings(.patterns))
+        XCTAssertTrue(ReportPageCount.dependsOnReadings(.everyDay))
+        XCTAssertTrue(ReportPageCount.dependsOnReadings(.dataTables))
     }
 }

@@ -172,17 +172,13 @@
 "common_statistics_userRange" = "User Range";
 "common_statistics_title" = "Statistiche";
 "common_statistics_period" = "Periodo";
-"common_statistics_summary" = "Riepilogo";
-"common_statistics_trends" = "Tendenze";
 "common_statistics_daily" = "Giornaliero";
 "common_statistics_report" = "Report";
-"common_statistics_section" = "Sezione";
 "common_statistics_timeInRange" = "Tempo nell'Intervallo";
 "common_statistics_timeInTightRange" = "Tempo nell'Intervallo Stretto";
 "common_statistics_averageGlucose" = "Glicemia media";
 "common_statistics_gmi" = "GMI";
 "common_statistics_cgmEstimate" = "Stima CGM";
-"common_statistics_dataCapture" = "Acquisizione Dati";
 "common_statistics_targetLessThanOrEqual" = "Obiettivo <=%@";
 "common_statistics_targetGreaterThanOrEqual" = "Obiettivo >=%@";
 "common_statistics_ambulatoryGlucoseProfile" = "Profilo Ambulatoriale del Glucosio";

@@ -24,6 +24,55 @@ struct AGPChartGlucosePoint: Identifiable {
     let isLatest: Bool
 }
 
+/// The day's IOB, COB and doses, drawn under the glucose on the same hours (landscape comparison).
+struct AGPTherapyLane {
+    struct Point: Identifiable {
+        let id: Int
+        let minute: Double
+        let amount: Double
+        /// A gap in the curve starts a new segment.
+        let segment: Int
+    }
+
+    struct Dose: Identifiable, Equatable {
+        let id: Int
+        let minute: Int
+        let amount: Double
+        /// Written beside its symbol; a smaller dose too close to it keeps the symbol only.
+        let showsAmount: Bool
+    }
+
+    var iob: [Point] = []
+    var cob: [Point] = []
+    var boluses: [Dose] = []
+    var carbs: [Dose] = []
+
+    var isEmpty: Bool { iob.isEmpty && cob.isEmpty && boluses.isEmpty && carbs.isEmpty }
+
+    /// Units at the top of the curves. Carbs are scaled by the Home chart's grams per unit, so the two can be compared.
+    var maximumUnits: Double {
+        let cobUnits = (cob.map(\.amount).max() ?? 0) / ConstantsGlucoseChartSwiftUI.therapyPlotCarbsPerInsulinUnit
+        return max(iob.map(\.amount).max() ?? 0, cobUnits, 4)
+    }
+
+    /// The share of the curves' height for an amount. Negative insulin on board (a loop below its basal) stays at zero.
+    static func share(of amount: Double, isIOB: Bool, maximumUnits: Double) -> Double {
+        let units = isIOB ? amount : amount / ConstantsGlucoseChartSwiftUI.therapyPlotCarbsPerInsulinUnit
+        return min(max(units / maximumUnits, 0), 1)
+    }
+
+    /// The doses of a day. An amount is written only where it has room: the larger doses first, `spacing` minutes apart.
+    static func doses(_ doses: [(minute: Int, amount: Double)], spacing: Int = 110) -> [Dose] {
+        let sorted = doses.sorted { $0.minute < $1.minute }
+        var written = Set<Int>()
+        for index in sorted.indices.sorted(by: { (sorted[$0].amount, $1) > (sorted[$1].amount, $0) })
+            where written.allSatisfy({ abs(sorted[$0].minute - sorted[index].minute) >= spacing }) {
+            written.insert(index)
+        }
+        return sorted.indices.map { Dose(id: $0, minute: sorted[$0].minute, amount: sorted[$0].amount, showsAmount: written.contains($0)) }
+    }
+}
+
 /// Shared AGP renderer for the Statistics tab, landscape comparison and printable report.
 struct AGPChartView: View {
     let points: [GlucoseReportAGPPoint]
@@ -36,6 +85,8 @@ struct AGPChartView: View {
     let usesTightRange: Bool
     /// Experimental line style (Settings > Experimental): the day's readings as a connected line.
     let drawsGlucoseAsLine: Bool
+    /// Landscape comparison only; nil leaves the whole height to the glucose.
+    let therapyLane: AGPTherapyLane?
 
     init(
         points: [GlucoseReportAGPPoint],
@@ -46,7 +97,8 @@ struct AGPChartView: View {
         emptyMessage: String,
         fixedPlotWidth: CGFloat? = nil,
         usesTightRange: Bool = false,
-        drawsGlucoseAsLine: Bool = false
+        drawsGlucoseAsLine: Bool = false,
+        therapyLane: AGPTherapyLane? = nil
     ) {
         self.points = points
         self.usesMgDl = usesMgDl
@@ -57,6 +109,7 @@ struct AGPChartView: View {
         self.fixedPlotWidth = fixedPlotWidth
         self.usesTightRange = usesTightRange
         self.drawsGlucoseAsLine = drawsGlucoseAsLine
+        self.therapyLane = therapyLane.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     var body: some View {
@@ -67,13 +120,15 @@ struct AGPChartView: View {
             innerBand
             medianLine
             glucosePointMarks
+            latestGlucoseLabel
+            therapyMarks
             nowRule
         }
         .chartLegend(.hidden)
-        .chartXScale(domain: 0 ... 1440)
-        .chartYScale(domain: converted(40) ... converted(dynamicUpperYMgDl))
+        .chartXScale(domain: 0.0 ... 1440.0)
+        .chartYScale(domain: converted(lowerYMgDl) ... converted(dynamicUpperYMgDl))
         .chartXAxis {
-            AxisMarks(values: [0, 360, 720, 1080, 1440]) { value in
+            AxisMarks(values: [0.0, 360.0, 720.0, 1080.0, 1440.0]) { value in
                 if presentation == .statistics {
                     AxisTick()
                         .foregroundStyle(axisLabelColor)
@@ -81,8 +136,8 @@ struct AGPChartView: View {
                 AxisGridLine()
                     .foregroundStyle(xAxisGridLineColor)
                 AxisValueLabel {
-                    if let minute = value.as(Int.self) {
-                        Text(timeLabel(minute: minute))
+                    if let minute = value.as(Double.self) {
+                        Text(timeLabel(minute: Int(minute)))
                             .font(xAxisLabelFont)
                             .foregroundStyle(axisLabelColor)
                     }
@@ -127,8 +182,8 @@ struct AGPChartView: View {
 
     @ChartContentBuilder private var targetRange: some ChartContent {
         RectangleMark(
-            xStart: .value("Start", 0),
-            xEnd: .value("End", 1440),
+            xStart: .value("Start", 0.0),
+            xEnd: .value("End", 1440.0),
             yStart: .value("Low target", converted(GlucoseReportClinicalConstants.timeInRangeLowMgDl)),
             yEnd: .value("High target", converted(targetHighMgDl))
         )
@@ -146,16 +201,16 @@ struct AGPChartView: View {
     @ChartContentBuilder private var nighttimeBackground: some ChartContent {
         if presentation == .printableReport {
             RectangleMark(
-                xStart: .value("Start", 0),
-                xEnd: .value("End", GlucoseReportClinicalConstants.dayStartMinute),
+                xStart: .value("Start", 0.0),
+                xEnd: .value("End", Double(GlucoseReportClinicalConstants.dayStartMinute)),
                 yStart: .value("Low", converted(40)),
                 yEnd: .value("High", converted(dynamicUpperYMgDl))
             )
             .foregroundStyle(GlucoseReportColors.nighttimeBackground)
 
             RectangleMark(
-                xStart: .value("Start", GlucoseReportClinicalConstants.nightStartMinute),
-                xEnd: .value("End", 1440),
+                xStart: .value("Start", Double(GlucoseReportClinicalConstants.nightStartMinute)),
+                xEnd: .value("End", 1440.0),
                 yStart: .value("Low", converted(40)),
                 yEnd: .value("High", converted(dynamicUpperYMgDl))
             )
@@ -166,7 +221,7 @@ struct AGPChartView: View {
     @ChartContentBuilder private var outerBand: some ChartContent {
         ForEach(chartPointsForDisplay) { point in
             AreaMark(
-                x: .value("Time", point.minuteOfDay),
+                x: .value("Time", Double(point.minuteOfDay)),
                 yStart: .value("P5", converted(point.p5MgDl)),
                 yEnd: .value("P95", converted(point.p95MgDl)),
                 series: .value("Series", "5-95%")
@@ -179,7 +234,7 @@ struct AGPChartView: View {
     @ChartContentBuilder private var innerBand: some ChartContent {
         ForEach(chartPointsForDisplay) { point in
             AreaMark(
-                x: .value("Time", point.minuteOfDay),
+                x: .value("Time", Double(point.minuteOfDay)),
                 yStart: .value("P25", converted(point.p25MgDl)),
                 yEnd: .value("P75", converted(point.p75MgDl)),
                 series: .value("Series", "25-75%")
@@ -192,7 +247,7 @@ struct AGPChartView: View {
     @ChartContentBuilder private var medianLine: some ChartContent {
         ForEach(chartPointsForDisplay) { point in
             LineMark(
-                x: .value("Time", point.minuteOfDay),
+                x: .value("Time", Double(point.minuteOfDay)),
                 y: .value("Median", converted(point.medianMgDl)),
                 series: .value("Series", "Median")
             )
@@ -210,7 +265,7 @@ struct AGPChartView: View {
                 let isCurrentPoint = point.isLatest && showsNowRule
 
                 PointMark(
-                    x: .value("Time", point.minuteOfDay),
+                    x: .value("Time", Double(point.minuteOfDay)),
                     y: .value("Today", converted(point.valueMgDl))
                 )
                 .symbolSize(isCurrentPoint ? 72 : 16)
@@ -228,7 +283,7 @@ struct AGPChartView: View {
             color: glucosePointColor(valueMgDl:))
         ForEach(runs) { run in
             ForEach(run.points) { point in
-                LineMark(x: .value("Time", Int(point.date.timeIntervalSinceReferenceDate / 60)),
+                LineMark(x: .value("Time", point.date.timeIntervalSinceReferenceDate / 60),
                          y: .value("Today", converted(point.mgDl)),
                          series: .value("Series", "landscape-glucose-\(run.id)"))
                     .interpolationMethod(.monotone)
@@ -236,13 +291,13 @@ struct AGPChartView: View {
                     .foregroundStyle(run.color)
             }
             if run.points.count == 1, let point = run.points.first {
-                PointMark(x: .value("Time", Int(point.date.timeIntervalSinceReferenceDate / 60)), y: .value("Today", converted(point.mgDl)))
+                PointMark(x: .value("Time", point.date.timeIntervalSinceReferenceDate / 60), y: .value("Today", converted(point.mgDl)))
                     .symbolSize(16)
                     .foregroundStyle(run.color)
             }
         }
         if showsNowRule, let latest = glucosePoints.first(where: \.isLatest) {
-            PointMark(x: .value("Time", latest.minuteOfDay), y: .value("Today", converted(latest.valueMgDl)))
+            PointMark(x: .value("Time", Double(latest.minuteOfDay)), y: .value("Today", converted(latest.valueMgDl)))
                 .symbolSize(72)
                 .foregroundStyle(ConstantsAppColors.primaryText)
         }
@@ -250,9 +305,92 @@ struct AGPChartView: View {
 
     @ChartContentBuilder private var nowRule: some ChartContent {
         if presentation == .landscapeComparison && showsNowRule {
-            RuleMark(x: .value("Now", currentMinuteOfDay))
+            RuleMark(x: .value("Now", Double(currentMinuteOfDay)))
                 .lineStyle(StrokeStyle(lineWidth: 1.0, dash: [4, 4]))
                 .foregroundStyle(ConstantsAppColors.primaryText)
+        }
+    }
+
+    // MARK: IOB, COB and doses under the glucose
+
+    /// Shares of the whole lane, from its bottom.
+    private enum TherapyLane {
+        static let shareOfGlucoseHeight = 0.42
+        static let curves = 0.5
+        static let boluses = 0.66
+        static let carbs = 0.84
+    }
+
+    /// The glucose keeps its scale from 40 mg/dL up; the lane lies below that.
+    private var lowerYMgDl: Double {
+        therapyLane == nil ? 40 : 40 - (dynamicUpperYMgDl - 40) * TherapyLane.shareOfGlucoseHeight
+    }
+
+    /// `bottom` is `lowerYMgDl`, read once for the whole chart: it smooths the day's percentiles each time.
+    private func laneY(_ share: Double, bottom: Double) -> Double {
+        converted(bottom + (40 - bottom) * share)
+    }
+
+    @ChartContentBuilder private var therapyMarks: some ChartContent {
+        if let therapyLane {
+            let bottom = lowerYMgDl
+            therapyCurve(therapyLane.iob, isIOB: true, lane: therapyLane, bottom: bottom, color: ConstantsAppColors.insulinOnBoard)
+            therapyCurve(therapyLane.cob, isIOB: false, lane: therapyLane, bottom: bottom, color: ConstantsAppColors.carbsOnBoard)
+            doseMarks(therapyLane.carbs, y: laneY(TherapyLane.carbs, bottom: bottom), symbol: GlucoseChartTreatmentStyle.carbsSymbol,
+                      unit: Texts_TreatmentsView.carbsUnit, color: ConstantsAppColors.carbsOnBoard)
+            doseMarks(therapyLane.boluses, y: laneY(TherapyLane.boluses, bottom: bottom), symbol: GlucoseChartTreatmentStyle.bolusSymbol,
+                      unit: Texts_TreatmentsView.insulinUnit, color: ConstantsAppColors.insulinOnBoard)
+        }
+    }
+
+    @ChartContentBuilder private func therapyCurve(_ points: [AGPTherapyLane.Point], isIOB: Bool, lane: AGPTherapyLane,
+                                                   bottom: Double, color: Color) -> some ChartContent {
+        let name = isIOB ? "IOB" : "COB"
+        let maximumUnits = lane.maximumUnits
+        ForEach(points) { point in
+            let share = AGPTherapyLane.share(of: point.amount, isIOB: isIOB, maximumUnits: maximumUnits)
+            let y = laneY(TherapyLane.curves * share, bottom: bottom)
+            AreaMark(x: .value("Time", point.minute), yStart: .value("Zero", converted(bottom)), yEnd: .value(name, y),
+                     series: .value("Series", "\(name)-area-\(point.segment)"))
+                .interpolationMethod(.linear)
+                .foregroundStyle(color.opacity(0.2))
+            LineMark(x: .value("Time", point.minute), y: .value(name, y), series: .value("Series", "\(name)-line-\(point.segment)"))
+                .interpolationMethod(.linear)
+                .lineStyle(StrokeStyle(lineWidth: 1.4))
+                .foregroundStyle(color)
+        }
+    }
+
+    @ChartContentBuilder private func doseMarks(_ doses: [AGPTherapyLane.Dose], y: Double, symbol: String, unit: String,
+                                                color: Color) -> some ChartContent {
+        ForEach(doses) { dose in
+            PointMark(x: .value("Time", Double(dose.minute)), y: .value("Dose", y))
+                .symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 8))
+                        .foregroundStyle(color)
+                }
+                .annotation(position: dose.minute > 1320 ? .leading : .trailing, spacing: 3) {
+                    if dose.showsAmount {
+                        Text(TreatmentAmountRuler.text(dose.amount) + " " + unit)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(color)
+                    }
+                }
+        }
+    }
+
+    /// The newest reading in numbers, today only.
+    @ChartContentBuilder private var latestGlucoseLabel: some ChartContent {
+        if presentation == .landscapeComparison, showsNowRule, let latest = glucosePoints.first(where: \.isLatest) {
+            PointMark(x: .value("Time", Double(latest.minuteOfDay)), y: .value("Today", converted(latest.valueMgDl)))
+                .symbolSize(0)
+                .annotation(position: latest.minuteOfDay > 1320 ? .topLeading : .topTrailing, spacing: 4) {
+                    Text(axisLabelText(for: converted(latest.valueMgDl)))
+                        .font(.system(size: 14, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(glucosePointColor(valueMgDl: latest.valueMgDl))
+                }
         }
     }
 

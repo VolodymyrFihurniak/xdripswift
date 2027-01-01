@@ -315,6 +315,23 @@ struct OutboundApiDestinationState: Codable, Equatable {
     }
 }
 
+/// How the last alarm escalation message to a destination went, a test included.
+enum AlarmEscalationCheck: Equatable {
+    case never
+    case reached(Date)
+    case failed(Date, String)
+
+    init(_ state: OutboundApiDestinationState) {
+        if let error = state.lastEscalationError, let at = state.lastEscalationAt {
+            self = .failed(at, error)
+        } else if let at = state.lastEscalationSuccessAt {
+            self = .reached(at)
+        } else {
+            self = .never
+        }
+    }
+}
+
 // MARK: - The reading as a message sees it
 
 struct OutboundApiReading: Equatable {

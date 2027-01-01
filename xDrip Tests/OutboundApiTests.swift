@@ -1798,3 +1798,34 @@ final class OutboundApiExtraTokenTests: XCTestCase {
         XCTAssertTrue(OutboundApiInsulinTokens.placeholderNames.isDisjoint(with: Set(OutboundApiTemplate.tokenNames)))
     }
 }
+
+/// The example course and the destination lines of the escalation screen.
+final class AlarmEscalationScreenTests: XCTestCase {
+    func testTheExampleUsesTheFirstAlarmThatIsOn() {
+        var settings = AlarmEscalationSettings()
+        settings.lowestMinutes = 15
+        settings.lowMinutes = 30
+        settings.highMinutes = 240
+        XCTAssertEqual(AlarmEscalationExample(settings: settings)?.reason, .lowestNotAcknowledged)
+        XCTAssertEqual(AlarmEscalationExample(settings: settings)?.messageMinute, 3 * 60 + 27)
+        settings.lowestEnabled = false
+        XCTAssertEqual(AlarmEscalationExample(settings: settings)?.reason, .lowNotAcknowledged)
+        settings.lowEnabled = false
+        settings.highEnabled = true
+        XCTAssertEqual(AlarmEscalationExample(settings: settings)?.messageMinute, 7 * 60 + 12)
+        settings.highEnabled = false
+        XCTAssertNil(AlarmEscalationExample(settings: settings))
+    }
+
+    func testTheLastMessageOfADestinationIsReachedFailedOrMissing() {
+        let first = Date(timeIntervalSince1970: 1_800_000_000)
+        var state = OutboundApiDestinationState()
+        XCTAssertEqual(AlarmEscalationCheck(state), .never)
+        state.lastEscalationAt = first
+        state.lastEscalationSuccessAt = first
+        XCTAssertEqual(AlarmEscalationCheck(state), .reached(first))
+        state.lastEscalationAt = first.addingTimeInterval(60)
+        state.lastEscalationError = "404"
+        XCTAssertEqual(AlarmEscalationCheck(state), .failed(first.addingTimeInterval(60), "404"))
+    }
+}

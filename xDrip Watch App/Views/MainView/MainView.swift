@@ -32,6 +32,16 @@ struct MainView: View {
         watchState.aidStatusIconImage() != nil || watchState.resolvedTherapyMetrics.hasVisibleMetrics
     }
 
+    /// The sensor's own row. With IOB and COB on the page its time left stands beside them, and the row stays only while it has
+    /// more to say: a follower's or the Watch's connection, sensor noise, or no source at all.
+    private var showsSourceRow: Bool {
+        !showsTherapyRow || !watchState.isMaster || watchState.sensorNoiseIndicatorColor() != nil
+            || watchState.watchCollectionViewAvailable || watchState.directWatchCollector.showsCollectionView
+            || (watchState.activeSensorDescription.isEmpty && watchState.sensorAgeInMinutes <= 0)
+    }
+
+    @State private var showsEntry = false
+
     // pull the view back up towards the fixed watchOS time area
     // this offsets the extra top space added after removing the previous ZStack layout
     private let headerTopPadding: CGFloat = -20
@@ -69,7 +79,7 @@ struct MainView: View {
             let agpBackgroundPoints = showsAGPBackground ? watchState.agpBackgroundPointsMatching(startDate: chartStartDate, endDate: agpEndDate) : nil
 
             VStack(spacing: rowSpacing) {
-                MainViewHeaderView()
+                MainViewHeaderView(addEntry: { showsEntry = true })
                     .padding([.leading, .trailing], 5)
                     .padding([.top], headerTopPadding)
                     // keep the header at its natural height and let the chart take any extra space
@@ -80,19 +90,10 @@ struct MainView: View {
                         watchState.requestWatchStateUpdate()
                     }
 
-                if showsTherapyRow {
-                    MainViewAIDStatusView()
-                        .padding([.leading,], 0)
-                        .padding([.trailing], 10)
-                        .padding([.top], 2)
-                        .padding([.bottom], 6)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .measureFixedRow(.aidStatus)
-                }
-
                 GlucoseChartView(glucoseChartType: showsTherapyRow ? .watchAppWithAIDStatus : .watchApp, bgReadingValues: watchState.bgReadingValues, bgReadingDates: watchState.bgReadingDates, agpBackgroundPoints: agpBackgroundPoints, agpBackgroundOpacityMultiplier: showsAGPBackground ? ConstantsGlucoseChartSwiftUI.agpOpacityMultiplierWatchApp : nil, explicitVisibleEndDate: chartRangeEndDate, isMgDl: watchState.isMgDl, urgentLowLimitInMgDl: watchState.urgentLowLimitInMgDl, lowLimitInMgDl: watchState.lowLimitInMgDl, highLimitInMgDl: watchState.highLimitInMgDl, urgentHighLimitInMgDl: watchState.urgentHighLimitInMgDl, liveActivityType: nil, hoursToShowScalingHours: hoursToShow[hoursToShowIndex], glucoseCircleDiameterScalingHours: 4, overrideChartHeight: chartHeight, overrideChartWidth: container.size.width, highContrast: nil)
                     .treatmentMarks(watchState.chartTreatmentPoints)
                     .experimentalPlots(watchState.experimentalPlots)
+                    .homeStyle(true)
                     // make the full chart rectangle respond to swipes, not only the visible chart marks
                     .contentShape(Rectangle())
                     .simultaneousGesture(
@@ -114,26 +115,39 @@ struct MainView: View {
                             })
                     )
 
-                MainViewDataSourceView()
+                MainViewChartCaption(startDate: chartStartDate, hours: hoursToShow[hoursToShowIndex])
+                    .padding(.horizontal, 5)
                     .fixedSize(horizontal: false, vertical: true)
-                    .measureFixedRow(.dataSource)
+                    .measureFixedRow(.caption)
 
-                MainViewInfoView()
-                    .fixedSize(horizontal: false, vertical: true)
-                    .measureFixedRow(.info)
+                if showsTherapyRow {
+                    MainViewAIDStatusView(showsSensorLifetime: !showsSourceRow)
+                        .padding(.horizontal, 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .measureFixedRow(.aidStatus)
+                }
+
+                if showsSourceRow {
+                    MainViewDataSourceView()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .measureFixedRow(.dataSource)
+                }
             }
             .frame(width: container.size.width, height: contentHeight, alignment: .top)
             // update the chart height as soon as SwiftUI has measured the fixed rows
             .onPreferenceChange(MainViewFixedRowHeightPreferenceKey.self) { fixedRowHeights = $0 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $showsEntry) { WatchTreatmentEntryView(kind: .carbs).environmentObject(watchState) }
     }
 
     private func chartHeight(containerHeight: CGFloat) -> CGFloat {
         // everything except the chart keeps its measured height
         // the chart then fills whatever height remains
-        let fixedHeight = fixedRowHeights.values.reduce(0, +)
-        let visibleRowCount = showsTherapyRow ? 5 : 4
+        // A row that has gone may still have its last height here, so only the shown ones count.
+        let hiddenRows: [MainViewFixedRow] = (showsTherapyRow ? [] : [.aidStatus]) + (showsSourceRow ? [] : [.dataSource])
+        let fixedHeight = fixedRowHeights.filter { !hiddenRows.contains($0.key) }.values.reduce(0, +)
+        let visibleRowCount = 5 - hiddenRows.count
         let spacingHeight = CGFloat(max(visibleRowCount - 1, 0)) * rowSpacing
 
         return max(containerHeight - fixedHeight - spacingHeight, minimumChartHeight)
@@ -144,8 +158,8 @@ struct MainView: View {
 private enum MainViewFixedRow: Hashable {
     case header
     case aidStatus
+    case caption
     case dataSource
-    case info
 }
 
 private struct MainViewFixedRowHeightPreferenceKey: PreferenceKey {

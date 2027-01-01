@@ -23,6 +23,8 @@ final class NovoPenScanModel: ObservableObject {
         let pen: NovoPenRegistration
         let scannedAt: Date
         let entries: [NovoPenDoseImporter.ReviewEntry]
+        /// Bolus pens only.
+        let meals: [NovoPenDoseImporter.Meal]
 
         var id: String { read.serial }
     }
@@ -145,7 +147,8 @@ final class NovoPenScanModel: ObservableObject {
                 }
                 return
             }
-            let pending = Review(read: result, pen: pen, scannedAt: scannedAt, entries: entries)
+            let pending = Review(read: result, pen: pen, scannedAt: scannedAt, entries: entries,
+                                 meals: pen.kind == .bolus ? importer.meals(near: entries) : [])
             if pen.importMode == .review || entries.contains(where: \.possibleDuplicate) {
                 review = pending
             } else {

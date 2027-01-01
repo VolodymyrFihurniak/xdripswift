@@ -45,6 +45,10 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
     // MARK: - Published State
 
     @Published private(set) var sections: [BluetoothPeripheralDetailSection] = []
+    /// The link and the session of the sensor that gives the readings; nil on the screen of any other device.
+    @Published private(set) var sensorLink: BluetoothSensorLink?
+    /// The group of rows that is open over the device screen. Alerts belong to the screen on top.
+    @Published var openGroup: BluetoothPeripheralDetailGroup.Kind?
     @Published private(set) var connectButtonTitle = Texts_BluetoothPeripheralView.connect
     @Published private(set) var connectButtonIsEnabled = true
     @Published private(set) var connectButtonIsStopAction = false
@@ -399,6 +403,20 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
+    /// The device screen and its groups share this state, and one appears before the other disappears.
+    private var screensOnShow = 0
+
+    func screenAppeared() {
+        screensOnShow += 1
+        start()
+        setSignalStrengthVisible(true)
+    }
+
+    func screenDisappeared() {
+        screensOnShow = max(0, screensOnShow - 1)
+        if screensOnShow == 0 { stop() }
+    }
+
     func refresh() {
         // NFC success does not mean Bluetooth access is enabled. Check permission before
         // showing the connection state, including when returning from iOS Settings.
@@ -420,6 +438,7 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
         category = expectedBluetoothPeripheralType.category()
         canDeletePeripheral = bluetoothPeripheral != nil
         sections = makeSections()
+        sensorLink = makeSensorLink()
         scheduleSibionicsReadingAgeRefresh()
         scheduleNextSensorRefresh()
     }
@@ -449,6 +468,57 @@ final class BluetoothPeripheralDetailState: NSObject, ObservableObject {
 
     func connectButtonTapped() {
         connectButtonHandler()
+        refresh()
+    }
+
+    // MARK: - Link of the current sensor
+
+    private func makeSensorLink() -> BluetoothSensorLink? {
+        guard category == .CGM, let bluetoothPeripheral, bluetoothPeripheral.blePeripheral.shouldconnect, !isNextSensor,
+              let sensor = sensorProvider?.activeSensor,
+              let transmitter = bluetoothPeripheralManager?.getBluetoothTransmitter(for: bluetoothPeripheral, createANewOneIfNecesssary: false),
+              let cgmTransmitter = transmitter as? CGMTransmitter else { return nil }
+        let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+        let isSibionics = [.Sibionics1Type, .Sibionics2Type].contains(expectedBluetoothPeripheralType)
+        return BluetoothSensorLink(
+            status: ActiveSensorStatus(sensor: sensor, transmitter: cgmTransmitter, bgReadingsAccessor: bgReadingsAccessor),
+            lastReading: bgReadingsAccessor.last(forSensor: sensor).map {
+                String(format: Texts_BluetoothPeripheralView.lastReadingFormat,
+                       "\($0.finalValue.mgDlToMmolAndToString(mgDl: isMgDl)) \(isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)",
+                       $0.timeStamp.toStringInUserLocale(timeStyle: .short, dateStyle: Calendar.current.isDateInToday($0.timeStamp) ? .none : .short))
+            },
+            signal: transmitter.signalStrength.flatMap { $0.isCurrent() ? $0.band : nil },
+            reportsLinkProblems: isSibionics,
+            lastLinkProblemAt: isSibionics ? Sibionics2DeviceStatus.lastLinkProblem(for: bluetoothPeripheral.blePeripheral.address)?.date : nil,
+            bluetoothIsOn: !transmitter.isBluetoothPoweredOff,
+            canReconnect: reconnectStep(for: transmitter) != nil
+        )
+    }
+
+    private enum ReconnectStep { case askAgain, dropLink, libre2 }
+
+    /// What "Connect again" can do without a new pairing. A sensor whose link is up stays connected, apart from Sibionics, which
+    /// takes a new connection without losing anything.
+    private func reconnectStep(for transmitter: BluetoothTransmitter) -> ReconnectStep? {
+        if transmitter is CGMLibre2Transmitter { return .libre2 }
+        if transmitter.getConnectionStatus() == .connected {
+            return transmitter is CGMSibionics2Transmitter ? .dropLink : nil
+        }
+        return expectedBluetoothPeripheralType.needsNFCScanToConnect() ? nil : .askAgain
+    }
+
+    /// Asks for the connection again. The sensor, its session and its settings stay as they are.
+    func reconnectButtonTapped() {
+        guard let bluetoothPeripheral, !bluetoothAccessIsBlocked,
+              let transmitter = bluetoothPeripheralManager?.getBluetoothTransmitter(for: bluetoothPeripheral, createANewOneIfNecesssary: false),
+              let step = reconnectStep(for: transmitter) else { return }
+        trace("user asked to connect again", log: log, category: ConstantsLog.categoryBluetoothPeripheralViewController, type: .info)
+        switch step {
+        case .libre2: (transmitter as? CGMLibre2Transmitter)?.refreshConnectionIfNeeded(reason: "user asked")
+        case .askAgain: transmitter.connect()
+        // The transmitter connects again by itself after the link has ended.
+        case .dropLink: transmitter.disconnect()
+        }
         refresh()
     }
 
@@ -2085,9 +2155,7 @@ private extension BluetoothPeripheralDetailState {
         guard let cachedTransmitterReadSuccessDisplay else { return }
 
         // Keep the footer tied to this transmitter, including saved inactive devices.
-        let transmitterTitle = (bluetoothPeripheral as? DexcomG5)?.isAnubis == true
-            ? DexcomProductNameResolver.anubisTitle
-            : expectedBluetoothPeripheralType.bluetoothPeripheralDisplayTitle
+        let transmitterTitle = bluetoothPeripheral.map(Self.transmitterTitle) ?? expectedBluetoothPeripheralType.bluetoothPeripheralDisplayTitle
         presentReadSuccessView(cachedTransmitterReadSuccessDisplay, transmitterTitle)
     }
 
@@ -3125,9 +3193,75 @@ private extension BluetoothPeripheralDetailState {
     }
 }
 
+extension BluetoothPeripheralDetailState {
+    /// The name that the page with the received readings gives to a device.
+    static func transmitterTitle(of peripheral: BluetoothPeripheral) -> String {
+        (peripheral as? DexcomG5)?.isAnubis == true
+            ? DexcomProductNameResolver.anubisTitle
+            : peripheral.bluetoothPeripheralType().bluetoothPeripheralDisplayTitle
+    }
+}
+
 // MARK: - Models
 
 /// One grouped detail section and its current rows.
+/// What the card at the top of the current sensor's screen says.
+struct BluetoothSensorLink {
+    let status: ActiveSensorStatus
+    /// "Last reading 8.6 mmol/L at 21:08".
+    let lastReading: String?
+    let signal: BluetoothSignalStrength.Band?
+    /// Whether the app keeps the last link problem of this type of sensor.
+    let reportsLinkProblems: Bool
+    let lastLinkProblemAt: Date?
+    let bluetoothIsOn: Bool
+    let canReconnect: Bool
+}
+
+/// Rows of a Sibionics sensor that open on a page of their own.
+struct BluetoothPeripheralDetailGroup: Identifiable {
+    enum Kind: String, CaseIterable {
+        case algorithm, code, sensorData, log, reset
+    }
+
+    let kind: Kind
+    let sections: [BluetoothPeripheralDetailSection]
+
+    var id: Kind { kind }
+    var rows: [BluetoothPeripheralDetailRow] { sections.flatMap(\.rows) }
+
+    /// Shares the rows of a Sibionics sensor out among the groups, in their order. Sections that are not its own stay on the
+    /// screen, and a row that no group names goes to the sensor's data, so nothing is lost.
+    static func make(from sections: [BluetoothPeripheralDetailSection]) -> (screen: [BluetoothPeripheralDetailSection], groups: [BluetoothPeripheralDetailGroup]) {
+        guard sections.contains(where: { $0.id == "sibionics2-settings" }) else { return (sections, []) }
+        let own: Set = ["bluetooth", "sibionics2-authentication-address", "sibionics-device-info", "sibionics2-settings", "sibionics-connection-log"]
+        let groups = Kind.allCases.compactMap { kind -> BluetoothPeripheralDetailGroup? in
+            let parts = sections.filter { own.contains($0.id) }.compactMap { section -> BluetoothPeripheralDetailSection? in
+                let rows = section.rows.filter { self.kind(of: $0.id, in: section.id) == kind }
+                guard !rows.isEmpty else { return nil }
+                // The settings' footer is about the reset; the settings' title would repeat on three pages.
+                let isSettings = section.id == "sibionics2-settings"
+                return BluetoothPeripheralDetailSection(id: section.id, title: isSettings ? nil : section.title, headerDetail: section.headerDetail,
+                                                        headerSymbol: section.headerSymbol, footer: isSettings && kind != .reset ? nil : section.footer,
+                                                        footerLines: section.footerLines, rows: rows)
+            }
+            return parts.isEmpty ? nil : BluetoothPeripheralDetailGroup(kind: kind, sections: parts)
+        }
+        return (sections.filter { !own.contains($0.id) }, groups)
+    }
+
+    static func kind(of row: String, in section: String) -> Kind {
+        if section == "sibionics-connection-log" { return .log }
+        switch row {
+        case "sibionics-glucose-model", "sibionics2-calibration-mode", "sibionics2-calibration-weighting", "sibionics1-gs3": return .algorithm
+        case "sibionics2-probe-code", "sibionics2-label-scan", "sibionics-manual-sensitivity", "sibionics1-label-remove": return .code
+        case "connection-date", "signal-strength", "read-success", "sibionics-last-reading-age", "sibionics-last-link-problem": return .log
+        case "sibionics2-auto-reset", "sibionics2-reset": return .reset
+        default: return .sensorData
+        }
+    }
+}
+
 struct BluetoothPeripheralDetailSection: Identifiable {
     let id: String
     let title: String?
@@ -3293,6 +3427,8 @@ struct BluetoothPeripheralDetailAlert: Identifiable {
 struct BluetoothPeripheralTextEntry: Identifiable {
     // Setup opens the next screen instead of closing the entry screen.
     var dismissAfterSubmit = true
+    /// Set while this screen is one of the steps of adding a device.
+    var progress: AddDeviceProgress?
     // Only the generic heartbeat route can pick a nearby device.
     var nearbyDevicePicker: (excludedIDs: Set<UUID>, onPick: (NearbyBluetoothDevices.Device) -> Void)?
     let id = UUID()

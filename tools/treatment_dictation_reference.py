@@ -33,6 +33,18 @@ FILLERS = {"of", "is", "was", "at", "about", "around", "a", "an", "the", "and", 
 TIME_PREFIXES = {"at", "о", "в", "об"}
 AGO_MARKERS = {"ago", "тому"}
 SINGULAR_UNITS = {"hour", "minute", "годину", "хвилину"}
+# "for 30" after an insulin word names what the dose is for, not the dose.
+PURPOSE_WORDS = {"for", "на", "під", "до"}
+# These name an occasion as often as an amount: "insulin 4 for the meal".
+MEAL_WORDS = {"meal", "snack", "обід", "сніданок", "вечеря", "перекус"}
+NUMBER_WORDS = {"half", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+                "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+                "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred",
+                "пів", "півтора", "півтори", "один", "одна", "одну", "одне", "два", "дві", "три", "чотири", "п'ять", "п’ять",
+                "шість", "сім", "вісім", "дев'ять", "дев’ять", "десять", "одинадцять", "дванадцять", "тринадцять",
+                "чотирнадцять", "п'ятнадцять", "п’ятнадцять", "шістнадцять", "сімнадцять", "вісімнадцять",
+                "дев'ятнадцять", "дев’ятнадцять", "двадцять", "тридцять", "сорок", "п'ятдесят", "п’ятдесят", "шістдесят",
+                "сімдесят", "вісімдесят", "дев'яносто", "дев’яносто", "сто"}
 NOTE_KEYWORDS = {"note", "notes", "нотатка", "нотатку", "нотатки", "запис", "коментар"}
 
 
@@ -89,6 +101,100 @@ def keyword_kind(w):
     if w in GLUCOSE_KEYWORDS:
         return "glucose"
     return None
+
+
+def unit_kind(w):
+    if w in CARB_UNITS:
+        return "carbs"
+    if w in INSULIN_UNITS:
+        return "insulin"
+    if w in MINUTE_UNITS or w in HOUR_UNITS:
+        return "exercise"
+    if w in MMOL_UNITS or w in MG_UNITS:
+        return "glucose"
+    return None
+
+
+def word_at(index, tokens):
+    return tokens[index][1] if 0 <= index < len(tokens) and tokens[index][0] == "word" else None
+
+
+def past_fillers(index, step, tokens):
+    while word_at(index, tokens) in FILLERS:
+        index += step
+    return index
+
+
+def is_bare_time(index, tokens):
+    return word_at(index - 1, tokens) in TIME_PREFIXES
+
+
+def amount(keyword, step, tokens, consumed):
+    """The number (or the word for one) that a keyword can belong to on one side: past fillers and two plain words."""
+    index = keyword + step
+    plain = 0
+    while 0 <= index < len(tokens):
+        if tokens[index][0] == "clock":
+            return None
+        if tokens[index][0] == "number":
+            return None if is_bare_time(index, tokens) else index
+        word = tokens[index][1]
+        if word in NUMBER_WORDS:
+            return index
+        if keyword_kind(word) is not None:
+            return None
+        if word not in FILLERS and not consumed[index]:
+            plain += 1
+            if plain == 3:
+                return None
+        index += step
+    return None
+
+
+def is_claimed(keyword, tokens, consumed):
+    """True when the number after the keyword needs it: no unit or keyword of its own says what that number is."""
+    number = amount(keyword, 1, tokens, consumed)
+    if number is None or consumed[number]:
+        return False
+    after = number + 1
+    while word_at(after, tokens) in NUMBER_WORDS:
+        after += 1
+    if after < len(tokens) and consumed[after]:
+        return tokens[number][0] == "number"
+    kind = keyword_kind(tokens[keyword][1])
+    unit = unit_kind(word_at(after, tokens))
+    if unit is not None:
+        return unit == kind
+    after = past_fillers(after, 1, tokens)
+    other = keyword_kind(word_at(after, tokens))
+    return other is None or other == kind or is_claimed(after, tokens, consumed)
+
+
+def contradicts(kind, index, tokens, consumed):
+    """Another kind's keyword at the place, which no number after it needs."""
+    word = word_at(index, tokens)
+    other = keyword_kind(word)
+    if other is None or other == kind or consumed[index] or word in MEAL_WORDS:
+        return False
+    return not is_claimed(index, tokens, consumed)
+
+
+def is_ambiguous_before(kind, keyword, index, tokens, consumed, unclear):
+    """The number at `index` has the keyword before it; something else says that it is not its amount."""
+    if kind != "glucose" and is_bare_time(index, tokens):
+        return True
+    if kind == "insulin" and word_at(index - 1, tokens) in PURPOSE_WORDS:
+        return True
+    if contradicts(kind, past_fillers(index + 1, 1, tokens), tokens, consumed):
+        return True
+    # "insulin for the meal 4": two keywords in front.
+    before = past_fillers(keyword - 1, -1, tokens)
+    other = keyword_kind(word_at(before, tokens))
+    if other is not None and other != kind and not consumed[before]:
+        return True
+    # "30 insulin 4": the number in front could not be told either.
+    previous = amount(keyword, -1, tokens, consumed)
+    return previous is not None and (previous in unclear or tokens[previous][0] == "word")
 
 
 def clock_date(hour, minute, now):
@@ -149,7 +255,7 @@ def time_in(tokens, consumed, now):
     return now
 
 
-def classify(index, value, tokens, consumed, date):
+def classify(index, value, tokens, consumed, date, unclear):
     kind = None
     factor = 1.0
     glucose_unit = None
@@ -190,13 +296,19 @@ def classify(index, value, tokens, consumed, date):
             if consumed[back] or word in FILLERS:
                 back -= 1
                 continue
+            if word in NUMBER_WORDS:
+                return None
             found = keyword_kind(word)
             if found is not None:
+                if is_ambiguous_before(found, back, index, tokens, consumed, unclear):
+                    return None
                 kind = found
                 consumed[back] = True
                 break
             plain += 1
             back -= 1
+    if kind is None and is_bare_time(index, tokens):
+        return None
     if kind is None:
         after = index + 1
         while after < len(tokens) and tokens[after][0] == "word" and not consumed[after]:
@@ -206,6 +318,8 @@ def classify(index, value, tokens, consumed, date):
                 continue
             found = keyword_kind(word)
             if found is not None:
+                if is_claimed(after, tokens, consumed) or contradicts(found, past_fillers(after + 1, 1, tokens), tokens, consumed):
+                    return None
                 kind = found
                 consumed[after] = True
             break
@@ -230,24 +344,75 @@ def note_text(text):
     return rest or None
 
 
+def unexplained(tokens, consumed, kinds):
+    """Insulin words, units and words for numbers that no number used, as phrases."""
+    marked = set()
+    certain = set()
+    for index, tok in enumerate(tokens):
+        if consumed[index] or tok[0] != "word":
+            continue
+        word = tok[1]
+        if word in INSULIN_KEYWORDS or unit_kind(word) in ("carbs", "insulin", "glucose"):
+            marked.add(index)
+        if word not in NUMBER_WORDS:
+            continue
+        before = past_fillers(index - 1, -1, tokens)
+        if index - 1 in certain or (keyword_kind(word_at(before, tokens)) is not None and not consumed[before]):
+            marked.add(before)
+            certain.add(index)
+        after = index + 1
+        while word_at(after, tokens) in NUMBER_WORDS:
+            after += 1
+        said = word_at(after, tokens)
+        if said is not None and not consumed[after] and (unit_kind(said) or keyword_kind(said)):
+            marked.add(after)
+            certain.add(index)
+            repeated = past_fillers(after + 1, 1, tokens)
+            if keyword_kind(word_at(repeated, tokens)) == (unit_kind(said) or keyword_kind(said)) and not consumed[repeated]:
+                marked.add(repeated)
+    marked |= certain
+    phrases = []
+    for index in sorted(marked):
+        if phrases and all(word_at(i, tokens) in FILLERS for i in range(phrases[-1][-1] + 1, index)):
+            phrases[-1].append(index)
+        else:
+            phrases.append([index])
+    result = []
+    for phrase in phrases:
+        kind = next((unit_kind(tokens[i][1]) or keyword_kind(tokens[i][1]) for i in phrase
+                     if unit_kind(tokens[i][1]) or keyword_kind(tokens[i][1])), None)
+        # Without a number word the word is only a loose mention when the kind has an amount.
+        if certain & set(phrase) or kind not in kinds:
+            words = " ".join(tokens[i][1] for i in range(phrase[0], phrase[-1] + 1))
+            if words not in result:
+                result.append(words)
+    return result
+
+
 def parse(text, now=NOW):
+    return read(text, now)[:2]
+
+
+def read(text, now=NOW):
     note = note_text(text)
     if note is not None:
-        return [("note", 0.0, now, None, note)], []
+        return [("note", 0.0, now, None, note)], [], []
     tokens = tokenize(text)
     consumed = [False] * len(tokens)
     date = time_in(tokens, consumed, now)
     treatments, unrecognised = [], []
+    unclear = set()
     for index, tok in enumerate(tokens):
         if consumed[index] or tok[0] != "number":
             continue
         consumed[index] = True
-        t = classify(index, tok[1], tokens, consumed, date)
+        t = classify(index, tok[1], tokens, consumed, date, unclear)
         if t is None:
+            unclear.add(index)
             unrecognised.append(tok[2])
         else:
             treatments.append(t)
-    return treatments, unrecognised
+    return treatments, unrecognised, unexplained(tokens, consumed, {t[0] for t in treatments})
 
 
 def epoch(d):
@@ -304,17 +469,28 @@ PHRASES = [
     "30 carbs at 12:30",
     "4 units insulin 1 hour ago",
     "3 hours ago 30 carbs",
+    # A number that two words claim, or that stands on both sides of one keyword, is asked about.
+    "bolus for 30 carbs", "болюс на 30 вуглеводів", "bolus for 30", "bolus for 30 carbs 4", "bolus for 30 carbs 4 units",
+    "insulin four and 30 carbs", "insulin four 30", "at 8 insulin 4", "о 8 інсулін 4", "insulin at 19", "insulin 4 at 8",
+    "40 dose 6", "30 інсулін 4", "45 dose 6 units", "30 insulin 4 carbs", "30 insulin 4 g", "30 carbs 4 insulin 8",
+    "insulin 4 carbs 30 insulin", "insulin 4 carbs", "insulin 4 carbs 20 minutes ago", "30 carbs then 4",
+    "інсулін на обід 4", "інсулін 4 на обід", "інсулін 4 на обід 45", "insulin 4 with the meal", "carbs 45 bolus 4 insulin",
+    "glucose 6.5 insulin 4 carbs 30", "6.5 sugar 4 insulin", "insulin carbs 30", "30 insulin carbs", "four insulin 30",
+    "30 carbs insulin four",
+    # Words that no number used.
+    "30 grams carbs and four units insulin", "30 г вуглеводів і чотири одиниці інсуліну", "45 g carbs and insulin",
+    "injected 4 units of insulin", "4 insulin one hour ago", "carbs 30 two hours ago", "30 g carbs, twenty five minutes walk",
 ]
 
 
 def show(text):
-    treatments, unrecognised = parse(text)
+    treatments, unrecognised, words = read(text)
     parts = []
     for kind, value, date, unit, note in treatments:
         extra = f" unit={unit}" if unit else ""
         extra += f" note={note!r}" if note else ""
         parts.append(f"{kind} {value:g} t={epoch(date)}{extra}")
-    print(f"{text!r}\n    -> [{'; '.join(parts)}] unrecognised={unrecognised}")
+    print(f"{text!r}\n    -> [{'; '.join(parts)}] unrecognised={unrecognised}" + (f" unexplained={words}" if words else ""))
 
 
 if __name__ == "__main__":

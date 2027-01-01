@@ -132,6 +132,8 @@ private struct WatchAGPProfilePoint {
     private var lastPhoneLinkProbeLogAt: Date = .distantPast
     private var lastPhoneLinkFailureLogAt: Date = .distantPast
     @Published var sensorAgeInMinutes: Double = 0
+    /// When the sensor had that age: without the iPhone the age stays as it was sent.
+    private(set) var sensorAgeDate = Date()
     @Published var sensorMaxAgeInMinutes: Double = 14400
     @Published var preferSensorCountdown: Bool = false
     @Published var sensorNoiseStateRawValue: Int?
@@ -275,7 +277,8 @@ private struct WatchAGPProfilePoint {
         self.slopeOrdinal = slopeOrdinal
         self.deltaValueInUserUnit = deltaValueInUserUnit
         let sensorStart = directWatchCollector.activeSingleLinkSensorStartDate ?? watchSettings?.sensorStartDate
-        sensorAgeInMinutes = sensorStart.map { max(0, Date().timeIntervalSince($0) / 60) } ?? phoneStatus.sensorAgeInMinutes
+        sensorAgeDate = sensorStart == nil ? Date(timeIntervalSince1970: phoneStatusGeneratedAt) : Date()
+        sensorAgeInMinutes = sensorStart.map { max(0, sensorAgeDate.timeIntervalSince($0) / 60) } ?? phoneStatus.sensorAgeInMinutes
         updateReadingTimeLabels()
         if updateComplication { updateComplicationData() }
         return true
@@ -305,40 +308,67 @@ private struct WatchAGPProfilePoint {
     /// - Returns: a String with the formatted value/unit or error text
     func bgValueStringInUserChosenUnit() -> String {
         if let bgReadingDate = bgReadingDate(), let bgValueInMgDl = bgValueInMgDl(), bgReadingDate > Date().addingTimeInterval(-60 * 20) {
-            var returnValue: String
-
-            if bgValueInMgDl >= 400 {
-                returnValue = Texts_Common.HIGH
-            } else if bgValueInMgDl >= 40 {
-                returnValue = bgValueInMgDl.mgDlToMmolAndToString(mgDl: isMgDl)
-            } else if bgValueInMgDl > 12 {
-                returnValue = Texts_Common.LOW
-            } else {
-                switch bgValueInMgDl {
-                case 0:
-                    returnValue = "??0"
-                case 1:
-                    returnValue = "?SN"
-                case 2:
-                    returnValue = "??2"
-                case 3:
-                    returnValue = "?NA"
-                case 5:
-                    returnValue = "?NC"
-                case 6:
-                    returnValue = "?CD"
-                case 9:
-                    returnValue = "?AD"
-                case 12:
-                    returnValue = "?RF"
-                default:
-                    returnValue = "???"
-                }
-            }
-            return returnValue
+            return bgText(bgValueInMgDl)
         } else {
             return isMgDl ? "---" : "-.-"
         }
+    }
+
+    /// The value in the user's unit, or the high, low or error text in its place.
+    private func bgText(_ bgValueInMgDl: Double) -> String {
+        var returnValue: String
+
+        if bgValueInMgDl >= 400 {
+            returnValue = Texts_Common.HIGH
+        } else if bgValueInMgDl >= 40 {
+            returnValue = bgValueInMgDl.mgDlToMmolAndToString(mgDl: isMgDl)
+        } else if bgValueInMgDl > 12 {
+            returnValue = Texts_Common.LOW
+        } else {
+            switch bgValueInMgDl {
+            case 0:
+                returnValue = "??0"
+            case 1:
+                returnValue = "?SN"
+            case 2:
+                returnValue = "??2"
+            case 3:
+                returnValue = "?NA"
+            case 5:
+                returnValue = "?NC"
+            case 6:
+                returnValue = "?CD"
+            case 9:
+                returnValue = "?AD"
+            case 12:
+                returnValue = "?RF"
+            default:
+                returnValue = "???"
+            }
+        }
+        return returnValue
+    }
+
+    /// Whole minutes since the last reading once it is as old as the iPhone's Home calls stale; nil while it is newer, or
+    /// without any reading.
+    func minutesWithoutReading(at date: Date = Date()) -> Int? {
+        guard let bgReadingDate = bgReadingDate() else { return nil }
+        let age = date.timeIntervalSince(bgReadingDate)
+        return age > 60 * 11 ? Int(age / 60) : nil
+    }
+
+    /// "8.6 mmol/L at 21:08", for a reading that is no longer current.
+    func lastValueText() -> String? {
+        guard let bgReadingDate = bgReadingDate(), let bgValueInMgDl = bgValueInMgDl() else { return nil }
+        let isToday = Calendar.current.isDateInToday(bgReadingDate)
+        return String(format: Texts_WatchApp.watchLastValueFormat, bgText(bgValueInMgDl) + " " + bgUnitString(),
+                      bgReadingDate.formatted(date: isToday ? .omitted : .abbreviated, time: .shortened))
+    }
+
+    /// An amount of carbs or insulin with its unit.
+    func amountText(_ value: Double, _ kind: WatchTreatment.Kind) -> String {
+        let isCarbs = kind == .carbs
+        return value.formatted(.number.precision(.fractionLength(0...(isCarbs ? 0 : 2)))) + " " + (isCarbs ? Texts_WatchApp.watchLogGrams : Texts_WatchApp.watchLogUnits)
     }
 
     /// the timestamp of the latest BG reading value in the array
@@ -377,7 +407,7 @@ private struct WatchAGPProfilePoint {
                 return bgReadingDate.daysAndHoursAgoFull(appendAgo: true)
             }
         } else {
-            return "Waiting..."
+            return Texts_WatchApp.requestingData
         }
     }
 
@@ -469,6 +499,11 @@ private struct WatchAGPProfilePoint {
     func activeSensorLifetimeText() -> String {
         let lifetimeInMinutes = preferSensorCountdown ? max(sensorMaxAgeInMinutes - sensorAgeInMinutes, 0) : sensorAgeInMinutes
         return lifetimeInMinutes.minutesToDaysAndHours()
+    }
+
+    /// When the sensor's term ends, counted from the moment its age was known.
+    func sensorEndDate() -> Date {
+        WatchSensorTerm.end(maximumAgeInMinutes: sensorMaxAgeInMinutes, ageInMinutes: sensorAgeInMinutes, at: sensorAgeDate)
     }
 
     /// returns the sensor noise indicator color supplied by the paired iPhone
@@ -596,11 +631,11 @@ private struct WatchAGPProfilePoint {
     }
 
     func aidStatusIOBString() -> String {
-        resolvedTherapyMetrics.iob.formatted(isIOB: true)
+        resolvedTherapyMetrics.iob.number(isIOB: true) + " " + Texts_WatchApp.watchLogUnits
     }
 
     func aidStatusCOBString() -> String {
-        resolvedTherapyMetrics.cob.formatted(isIOB: false)
+        resolvedTherapyMetrics.cob.number(isIOB: false) + " " + Texts_WatchApp.watchLogGrams
     }
 
     func aidStatusActivityAgeString() -> String {
@@ -1003,6 +1038,7 @@ private struct WatchAGPProfilePoint {
             ? directWatchCollector.phoneBLECollectionPaused
             : (dictionary["phoneBLECollectionPaused"] as? Bool ?? false)
         sensorAgeInMinutes = phoneStatus.sensorAgeInMinutes
+        sensorAgeDate = Date(timeIntervalSince1970: generatedAt)
         sensorMaxAgeInMinutes = dictionary["sensorMaxAgeInMinutes"] as? Double ?? 0
         preferSensorCountdown = dictionary["preferSensorCountdown"] as? Bool ?? false
         sensorNoiseStateRawValue = dictionary["sensorNoiseStateRawValue"] as? Int

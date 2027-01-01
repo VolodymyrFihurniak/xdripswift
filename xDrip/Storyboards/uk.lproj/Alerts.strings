@@ -28,7 +28,7 @@
 "alerts_snooze" = "Відкласти";
 
 /// shown on top of the screen that allows user to view all the alerts in one table
-"alertssettingsview_screentitle" = "Редагувати сигнал";
+"alertssettingsview_screentitle" = "Сигнали";
 
 /// When pop up is shown to let user pick the snooze time, this is the title of this pop up
 "alerts_select_snooze_time" = "Виберіть час відкладення";
@@ -40,7 +40,7 @@
 "alerts_close_without_snoozing" = "Закрити без відкладення";
 
 /// shown on top of the screen that allows user to edit an alert
-"alertsettingsview_screentitle" = "Сигнали";
+"alertsettingsview_screentitle" = "Редагувати сигнал";
 
 /// an alentry is applicable as of a certain value (eg low alert as of 70 mg/dl), this is the name of the field in the settings screen that allows to modify this valule
 "alertvalue" = "Значення";
@@ -100,3 +100,55 @@
 "alerts_testAlarmDetail" = "Перевірка тривоги: нічого не відкладається";
 "alerts_testAlarmSounding" = "Зараз лунає тривога. Перевірте, коли вона стихне.";
 "alerts_testAlarmQuiet" = "Тихе вікно: зараз без звуку й вібрації, справжня тривога так само.";
+"alerts_short_veryLow" = "Дуже низька";
+"alerts_short_low" = "Низька";
+"alerts_short_high" = "Висока";
+"alerts_short_veryHigh" = "Дуже висока";
+"alerts_short_fastDrop" = "Швидке падіння";
+"alerts_short_fastRise" = "Швидке зростання";
+"alerts_short_predictedLow" = "Прогнозована низька";
+"alerts_short_predictedHigh" = "Прогнозована висока";
+"alerts_short_persistentHigh" = "Стійко висока";
+"alerts_urgentAdjective" = "терміновий";
+"alerts_condition_below" = "нижче %@";
+"alerts_condition_above" = "вище %@";
+"alerts_condition_predictedBelow" = "нижче %1$@ за %2$ld хв";
+"alerts_condition_predictedAbove" = "вище %1$@ за %2$ld хв";
+"alerts_condition_aboveForMinutes" = "вище %1$@ протягом %2$ld хв";
+"alerts_condition_fastDrop" = "понад %1$@ за 5 хв, нижче %2$@";
+"alerts_condition_fastRise" = "понад %1$@ за 5 хв, вище %2$@";
+"alerts_condition_noReadings" = "немає показників %ld хв";
+"alerts_condition_notLooping" = "цикл стоїть %ld хв";
+"alerts_condition_hoursAfterCalibration" = "через %ld год після попереднього";
+"alerts_condition_hoursBeforeEnd" = "за %ld год до кінця";
+"alerts_logCarbs" = "Записати вуглеводи";
+"alerts_allDay" = "цілодобово";
+"alerts_valueFromTime" = "%1$@ з %2$@";
+"alerts_group_low" = "Низька глюкоза";
+"alerts_group_high" = "Висока глюкоза";
+"alerts_group_sensor" = "Сенсор і телефон";
+"alerts_disabledCount" = "Вимкнені: %ld";
+"alerts_periodCount" = "Періодів: %ld";
+"alerts_diagramTitle" = "Коли пролунає сигнал";
+"alerts_withoutSound" = "без звуку";
+"alerts_quiet" = "тихо";
+"alerts_nowValue" = "зараз %@";
+"alerts_timesPastFormat" = "Скільки разів пролунав би за останні %1$ld дн.: %2$ld";
+"alerts_addPeriod" = "Додати період";
+"alerts_deletePeriod" = "Видалити цей";
+"alerts_section_when" = "Коли";
+"alerts_section_how" = "Як сигналить";
+"alerts_periodFromTo" = "Період із %1$@ до %2$@";
+"alerts_soundsWhenBelow" = "сигнал, якщо нижче";
+"alerts_soundsWhenAbove" = "сигнал, якщо вище";
+"alerts_raiseLimit" = "Збільшити межу";
+"alerts_lowerLimit" = "Зменшити межу";
+"alerts_soundAndVibration" = "Звук і вібрація";
+"alerts_soundRepeats" = "повторюється";
+"alerts_soundVibrates" = "вібрація";
+"alerts_inSilentMode" = "У беззвучному режимі";
+"alerts_isHeard" = "Лунає";
+"alerts_isNotHeard" = "Не лунає";
+"alerts_soundFooter" = "Звук, вібрацію й беззвучний режим змінюють у типі сигналу.";
+"alerts_typeIsOff" = "Цей тип сигналу вимкнено, тому в цей період сигнал не пролунає.";
+"alerts_offShort" = "вимк.";

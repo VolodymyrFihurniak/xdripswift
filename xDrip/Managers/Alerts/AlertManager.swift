@@ -46,10 +46,11 @@ enum AlarmTestOutcome: Equatable {
     case alarmSounding
 }
 
-/// "Test alarm" on an alarm's schedule screen.
+/// "Test alarm" on an alarm's schedule screen and on the reliability check.
 struct AlarmTestRequest {
     let kind: AlertKind
-    let alertType: AlertType
+    /// Nil for the alarm type this alarm has now.
+    let alertType: AlertType?
     /// Seconds before the alarm is raised, so that the phone can be locked first.
     let delay: TimeInterval
     /// Called at once, on the main thread, with what happens.
@@ -604,6 +605,58 @@ public class AlertManager: NSObject {
         return snoozeParameters[alertKind.rawValue]
     }
     
+    /// The entry of the alarm's schedule that applies now.
+    func currentAlertEntry(forAlertKind alertKind: AlertKind) -> AlertEntry {
+        alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: alertKind, forWhen: Date(), alertTypesAccessor: alertTypesAccessor).currentAlertEntry
+    }
+
+    /// The glucose limit that an alarm uses now, nil while the alarm is off at this time of day.
+    func currentLimitMgDl(of alertKind: AlertKind) -> Double? {
+        let entry = currentAlertEntry(forAlertKind: alertKind)
+        return entry.isDisabled || !entry.alertType.enabled ? nil : Double(entry.value)
+    }
+
+    /// The alarms that are on and snoozed one by one, the most important first, with the end of each snooze.
+    /// "Snooze all" is not in it.
+    func snoozedAlarms(now: Date = Date()) -> [(kind: AlertKind, until: Date)] {
+        enabledAlertKinds().compactMap { alertKind in
+            let snooze = getSnoozeParameters(alertKind: alertKind).getSnoozeValue()
+            guard snooze.isSnoozed, let seconds = snooze.remainingSeconds else { return nil }
+            return (alertKind, now.addingTimeInterval(TimeInterval(seconds)))
+        }
+    }
+
+    /// The alarms of a low, a high or missing readings that are switched off in Settings, in the order of the snooze screen.
+    func offAlertKinds() -> [AlertKind] {
+        let named: Set<AlertKind> = [.verylow, .low, .high, .veryhigh, .missedreading]
+        let enabled = enabledAlertKinds()
+        return AlertKind.settingsAlertKinds(hasActiveSensor: sensorsAccessor.fetchActiveSensor() != nil)
+            .filter { named.contains($0) && !enabled.contains($0) }
+    }
+
+    /// Whether a real urgent low could sound now. "Snooze all" and the quiet window hold every alarm and are not in it.
+    func urgentLowState(now: Date = Date()) -> UrgentLowAlarmState {
+        let entry = currentAlertEntry(forAlertKind: .verylow)
+        if entry.isDisabled { return .off }
+        if !entry.alertType.enabled { return .typeOff }
+        let snooze = getSnoozeParameters(alertKind: .verylow).getSnoozeValue()
+        guard snooze.isSnoozed, let seconds = snooze.remainingSeconds else { return .works }
+        return .snoozed(until: now.addingTimeInterval(TimeInterval(seconds)))
+    }
+
+    /// Ends everything that keeps alarms silent for a time: "Snooze all", the snooze of each alarm and the quiet window.
+    func turnAllAlarmsOn() {
+        UserDefaults.standard.snoozeAllAlertsFromDate = nil
+        UserDefaults.standard.snoozeAllAlertsUntilDate = nil
+        for alertKind in AlertKind.allCases where getSnoozeParameters(alertKind: alertKind).getSnoozeValue().isSnoozed {
+            unSnooze(alertKind: alertKind)
+        }
+        if ExperimentalQuietWindow.until() != nil {
+            ExperimentalQuietWindow.end()
+            QuietWindowNotice.ended()
+        }
+    }
+
     /// check if any alerts are currently snoozed and return the correct status
     public func snoozeStatus() -> AlertSnoozeStatus {
         // set the default value to inactive. We'll then only override it as necessary
@@ -1101,16 +1154,18 @@ public class AlertManager: NSObject {
 
     // MARK: - test alarm
 
-    /// A request from an alarm's schedule screen: the test comes now, or after the phone had time to be locked.
+    /// A request from an alarm's schedule screen or the reliability check: the test comes now, or after the phone had time to be locked.
     private func handle(_ request: AlarmTestRequest) -> AlarmTestOutcome {
-        guard request.delay > 0 else { return raiseTestAlarm(alertKind: request.kind, alertType: request.alertType) }
+        let alertType = request.alertType
+            ?? alertEntriesAccessor.getCurrentAndNextAlertEntry(forAlertKind: request.kind, forWhen: Date(), alertTypesAccessor: alertTypesAccessor).currentAlertEntry.alertType
+        guard request.delay > 0 else { return raiseTestAlarm(alertKind: request.kind, alertType: alertType) }
         if let activeAlarm, !activeAlarm.isTest { return .alarmSounding }
         endTestAlarmTask()
         testAlarmTask = UIApplication.shared.beginBackgroundTask(withName: "testAlarm") { [weak self] in
             self?.endTestAlarmTask()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + request.delay) { [weak self] in
-            self?.raiseTestAlarm(alertKind: request.kind, alertType: request.alertType)
+            self?.raiseTestAlarm(alertKind: request.kind, alertType: alertType)
             self?.endTestAlarmTask()
         }
         let delivery = ExperimentalQuietWindow.delivery(for: request.kind, at: Date().addingTimeInterval(request.delay))
@@ -2127,7 +2182,7 @@ extension AlertManager {
             guard !entry.isDisabled, entry.alertType.enabled else { return nil }
             let snooze = getSnoozeParameters(alertKind: kind).getSnoozeValue()
             let until = snooze.isSnoozed ? snooze.remainingSeconds.map { now.timeIntervalSince1970 + Double($0) } : nil
-            return WatchAlarm(id: kind.rawValue, title: kind.alertTitle(), snoozedUntil: until)
+            return WatchAlarm(id: kind.rawValue, title: kind.shortTitle, snoozedUntil: until)
         }
     }
 

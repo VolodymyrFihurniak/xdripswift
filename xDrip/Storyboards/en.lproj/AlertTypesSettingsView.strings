@@ -2,9 +2,9 @@
 "alerttypesettingsview_screentitle" = "Edit Alarm Type";
 "alerttypesettingsview_name" = "Name";
 "alerttypesettingsview_vibrate" = "Vibrate";
-"alerttypesettingsview_snoozevianotification" = "Allow Snooze Via Notification";
-"alerttypesettingsview_defaultsnoozeperiod" = "Default Snooze Time";
-"alerttypesettingsview_overridemute" = "Override Mute";
+"alerttypesettingsview_snoozevianotification" = "Snooze from the notification";
+"alerttypesettingsview_defaultsnoozeperiod" = "Snooze for";
+"alerttypesettingsview_overridemute" = "Even when muted";
 "alerttypesettingsview_sound" = "Sound";
 "alerttypesettingsview_defaultiossound" = "iOS Sound";
 "alerttypesettingsview_givename" = "Alarm Name";
@@ -14,7 +14,7 @@
 "alerttypenamealreadyexistsmessages" = "An Alarm Type with this name already exists. Use a different name";
 "confirmdeletionalerttype" = "Delete Alarm Type: ";
 
-"alerttypesettingsview_repeatsound" = "Repeat Sound";
+"alerttypesettingsview_repeatsound" = "Repeat until you answer";
 "alerttypesettingsview_previewalert" = "Preview Alert";
 "alerttypesettingsview_ownsounds" = "Own sounds";
 "alerttypesettingsview_addsoundfromfile" = "Add from file";
@@ -22,3 +22,22 @@
 "alerttypesettingsview_deleteownsound" = "Delete %@?";
 "alerttypesettingsview_deleteownsoundmessage" = "Alarm types that use it play the xDrip sound.";
 "alerttypesettingsview_ownsoundimportfailed" = "This file cannot be used as an alarm sound.";
+"types.off" = "off";
+"types.silent" = "no sound";
+"types.vibrates" = "vibration";
+"types.repeats" = "repeats";
+"types.always" = "heard when muted";
+"types.muted" = "silent when muted";
+"types.unused" = "no alarm uses it";
+"types.usedBy" = "for: %@";
+"types.sounds" = "Sounds";
+"types.ownSoundCount" = "files: %d; the first 30 seconds are played";
+"types.add" = "New alarm type";
+"types.how" = "How it sounds";
+"types.delete" = "Delete the type";
+"types.cannotDelete" = "Only a type that no alarm uses can be deleted.";
+"types.overrideOn" = "the switch on the side does not silence it";
+"types.overrideOff" = "the switch on the side silences it";
+"types.listen" = "Hear how it sounds";
+"types.moreSounds" = "All sounds, %d more";
+"types.otherTime" = "other";

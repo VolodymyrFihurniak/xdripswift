@@ -135,21 +135,27 @@ final class TreatmentDictationTests: XCTestCase {
         XCTAssertEqual(parse("I had a big pizza 30").unrecognised, ["30"])
         XCTAssertEqual(parse("hello there"), TreatmentDictationResult(treatments: [], unrecognised: []))
 
-        let loose = parse("30 carbs 4")
-        XCTAssertEqual(loose.treatments.map(\.kind), [.carbs])
-        XCTAssertEqual(loose.unrecognised, ["4"])
-
         let second = parse("carbs 30 and 40")
         XCTAssertEqual(second.treatments.map(\.value), [30])
         XCTAssertEqual(second.unrecognised, ["40"])
     }
 
-    func testAKeywordBetweenTwoNumbersBelongsToTheNumberAfterIt() {
-        // "30 insulin 4" reads as 30 U of insulin, and the 4 is left over, so saving is refused.
-        let result = parse("30 insulin 4")
-        XCTAssertEqual(result.treatments.map(\.kind), [.insulin])
-        XCTAssertEqual(result.treatments.map(\.value), [30])
-        XCTAssertEqual(result.unrecognised, ["4"])
+    /// "30 insulin 4" was read as 30 U of insulin. Nothing says which of the two numbers the word belongs to.
+    func testAKeywordBetweenTwoNumbersIsNobodys() {
+        for (text, numbers) in [("30 insulin 4", ["30", "4"]), ("40 dose 6", ["40", "6"]), ("30 інсулін 4", ["30", "4"]),
+                                ("30 carbs 4", ["30", "4"]), ("30 carbs then 4", ["30", "4"]), ("30 carbs 4 insulin 8", ["30", "4", "8"]),
+                                ("insulin 4 carbs 30 insulin", ["4", "30"])] {
+            let result = parse(text)
+            XCTAssertEqual(result.treatments, [], text)
+            XCTAssertEqual(result.unrecognised, numbers, text)
+        }
+        // A unit, or a keyword on the other side of every number, settles it.
+        let unit = parse("45 dose 6 units")
+        XCTAssertEqual(unit.treatments.map(\.value), [6])
+        XCTAssertEqual(unit.unrecognised, ["45"])
+        XCTAssertEqual(parse("glucose 6.5 insulin 4 carbs 30").treatments.map(\.kind), [.glucose, .insulin, .carbs])
+        XCTAssertEqual(parse("6.5 sugar 4 insulin").treatments.map(\.value), [6.5, 4])
+        XCTAssertEqual(parse("carbs 45 bolus 4 insulin").unrecognised, [])
     }
 
     // MARK: notes
@@ -258,5 +264,154 @@ final class TreatmentDictationTests: XCTestCase {
         XCTAssertTrue(TreatmentDictationFormat.summary(mmol, isMgDl: true).contains("117"))
         let carbs = try XCTUnwrap(parse("30 g carbs").treatments.first)
         XCTAssertTrue(TreatmentDictationFormat.summary(carbs, isMgDl: true).contains("30"))
+    }
+
+    /// "bolus for 30 carbs" was read as 30 units of insulin and "at 8 insulin 4" as 8. A number that two words claim, or
+    /// a bare hour, is asked about.
+    func testANumberTwoWordsClaimIsNotADose() {
+        for text in ["bolus for 30 carbs", "insulin four and 30 carbs", "болюс на 30 вуглеводів"] {
+            let result = parse(text)
+            XCTAssertEqual(result.treatments, [], text)
+            XCTAssertEqual(result.unrecognised, ["30"], text)
+        }
+        for text in ["at 8 insulin 4", "о 8 інсулін 4"] {
+            let result = parse(text)
+            XCTAssertEqual(result.treatments.map(\.value), [4], text)
+            XCTAssertEqual(result.treatments.map(\.kind), [.insulin], text)
+            XCTAssertEqual(result.unrecognised, ["8"], text)
+        }
+        XCTAssertEqual(parse("insulin at 19").unrecognised, ["19"])
+    }
+
+    /// "for 30" after an insulin word is what the dose is for; two keywords in front of one number leave it open too.
+    func testADoseForSomethingIsAskedAbout() {
+        for (text, number) in [("bolus for 30", "30"), ("болюс на 4", "4"), ("інсулін на обід 4", "4"), ("insulin carbs 30", "30"),
+                               ("carbs 45 insulin", "45"), ("insulin four 30", "30"), ("four insulin 30", "30")] {
+            let result = parse(text)
+            XCTAssertEqual(result.treatments, [], text)
+            XCTAssertEqual(result.unrecognised, [number], text)
+        }
+        let both = parse("bolus for 30 carbs 4 units")
+        XCTAssertEqual(both.treatments.map(\.value), [4])
+        XCTAssertEqual(both.unrecognised, ["30"])
+
+        // A unit decides, and the name of a meal is not an amount of carbs.
+        assertSingle("болюс на 4 од", .insulin, 4)
+        assertSingle("інсулін 4 на обід", .insulin, 4)
+        assertSingle("insulin 4 with the meal", .insulin, 4)
+        let dinner = parse("вколола 4 на вечерю, обід 45")
+        XCTAssertEqual(dinner.treatments.map(\.kind), [.insulin, .carbs])
+        XCTAssertEqual(dinner.treatments.map(\.value), [4, 45])
+    }
+
+    // MARK: what has no amount
+
+    func testAnAmountSaidAsAWordIsTold() {
+        for (text, told) in [("30 grams carbs and four units insulin", ["four units insulin"]),
+                             ("30 г вуглеводів і Чотири одиниці інсуліну", ["Чотири одиниці інсуліну"]),
+                             ("30 carbs insulin four", ["insulin four"]), ("45 g carbs and insulin", ["insulin"]),
+                             ("carbs 30 two hours ago", ["two hours"]), ("4 units and six units insulin", ["six units insulin"])] {
+            let result = parse(text)
+            XCTAssertEqual(result.withoutAmount, told, text)
+            XCTAssertEqual(result.treatments.count, 1, text)
+            XCTAssertEqual(result.unrecognised, [], text)
+        }
+        for text in ["injected 4 units of insulin", "bolus insulin 4", "4 insulin one hour ago", "sugar 7.2 mmol/l", "hello there", "note: two units"] {
+            XCTAssertEqual(parse(text).withoutAmount, [], text)
+        }
+        XCTAssertNil(TreatmentDictationFormat.withoutAmount([]))
+        XCTAssertTrue(TreatmentDictationFormat.withoutAmount(["six units", "insulin"])?.hasSuffix("six units, insulin") ?? false)
+    }
+
+    func testTheSheetTellsWhatHasNoAmountOnceTheNumbersAreAnswered() {
+        var draft = TreatmentDictationDraft()
+        let text = "bolus for 30 carbs"
+        func told() -> [String] {
+            draft.withoutAmount(for: text, rows: draft.rows(for: text, now: now, calendar: utc), now: now, calendar: utc)
+        }
+        XCTAssertEqual(told(), [])
+        choose(&draft, .carbs, 30, number: 0, in: text)
+        XCTAssertEqual(told(), ["bolus"])
+        choose(&draft, .insulin, 30, number: 0, in: text)
+        XCTAssertEqual(told(), [])
+    }
+
+    func testTheInsulinIsNamedFirst() {
+        let entries = parse("45 g carbs, walk 20 minutes and 4.5 units insulin").treatments
+        let insulin = TreatmentDictationFormat.summary(entries[2], isMgDl: true)
+        let carbs = TreatmentDictationFormat.summary(entries[0], isMgDl: true)
+        XCTAssertEqual(TreatmentDictationFormat.doses(entries, isMgDl: true), insulin + ", " + carbs)
+        XCTAssertNil(TreatmentDictationFormat.doses([entries[1]], isMgDl: true))
+
+        // The question of the shortcut names everything, and the time only when it is not now.
+        let walk = TreatmentDictationFormat.summary(entries[1], isMgDl: true)
+        XCTAssertEqual(TreatmentDictationFormat.question(entries, isMgDl: true, now: now), [insulin, carbs, walk].joined(separator: ", "))
+        let earlier = parse("4 units insulin 2 hours ago").treatments
+        let time = TreatmentDictationFormat.timeText(now.addingTimeInterval(-7200), now: now)
+        XCTAssertEqual(TreatmentDictationFormat.question(earlier, isMgDl: true, now: now),
+                       TreatmentDictationFormat.summary(earlier[0], isMgDl: true) + ", " + time)
+    }
+
+    // MARK: the sheet
+
+    private func words(_ text: String) -> [[String]] {
+        let characters = Array(text)
+        return TreatmentDictationParser.read(text, now: now, calendar: utc).items.map { $0.words.map { String(characters[$0]) } }
+    }
+
+    func testTheWordsOfEveryAmountAreFound() {
+        XCTAssertEqual(words("45 г вуглеводів і 4,5 одиниці інсуліну о 19:10, цукор 7.4, 20"),
+                       [["45 г вуглеводів"], ["4,5 одиниці інсуліну"], ["цукор 7.4"], ["20"]])
+        XCTAssertEqual(words("30 g of carbs at 2 p.m. and Insulin 4"), [["30 g of carbs"], ["Insulin 4"]])
+        // A word in between that says nothing is not coloured.
+        XCTAssertEqual(words("ate pizza 30"), [["ate", "30"]])
+        XCTAssertEqual(words("note: tired"), [["note: tired"]])
+    }
+
+    private func states(_ draft: TreatmentDictationDraft, _ text: String) -> [TreatmentDictationDraft.State] {
+        draft.rows(for: text, now: now, calendar: utc).map(\.state)
+    }
+
+    private func treatment(_ kind: DictatedTreatment.Kind, _ value: Double) -> DictatedTreatment {
+        DictatedTreatment(kind: kind, value: value, date: now, glucoseUnit: nil, note: nil)
+    }
+
+    private func choose(_ draft: inout TreatmentDictationDraft, _ kind: DictatedTreatment.Kind?, _ value: Double, number: Int, in text: String) {
+        let item = draft.rows(for: text, now: now, calendar: utc)[number].item
+        draft.choose(kind.map { TreatmentDictationDraft.Entry(kind: $0, value: value, glucoseUnit: nil, date: nil) }, for: item, in: text)
+    }
+
+    func testAnUnclearNumberWaitsForTheAnswer() {
+        var draft = TreatmentDictationDraft()
+        let text = "45 g carbs, 20"
+        XCTAssertEqual(states(draft, text), [.entry(treatment(.carbs, 45)), .unclear])
+        choose(&draft, .exercise, 20, number: 1, in: text)
+        XCTAssertEqual(states(draft, text), [.entry(treatment(.carbs, 45)), .entry(treatment(.exercise, 20))])
+        choose(&draft, nil, 20, number: 1, in: text)
+        XCTAssertEqual(states(draft, text), [.entry(treatment(.carbs, 45)), .dropped])
+        draft.restoreDropped()
+        XCTAssertEqual(states(draft, text), [.entry(treatment(.carbs, 45)), .unclear])
+    }
+
+    func testAnAnswerNeverMovesToAnotherNumber() {
+        var draft = TreatmentDictationDraft()
+        choose(&draft, .insulin, 4, number: 0, in: "4")
+        XCTAssertEqual(states(draft, "4"), [.entry(treatment(.insulin, 4))])
+        // More words after it keep the answer.
+        XCTAssertEqual(states(draft, "4 and 30 carbs"), [.entry(treatment(.insulin, 4)), .entry(treatment(.carbs, 30))])
+        // A longer number, another number in front, or a unit that says something else: asked or read again.
+        XCTAssertEqual(states(draft, "45"), [.unclear])
+        XCTAssertEqual(states(draft, "30 4"), [.unclear, .unclear])
+        XCTAssertEqual(states(draft, "4 g"), [.entry(treatment(.carbs, 4))])
+        XCTAssertEqual(states(draft, "4 minutes ago"), [])
+    }
+
+    func testAChangedAmountKeepsTheTimeOfTheSentence() {
+        var draft = TreatmentDictationDraft()
+        let text = "carbs 30 at 11:00"
+        choose(&draft, .carbs, 35, number: 0, in: text)
+        let row = draft.rows(for: text, now: now, calendar: utc).first
+        XCTAssertEqual(row?.treatment?.value, 35)
+        XCTAssertEqual(row?.treatment?.date, now.addingTimeInterval(-3600))
     }
 }

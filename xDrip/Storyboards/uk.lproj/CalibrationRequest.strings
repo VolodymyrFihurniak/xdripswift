@@ -10,7 +10,7 @@
 "calibration_notification_body" = "Натисніть на сповіщення, щоб відкалібрувати";
 
 /// 
-"calibration_title" = "Calibration";
+"calibration_title" = "Калібрування";
 
 /// If user must calibrate, this is the title of the notification
 "calibration_notification_title" = "Калібрування";

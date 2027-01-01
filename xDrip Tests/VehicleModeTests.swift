@@ -270,6 +270,31 @@ final class VehicleModeTests: XCTestCase {
     }
 }
 
+/// The texts of the settings screen.
+final class VehicleModeFormatTests: XCTestCase {
+    func testTheRaisedLimitsAreWrittenOut() {
+        XCTAssertTrue(VehicleModeFormat.raisedLimits(limits: [54, 70], isMgDl: false).contains("3.0"))
+        XCTAssertTrue(VehicleModeFormat.raisedLimits(limits: [54, 70], isMgDl: false).contains("4.0"))
+        XCTAssertTrue(VehicleModeFormat.raisedLimits(limits: [54, 70], isMgDl: true).contains("72"))
+        XCTAssertTrue(VehicleModeFormat.raisedLimits(limits: [54, 70], isMgDl: true).contains("88"))
+    }
+
+    func testWithoutLimitsOnlyTheStepIsNamed() {
+        let text = VehicleModeFormat.raisedLimits(limits: [], isMgDl: true)
+        XCTAssertTrue(text.contains("18"))
+        XCTAssertFalse(text.contains(":"))
+    }
+
+    func testTheStartIsNamedOnlyWhileDriving() {
+        var snapshot = VehicleModeSnapshot()
+        XCTAssertNil(VehicleModeFormat.since(snapshot, time: { _ in "20:58" }))
+        snapshot.motionActive = true
+        XCTAssertNil(VehicleModeFormat.since(snapshot, time: { _ in "20:58" }))
+        snapshot.activeSince = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(VehicleModeFormat.since(snapshot, time: { _ in "20:58" })?.contains("20:58"), true)
+    }
+}
+
 /// Reading the value once when the phone connects to the car.
 final class VehicleModeCarAnnouncementTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)

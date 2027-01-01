@@ -6,6 +6,7 @@
 //  Copyright © 2026 Johan Degraeve. All rights reserved.
 //
 
+import CoreData
 import SwiftUI
 import UIKit
 
@@ -117,19 +118,24 @@ struct NovoPenAddView: View {
     }
 }
 
+/// The doses read from a pen in three groups: to add, to check and not to add. A tap moves a dose in or out of the selection, and
+/// nothing is saved before the button at the bottom.
 struct NovoPenImportScanView: View {
     private let review: NovoPenScanModel.Review
     private let onImport: (Set<String>) -> Bool
-    private let timestampSamples: [String]
     @Environment(\.dismiss) private var dismiss
     @State private var selectedIDs: Set<String>
     @State private var importFailed = false
+    @State private var confirmsNothing = false
 
     init(review: NovoPenScanModel.Review, onImport: @escaping (Set<String>) -> Bool) {
         self.review = review
         self.onImport = onImport
-        timestampSamples = TreatmentImportRow.timestampSamples(for: review.scannedAt)
         _selectedIDs = State(initialValue: Set(review.entries.filter(\.suggestedImport).map(\.id)))
+    }
+
+    private var total: String {
+        NovoPenFormatting.units(review.entries.filter { selectedIDs.contains($0.id) }.reduce(0) { $0 + $1.dose.units })
     }
 
     var body: some View {
@@ -139,59 +145,555 @@ struct NovoPenImportScanView: View {
                     Text(Texts_NovoPen.importFailed)
                         .foregroundStyle(ConstantsAppColors.urgent)
                 }
-                let calendar = Calendar.current
-                let days = Dictionary(grouping: review.entries) { calendar.startOfDay(for: $0.dose.date) }
-                ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                    Section {
-                        ForEach(days[day] ?? []) { entry in
-                            doseRow(entry)
-                        }
-                    } header: {
-                        Text(day.formatted(.dateTime.weekday(.wide).year().month(.twoDigits).day(.twoDigits)))
-                            .textCase(nil)
+
+                Section {
+                    // Two pens of one model differ only in this.
+                    HStack(spacing: 8) {
+                        if let colour = review.pen.colour { PenColourSwatch(colour: colour) }
+                        Text([review.pen.kind.title, review.pen.insulinName].compactMap { $0 }.joined(separator: ", "))
+                            .font(.headline)
                     }
+                    .accessibilityElement(children: .combine)
+                    .listRowSeparator(.hidden, edges: .bottom)
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(verbatim: "\(total) \(Texts_TreatmentsView.insulinUnit)")
+                            .font(.system(size: 34, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ThemeColor.insulinOnBoard)
+                            .minimumScaleFactor(0.7)
+                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(format: Texts_NovoPen.penImportDoses, selectedIDs.count.formatted()))
+                                .fontWeight(.semibold)
+                            Text(Texts_NovoPen.penImportWillAdd)
+                                .font(.footnote)
+                                .foregroundStyle(Color(.colorSecondary))
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                } footer: {
+                    if selectedIDs.count < review.entries.count { Text(Texts_NovoPen.penImportUnselectedHint) }
                 }
+
+                group(Texts_NovoPen.penImportAdd, review.entries.filter(\.suggestedImport))
+                group(Texts_NovoPen.penImportCheck, review.entries.filter(\.possibleDuplicate), footer: Texts_NovoPen.penImportCheckHint)
+                group(Texts_NovoPen.penImportSkip, review.entries.filter { !$0.suggestedImport && !$0.possibleDuplicate })
             }
-            .navigationTitle(review.pen.kind == .bolus ? Texts_NovoPen.importBolus : Texts_NovoPen.importBasal)
+            .navigationTitle(review.pen.model?.title ?? Texts_NovoPen.scanResultTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(Texts_Common.Cancel) { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(Texts_NovoPen.importAction) {
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    AddDeviceNextButton(title: String(format: Texts_NovoPen.penImportButton, total),
+                                        isEnabled: !selectedIDs.isEmpty && !importFailed) {
                         importFailed = !onImport(selectedIDs)
                     }
-                    .tint(ConstantsAppColors.toolbarAction)
-                    .disabled(importFailed)
+                    Button(Texts_NovoPen.penImportNothing) { confirmsNothing = true }
+                        .disabled(importFailed)
+                        .padding(.bottom, 10)
                 }
+                .frame(maxWidth: .infinity)
+                .background(.bar)
+            }
+            .confirmationDialog(Texts_NovoPen.penImportNothing, isPresented: $confirmsNothing, titleVisibility: .visible) {
+                Button(Texts_NovoPen.penImportNothing, role: .destructive) { importFailed = !onImport([]) }
+                Button(Texts_Common.Cancel, role: .cancel) {}
+            } message: {
+                Text(Texts_NovoPen.penImportNothingMessage)
             }
         }
     }
 
-    private func doseRow(_ entry: NovoPenDoseImporter.ReviewEntry) -> some View {
-        let isDose = selectedIDs.contains(entry.id)
-        return VStack(alignment: .leading, spacing: 2) {
-            TreatmentImportRow(
-                date: entry.dose.date,
-                timestampSamples: timestampSamples,
-                treatmentType: review.pen.kind.treatmentType,
-                value: entry.dose.units.formatted(),
-                unit: Texts_TreatmentsView.insulinUnit,
-                isSelected: isDose,
-                selectionLabel: review.pen.kind.title,
-                selectionValue: isDose ? Texts_Common.yes : (entry.possibleDuplicate ? Texts_NovoPen.possibleDuplicate : Texts_NovoPen.purgeShot)
-            ) {
-                if isDose {
-                    selectedIDs.remove(entry.id)
-                } else {
-                    selectedIDs.insert(entry.id)
-                }
-            }
-            if entry.possibleDuplicate {
-                Text(Texts_NovoPen.possibleDuplicate).font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder private func group(_ title: String, _ entries: [NovoPenDoseImporter.ReviewEntry], footer: String? = nil) -> some View {
+        if !entries.isEmpty {
+            Section {
+                ForEach(entries) { doseRow($0) }
+            } header: {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color(.colorPrimary))
+                    .textCase(nil)
+            } footer: {
+                if let footer { Text(footer) }
             }
         }
+    }
+
+    private func reason(_ entry: NovoPenDoseImporter.ReviewEntry) -> String? {
+        if entry.possibleDuplicate { return Texts_NovoPen.penImportDuplicate }
+        if !entry.suggestedImport { return Texts_NovoPen.penImportPurge }
+        guard review.pen.kind == .bolus else { return nil }
+        guard let meal = NovoPenDoseImporter.Meal.nearest(to: entry.dose.date, in: review.meals) else { return Texts_NovoPen.penImportNoMeal }
+        return String(format: Texts_NovoPen.penImportMeal, meal.carbs.formatted(.number.precision(.fractionLength(0...1))),
+                      meal.date.formatted(date: .omitted, time: .shortened))
+    }
+
+    private func doseRow(_ entry: NovoPenDoseImporter.ReviewEntry) -> some View {
+        let isSelected = selectedIDs.contains(entry.id)
+        let time = NovoPenFormatting.time(entry.dose.date, now: review.scannedAt)
+        let amount = "\(NovoPenFormatting.units(entry.dose.units)) \(Texts_TreatmentsView.insulinUnit)"
+        let reason = reason(entry)
+        return Button {
+            if isSelected {
+                selectedIDs.remove(entry.id)
+            } else {
+                selectedIDs.insert(entry.id)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(time)
+                        .foregroundStyle(Color(.colorPrimary))
+                    if let reason {
+                        Text(reason)
+                            .font(.footnote)
+                            .foregroundStyle(entry.possibleDuplicate ? ConstantsAppColors.caution : Color(.colorSecondary))
+                    }
+                }
+                Spacer(minLength: 8)
+                Text(amount)
+                    .font(.body.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(isSelected ? ThemeColor.insulinOnBoard : Color(.colorSecondary))
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? Color(.systemBlue) : Color(.colorTertiary))
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([review.pen.kind.title, time, amount, reason].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(isSelected ? Texts_Common.yes : Texts_Common.no)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+enum NovoPenFormatting {
+    static func units(_ units: Double) -> String {
+        units.formatted(.number.precision(.fractionLength(0...2)))
+    }
+
+    /// The time alone for a moment of today, else with the day.
+    static func time(_ date: Date, now: Date = Date()) -> String {
+        if Calendar.current.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - Pens and meters
+
+/// The last dose of a pen and when the pen was last read.
+struct NovoPenActivity: Equatable {
+    struct Dose: Equatable {
+        let units: Double
+        let date: Date
+    }
+
+    var lastDose: Dose?
+    var lastRead: Date?
+
+    enum BasalNote: Equatable { case notReadToday, noDoseToday }
+
+    /// What is missing today from a basal pen. A bolus pen has no dose that is due every day.
+    func basalNote(kind: NovoPenPenKind, now: Date, calendar: Calendar = .current) -> BasalNote? {
+        guard kind == .basal, lastDose != nil || lastRead != nil else { return nil }
+        if let lastDose, calendar.isDate(lastDose.date, inSameDayAs: now) { return nil }
+        guard let lastRead, calendar.isDate(lastRead, inSameDayAs: now) else { return .notReadToday }
+        return .noDoseToday
+    }
+
+    static func load(serials: [String], coreDataManager: CoreDataManager) async -> [String: NovoPenActivity] {
+        let history = NovoPenScanHistory()
+        let context = coreDataManager.privateManagedObjectContext
+        var activities = await context.perform { () -> [String: NovoPenActivity] in
+            var found = [String: NovoPenActivity]()
+            for serial in serials {
+                let request: NSFetchRequest<TreatmentEntry> = TreatmentEntry.fetchRequest()
+                request.predicate = NSPredicate(format: "treatmentdeleted == NO AND penDoseIdentifier BEGINSWITH %@",
+                                                NovoPenDoseRecord.identifierPrefix(serial: serial))
+                request.sortDescriptors = [NSSortDescriptor(key: #keyPath(TreatmentEntry.date), ascending: false)]
+                request.fetchLimit = 1
+                guard let entry = try? context.fetch(request).first else { continue }
+                // A dose that cannot be a basal treatment is kept as a note, with the amount only in the identifier.
+                let units = entry.treatmentType == .Note
+                    ? entry.penDoseIdentifier?.split(separator: ":").last.flatMap { Double($0) }
+                    : entry.value
+                found[serial] = NovoPenActivity(lastDose: units.map { Dose(units: $0, date: entry.date) })
+            }
+            return found
+        }
+        for serial in serials {
+            activities[serial, default: NovoPenActivity()].lastRead = history.scans(for: serial).first { $0.status == .completed }?.scannedAt
+        }
+        return activities
+    }
+}
+
+/// The last glucose value a meter brought.
+struct MeterLastValue: Equatable {
+    let mgDl: Double
+    let date: Date
+
+    /// - Parameter sources: the `enteredBy` texts of the meters.
+    static func load(sources: [String], coreDataManager: CoreDataManager) async -> [String: MeterLastValue] {
+        let context = coreDataManager.privateManagedObjectContext
+        return await context.perform {
+            var found = [String: MeterLastValue]()
+            for source in sources {
+                let request: NSFetchRequest<TreatmentEntry> = TreatmentEntry.fetchRequest()
+                // Ketone results and notes of the same meter are skipped below.
+                request.predicate = NSPredicate(format: "treatmentdeleted == NO AND enteredBy == %@", source)
+                request.sortDescriptors = [NSSortDescriptor(key: #keyPath(TreatmentEntry.date), ascending: false)]
+                request.fetchLimit = 50
+                if let entry = (try? context.fetch(request))?.first(where: { $0.treatmentType == .BgCheck && $0.value > 0 }) {
+                    found[source] = MeterLastValue(mgDl: entry.value, date: entry.date)
+                }
+            }
+            return found
+        }
+    }
+}
+
+/// Every pen with its last dose and every meter with its last value. The settings of a pen or a meter are one tap further.
+struct PensAndMetersView: View {
+    @ObservedObject var router: BluetoothPeripheralsRouter
+    @ObservedObject var devices: NovoPenDevicesModel
+    @ObservedObject var careSens: CareSensDual
+    let coreDataManager: CoreDataManager
+
+    @StateObject private var scan: NovoPenScanModel
+    @State private var scannedSerial: String?
+    @State private var activities = [String: NovoPenActivity]()
+    @State private var meterValues = [String: MeterLastValue]()
+    @State private var bluetoothMeter = GlucoseMeterStore.meter()
+    @State private var glucoMenMeters = GlucoMenStore.meters()
+    @State private var calibrationMode = MeterCalibrationStore.mode()
+    @State private var asksToCalibrate = false
+    @AppStorage(UserDefaults.Key.nightscoutTreatmentsUpdateCounter.rawValue) private var treatmentsCounter = 0
+
+    init(router: BluetoothPeripheralsRouter, devices: NovoPenDevicesModel, careSens: CareSensDual, coreDataManager: CoreDataManager) {
+        self.router = router
+        self.devices = devices
+        self.careSens = careSens
+        self.coreDataManager = coreDataManager
+        _scan = StateObject(wrappedValue: NovoPenScanModel(importer: NovoPenDoseImporter(coreDataManager: coreDataManager),
+                                                          read: { try await NovoPenScanModel.nfcRead(isKnown: $0) }))
+    }
+
+    /// Whether the Devices list has something to open here.
+    static func hasDevices(pens: [String: NovoPenRegistration], careSensIsRegistered: Bool) -> Bool {
+        (NovoPenDevicesModel.canScan && !pens.isEmpty) || careSensIsRegistered || GlucoseMeterStore.meter() != nil || !GlucoMenStore.meters().isEmpty
+    }
+
+    private var serials: [String] { NovoPenDevicesModel.canScan ? devices.pens.keys.sorted() : [] }
+
+    var body: some View {
+        List {
+            ForEach(serials, id: \.self) { serial in
+                if let pen = devices.pens[serial] {
+                    Section {
+                        TimelineView(.periodic(from: .now, by: 60)) { context in
+                            penCard(serial: serial, pen: pen, now: context.date)
+                        }
+                    }
+                }
+            }
+
+            metersSection
+
+            if UserDefaults.standard.settingsRelevance.showsMeterCalibration(isSetUp: calibrationMode != .off) {
+                calibrationSection
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(ConstantsUI.listBackGroundColor)
+        .navigationTitle(Texts_NovoPen.pensAndMeters)
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(action: router.showAddPeripheralCategories) {
+                    Image(systemName: "plus")
+                }
+                .tint(ConstantsAppColors.toolbarAction)
+                .accessibilityLabel(Texts_BluetoothPeripheralsView.addDeviceTitle)
+            }
+        }
+        .disabled(scan.isScanning)
+        .navigationBarBackButtonHidden(scan.isScanning)
+        .onAppear {
+            bluetoothMeter = GlucoseMeterStore.meter()
+            glucoMenMeters = GlucoMenStore.meters()
+            calibrationMode = MeterCalibrationStore.mode()
+        }
+        .task(id: [String(treatmentsCounter), bluetoothMeter?.name ?? ""] + serials) { await loadLastValues() }
+        .onChange(of: scan.isScanning) { isScanning in
+            // A pen without new doses changes only the time it was read.
+            if !isScanning { Task { await loadLastValues() } }
+        }
+        .sheet(item: $scan.review, onDismiss: { Task { await loadLastValues() } }) { review in
+            NovoPenImportScanView(review: review) { scan.confirmReview(importing: $0) }
+        }
+        .modifier(NovoPenResultAlert(scan: scan))
+    }
+
+    private func loadLastValues() async {
+        activities = await NovoPenActivity.load(serials: serials, coreDataManager: coreDataManager)
+        meterValues = await MeterLastValue.load(sources: [CareSensDual.name, bluetoothMeter?.name].compactMap { $0 }, coreDataManager: coreDataManager)
+    }
+
+    // MARK: Pens
+
+    private func penCard(serial: String, pen: NovoPenRegistration, now: Date) -> some View {
+        let activity = activities[serial] ?? NovoPenActivity()
+        let isReading = scan.isScanning && scannedSerial == serial
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                router.path.append(BluetoothPeripheralsRoute(.novoPen(serial)))
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(pen.model?.title ?? Texts_NovoPen.scanResultTitle)
+                                .font(.headline)
+                                .foregroundStyle(Color(.colorPrimary))
+                            Text([pen.insulinName, pen.kind.title].compactMap { $0 }.joined(separator: ", "))
+                                .font(.subheadline)
+                                .foregroundStyle(Color(.colorSecondary))
+                        }
+                        Spacer(minLength: 8)
+                        if let colour = pen.colour { PenDrawing(colour: colour.swatch) }
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color(.colorTertiary))
+                            .accessibilityHidden(true)
+                    }
+                    lastDose(activity, kind: pen.kind, now: now)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+
+            Button {
+                scannedSerial = serial
+                Task { await scan.scan(serial: serial) }
+            } label: {
+                HStack(spacing: 8) {
+                    if isReading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "wave.3.right")
+                            .accessibilityHidden(true)
+                    }
+                    Text(Texts_NovoPen.pensMetersReadPen)
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+        }
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder private func lastDose(_ activity: NovoPenActivity, kind: NovoPenPenKind, now: Date) -> some View {
+        let note: String? = switch activity.basalNote(kind: kind, now: now) {
+        case .notReadToday: Texts_NovoPen.pensMetersNotReadToday
+        case .noDoseToday: Texts_NovoPen.pensMetersNoDoseToday
+        case nil: nil
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            if let dose = activity.lastDose {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: "\(NovoPenFormatting.units(dose.units)) \(Texts_TreatmentsView.insulinUnit)")
+                        .font(.system(.title, design: .rounded, weight: .semibold))
+                        .foregroundStyle(ThemeColor.insulinOnBoard)
+                    Text(String(format: Texts_NovoPen.pensMetersLastDose, NovoPenFormatting.time(dose.date, now: now)))
+                        .font(.subheadline)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
+            }
+            let read = activity.lastRead.map { String(format: Texts_NovoPen.pensMetersReadAt, NovoPenFormatting.time($0, now: now)) }
+                ?? (activity.lastDose == nil ? Texts_NovoPen.pensMetersNotReadYet : nil)
+            if let read {
+                Text(read)
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorSecondary))
+            }
+            if let note {
+                Text(note)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(ConstantsAppColors.caution)
+            }
+        }
+    }
+
+    // MARK: Meters
+
+    private var metersSection: some View {
+        Section {
+            Button {
+                router.path.append(BluetoothPeripheralsRoute(careSens.isRegistered ? .careSens : .addCareSens))
+            } label: {
+                HStack(spacing: 8) {
+                    meterRow(title: CareSensDual.name, subtitle: careSensText, value: careSens.isRegistered ? meterValues[CareSensDual.name] : nil,
+                             icon: Image(decorative: "glucose-meter"), color: Color(.systemRed))
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color(.colorTertiary))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink {
+                GlucoseMeterSettingsView()
+            } label: {
+                meterRow(title: bluetoothMeter?.name ?? Texts_NovoPen.pensMetersBluetooth, subtitle: bluetoothText,
+                         value: bluetoothMeter.flatMap { meterValues[$0.name] }, icon: Image(systemName: "drop.fill"), color: Color(.systemBlue))
+            }
+
+            if NovoPenDevicesModel.canScan || !glucoMenMeters.isEmpty {
+                NavigationLink {
+                    GlucoMenSettingsView()
+                } label: {
+                    meterRow(title: "GlucoMen", subtitle: glucoMenText, value: nil, icon: Image(systemName: "wave.3.right"), color: Color(.systemIndigo))
+                }
+            }
+        } header: {
+            header(Texts_NovoPen.pensMetersMeters)
+        }
+    }
+
+    private var careSensText: String {
+        guard careSens.isRegistered else { return Texts_NovoPen.pensMetersNotAdded }
+        if careSens.review != nil { return Texts_CareSens.reviewRequired }
+        if case let .failed(message) = careSens.status { return message }
+        guard let lastSync = careSens.lastSync else { return Texts_CareSens.noLastSync }
+        return String(format: Texts_CareSens.lastSyncSubtitle, NovoPenFormatting.time(lastSync))
+    }
+
+    private var bluetoothText: String {
+        guard let bluetoothMeter else { return Texts_NovoPen.pensMetersBluetoothHint }
+        return bluetoothMeter.lastSync.map { String(format: Texts_CareSens.lastSyncSubtitle, NovoPenFormatting.time($0)) } ?? Texts_CareSens.noLastSync
+    }
+
+    private var glucoMenText: String {
+        glucoMenMeters.map(\.lastScan).max().map { String(format: Texts_CareSens.lastSyncSubtitle, NovoPenFormatting.time($0)) }
+            ?? Texts_NovoPen.pensMetersGlucoMenHint
+    }
+
+    private func meterRow(title: String, subtitle: String, value: MeterLastValue?, icon: Image, color: Color) -> some View {
+        HStack(spacing: 12) {
+            icon
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(color)
+                .frame(width: 34, height: 34)
+                .background(color.opacity(0.18), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .foregroundStyle(ConstantsAppColors.rowTitleText)
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(ConstantsAppColors.rowDetailText)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            if let value {
+                let isMgDl = UserDefaults.standard.bloodGlucoseUnitIsMgDl
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(value.mgDl.mgDlToMmolAndToString(mgDl: isMgDl))
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(GlucoseRangePalette.current().rangeColor(mgDl: value.mgDl))
+                        Text(isMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
+                            .font(.caption)
+                            .foregroundStyle(Color(.colorSecondary))
+                    }
+                    Text(NovoPenFormatting.time(value.date))
+                        .font(.caption)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var calibrationSection: some View {
+        let explanation = switch calibrationMode {
+        case .off: Texts_NovoPen.pensMetersUseRecordHint
+        case .ask: Texts_NovoPen.pensMetersUseAskHint
+        case .automatic: Texts_NovoPen.pensMetersUseCalibrateHint
+        }
+        return Section {
+            Picker(Texts_NovoPen.pensMetersUse, selection: Binding(
+                get: { calibrationMode },
+                set: {
+                    calibrationMode = $0
+                    // The choice is kept only after the question.
+                    if $0 == .automatic, MeterCalibrationStore.mode() != .automatic {
+                        asksToCalibrate = true
+                    } else {
+                        MeterCalibrationStore.setMode($0)
+                    }
+                }
+            )) {
+                Text(Texts_NovoPen.pensMetersUseRecord).tag(MeterCalibrationMode.off)
+                Text(Texts_NovoPen.pensMetersUseAsk).tag(MeterCalibrationMode.ask)
+                Text(Texts_NovoPen.pensMetersUseCalibrate).tag(MeterCalibrationMode.automatic)
+            }
+            .pickerStyle(.segmented)
+            .alert(Texts_NovoPen.pensMetersUseCalibrateQuestion, isPresented: $asksToCalibrate) {
+                Button(Texts_NovoPen.pensMetersUseCalibrate) { MeterCalibrationStore.setMode(.automatic) }
+                Button(Texts_Common.Cancel, role: .cancel) { calibrationMode = MeterCalibrationStore.mode() }
+            } message: {
+                Text(Texts_NovoPen.pensMetersUseCalibrateHint)
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        } header: {
+            header(Texts_NovoPen.pensMetersUse)
+        } footer: {
+            Text(explanation + "\n" + Texts_NovoPen.pensMetersUseScope)
+        }
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(.colorPrimary))
+            .textCase(nil)
+    }
+}
+
+/// A pen of this color, drawn so that two pens are told apart at a glance.
+private struct PenDrawing: View {
+    let colour: Color
+
+    var body: some View {
+        HStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: 2).fill(colour.opacity(0.7)).frame(width: 7, height: 9)
+            Capsule().fill(colour).frame(width: 66, height: 14)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2).fill(.black.opacity(0.35)).frame(width: 15, height: 7).padding(.leading, 18)
+                }
+            RoundedRectangle(cornerRadius: 2).fill(Color(.systemGray)).frame(width: 15, height: 8)
+            Rectangle().fill(Color(.systemGray)).frame(width: 9, height: 1.5)
+        }
+        .accessibilityHidden(true)
     }
 }
 

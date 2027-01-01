@@ -4,10 +4,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////
 
 /// New button text.
-"treatments_new_button" = "New";
+"treatments_new_button" = "Новий";
 
 /// New entry view title.
-"treatments_new_entry" = "New Treatment";
+"treatments_new_entry" = "Новий запис";
 
 /// Exercise unit.
 "treatments_exercise_unit" = "хв";
@@ -16,16 +16,16 @@
 "treatments_insulin" = "Болюс";
 
 /// 
-"treatments_sync_complete" = "Synchronization complete.";
+"treatments_sync_complete" = "Синхронізацію завершено.";
 
 /// 
-"treatments_carbs_with_unit" = "Carbs (g)";
+"treatments_carbs_with_unit" = "Вуглеводи (г)";
 
 /// Insulin unit.
 "treatments_insulin_unit" = "ОД";
 
 /// 
-"treatments_success" = "Success";
+"treatments_success" = "Готово";
 
 /// Carbs unit.
 "treatments_carbs_unit" = "г";
@@ -34,10 +34,10 @@
 "treatments_carbs" = "Вуглеводи";
 
 /// 
-"treatments_exercise_with_unit" = "Exercise (min)";
+"treatments_exercise_with_unit" = "Навантаження (хв)";
 
 /// 
-"treatments_insulin_with_unit" = "Insulin (U)";
+"treatments_insulin_with_unit" = "Інсулін (ОД)";
 
 /// Exercise.
 "treatments_exercise" = "Фізичне навантаження";
@@ -189,3 +189,70 @@
 "novopen_purgeLimit" = "Межа прокачування";
 "novopen_purgeLimitExplanation" = "Доза, що не перевищує цю межу, вважається прокачуванням, якщо протягом 10 секунд за нею йде інша доза.";
 "treatments_ketones" = "Кетони";
+"treatments_showInList" = "Показувати в загальному списку";
+"treatments_smallBoluses" = "Мікроболюси";
+"treatments_pumpBasal" = "Базал помпи";
+"treatments_basalTotal" = "Базал";
+"treatments_bolusAmount" = "болюс %1$@ %2$@";
+"treatments_basalAmount" = "базал %1$@ %2$@";
+"treatments_hiddenAmount" = "приховано: %@";
+"treatments_filterAll" = "Усе";
+"treatments_filterInsulin" = "Інсулін";
+"treatments_filterMeasurements" = "Виміри";
+"treatments_fingerstick" = "Глюкометр";
+"treatments_hiddenByFilters" = "Приховано в меню «…»: %d";
+
+/* The entry panel over Home. */
+"treatments_entryNow" = "Зараз";
+"treatments_entryMinutesAgo" = "%d хв тому";
+"treatments_entryOtherTime" = "Інший час";
+"treatments_entryMore" = "Ще";
+"treatments_entryLess" = "Назад до короткої панелі";
+"treatments_entryHideKeyboard" = "Сховати клавіатуру";
+"treatments_entryFood" = "Їжа";
+"treatments_entryPhoto" = "Фото";
+"treatments_entrySaveBolus" = "Зберегти болюс %@";
+"treatments_entrySaveBasal" = "Зберегти базальний %@";
+"treatments_entrySaveCarbs" = "Зберегти %@ вуглеводів";
+"treatments_entrySaveCarbsAndBolus" = "Зберегти %@ і болюс %@";
+"treatments_entrySaveBgCheck" = "Зберегти вимір %@";
+"treatments_entrySaveExercise" = "Зберегти навантаження %@";
+"treatments_entrySaveKetones" = "Зберегти кетони %@";
+"treatments_entrySaveNote" = "Зберегти нотатку";
+"treatments_entryLastFormat" = "останній запис: %1$@, %2$@";
+"treatments_entryAllTypes" = "Усі типи запису";
+"pensMeters_title" = "Ручки й глюкометри";
+"pensMeters_readPen" = "Зчитати ручку";
+"pensMeters_lastDose" = "остання доза, %@";
+"pensMeters_readAt" = "зчитано %@";
+"pensMeters_notReadYet" = "ще не зчитано";
+"pensMeters_notReadToday" = "сьогодні ще не зчитано";
+"pensMeters_noDoseToday" = "сьогодні дози немає";
+"pensMeters_meters" = "Глюкометри";
+"pensMeters_bluetooth" = "Bluetooth-глюкометр";
+"pensMeters_bluetoothHint" = "Contour, OneTouch Verio, Satellite та інші";
+"pensMeters_glucoMenHint" = "Глюкоза й кетони, через NFC";
+"pensMeters_notAdded" = "Не додано";
+"pensMeters_use" = "Що робити з вимірюванням";
+"pensMeters_useRecord" = "Лише записати";
+"pensMeters_useAsk" = "Питати";
+"pensMeters_useCalibrate" = "Калібрувати";
+"pensMeters_useRecordHint" = "Число потрапляє в журнал, сенсор не змінюється.";
+"pensMeters_useAskHint" = "Число, зчитане за 20 хвилин після вимірювання, відкриває калібрування з уже вписаним значенням.";
+"pensMeters_useCalibrateHint" = "Свіже число саме калібрує сенсор, коли глюкоза рівна, а сенсор не шумить.";
+"pensMeters_useScope" = "Це стосується Bluetooth-глюкометра. Числа з CareSens Dual і GlucoMen лише записуються.";
+"penImport_doses" = "Доз: %@";
+"penImport_willAdd" = "буде додано в «Лікування»";
+"penImport_add" = "Додати";
+"penImport_check" = "Перевірте";
+"penImport_checkHint" = "Позначте, якщо це інша доза.";
+"penImport_skip" = "Не додавати";
+"penImport_duplicate" = "схоже на дозу, яка вже записана";
+"penImport_purge" = "випускання повітря перед уколом";
+"penImport_meal" = "поруч їжа, %1$@ г о %2$@";
+"penImport_noMeal" = "без їжі поруч";
+"penImport_button" = "Додати %@ ОД";
+"penImport_nothing" = "Не додавати нічого";
+"penImport_nothingMessage" = "Ці дози більше не пропонуватимуться. Щоб вирішити пізніше, закрийте сторінку кнопкою «Скасувати».";
+"penImport_unselectedHint" = "Дози без позначки більше не пропонуватимуться. Щоб вирішити пізніше, закрийте сторінку кнопкою «Скасувати».";
+"pensMeters_useCalibrateQuestion" = "Калібрувати без запитання?";

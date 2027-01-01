@@ -24,10 +24,6 @@ struct BgAdjustmentsView: View {
         case offsetValue
     }
 
-    private enum AdjustmentSection {
-        case offsetAndCurve, previous, latest
-    }
-
     private enum AdjustmentMode: CaseIterable {
         case off, offset, curve, both
 
@@ -43,26 +39,21 @@ struct BgAdjustmentsView: View {
         var includesOffset: Bool { self == .offset || self == .both }
         var includesCurve: Bool { self == .curve || self == .both }
 
-        var title: String {
-            switch self {
-            case .off: return Texts_HomeView.postProcessingLatestReadingOff
-            case .offset: return Texts_HomeView.postProcessingOffset
-            case .curve: return Texts_HomeView.postProcessingCurve
-            case .both: return Texts_HomeView.postProcessingBoth
-            }
-        }
     }
 
     private enum AdjustmentAlert: Identifiable {
         case adjustment(AdjustmentMode)
         case latestReadingSmoothing(LatestReadingSmoothing.Mode)
         case invalidAdjustment
+        /// What a part of the screen does, behind its question mark.
+        case explanation(title: String, text: String)
 
         var id: Int {
             switch self {
             case .adjustment: return 0
             case .latestReadingSmoothing: return 1
             case .invalidAdjustment: return 2
+            case .explanation: return 3
             }
         }
     }
@@ -107,7 +98,6 @@ struct BgAdjustmentsView: View {
     @State private var acknowledgedWarnings = [TroubleshootingPostProcessingWarning]()
     @State private var enableSmoothing = UserDefaults.standard.enableSmoothing
     @State private var latestReadingSmoothingMode = UserDefaults.standard.latestReadingSmoothingMode
-    @State private var expandedSection: AdjustmentSection?
     @State private var isBGAdjustmentEditingLocked = false
     @State private var useFiveMinuteReadings = UserDefaults.standard.useFiveMinuteReadings
     @State private var openingReferenceGlucoseValue: Double?
@@ -127,7 +117,6 @@ struct BgAdjustmentsView: View {
     @State private var showingBasicAdjustmentInputSheet = false
     @State private var viewStateWasLoaded = false
     @State private var offsetAdjustmentInputType: OffsetAdjustmentInputType = .offsetValue
-    private let chartContextSeparator = ", "
     /// refresh the chart while the view stays open so the time axis and points
     /// continue to reflect newly arrived readings
     private let chartRefreshTimer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
@@ -167,8 +156,11 @@ struct BgAdjustmentsView: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button(Texts_Common.Cancel, action: cancelEditing)
+                    Button(action: cancelEditing) {
+                        Image(systemName: "xmark")
+                    }
                     .foregroundStyle(Color.primary)
+                    .accessibilityLabel(Texts_Common.Cancel)
                     .confirmationDialog(Texts_Common.unsavedChanges, isPresented: $showingDiscardConfirmation, titleVisibility: .visible) {
                         Button(Texts_Common.discardChanges, role: .destructive) { presentationMode.wrappedValue.dismiss() }
                         Button(Texts_Common.Cancel, role: .cancel) {}
@@ -193,7 +185,9 @@ struct BgAdjustmentsView: View {
                         Button(Texts_HomeView.postProcessingApply) {
                             beginApply()
                         }
-                        .tint(ConstantsAppColors.toolbarAction)
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .tint(ConstantsAppColors.accent)
                         .disabled(!canApplyChanges())
                     }
                 }
@@ -210,6 +204,9 @@ struct BgAdjustmentsView: View {
                 })
             }
             .alert(item: $adjustmentAlert) { alert in
+                if case let .explanation(title, text) = alert {
+                    return Alert(title: Text(title), message: Text(text), dismissButton: .default(Text(Texts_Common.Ok)))
+                }
                 if case .invalidAdjustment = alert {
                     return Alert(title: Text(Texts_Common.warning), message: Text(Texts_HomeView.postProcessingInvalidAdjustment), dismissButton: .default(Text(Texts_Common.Ok)))
                 }
@@ -297,16 +294,22 @@ struct BgAdjustmentsView: View {
                 .padding(.vertical, 6)
                 .listRowBackground(Color(red: 0.59, green: 0.12, blue: 0.16))
             } else {
-                Section {
-                    VStack(alignment: .leading) { offsetAndCurveSection() }
-                        .listRowSeparator(.visible, edges: .bottom)
-                    VStack(alignment: .leading) { smoothingSection() }
-                        .listRowSeparator(.visible, edges: .bottom)
-                    VStack(alignment: .leading) { latestReadingSmoothingSection() }
+                if shouldAllowAdjustmentForCurrentSource() {
+                    offsetSection()
+                    curveSection()
+                } else {
+                    Section(header: Text(Texts_HomeView.postProcessingOffsetAndCurve)) {
+                        Label(bgPostProcessingManager.bgAdjustmentDisabledMessageForCurrentSource() ?? Texts_HomeView.postProcessingAdjustmentUnavailableNativeCalibration, systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                    }
                 }
+                smoothingSection()
+                latestReadingSmoothingSection()
                 readingFrequencySection()
             }
         }
+        .listSectionSpacing(.compact)
         .modifier(AdjustmentListTopMargin())
     }
 
@@ -339,8 +342,7 @@ struct BgAdjustmentsView: View {
         let chartBackgroundColor = Color(.secondarySystemGroupedBackground)
 
         VStack(alignment: .leading, spacing: 2) {
-            chartContextView()
-                .font(.subheadline)
+            readingHeader
 
             GlucoseChartView(glucoseChartType: .siriGlucoseIntent, bgReadingValues: previewBgReadingValues(), bgReadingDates: previewBgReadingDates(), additionalBgReadingDataSets: chartDataSets(), isMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl, urgentLowLimitInMgDl: UserDefaults.standard.urgentLowMarkValue, lowLimitInMgDl: UserDefaults.standard.lowMarkValue, highLimitInMgDl: UserDefaults.standard.highMarkValue, urgentHighLimitInMgDl: UserDefaults.standard.urgentHighMarkValue, liveActivityType: nil, hoursToShowScalingHours: chartHoursToShow, glucoseCircleDiameterScalingHours: chartHoursToShow, overrideChartHeight: 120, overrideChartWidth: nil, highContrast: nil)
                 .dynamicTypeSize(...DynamicTypeSize.large)
@@ -354,14 +356,15 @@ struct BgAdjustmentsView: View {
                         .pickerStyle(.menu)
                 }
             } else {
-                HStack {
-                    Text(Texts_HomeView.postProcessingPreviewHours)
-                        .foregroundStyle(Color.secondary)
-                        .font(.subheadline)
-                    Spacer()
+                HStack(spacing: 12) {
+                    if changesReadings {
+                        legend(AdjustmentTexts.text("before", "before"), dash: [3, 3], color: Color.secondary)
+                        legend(AdjustmentTexts.text("after", "after"), dash: [], color: ConstantsGlucoseChart.glucoseInRangeColor)
+                    }
+                    Spacer(minLength: 0)
                     previewHoursPicker
                         .pickerStyle(.segmented)
-                        .frame(maxWidth: 240)
+                        .frame(maxWidth: 220)
                 }
             }
         }
@@ -372,10 +375,93 @@ struct BgAdjustmentsView: View {
         .padding(.horizontal)
     }
 
+    /// Whether anything on this screen changes the readings, so that the chart has a before and an after.
+    private var changesReadings: Bool {
+        effectiveEnableAnyAdjustment() || enableSmoothing || latestReadingSmoothingMode.isEnabled || effectiveUseFiveMinuteReadings()
+    }
+
+    /// The latest reading as the sensor gave it and as xDrip will show it.
+    private var latestReadingPreview: (source: Double, final: Double, date: Date)? {
+        guard let latest = livePreviewReadingIndexes(previewReadingIndexes(dates: bgReadings.map(\.timeStamp))).last else { return nil }
+        let source = bgReadings[latest].calculatedValue
+        return (source, previewAllFinalBgReadingValues.indices.contains(latest) ? previewAllFinalBgReadingValues[latest] : source, bgReadings[latest].timeStamp)
+    }
+
+    @ViewBuilder private var readingHeader: some View {
+        if let latest = latestReadingPreview {
+            let source = displayBgValueString(for: latest.source), final = displayBgValueString(for: latest.final)
+            // Two readings of a five-minute sensor and a little.
+            let isOld = Date().timeIntervalSince(latest.date) > 11 * 60
+            HStack(alignment: .bottom, spacing: 14) {
+                readingNumber(AdjustmentTexts.text("beforeAdjustment", "before adjustment"), source, color: .secondary)
+                Image(systemName: "arrow.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.secondary)
+                    .padding(.bottom, 9)
+                readingNumber(AdjustmentTexts.text("xdripShows", "xDrip will show"), final, color: isOld ? .secondary : glucoseTextColor(for: latest.final))
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(UserDefaults.standard.bloodGlucoseUnitIsMgDl ? Texts_Common.mgdl : Texts_Common.mmol)
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                    Text(source == final ? "±0" : displayAdjustmentValueString(for: latest.final - latest.source, includeUnit: false))
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                }
+                .padding(.bottom, 4)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .accessibilityElement(children: .combine)
+            if isOld {
+                // An offset set from a meter now would be taken from this old reading.
+                Label(String(format: AdjustmentTexts.text("oldReading", "This is the reading of %@, not glucose now."),
+                             latest.date.formatted(date: Calendar.current.isDateInToday(latest.date) ? .omitted : .abbreviated, time: .shortened)),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(warningColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            Text(Texts_HomeView.postProcessingNoCurrentValues)
+                .font(.subheadline)
+                .foregroundStyle(Color.secondary)
+        }
+    }
+
+    private func readingNumber(_ title: String, _ value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(Color.secondary)
+            Text(value)
+                .font(.system(.largeTitle, design: .rounded).weight(.semibold).monospacedDigit())
+                .foregroundStyle(color)
+        }
+    }
+
+    private func legend(_ title: String, dash: [CGFloat], color: Color) -> some View {
+        HStack(spacing: 5) {
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: 4))
+                path.addLine(to: CGPoint(x: 20, y: 4))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 2, dash: dash))
+            .frame(width: 20, height: 8)
+            .accessibilityHidden(true)
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(Color.secondary)
+                .fixedSize()
+        }
+    }
+
     private var previewHoursPicker: some View {
         Picker(Texts_HomeView.postProcessingPreviewHours, selection: $chartHoursToShow) {
             ForEach(ConstantsBgAdjustment.previewChartHoursToShowOptions, id: \.self) { hours in
-                Text("\(hours)h").tag(Double(hours))
+                // The unit once is enough: 3 h, 6, 12, 24.
+                Text(hours == ConstantsBgAdjustment.previewChartHoursToShowOptions.first ? ExperimentalSettingsViewModel.hoursText(hours * 60) : String(hours))
+                    .accessibilityLabel(ExperimentalSettingsViewModel.hoursText(hours * 60))
+                    .tag(Double(hours))
             }
         }
     }
@@ -391,55 +477,6 @@ struct BgAdjustmentsView: View {
 
     private var adjustmentMode: AdjustmentMode {
         AdjustmentMode(offset: effectiveEnableAdjustment(), curve: effectiveEnableCurveAdjustment())
-    }
-
-    private var adjustmentSummary: String {
-        guard shouldAllowAdjustmentForCurrentSource() else { return Texts_HomeView.postProcessingUnavailable }
-        switch adjustmentMode {
-        case .off: return AdjustmentMode.off.title
-        case .offset: return offsetSummary
-        case .curve: return curveSummary
-        case .both: return [offsetSummary, curveSummary].joined(separator: " · ")
-        }
-    }
-
-    private var offsetSummary: String {
-        "\(AdjustmentMode.offset.title) \(displayAdjustmentValueString(for: intercept.toDouble() ?? 0))"
-    }
-
-    private var curveSummary: String {
-        "\(AdjustmentMode.curve.title) \(displaySlopeString(for: slope.toDouble()))"
-    }
-
-    private func disclosureRow(_ section: AdjustmentSection, title: String, summary: String, enabled: Bool, available: Bool = true) -> some View {
-        let expanded = expandedSection == section
-        return Button {
-            expandedSection = expanded ? nil : section
-        } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 10) {
-                    Text(title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(available ? (enabled ? Color(.systemGreen) : Color.secondary) : Color(uiColor: .tertiaryLabel))
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.secondary)
-                }
-                if !expanded {
-                    Text(summary)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondary)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue([summary, expanded ? Texts_HomeView.postProcessingExpanded : Texts_HomeView.postProcessingCollapsed].joined(separator: ", "))
-        .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private func modeSelector<Mode: Hashable>(_ title: String, options: [Mode], off: Mode, selection: Mode, label: @escaping (Mode) -> String, onSelect: @escaping (Mode) -> Void) -> some View {
@@ -570,6 +607,8 @@ struct BgAdjustmentsView: View {
             confirm = { latestReadingSmoothingMode = mode }
         case .invalidAdjustment:
             return Alert(title: Text(Texts_Common.warning), message: Text(Texts_HomeView.postProcessingInvalidAdjustment))
+        case let .explanation(title, text):
+            return Alert(title: Text(title), message: Text(text))
         }
 
         let message = (warnings.map { $0.1 } + [Texts_HomeView.postProcessingWarningAgreement]).joined(separator: "\n\n")
@@ -599,31 +638,125 @@ struct BgAdjustmentsView: View {
         return ConstantsBgAdjustment.offsetNeedsWarning(offset) ? Texts_HomeView.postProcessingLargeOffsetWarning : nil
     }
 
-    @ViewBuilder private func offsetAndCurveSection() -> some View {
-        let title = Texts_HomeView.postProcessingOffsetAndCurve
-        disclosureRow(.offsetAndCurve, title: title, summary: adjustmentSummary, enabled: adjustmentMode != .off, available: shouldAllowAdjustmentForCurrentSource())
-        if expandedSection == .offsetAndCurve {
-            if shouldAllowAdjustmentForCurrentSource() {
-                modeSelector(title, options: AdjustmentMode.allCases, off: .off, selection: adjustmentMode, label: { $0.title }, onSelect: selectAdjustmentMode)
-                    .padding(.top, 4)
-                if effectiveEnableAdjustment() {
-                    offsetAdjustmentValueRow()
-                }
-                if effectiveEnableCurveAdjustment() {
-                    scaleAdjustmentControl()
-                }
-                if effectiveEnableAdjustment(), let warning = offsetWarningMessage(intercept.toDouble()) {
-                    adjustmentHint(warning, color: offsetIsValid() ? warningColor : Color(.systemRed))
-                } else if let hint = previewBgCheckHintText() {
-                    adjustmentHint(hint, color: .secondary)
-                }
-            } else {
-                Label(bgPostProcessingManager.bgAdjustmentDisabledMessageForCurrentSource() ?? Texts_HomeView.postProcessingAdjustmentUnavailableNativeCalibration, systemImage: "info.circle")
-                    .font(.footnote)
+    /// The name of a part of the screen with its question mark.
+    private func partTitle(_ title: String, explanation: String) -> some View {
+        HStack(spacing: 2) {
+            Text(title)
+                .font(.body.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Button {
+                adjustmentAlert = .explanation(title: title, text: explanation)
+            } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(.subheadline)
                     .foregroundStyle(Color.secondary)
-                    .padding(.top, 4)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Texts_HomeView.info)
+        }
+    }
+
+    /// Turning a part on asks for consent first, as choosing the mode did.
+    private func partToggle(_ title: String, explanation: String, isOn: Bool, mode: @escaping (Bool) -> AdjustmentMode) -> some View {
+        HStack {
+            partTitle(title, explanation: explanation)
+            Spacer(minLength: 8)
+            Toggle(title, isOn: Binding(get: { isOn }, set: { selectAdjustmentMode(mode($0)) }))
+                .labelsHidden()
+                .tint(ConstantsAppColors.normal)
+        }
+    }
+
+    @ViewBuilder private func offsetSection() -> some View {
+        let isOn = effectiveEnableAdjustment()
+        Section {
+            partToggle(Texts_HomeView.postProcessingOffset, explanation: AdjustmentTexts.text("offsetExplanation", "Adds the same amount to every reading, or takes it away. Use it when the sensor differs from a fingerstick by about the same amount each time, and measure while glucose is steady."), isOn: isOn) { on in
+                AdjustmentMode(offset: on, curve: effectiveEnableCurveAdjustment())
+            }
+            .listRowSeparator(.hidden)
+            if isOn {
+                offsetNumber
+                    .listRowSeparator(.hidden)
+                HStack {
+                    Text(AdjustmentTexts.text("fromMeter", "Or enter what the meter shows"))
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                    Spacer(minLength: 8)
+                    offsetReferenceButton
+                }
+            }
+        } footer: {
+            if isOn, offsetWarningMessage(intercept.toDouble()) == nil, !effectiveEnableCurveAdjustment(), let hint = previewBgCheckHintText() {
+                adjustmentHint(hint, color: .secondary)
             }
         }
+        // A warning about the number stands right under it, on a card of its own.
+        if isOn, let warning = offsetWarningMessage(intercept.toDouble()) {
+            let color = offsetIsValid() ? warningColor : Color(.systemRed)
+            Section {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(color)
+                        .accessibilityHidden(true)
+                    Text(warning)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 4)
+                .listRowBackground(Color(.secondarySystemGroupedBackground).overlay(color.opacity(0.16)))
+            }
+        }
+    }
+
+    @ViewBuilder private func curveSection() -> some View {
+        let isOn = effectiveEnableCurveAdjustment()
+        Section {
+            partToggle(Texts_HomeView.postProcessingCurve, explanation: AdjustmentTexts.text("curveExplanation", "Changes high and low readings by different amounts. Scale sets how strongly, shape sets where. For the case when the sensor is right in the middle and off at the edges; two fingersticks at different glucose help to set it."), isOn: isOn) { on in
+                AdjustmentMode(offset: effectiveEnableAdjustment(), curve: on)
+            }
+            if isOn { scaleAdjustmentControl() }
+        } footer: {
+            if isOn, offsetWarningMessage(intercept.toDouble()) == nil || !effectiveEnableAdjustment(), let hint = previewBgCheckHintText() {
+                adjustmentHint(hint, color: .secondary)
+            }
+        }
+    }
+
+    private var offsetNumber: some View {
+        let title = Texts_HomeView.postProcessingOffset
+        return HStack {
+            offsetNudge("minus", String(format: Texts_HomeView.postProcessingDecrease, title), disabled: !canDecreaseOffsetValue()) {
+                updateIntercept(by: -interceptNudgeValueInMgDl())
+            }
+            Spacer(minLength: 8)
+            Text(displayAdjustmentValueString(for: intercept.toDouble() ?? 0.0, includeUnit: false))
+                .font(.system(.largeTitle, design: .rounded).weight(.semibold).monospacedDigit())
+                .foregroundStyle(offsetValueTextColor())
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Spacer(minLength: 8)
+            offsetNudge("plus", String(format: Texts_HomeView.postProcessingIncrease, title), disabled: !canIncreaseOffsetValue()) {
+                updateIntercept(by: interceptNudgeValueInMgDl())
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private func offsetNudge(_ symbol: String, _ label: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.title3.weight(.semibold))
+                .frame(width: 48, height: 48)
+                .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(disabled ? Color.secondary : Color.primary)
+        .disabled(disabled)
+        .accessibilityLabel(label)
     }
 
     private func adjustmentHint(_ text: String, color: Color) -> some View {
@@ -706,21 +839,6 @@ struct BgAdjustmentsView: View {
         .accessibilityValue(value)
     }
 
-    private func offsetAdjustmentValueRow() -> some View {
-        let title = Texts_HomeView.postProcessingOffset
-        let stepper = nudgeControls(title: title, value: displayAdjustmentValueString(for: intercept.toDouble() ?? 0.0, includeUnit: false), valueColor: offsetValueTextColor(), minusDisabled: !canDecreaseOffsetValue(), plusDisabled: !canIncreaseOffsetValue(), onMinus: {
-            updateIntercept(by: -interceptNudgeValueInMgDl())
-        }, onPlus: {
-            updateIntercept(by: interceptNudgeValueInMgDl())
-        })
-        return adjustmentValueRow(title) {
-            HStack(spacing: 4) {
-                offsetReferenceButton
-                stepper
-            }
-        }
-    }
-
     @ViewBuilder private func scaleAdjustmentControl() -> some View {
         VStack(alignment: .leading, spacing: 10) {
             adjustmentValueRow(Texts_HomeView.postProcessingScale) {
@@ -764,11 +882,15 @@ struct BgAdjustmentsView: View {
 
     @ViewBuilder private func smoothingSection() -> some View {
         let title = Texts_HomeView.postProcessingPreviousReadings
-        let strength = strengthTitle(historicalMode)
-        disclosureRow(.previous, title: title, summary: enableSmoothing ? [smoothingAlgorithm.description, strength].joined(separator: " · ") : strength, enabled: enableSmoothing)
-        if expandedSection == .previous {
-            modeSelector(title, options: LatestReadingSmoothing.Mode.allCases, off: .off, selection: historicalMode, label: strengthTitle, onSelect: selectHistoricalMode)
-                .padding(.top, enableSmoothing ? 0 : 4)
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                partTitle(title, explanation: Texts_HomeView.postProcessingPreviousReadingsFooter)
+                Text(AdjustmentTexts.text("latestUnchanged", "the latest one does not change"))
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondary)
+                modeSelector(title, options: LatestReadingSmoothing.Mode.allCases, off: .off, selection: historicalMode, label: strengthTitle, onSelect: selectHistoricalMode)
+            }
+            .padding(.vertical, 2)
             if enableSmoothing {
                 HStack(spacing: 4) {
                     Menu {
@@ -816,91 +938,29 @@ struct BgAdjustmentsView: View {
                     }
                 }
             }
-            sectionFooter(Texts_HomeView.postProcessingPreviousReadingsFooter)
-                .padding(.top, enableSmoothing ? 0 : 8)
         }
     }
 
     @ViewBuilder private func latestReadingSmoothingSection() -> some View {
         let title = Texts_HomeView.postProcessingLatestReading
-        disclosureRow(.latest, title: title, summary: strengthTitle(latestReadingSmoothingMode), enabled: latestReadingSmoothingMode.isEnabled)
-        if expandedSection == .latest {
-            modeSelector(title, options: LatestReadingSmoothing.Mode.allCases, off: .off, selection: latestReadingSmoothingMode, label: strengthTitle, onSelect: selectLiveMode)
-                .padding(.top, 4)
-            sectionFooter(Texts_HomeView.postProcessingLatestReadingFooter)
-                .padding(.top, 8)
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                partTitle(title, explanation: Texts_HomeView.postProcessingLatestReadingFooter)
+                modeSelector(title, options: LatestReadingSmoothing.Mode.allCases, off: .off, selection: latestReadingSmoothingMode, label: strengthTitle, onSelect: selectLiveMode)
+                adjustmentHint(latestReadingSmoothingMode.isEnabled ? AdjustmentTexts.text("mayDelay", "May delay alarms.")
+                               : AdjustmentTexts.text("mayDelayAsks", "May delay alarms. Asks for your consent first."), color: warningColor)
+            }
+            .padding(.vertical, 2)
         }
-    }
-
-    private func sectionFooter(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(Color.secondary)
     }
 
     @ViewBuilder private func readingFrequencySection() -> some View {
         if sourceCanUseFiveMinuteReadings() {
-            Section(header: Text(Texts_HomeView.postProcessingReadingFrequency)) {
+            Section {
                 Toggle(Texts_HomeView.postProcessingFiveMinuteReadings, isOn: $useFiveMinuteReadings)
                     .tint(ConstantsAppColors.normal)
             }
         }
-    }
-
-    private func chartContextView() -> Text {
-        guard latestReadingSmoothingMode.isEnabled else {
-            return Text(Texts_HomeView.postProcessingLatestReadingDisabled)
-                .foregroundColor(.secondary)
-        }
-
-        var chartContextParts = [(title: String, value: Double, isFinalValue: Bool)]()
-
-        let latestIndex = livePreviewReadingIndexes(previewReadingIndexes(dates: bgReadings.map(\.timeStamp))).last
-        if let latestIndex {
-            let originalValue = bgReadings[latestIndex].calculatedValue
-            chartContextParts.append((title: Texts_HomeView.postProcessingOriginal, value: originalValue, isFinalValue: false))
-        }
-
-        if effectiveEnableAnyAdjustment(), let latestIndex, let adjustment = currentAdjustmentPreview() {
-            let adjustedValue = adjustment.adjustedGlucose(bgReadings[latestIndex].calculatedValue,
-                boundsToLibreRange: bgPostProcessingManager.boundsAdjustmentsToLibreRange)
-            chartContextParts.append((title: Texts_HomeView.postProcessingAdjusted, value: adjustedValue, isFinalValue: false))
-        }
-
-        if let latestIndex, previewAllFinalBgReadingValues.indices.contains(latestIndex) {
-            chartContextParts.append((title: Texts_HomeView.postProcessingSmoothed, value: previewAllFinalBgReadingValues[latestIndex], isFinalValue: true))
-        }
-
-        guard chartContextParts.count > 0 else {
-            return Text(Texts_HomeView.postProcessingNoCurrentValues)
-                .foregroundColor(.secondary)
-        }
-
-        var returnText = Text("")
-
-        for (index, chartContextPart) in chartContextParts.enumerated() {
-            if index > 0 {
-                returnText = returnText + Text(chartContextSeparator).foregroundColor(.secondary)
-            }
-
-            returnText = returnText + chartContextPartText(for: chartContextPart.title, value: chartContextPart.value, isFinalValue: chartContextPart.isFinalValue)
-        }
-
-        return returnText
-    }
-
-    private func chartContextPartText(for title: String, value: Double, isFinalValue: Bool) -> Text {
-        let titleColor: Color = isFinalValue ? .primary : .secondary
-        let valueColor: Color = isFinalValue ? glucoseTextColor(for: value) : .secondary
-        let titleText = Text(title + ": ").foregroundColor(titleColor)
-        let valueText = Text(displayBgValueString(for: value)).foregroundColor(valueColor)
-        let partText = titleText + valueText
-
-        if isFinalValue {
-            return partText.bold()
-        }
-
-        return partText
     }
 
     private func confirmDraftAdjustedGlucoseValue() {
@@ -917,8 +977,11 @@ struct BgAdjustmentsView: View {
 
         // Show the original calculated values behind the previewed final values
         // so the user can compare the effect of adjustment and smoothing.
-        if effectiveEnableAnyAdjustment() || enableSmoothing || latestReadingSmoothingMode.isEnabled || effectiveUseFiveMinuteReadings() {
-            dataSets.append(GlucoseChartDataSet(bgReadingValues: calculatedBgReadingValues, bgReadingDates: calculatedBgReadingDates, seriesIdentifier: "original", lineColor: nil, pointColor: ConstantsGlucoseChart.glucoseOriginalPreviewColor, lineWidth: 0, dash: [], showLine: false, showPoints: true, pointSizeMultiplier: 1.0, pointBorderColor: nil, pointBorderSizeMultiplier: nil))
+        if changesReadings {
+            // A dashed line for each unbroken run of readings: a gap stays a gap.
+            for (number, run) in originalRuns().enumerated() {
+                dataSets.append(GlucoseChartDataSet(bgReadingValues: run.map { calculatedBgReadingValues[$0] }, bgReadingDates: run.map { calculatedBgReadingDates[$0] }, seriesIdentifier: "original\(number)", lineColor: ConstantsGlucoseChart.glucoseOriginalPreviewColor, pointColor: nil, lineWidth: 1.5, dash: [3, 3], showLine: true, showPoints: false, pointSizeMultiplier: 1.0, pointBorderColor: nil, pointBorderSizeMultiplier: nil))
+            }
         }
 
         if bgCheckTreatmentChartPointsValues.count > 0 {
@@ -926,6 +989,18 @@ struct BgAdjustmentsView: View {
         }
 
         return dataSets
+    }
+
+    private func originalRuns() -> [[Int]] {
+        var runs: [[Int]] = []
+        for index in calculatedBgReadingDates.indices {
+            if let last = runs.last?.last, calculatedBgReadingDates[index].timeIntervalSince(calculatedBgReadingDates[last]) < 16 * 60 {
+                runs[runs.count - 1].append(index)
+            } else {
+                runs.append([index])
+            }
+        }
+        return runs
     }
 
     private func loadViewState() {
@@ -1670,5 +1745,12 @@ private struct AdjustmentListTopMargin: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Texts of the glucose adjustment screen (HomeView table, `adjustment.` keys).
+private enum AdjustmentTexts {
+    static func text(_ key: String, _ english: String) -> String {
+        NSLocalizedString("adjustment." + key, tableName: "HomeView", bundle: .main, value: english, comment: "")
     }
 }

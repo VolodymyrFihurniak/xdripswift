@@ -212,6 +212,7 @@
 "Log ${units} U of insulin" = "Записати ${units} ОД інсуліну";
 "Logged %@ g of carbs" = "Записано %@ г вуглеводів";
 "Logged %@ U of insulin" = "Записано %@ ОД інсуліну";
+"Log %@ U of insulin?" = "Записати %@ ОД інсуліну?";
 "Carbs must be between 1 and 300 g." = "Вуглеводів має бути від 1 до 300 г.";
 "Insulin must be between 0.1 and 50 U." = "Інсуліну має бути від 0,1 до 50 ОД.";
 "The entry could not be saved." = "Не вдалося зберегти запис.";
@@ -229,6 +230,7 @@
 "Adds the entries described in a sentence, such as \"30 grams carbs and 4 units insulin\", as the treatment editor does. Add a time such as \"at 14:30\" or \"20 minutes ago\"; without one the entries are for now. It records what already happened; it does not deliver insulin." = "Додає записи, описані одним реченням, наприклад \"30 грамів вуглеводів і 4 одиниці інсуліну\", як редактор записів. Додайте час, наприклад \"о 14:30\" або \"20 хвилин тому\"; без нього записи будуть на поточний час. Це фіксує те, що вже сталося, і не вводить інсулін.";
 "Log ${text}" = "Записати ${text}";
 "Logged %@" = "Записано: %@";
+"Log %@?" = "Записати %@?";
 "No amount was understood. Say what and how much, for example 30 g carbs." = "Жодної кількості не розпізнано. Скажіть, що і скільки, наприклад 30 г вуглеводів.";
 "Some numbers were not understood, so nothing was saved. Say what each number is, for example 30 g carbs." = "Деякі числа не розпізнано, тому нічого не збережено. Скажіть, що означає кожне число, наприклад 30 г вуглеводів.";
 
@@ -306,3 +308,11 @@
 "Stop alarm" = "Зупинити оповіщення";
 "Alarm kind" = "Тип оповіщення";
 "Stop" = "Зупинити";
+"Libre 2 Gen 2 Credentials" = "Облікові дані Libre 2 Gen 2";
+"Enter a valid HTTPS download URL." = "Введіть правильну адресу HTTPS.";
+"Could not download credentials. Check your internet connection and try again." = "Не вдалося завантажити облікові дані. Перевірте інтернет і спробуйте ще раз.";
+"The downloaded credentials failed validation." = "Завантажені облікові дані не пройшли перевірку.";
+"No Libre 2 Gen 2 credentials downloaded" = "Облікові дані Libre 2 Gen 2 не завантажено";
+"Credentials are downloaded automatically during sensor setup. They are then available offline." = "Облікові дані завантажуються самі під час налаштування сенсора. Потім вони доступні без інтернету.";
+"Fallback Download URL" = "Запасна адреса завантаження";
+"Enter a backup HTTPS URL to try if the built-in download sources are unavailable." = "Введіть запасну адресу HTTPS на випадок, якщо вбудовані джерела недоступні.";

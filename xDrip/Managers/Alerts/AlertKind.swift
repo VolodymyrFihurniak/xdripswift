@@ -910,6 +910,66 @@ public enum AlertKind: Int, CaseIterable {
     }
 }
 
+// MARK: - Plain words for the alarm lists
+
+extension AlertKind {
+    /// The name without the word "alarm", for lists where every row is one.
+    var shortTitle: String {
+        switch self {
+        case .verylow: return Texts_Alerts.shortVeryLow
+        case .low: return Texts_Alerts.shortLow
+        case .high: return Texts_Alerts.shortHigh
+        case .veryhigh: return Texts_Alerts.shortVeryHigh
+        case .fastdrop: return Texts_Alerts.shortFastDrop
+        case .fastrise: return Texts_Alerts.shortFastRise
+        case .predictedLow: return Texts_Alerts.shortPredictedLow
+        case .predictedHigh: return Texts_Alerts.shortPredictedHigh
+        case .persistentHigh: return Texts_Alerts.shortPersistentHigh
+        default: return configurationTitle()
+        }
+    }
+
+    /// When the alarm sounds, in words: "below 3.9", "no readings for 30 min". The values are as stored.
+    /// - parameters:
+    ///     - limitMgDl : the glucose limit in force, when it is not the stored one (vehicle mode raises it)
+    func conditionText(value: Int, triggerValue: Int, limitMgDl: Double? = nil, defaults: UserDefaults = .standard) -> String? {
+        func glucose(_ mgDl: Double) -> String { mgDl.mgDlToMmolAndToString(mgDl: defaults.bloodGlucoseUnitIsMgDl) }
+        let limit = glucose(limitMgDl ?? Double(value))
+
+        switch self {
+        case .verylow, .low:
+            return String(format: Texts_Alerts.conditionBelow, limit)
+        case .high, .veryhigh:
+            return String(format: Texts_Alerts.conditionAbove, limit)
+        case .predictedLow:
+            return String(format: Texts_Alerts.conditionPredictedBelow, limit, defaults.experimentalPredictedLowLeadMinutes)
+        case .predictedHigh:
+            return String(format: Texts_Alerts.conditionPredictedAbove, limit, defaults.experimentalPredictedHighLeadMinutes)
+        case .persistentHigh:
+            return String(format: Texts_Alerts.conditionAboveForMinutes, limit, defaults.experimentalPersistentHighMinutes)
+        case .fastdrop:
+            return String(format: Texts_Alerts.conditionFastDrop, glucose(Double(value)), glucose(Double(triggerValue)))
+        case .fastrise:
+            return String(format: Texts_Alerts.conditionFastRise, glucose(Double(value)), glucose(Double(triggerValue)))
+        case .missedreading:
+            return String(format: Texts_Alerts.conditionNoReadings, value)
+        case .notlooping:
+            return String(format: Texts_Alerts.conditionNotLooping, value)
+        case .calibration:
+            return String(format: Texts_Alerts.conditionHoursAfterCalibration, value)
+        case .batterylow, .dexcomG5BatteryLow, .dexcomG7BatteryLow, .phonebatterylow:
+            let unit = valueUnitText(transmitterType: defaults.cgmTransmitterType)
+            return String(format: Texts_Alerts.conditionBelow, [displayedAlertValue(fromStoredValue: value).description, unit]
+                .filter { !$0.isEmpty }.joined(separator: " "))
+        case .sensorEndingSoon:
+            return String(format: Texts_Alerts.conditionHoursBeforeEnd, value)
+        case .sensorTransmitterFailure, .sensorExpectedExpiry:
+            return nil
+        }
+    }
+}
+
+
 // specifically for high, low, very high, very low because these need the same kind of alertTitle
 private func createAlertTitleForBgReadingAlerts(alertKind: AlertKind) -> String {
     // the start of the body, which says like "High Alert"
@@ -1108,6 +1168,11 @@ extension Notification.Name {
     static let alarmEscalationLocationAuthorizationChanged = Notification.Name("alarmEscalationLocationAuthorizationChanged")
 }
 
+/// The limit an alarm uses now, for the screens that say what will happen. `RootApplicationCoordinator` connects it.
+enum AlarmLimitLookup {
+    static var currentMgDl: (AlertKind) -> Double? = { _ in nil }
+}
+
 /// Localised texts of the alarm escalation (SettingsViews table, `escalation.` keys).
 enum AlarmEscalationTexts {
     static func text(_ key: String, _ english: String) -> String {
@@ -1218,6 +1283,25 @@ struct AlarmEscalationSettings: Codable, Equatable {
     var resolvedName: String {
         let trimmed = userName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? AlarmEscalationTexts.text("nameNotSet", "Name not set") : trimmed
+    }
+}
+
+/// The course of an unanswered alarm with example times, for the settings screen: what the chosen alarms and waiting
+/// times lead to.
+struct AlarmEscalationExample: Equatable {
+    let reason: AlarmEscalationReason
+    let waitingMinutes: Int
+    /// The alarm goes off at 03:12 in the example.
+    static let alarmMinute = 3 * 60 + 12
+
+    var messageMinute: Int { (Self.alarmMinute + waitingMinutes) % (24 * 60) }
+
+    /// The first alarm that is switched on, in the order the policy looks at them; nil when none is.
+    init?(settings: AlarmEscalationSettings) {
+        let reasons: [AlarmEscalationReason] = [.lowestNotAcknowledged, .lowNotAcknowledged, .highNotAcknowledged]
+        guard let first = reasons.first(where: { settings.isEnabled($0) }), let minutes = settings.minutes(for: first) else { return nil }
+        reason = first
+        waitingMinutes = minutes
     }
 }
 
@@ -1769,6 +1853,8 @@ enum AlarmTestPolicy {
     static let identifierPrefix = "testAlarm."
     /// The "lock the phone" test waits this long.
     static let delaySeconds: TimeInterval = 10
+    /// The test on the reliability check, which also leaves time to lock the phone.
+    static let reliabilityDelaySeconds: TimeInterval = 15
     /// The sound of a test stops by itself, even for an alarm type that repeats until answered.
     static let maximumSoundSeconds: TimeInterval = 30
 
@@ -1918,7 +2004,19 @@ enum AlarmReliabilityItemID: String, CaseIterable {
     case bluetoothPower
     case backgroundRefresh
     case lowPowerMode
+    case urgentLow
+    case quietWindow
     case snoozeAll
+}
+
+/// Whether a real urgent low could sound now.
+enum UrgentLowAlarmState: Equatable {
+    case works
+    /// Switched off in Settings.
+    case off
+    /// On, but the alarm type of this time of day is switched off.
+    case typeOff
+    case snoozed(until: Date)
 }
 
 /// What the button of a finding does.
@@ -1967,6 +2065,11 @@ struct AlarmReliabilityInputs: Equatable {
     var systemAlarmAuthorization: SystemAlarmAuthorization = .unsupported
     /// The person switched on at least one alarm that rings through Silent mode.
     var wantsSystemAlarms = false
+    /// Nil while it is not known, before the alarms are loaded.
+    var urgentLow: UrgentLowAlarmState? = .works
+    /// Until when the quiet window takes the sound from every alarm, when it does, and how long a low stays silent in it.
+    var quietWindowUntil: Date?
+    var quietWindowLowMinutes = ExperimentalQuietWindow.defaultBreakthroughMinutes
     /// Until when "Snooze all" holds every alarm, when it does.
     var snoozeAllUntil: Date?
     var now = Date()
@@ -1990,6 +2093,8 @@ enum AlarmReliabilityEvaluator {
         case .bluetoothPower: return AlarmReliabilityTexts.text("bluetoothPower.title", "Bluetooth")
         case .backgroundRefresh: return AlarmReliabilityTexts.text("backgroundRefresh.title", "Background App Refresh")
         case .lowPowerMode: return AlarmReliabilityTexts.text("lowPowerMode.title", "Low Power Mode")
+        case .urgentLow: return AlarmReliabilityTexts.text("urgentLow.title", "Urgent low alarm")
+        case .quietWindow: return AlarmReliabilityTexts.text("quietWindow.title", "Quiet window")
         case .snoozeAll: return AlarmReliabilityTexts.text("snoozeAll.title", "Snooze all")
         }
     }
@@ -2062,7 +2167,7 @@ enum AlarmReliabilityEvaluator {
         // System alarms do not depend on the notification permission, so they are judged on their own.
         switch inputs.systemAlarmAuthorization {
         case .unsupported:
-            break
+            add(.silentMode, .info, "unsupported", "The silent switch can mute an alarm, unless its alarm type overrides mute. iOS does not tell the app whether Silent mode is on.")
         case _ where !inputs.wantsSystemAlarms:
             add(.silentMode, .info, "off", "The silent switch can mute an alarm. Under Ring through Silent mode below, urgent low and missed readings can ring like a Clock alarm instead.")
         case .authorized:
@@ -2113,12 +2218,47 @@ enum AlarmReliabilityEvaluator {
             add(.lowPowerMode, .ready, "ready", "Off.")
         }
 
+        func addHeld(_ id: AlarmReliabilityItemID, _ detail: String) {
+            result.append(AlarmReliabilityItem(id: id, status: .warning, title: title(for: id), detail: detail, action: nil))
+        }
+
+        switch inputs.urgentLow {
+        case nil: break
+        case .works: add(.urgentLow, .ready, "ready", "On.")
+        case .off: add(.urgentLow, .warning, "off", "This alarm is switched off in the alarm settings, so nothing sounds when glucose is very low.")
+        case .typeOff: add(.urgentLow, .warning, "typeOff", "The alarm type it has at this hour is switched off, so nothing sounds when glucose is very low.")
+        case let .snoozed(until):
+            addHeld(.urgentLow, String(format: AlarmReliabilityTexts.text("urgentLow.snoozed", "Snoozed until %@. A very low glucose raises no alarm before then."),
+                                       CustomReminderFormat.timeText(until, now: inputs.now)))
+        }
+
+        if let until = inputs.quietWindowUntil, until > inputs.now {
+            addHeld(.quietWindow, String(format: AlarmReliabilityTexts.text("quietWindow.active", "Alarms have no sound until %1$@. A low sounds only if it lasts %2$d min."),
+                                         CustomReminderFormat.timeText(until, now: inputs.now), inputs.quietWindowLowMinutes))
+        }
+
         if let until = inputs.snoozeAllUntil, until > inputs.now {
             let format = AlarmReliabilityTexts.text("snoozeAll.active", "All alarms are snoozed until %@. Nothing will sound before then.")
             result.append(AlarmReliabilityItem(id: .snoozeAll, status: .warning, title: title(for: .snoozeAll), detail: String(format: format, CustomReminderFormat.timeText(until, now: inputs.now)), action: nil))
         }
 
         return result
+    }
+
+    /// Why a real urgent low would not sound now although the test alarm arrives, nil when it would.
+    static func testNote(_ inputs: AlarmReliabilityInputs) -> String? {
+        if let until = inputs.snoozeAllUntil, until > inputs.now {
+            return String(format: AlarmReliabilityTexts.text("test.snoozeAll", "A real alarm would not sound now: all alarms are snoozed until %@."),
+                          CustomReminderFormat.timeText(until, now: inputs.now))
+        }
+        switch inputs.urgentLow {
+        case .off: return AlarmReliabilityTexts.text("test.off", "A real alarm would not sound now: the urgent low alarm is off.")
+        case .typeOff: return AlarmReliabilityTexts.text("test.typeOff", "A real alarm would not sound now: the alarm type of the urgent low is off at this hour.")
+        case let .snoozed(until):
+            return String(format: AlarmReliabilityTexts.text("test.snoozed", "A real alarm would not sound now: the urgent low alarm is snoozed until %@."),
+                          CustomReminderFormat.timeText(until, now: inputs.now))
+        case .works, nil: return nil
+        }
     }
 
     static func summary(of items: [AlarmReliabilityItem]) -> AlarmReliabilitySummary {
@@ -2132,6 +2272,130 @@ enum AlarmReliabilityEvaluator {
         items.enumerated().sorted { lhs, rhs in
             lhs.element.status == rhs.element.status ? lhs.offset < rhs.offset : lhs.element.status > rhs.element.status
         }.map { $0.element }
+    }
+}
+
+/// The way of an alarm from the sensor to the person, as the reliability check draws it.
+enum AlarmPathStage: String, CaseIterable {
+    case bluetooth
+    case phone
+    case notifications
+    case focus
+    case sound
+
+    /// The findings that belong to this part of the way.
+    var itemIDs: Set<AlarmReliabilityItemID> {
+        switch self {
+        case .bluetooth: return [.bluetoothPermission, .bluetoothPower]
+        case .phone: return [.backgroundRefresh, .lowPowerMode]
+        case .notifications: return [.notifications, .alertStyle]
+        case .focus: return [.timeSensitive, .scheduledSummary, .focus]
+        case .sound: return [.sound, .silentMode, .urgentLow, .quietWindow, .snoozeAll]
+        }
+    }
+}
+
+enum AlarmPathState: Equatable {
+    case clear
+    /// iOS does not tell the app, so the person looks there.
+    case unknown
+    case warning
+    case blocked
+    /// Lies behind a part that is blocked.
+    case unreached
+}
+
+struct AlarmPathNode: Identifiable, Equatable {
+    let stage: AlarmPathStage
+    let state: AlarmPathState
+    var id: AlarmPathStage { stage }
+}
+
+extension AlarmReliabilityEvaluator {
+    /// The parts of the way in order. Parts without a finding (Bluetooth when the phone reads no sensor itself) are left out.
+    static func path(of items: [AlarmReliabilityItem]) -> [AlarmPathNode] {
+        var isCut = false
+        return AlarmPathStage.allCases.compactMap { stage in
+            guard !isCut else { return AlarmPathNode(stage: stage, state: .unreached) }
+            let found = items.filter { stage.itemIDs.contains($0.id) }
+            guard let worst = found.map({ $0.status }).max() else { return nil }
+            switch worst {
+            case .critical:
+                isCut = true
+                return AlarmPathNode(stage: stage, state: .blocked)
+            case .warning:
+                return AlarmPathNode(stage: stage, state: .warning)
+            case .info, .ready:
+                // iOS tells neither the Focus nor the silent switch.
+                let personLooks = found.contains { [.focus, .silentMode].contains($0.id) && $0.status == .info }
+                return AlarmPathNode(stage: stage, state: personLooks ? .unknown : .clear)
+            }
+        }
+    }
+
+    /// The finding the headline speaks of: the first problem on the way, else an urgent low that cannot sound, else the first warning.
+    static func leadingItem(of items: [AlarmReliabilityItem]) -> AlarmReliabilityItem? {
+        let onTheWay = AlarmPathStage.allCases.flatMap { stage in items.filter { stage.itemIDs.contains($0.id) } }
+        return onTheWay.first { $0.status == .critical } ?? onTheWay.first { $0.status == .warning && $0.id == .urgentLow }
+            ?? onTheWay.first { $0.status == .warning }
+    }
+
+    static func headline(for item: AlarmReliabilityItem) -> String {
+        switch item.id {
+        case .notifications:
+            return item.status == .critical
+                ? AlarmReliabilityTexts.text("headline.notifications", "Alarms cannot reach you")
+                : AlarmReliabilityTexts.text("headline.quiet", "Alarms arrive quietly")
+        case .alertStyle: return AlarmReliabilityTexts.text("headline.alertStyle", "An alarm may not show on a locked phone")
+        case .sound: return AlarmReliabilityTexts.text("headline.sound", "An alarm may come without a sound")
+        case .timeSensitive, .focus: return AlarmReliabilityTexts.text("headline.focus", "A Focus may silence an alarm")
+        case .scheduledSummary, .backgroundRefresh, .lowPowerMode: return AlarmReliabilityTexts.text("headline.late", "An alarm may come late")
+        case .silentMode: return AlarmReliabilityTexts.text("headline.silentMode", "Nothing rings through Silent mode")
+        case .bluetoothPermission, .bluetoothPower: return AlarmReliabilityTexts.text("headline.bluetooth", "The sensor cannot reach the phone")
+        case .urgentLow: return AlarmReliabilityTexts.text("headline.urgentLow", "An urgent low would not sound now")
+        case .quietWindow: return AlarmReliabilityTexts.text("headline.quietWindow", "Alarms have no sound now")
+        case .snoozeAll: return AlarmReliabilityTexts.text("headline.snoozeAll", "All alarms are snoozed now")
+        }
+    }
+
+    /// What to do about a finding, in a few words, and what it changes. Nil where only the full explanation helps.
+    static func fix(for item: AlarmReliabilityItem) -> (title: String, reason: String)? {
+        guard item.needsAttention else { return nil }
+        switch item.id {
+        case .notifications:
+            return (AlarmReliabilityTexts.text("fix.notifications", "Allow notifications"),
+                    item.status == .critical
+                        ? AlarmReliabilityTexts.text("fix.notifications.reason", "Without them no alarm reaches you")
+                        : AlarmReliabilityTexts.text("fix.notifications.quiet", "Now they come without a sound or a banner"))
+        case .alertStyle:
+            return (AlarmReliabilityTexts.text("fix.alertStyle", "Switch on banners and the lock screen"),
+                    AlarmReliabilityTexts.text("fix.alertStyle.reason", "Then an alarm shows on a locked phone"))
+        case .sound:
+            return (AlarmReliabilityTexts.text("fix.sound", "Switch on sounds"),
+                    AlarmReliabilityTexts.text("fix.sound.reason", "Otherwise an alarm can arrive silently"))
+        case .timeSensitive where item.action != nil:
+            return (AlarmReliabilityTexts.text("fix.timeSensitive", "Switch on Time Sensitive Notifications"),
+                    AlarmReliabilityTexts.text("fix.timeSensitive.reason", "Then an alarm comes through a Focus"))
+        case .scheduledSummary:
+            return (AlarmReliabilityTexts.text("fix.scheduledSummary", "Take the app out of the summary"),
+                    AlarmReliabilityTexts.text("fix.scheduledSummary.reason", "Now an alarm that is not time-sensitive can wait for hours"))
+        case .silentMode:
+            return (AlarmReliabilityTexts.text("fix.silentMode", "Allow alarms"),
+                    AlarmReliabilityTexts.text("fix.silentMode.reason", "Then the ones you chose ring in Silent mode"))
+        case .bluetoothPermission where item.action != nil:
+            return (AlarmReliabilityTexts.text("fix.bluetoothPermission", "Allow Bluetooth"),
+                    AlarmReliabilityTexts.text("fix.bluetoothPermission.reason", "Without it the app cannot read the sensor"))
+        case .bluetoothPower:
+            return (AlarmReliabilityTexts.text("fix.bluetoothPower", "Switch Bluetooth on"),
+                    AlarmReliabilityTexts.text("fix.bluetoothPower.reason", "In Control Center or Settings. Without it no alarm can come"))
+        case .urgentLow:
+            return (AlarmReliabilityTexts.text("fix.urgentLow", "Switch the urgent low alarm on"), item.detail)
+        case .lowPowerMode:
+            return (AlarmReliabilityTexts.text("fix.lowPowerMode", "Switch off Low Power Mode"),
+                    AlarmReliabilityTexts.text("fix.lowPowerMode.reason", "In Settings > Battery. It can delay readings and alarms"))
+        case .timeSensitive, .bluetoothPermission, .focus, .backgroundRefresh, .quietWindow, .snoozeAll:
+            return nil
+        }
     }
 }
 

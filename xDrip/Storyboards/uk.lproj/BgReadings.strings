@@ -11,7 +11,7 @@
 "glucoseReadingTitle" = "Показник глюкози";
 
 /// which date should be selected
-"selectDate" = "Date";
+"selectDate" = "Дата";
 
 /// the raw data value of the glucose reading
 "rawData" = "Сирі дані";
@@ -20,7 +20,7 @@
 "noReadingsToShow" = "Немає показників для відображення...";
 
 /// device name of the transmitter used to send the glucose reading
-"deviceName" = "Device name";
+"deviceName" = "Назва пристрою";
 
 /// calculated value of the glucose readings
 "calculatedValue" = "Обчислене значення";
@@ -70,3 +70,32 @@
 "intercept" = "Зсув";
 "calibrationValue" = "Значення калібрування";
 "sensorRawValue" = "Сире значення сенсора";
+"bgReadings_select" = "Вибрати";
+"bgReadings_filterAll" = "Усі";
+"bgReadings_filterOutOfRange" = "Поза межами";
+"bgReadings_filterBackfilled" = "Дозаписані";
+"bgReadings_backfilledReading" = "дозаписаний";
+"bgReadings_episodeLow" = "Низька";
+"bgReadings_episodeHigh" = "Висока";
+"bgReadings_lowest" = "найнижчий";
+"bgReadings_highest" = "найвищий";
+"bgReadings_showMoreFormat" = "Ще %ld";
+"bgReadings_showLess" = "Згорнути";
+"bgReadings_selectedFormat" = "Вибрано: %ld";
+"bgReadings_deleteSelectedFormat" = "Видалити показники (%ld)? З Nightscout їх теж буде прибрано.";
+"readingDetail_previous" = "Попередній показник";
+"readingDetail_next" = "Наступний показник";
+"readingDetail_changeFormat" = "%@ за 5 хв";
+"readingDetail_stepsTitleFormat" = "Як вийшло %@";
+"readingDetail_stepRaw" = "Сенсор дав";
+"readingDetail_stepRawDetail" = "без обробки";
+"readingDetail_stepCalibration" = "Калібрування";
+"readingDetail_stepCalibrationDetailFormat" = "від %@";
+"readingDetail_stepAdjustment" = "Коригування";
+"readingDetail_stepSmoothing" = "Згладжування";
+"readingDetail_stepApplied" = "застосовано";
+"readingDetail_stepNotApplied" = "не застосовано";
+"readingDetail_serviceData" = "Службові дані";
+"readingDetail_serviceDataHint" = "ID, нахил, зсув";
+"readingDetail_delete" = "Видалити показник";
+"readingDetail_deleteQuestion" = "Видалити цей показник? З Nightscout його теж буде прибрано.";

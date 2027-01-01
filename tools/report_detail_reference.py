@@ -128,13 +128,50 @@ def plan(sections, paper, has_readings, chart_days, log_days, insulin):
         return ["%s(%d..<%d)" % (name, i, min(i + size, count)) for i in range(0, count, size)]
 
     if "everyDay" in sections:
-        pages += chunks("dayCharts", chart_days, 14 if paper == "a4" else 12)
+        # Six weeks of charts a page on both papers.
+        pages += chunks("dayCharts", chart_days, 42)
     if "dataTables" in sections and has_readings:
         pages.append("hourlyTables")
-        pages += chunks("dayLog", log_days, 42 if paper == "a4" else 38)
+        pages += chunks("dayLog", log_days, 35)
     if "insulinDelivery" in sections and insulin:
         pages.append("insulinDelivery")
     return pages
+
+
+def week_ranges(days, first_weekday=0):
+    """Runs of ascending dates that share a calendar week; `first_weekday` 0 is Monday."""
+    ranges, current = [], None
+    for index, day in enumerate(days):
+        week = day - timedelta(days=(day.weekday() - first_weekday) % 7)
+        if week == current:
+            ranges[-1][1] = index + 1
+        else:
+            ranges.append([index, index + 1])
+            current = week
+    return ranges
+
+
+def hour_state(values, interval):
+    """What an hour is called in the grid of the personal page."""
+    enough = max(1, round(15 * 60 / interval))
+    low, very_low = sum(v < LOW for v in values), sum(v < VERY_LOW for v in values)
+    high, very_high = sum(v > HIGH for v in values), sum(v > VERY_HIGH for v in values)
+    if len(values) < enough:
+        return "noData"
+    if very_low >= enough:
+        return "veryLow"
+    if low >= enough:
+        return "low"
+    if very_high * 2 >= len(values):
+        return "veryHigh"
+    return "high" if high * 2 >= len(values) else "inRange"
+
+
+def measured_seconds(step, count, end=86400):
+    """Time covered by `count` readings every `step` minutes from midnight."""
+    dates = [index * step * 60 for index in range(count)]
+    gap = max(330, cadence(dates) * 1.1)
+    return sum(min(after - before, gap) for before, after in zip(dates, dates[1:] + [end]))
 
 
 EVERY = ["lastSevenDays", "dailySummary", "patterns", "everyDay", "dataTables", "insulinDelivery"]
@@ -161,3 +198,12 @@ if __name__ == "__main__":
     print("chart", day_chart(gapped))
 
     print("coverage", 720 / 1440 * 100, 360 / 720 * 100, min(100, 800 / 720 * 100))
+
+    autumn = [datetime(2026, 10, 3) + timedelta(days=index) for index in range(90)]
+    weeks = week_ranges(autumn)
+    print("weeks", len(weeks), weeks[0], weeks[-1], [(part[0][0], part[-1][1]) for part in (weeks[:6], weeks[6:12], weeks[12:])])
+    for values in ([100] * 10 + [65] * 2, [100] * 9 + [65] * 3, [100] * 9 + [50] * 3, [100] * 9 + [65, 65, 50],
+                   [100] * 7 + [200] * 5, [100] * 6 + [200] * 6, [200] * 6 + [260] * 6, []):
+        print("hour state", hour_state(values, 300))
+    print("hour state, every minute", hour_state([100] * 46 + [65] * 14, 60), hour_state([65] * 15, 60))
+    print("measured", measured_seconds(1, 360), measured_seconds(5, 288), measured_seconds(15, 96))

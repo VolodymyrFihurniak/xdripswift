@@ -9,33 +9,47 @@
 import Foundation
 import SwiftUI
 
+/// Insulin and carbs on board as the iPhone's Home shows them, then the AID system's state and the sensor's time left.
 struct MainViewAIDStatusView: View {
+    /// Set while the sensor's own row is not on the page.
+    var showsSensorLifetime = false
     @EnvironmentObject var watchState: WatchStateModel
-    
+
     let isSmallScreen = ConstantsAppleWatch.isSmallScreen()
-    
+
     var body: some View {
         let textSize: CGFloat = isSmallScreen ? 14 : 16
-        
+
+        // Fit the whole row together so a two-digit loop age cannot wrap or shrink on its own.
+        ViewThatFits(in: .horizontal) {
+            row(textSize: textSize)
+            row(textSize: textSize - 2)
+            row(textSize: textSize - 4)
+            row(textSize: textSize - 6)
+        }
+        .fontWeight(.semibold)
+        .foregroundStyle(.colorPrimary)
+    }
+
+    private func row(textSize: CGFloat) -> some View {
         let metrics = watchState.resolvedTherapyMetrics
-        let row = HStack(alignment: .center, spacing: 0) {
+        return HStack(alignment: .center, spacing: 5) {
             if metrics.iob.isVisible() {
-                Text(watchState.aidStatusIOBString())
-                    .fixedSize(horizontal: true, vertical: false)
+                capsule(watchState.aidStatusIOBString(), symbol: "drop.fill", color: GlucoseChartTreatmentStyle.bolusColor)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(metrics.iob.accessibilityName(isIOB: true))
                     .accessibilityValue(watchState.aidStatusIOBString())
-                Spacer(minLength: 4)
             }
             if metrics.cob.isVisible() {
-                Text(watchState.aidStatusCOBString())
-                    .fixedSize(horizontal: true, vertical: false)
+                capsule(watchState.aidStatusCOBString(), symbol: GlucoseChartTreatmentStyle.carbsSymbol, color: GlucoseChartTreatmentStyle.carbsColor)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(metrics.cob.accessibilityName(isIOB: false))
                     .accessibilityValue(watchState.aidStatusCOBString())
-                Spacer(minLength: 4)
             }
+            Spacer(minLength: 0)
             // Local estimates do not imply a pump or an AID operating status.
             if watchState.aidStatus != nil {
-                HStack(alignment: .center, spacing: 5) {
+                HStack(alignment: .center, spacing: 4) {
                     Text(watchState.aidStatusActivityAgeString())
                     watchState.aidStatusIconImage()
                         .fontWeight(.bold)
@@ -43,22 +57,29 @@ struct MainViewAIDStatusView: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
+            if showsSensorLifetime, watchState.sensorAgeInMinutes > 0 {
+                Text(watchState.activeSensorLifetimeText())
+                    .foregroundStyle(watchState.activeSensorProgress().textColor)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel(watchState.preferSensorCountdown ? Texts_WatchApp.watchSensorRemaining : Texts_WatchApp.watchSensorAge)
+                    .accessibilityValue(watchState.activeSensorLifetimeText())
+            }
         }
+        .font(.system(size: textSize))
         .lineLimit(1)
+    }
 
-        // Fit the whole row together so a two-digit loop age cannot wrap or shrink on its own.
-        ViewThatFits(in: .horizontal) {
-            row.font(.system(size: textSize))
-            row.font(.system(size: textSize - 1))
-            row.font(.system(size: textSize - 2))
-            row.font(.system(size: textSize - 4))
-            row.font(.system(size: textSize - 6))
+    private func capsule(_ text: String, symbol: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .imageScale(.small)
+                .foregroundStyle(color)
+            Text(text)
         }
-        .fontWeight(.semibold)
-        .foregroundStyle(.colorPrimary)
-        .padding(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
-        .background(.white.opacity(0.2)).clipShape(RoundedRectangle(cornerRadius: 5))
-        
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(color.opacity(0.24), in: Capsule())
     }
 }
 

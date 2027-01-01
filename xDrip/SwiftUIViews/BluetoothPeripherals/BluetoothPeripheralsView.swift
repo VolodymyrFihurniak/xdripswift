@@ -23,6 +23,8 @@ struct BluetoothPeripheralsNavigationView: View {
     private let watchManager: WatchManager?
     private let sensorProvider: ActiveSensorProviding?
     private let sensorHealthDetailRequest: Int
+    /// The Sensor screen, opened on its calibration when asked with true.
+    private let sensorManagement: ((Bool, @escaping () -> Void) -> SensorManagementView)?
 
     init(
         coreDataManager: CoreDataManager,
@@ -31,8 +33,10 @@ struct BluetoothPeripheralsNavigationView: View {
         sensorProvider: ActiveSensorProviding?,
         novoPenDevices: NovoPenDevicesModel,
         careSens: CareSensDual,
-        sensorHealthDetailRequest: Int = 0
+        sensorHealthDetailRequest: Int = 0,
+        sensorManagement: ((Bool, @escaping () -> Void) -> SensorManagementView)? = nil
     ) {
+        self.sensorManagement = sensorManagement
         self.coreDataManager = coreDataManager
         self.bluetoothPeripheralManager = bluetoothPeripheralManager
         self.watchManager = watchManager
@@ -42,7 +46,8 @@ struct BluetoothPeripheralsNavigationView: View {
         self.careSens = careSens
         _router = StateObject(wrappedValue: BluetoothPeripheralsRouter())
         _viewModel = StateObject(wrappedValue: BluetoothPeripheralsViewModel(
-            bluetoothPeripheralManager: bluetoothPeripheralManager, watchManager: watchManager
+            bluetoothPeripheralManager: bluetoothPeripheralManager, watchManager: watchManager,
+            sensorProvider: sensorProvider, coreDataManager: coreDataManager
         ))
     }
 
@@ -56,7 +61,8 @@ struct BluetoothPeripheralsNavigationView: View {
     @ViewBuilder private var navigationContent: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             NavigationSplitView {
-                BluetoothPeripheralsView(viewModel: viewModel, router: router, novoPenDevices: novoPenDevices, careSens: careSens)
+                BluetoothPeripheralsView(viewModel: viewModel, router: router, novoPenDevices: novoPenDevices, careSens: careSens,
+                                         sensorManagement: sensorManagement)
                     .navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 430)
             } detail: {
                 NavigationStack(path: $router.path) {
@@ -67,7 +73,8 @@ struct BluetoothPeripheralsNavigationView: View {
             .navigationSplitViewStyle(.balanced)
         } else {
             NavigationStack(path: $router.path) {
-                BluetoothPeripheralsView(viewModel: viewModel, router: router, novoPenDevices: novoPenDevices, careSens: careSens)
+                BluetoothPeripheralsView(viewModel: viewModel, router: router, novoPenDevices: novoPenDevices, careSens: careSens,
+                                         sensorManagement: sensorManagement)
                     .navigationDestination(for: BluetoothPeripheralsRoute.self, destination: destination)
             }
         }
@@ -76,30 +83,15 @@ struct BluetoothPeripheralsNavigationView: View {
     @ViewBuilder private func destination(for route: BluetoothPeripheralsRoute) -> some View {
         switch route.destination {
         case .categories:
-            BluetoothPeripheralCategorySelectionView(viewModel: viewModel, router: router)
-
-        case .glucoseMeterTypes:
-            List {
-                Section {
-                    Button {
-                        router.path.append(BluetoothPeripheralsRoute(careSens.isRegistered ? .careSens : .addCareSens))
-                    } label: {
-                        BluetoothPeripheralSelectionRow(title: CareSensDual.name, subtitle: nil, icon: Image(decorative: "glucose-meter"))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(ConstantsUI.listBackGroundColor)
-            .navigationTitle(Texts_CareSens.glucoseMeters)
-            .navigationBarTitleDisplayMode(.large)
-            .onlineHelp(.devices)
+            AddDeviceView(viewModel: viewModel, router: router, coreDataManager: coreDataManager)
 
         case .addCareSens:
             CareSensAddView(meter: careSens) {
                 router.path = [BluetoothPeripheralsRoute(.careSens)]
             }
+
+        case .pensAndMeters:
+            PensAndMetersView(router: router, devices: novoPenDevices, careSens: careSens, coreDataManager: coreDataManager)
 
         case .careSens:
             CareSensDetailView(meter: careSens, onRemove: router.closeCurrentView)
@@ -123,8 +115,14 @@ struct BluetoothPeripheralsNavigationView: View {
                 )
             }
 
+        case .types(.CGM):
+            AddDeviceView(viewModel: viewModel, router: router, coreDataManager: coreDataManager, onlySensors: true)
+
         case let .types(category):
             BluetoothPeripheralTypeSelectionView(category: category, viewModel: viewModel, router: router)
+
+        case let .sensorBrand(brand):
+            SensorBrandView(brand: brand, viewModel: viewModel, router: router)
 
         case .addSibionicsGs3:
             BluetoothPeripheralDetailContainerView(
@@ -138,6 +136,7 @@ struct BluetoothPeripheralsNavigationView: View {
                 sensorProvider: sensorProvider,
                 router: router,
                 viewModel: viewModel,
+                sensorManagement: sensorManagement,
                 addsSibionicsGs3: true
             )
 
@@ -149,6 +148,8 @@ struct BluetoothPeripheralsNavigationView: View {
                 configuration: capture.configuration,
                 initialCode: capture.initialCode,
                 initialLabel: capture.initialLabel,
+                mode: capture.mode,
+                onChangeMode: router.closeCurrentView,
                 onCancel: router.closeCurrentView,
                 onManualEntry: { selectCode in
                     router.showManualSensorCodeEntry(DexcomManualSensorCodeEntry(
@@ -191,7 +192,8 @@ struct BluetoothPeripheralsNavigationView: View {
                 watchManager: watchManager,
                 sensorProvider: sensorProvider,
                 router: router,
-                viewModel: viewModel
+                viewModel: viewModel,
+                sensorManagement: sensorManagement
             )
 
         case let .textEntry(textEntry):
@@ -204,7 +206,22 @@ struct BluetoothPeripheralsNavigationView: View {
             TransmitterReadSuccessView(display: display, transmitterTitle: transmitterTitle)
 
         case let .signalStrength(peripheral):
-            BluetoothSignalStrengthView(peripheral: peripheral, manager: bluetoothPeripheralManager)
+            BluetoothSignalStrengthView(
+                peripheral: peripheral,
+                manager: bluetoothPeripheralManager,
+                sources: BluetoothConnectionSources(
+                    bgReadingsAccessor: BgReadingsAccessor(coreDataManager: coreDataManager),
+                    sensorProvider: sensorProvider,
+                    batteryHistory: BatteryHistoryManager(coreDataManager: coreDataManager),
+                    openReadSuccess: {
+                        router.showReadSuccess($0, transmitterTitle: BluetoothPeripheralDetailState.transmitterTitle(of: peripheral))
+                    },
+                    openBattery: { router.showBatteryHistory(peripheralObjectID: peripheral.blePeripheral.objectID) }
+                )
+            )
+
+        case let .detailGroup(state, kind):
+            BluetoothPeripheralDetailGroupView(state: state, kind: kind)
 
         case let .batteryHistory(peripheralObjectID):
             BatteryHistoryView(
@@ -250,6 +267,10 @@ private struct BluetoothPeripheralDetailContainerView: View {
     private let watchManager: WatchManager?
     private let isOnboarding: Bool
     private let closeOnboarding: () -> Void
+    private let sensorManagement: ((Bool, @escaping () -> Void) -> SensorManagementView)?
+    private let showGroup: (BluetoothPeripheralDetailState, BluetoothPeripheralDetailGroup.Kind) -> Void
+    private let addNextSensor: () -> Void
+    @State private var showsSensor = false
 
     init(
         bluetoothPeripheral: BluetoothPeripheral?,
@@ -262,8 +283,15 @@ private struct BluetoothPeripheralDetailContainerView: View {
         sensorProvider: ActiveSensorProviding?,
         router: BluetoothPeripheralsRouter,
         viewModel: BluetoothPeripheralsViewModel,
+        sensorManagement: ((Bool, @escaping () -> Void) -> SensorManagementView)?,
         addsSibionicsGs3: Bool = false
     ) {
+        self.sensorManagement = sensorManagement
+        showGroup = { state, kind in router.path.append(BluetoothPeripheralsRoute(.detailGroup(state, kind))) }
+        addNextSensor = {
+            guard viewModel.validateCanAdd(category: .CGM) else { return }
+            router.showPeripheralTypes(category: .CGM)
+        }
         self.watchManager = watchManager
         isOnboarding = dexcomConfiguration != nil
         closeOnboarding = {
@@ -303,7 +331,8 @@ private struct BluetoothPeripheralDetailContainerView: View {
     }
 
     var body: some View {
-        BluetoothPeripheralDetailView(state: state, watchManager: watchManager)
+        BluetoothPeripheralDetailView(state: state, watchManager: watchManager, showGroup: { showGroup(state, $0) },
+                                      showSensor: sensorManagement == nil ? nil : { showsSensor = true })
             .navigationBarBackButtonHidden(isOnboarding)
             .toolbar {
                 if isOnboarding {
@@ -315,85 +344,119 @@ private struct BluetoothPeripheralDetailContainerView: View {
                     }
                 }
             }
-            .onDisappear(perform: state.stop)
+            .sheet(isPresented: $showsSensor) {
+                sensorManagement?(false) {
+                    showsSensor = false
+                    addNextSensor()
+                }
+                .ipadSheetMinimumSize(width: 680, height: 720)
+            }
     }
 }
 
 // MARK: - Peripheral List
 
-/// Lists configured peripherals and keeps their connection status current while visible.
+/// The sensor in use as a card, the other devices under it, and the ones out of use folded away.
 struct BluetoothPeripheralsView: View {
+    private enum SensorSheet: String, Identifiable {
+        case calibration, sensor
+        var id: Self { self }
+    }
+
     @ObservedObject var viewModel: BluetoothPeripheralsViewModel
     @ObservedObject var router: BluetoothPeripheralsRouter
     @ObservedObject var novoPenDevices: NovoPenDevicesModel
     @ObservedObject var careSens: CareSensDual
-    @AppStorage(UserDefaults.Key.hideInactiveBluetoothDevices.rawValue) private var hideInactiveDevices = false
+    let sensorManagement: ((Bool, @escaping () -> Void) -> SensorManagementView)?
+    @AppStorage(UserDefaults.Key.hideInactiveBluetoothDevices.rawValue) private var hideInactiveDevices = true
+    @State private var sensorSheet: SensorSheet?
+
+    private var showsPensAndMeters: Bool {
+        PensAndMetersView.hasDevices(pens: novoPenDevices.pens, careSensIsRegistered: careSens.isRegistered)
+    }
+
+    /// The next sensor, and a current one while it has no card of its own.
+    private var otherSensorRows: [BluetoothPeripheralListRow] {
+        let cardID = viewModel.sensorCard?.row.id
+        return viewModel.sections.filter { $0.category == .CGM }.flatMap(\.activeRows).filter { $0.id != cardID }
+    }
+
+    private var otherDeviceRows: [BluetoothPeripheralListRow] {
+        viewModel.sections.filter { $0.category != .CGM }.flatMap(\.activeRows)
+    }
 
     var body: some View {
-        let showsNovoPens = NovoPenDevicesModel.canScan && !novoPenDevices.pens.isEmpty
-
-        let hasInactiveDevices = viewModel.sections.contains(where: \.hasInactiveRows)
-        let hasVisibleDevices = viewModel.sections.contains { !$0.visibleRows(hidingInactive: hideInactiveDevices).isEmpty }
+        let inactiveRows = viewModel.sections.flatMap(\.inactiveRows)
+        let hasOtherDevices = !otherDeviceRows.isEmpty || showsPensAndMeters
+            || viewModel.sensorCard?.facts.supportsWatch == true
 
         List {
-            if hasInactiveDevices {
-                Toggle(Texts_CareSens.hideInactive, isOn: $hideInactiveDevices)
-                .toggleStyle(.switch)
-            }
-
-            if !hasVisibleDevices && !showsNovoPens && !careSens.isRegistered {
-                Text(hasInactiveDevices ? Texts_CareSens.noActiveDevices : Texts_BluetoothPeripheralsView.noBluetoothPeripheralsConfigured)
+            if let card = viewModel.sensorCard {
+                Section {
+                    TimelineView(.periodic(from: .now, by: 20)) { context in
+                        BluetoothSensorCardView(
+                            card: card,
+                            now: context.date,
+                            open: { open(row: card.row) },
+                            calibrate: sensorManagement == nil ? nil : { sensorSheet = .calibration },
+                            showSensor: sensorManagement == nil ? nil : { sensorSheet = .sensor }
+                        )
+                    }
+                    .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16))
+                    .listRowBackground(sensorCardBackground(card))
+                }
+            } else if otherSensorRows.isEmpty && !hasOtherDevices {
+                Text(inactiveRows.isEmpty ? Texts_BluetoothPeripheralsView.noBluetoothPeripheralsConfigured : Texts_CareSens.noActiveDevices)
                     .foregroundStyle(Color(.colorSecondary))
             }
 
-            ForEach(viewModel.sections) { section in
-                let rows = section.visibleRows(hidingInactive: hideInactiveDevices)
-                if !rows.isEmpty {
-                    Section {
-                        deviceRows(rows)
-                    } header: {
-                        BluetoothPeripheralSectionHeaderView(
-                            title: section.category.rawValue,
-                            systemImage: section.systemImage,
-                            hiddenCount: section.rows.count - rows.count
-                        )
-                    }
+            if !otherSensorRows.isEmpty {
+                Section { deviceRows(otherSensorRows) }
+            } else if viewModel.sensorCard != nil && viewModel.offersNextSensor {
+                Section {
+                    nextSensorRow
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                 }
             }
 
-            if showsNovoPens {
+            if hasOtherDevices {
                 Section {
-                    ForEach(novoPenDevices.pens.keys.sorted(), id: \.self) { serial in
-                        if let pen = novoPenDevices.pens[serial] {
-                            Button {
-                                router.path.append(BluetoothPeripheralsRoute(.novoPen(serial)))
-                            } label: {
-                                NovoPenDeviceListRow(pen: pen)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint(pen.colour?.title ?? "")
-                            .contentShape(Rectangle())
+                    if let card = viewModel.sensorCard, card.facts.supportsWatch {
+                        rowButton { open(row: card.row) } label: {
+                            WatchDeviceListRow(status: card.row.directWatchStatus)
+                        }
+                    }
+                    deviceRows(otherDeviceRows)
+                    if showsPensAndMeters {
+                        rowButton { router.path.append(BluetoothPeripheralsRoute(.pensAndMeters)) } label: {
+                            PensAndMetersListRow(pens: NovoPenDevicesModel.canScan ? novoPenDevices.pens : [:], careSens: careSens)
                         }
                     }
                 } header: {
-                    BluetoothPeripheralSectionHeaderView(title: Texts_NovoPen.scanResultTitle, systemImage: "syringe")
+                    Text(Texts_BluetoothPeripheralsView.otherDevices)
+                        .textCase(nil)
                 }
             }
 
-            if careSens.isRegistered {
+            if !inactiveRows.isEmpty {
                 Section {
-                    Button {
-                        router.path.append(BluetoothPeripheralsRoute(.careSens))
+                    DisclosureGroup(isExpanded: Binding(get: { !hideInactiveDevices }, set: { hideInactiveDevices = !$0 })) {
+                        deviceRows(inactiveRows)
                     } label: {
-                        CareSensDeviceListRow(status: careSens.status, lastSync: careSens.lastSync, requiresReview: careSens.review != nil)
+                        HStack(spacing: DeviceListRowLayout.spacing) {
+                            DeviceListRowSymbol(image: Image(systemName: BluetoothPeripheralDisplayStatus.notScanning.antennaSystemImage),
+                                                color: Color(.colorSecondary))
+                            Text(Texts_BluetoothPeripheralsView.inactiveDevices)
+                                .foregroundStyle(ConstantsAppColors.rowTitleText)
+                            Spacer()
+                            Text(verbatim: "\(inactiveRows.count)")
+                                .foregroundStyle(ConstantsAppColors.rowDetailText)
+                        }
                     }
-                    .buttonStyle(.plain)
-                } header: {
-                    BluetoothPeripheralSectionHeaderView(title: Texts_CareSens.glucoseMeters, icon: Image(decorative: "glucose-meter"))
-                        .imageScale(.large)
+                    .tint(Color(.colorTertiary))
                 }
             }
-
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -408,6 +471,7 @@ struct BluetoothPeripheralsView: View {
                     Image(systemName: "plus")
                 }
                 .tint(ConstantsAppColors.toolbarAction)
+                .accessibilityLabel(Texts_BluetoothPeripheralsView.selectCategory)
             }
         }
         .alert(item: $viewModel.pendingAlert) { alert in
@@ -417,19 +481,63 @@ struct BluetoothPeripheralsView: View {
                 dismissButton: .default(Text(Texts_Common.Ok))
             )
         }
+        .sheet(item: $sensorSheet, onDismiss: viewModel.refreshSensorFacts) { sheet in
+            sensorManagement?(sheet == .calibration) {
+                sensorSheet = nil
+                addNextSensor()
+            }
+                .ipadSheetMinimumSize(width: 680, height: 720)
+        }
         .onAppear(perform: startStatusUpdates)
         .onDisappear(perform: stopStatusUpdates)
     }
 
-    private func deviceRows(_ rows: [BluetoothPeripheralListRow]) -> some View {
-        ForEach(rows) { row in
-            Button {
-                open(row: row)
-            } label: {
-                BluetoothPeripheralListRowView(row: row)
+    /// Red while the sensor is silent, so the card cannot be taken for a working one.
+    private func sensorCardBackground(_ card: BluetoothSensorCard) -> some View {
+        Color(.secondarySystemGroupedBackground)
+            .overlay(ThemeColor.urgent.opacity(card.facts.status.isSilent(at: Date()) ? 0.14 : 0))
+    }
+
+    private func addNextSensor() {
+        guard viewModel.validateCanAdd(category: .CGM) else { return }
+        router.showPeripheralTypes(category: .CGM)
+    }
+
+    /// The place of the sensor that will take over, where the current one allows it.
+    private var nextSensorRow: some View {
+        Button(action: addNextSensor) {
+            HStack(spacing: DeviceListRowLayout.spacing) {
+                Image(systemName: "plus")
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(Color(.systemBlue))
+                    .frame(width: DeviceListRowLayout.symbolColumnWidth)
+                DeviceListRowText(title: Texts_BluetoothPeripheralsView.nextSensorTitle) {
+                    Text(Texts_BluetoothPeripheralsView.nextSensorHint)
+                        .lineLimit(2)
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .overlay {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Color(.colorTertiary), style: StrokeStyle(lineWidth: 1, dash: [6, 5]))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func rowButton<Label: View>(_ action: @escaping () -> Void, @ViewBuilder label: () -> Label) -> some View {
+        Button(action: action, label: label)
             .buttonStyle(.plain)
             .contentShape(Rectangle())
+    }
+
+    private func deviceRows(_ rows: [BluetoothPeripheralListRow]) -> some View {
+        ForEach(rows) { row in
+            rowButton { open(row: row) } label: {
+                BluetoothPeripheralListRowView(row: row)
+            }
             .listRowBackground(row.connectionStatus.rowBackgroundColor)
         }
     }
@@ -453,61 +561,108 @@ struct BluetoothPeripheralsView: View {
 
 // MARK: - Add Peripheral
 
-/// First add-peripheral step, selecting the required device category.
-struct BluetoothPeripheralCategorySelectionView: View {
+/// Everything that can be added, in one list with a search: the sensors worn before, the other sensors by the brand on the box
+/// and, unless only a sensor is wanted, what is not a sensor.
+struct AddDeviceView: View {
     @ObservedObject var viewModel: BluetoothPeripheralsViewModel
     @ObservedObject var router: BluetoothPeripheralsRouter
+    let coreDataManager: CoreDataManager
+    var onlySensors = false
+
+    @State private var search = ""
+    @State private var usedTypes = [UsedSensorType]()
+
+    /// The names on the boxes of the meters, for the search.
+    static let meterNames = CareSensDual.name + " Contour Next One OneTouch One Touch Verio Accu-Chek Guide Instant Satellite GlucoMen"
+
+    private struct OtherDevice: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let icon: Image
+        let tint: Color
+        let open: () -> Void
+
+        func matches(_ search: String) -> Bool { SensorChoice.matches(search, in: id + " " + title + " " + subtitle) }
+    }
 
     var body: some View {
+        // While another sensor works only the sensors that can wait next to it are offered.
+        let types = viewModel.bluetoothPeripheralTypes(for: .CGM)
+        let used = usedTypes.filter { types.contains($0.choice.type) }
         List {
-            Section {
-                ForEach(BluetoothPeripheralCategory.allCases, id: \.rawValue) { category in
-                    Button {
-                        select(category: category)
-                    } label: {
-                        BluetoothPeripheralSelectionRow(
-                            title: category.rawValue,
-                            subtitle: typeCountSubtitle(viewModel.bluetoothPeripheralTypes(for: category).count),
-                            systemImage: category.systemImage()
-                        )
+            if searchText.isEmpty {
+                if !used.isEmpty {
+                    Section {
+                        ForEach(used) { sensor in
+                            row(title: sensor.choice.title, subtitle: usedText(sensor), icon: sensorIcon, tint: ThemeColor.normal) {
+                                addSensor(sensor.choice)
+                            }
+                        }
+                    } header: {
+                        header(Texts_BluetoothPeripheralsView.addDeviceUsed)
                     }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle())
                 }
 
-                if NovoPenDevicesModel.canScan {
-                    Button {
-                        router.path.append(BluetoothPeripheralsRoute(.novoPenTypes))
-                    } label: {
-                        BluetoothPeripheralSelectionRow(
-                            title: Texts_NovoPen.scanResultTitle,
-                            subtitle: typeCountSubtitle(NovoPenModel.allCases.count),
-                            systemImage: "syringe"
-                        )
+                Section {
+                    ForEach(SensorBrand.allCases) { brand in
+                        let choices = SensorChoice.choices(for: types.filter { SensorBrand($0) == brand })
+                        if choices.count == 1, let choice = choices.first {
+                            row(title: choice.title, subtitle: choice.subtitle) { addSensor(choice) }
+                        } else if !choices.isEmpty {
+                            row(title: brandTitle(brand, count: choices.count), subtitle: brandText(brand, choices)) {
+                                guard viewModel.validateCanAdd(category: .CGM) else { return }
+                                router.path.append(BluetoothPeripheralsRoute(.sensorBrand(brand)))
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle())
+                } header: {
+                    header(used.isEmpty ? Texts_BluetoothPeripheralsView.addDeviceSensors : Texts_BluetoothPeripheralsView.addDeviceOtherSensors)
+                } footer: {
+                    if viewModel.addsNextSensor {
+                        Text(Texts_BluetoothPeripheralsView.nextSensorAddFooter)
+                            .foregroundStyle(ConstantsUI.listSectionFooterTextColor)
+                    }
                 }
 
-                Button {
-                    router.path.append(BluetoothPeripheralsRoute(.glucoseMeterTypes))
-                } label: {
-                    BluetoothPeripheralSelectionRow(
-                        title: Texts_CareSens.glucoseMeters,
-                        subtitle: typeCountSubtitle(1),
-                        icon: Image(decorative: "glucose-meter")
-                    )
+                if !onlySensors {
+                    Section {
+                        ForEach(otherDevices) { otherRow($0) }
+                    } header: {
+                        header(Texts_BluetoothPeripheralsView.addDeviceNotSensors)
+                    }
                 }
-                .buttonStyle(.plain)
-                .contentShape(Rectangle())
+            } else {
+                let found = SensorChoice.choices(for: types).filter { $0.matches(searchText) }
+                let foundOthers = onlySensors ? [] : otherDevices.filter { $0.matches(searchText) }
+                Section {
+                    ForEach(found) { choice in
+                        row(title: choice.title, subtitle: choice.subtitle, icon: sensorIcon, tint: ThemeColor.normal) { addSensor(choice) }
+                    }
+                    ForEach(foundOthers) { otherRow($0) }
+                    if found.isEmpty && foundOthers.isEmpty {
+                        Text(Texts_BluetoothPeripheralsView.addDeviceNothingFound)
+                            .foregroundStyle(Color(.colorSecondary))
+                    }
+                } footer: {
+                    if viewModel.addsNextSensor {
+                        Text(Texts_BluetoothPeripheralsView.nextSensorAddFooter)
+                            .foregroundStyle(ConstantsUI.listSectionFooterTextColor)
+                    }
+                }
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(ConstantsUI.listBackGroundColor)
-        .navigationTitle(Texts_BluetoothPeripheralsView.selectCategory)
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(Texts_BluetoothPeripheralsView.addDeviceSearch))
+        .autocorrectionDisabled()
+        .navigationTitle(Texts_BluetoothPeripheralsView.addDeviceTitle)
         .navigationBarTitleDisplayMode(.large)
         .onlineHelp(.devices)
+        .task {
+            usedTypes = await UsedSensorType.load(coreDataManager: coreDataManager, savedTypes: viewModel.savedSensorTypes)
+        }
         .alert(item: $viewModel.pendingAlert) { alert in
             Alert(
                 title: Text(alert.title),
@@ -517,16 +672,160 @@ struct BluetoothPeripheralCategorySelectionView: View {
         }
     }
 
-    private func select(category: BluetoothPeripheralCategory) {
-        guard viewModel.validateCanAdd(category: category) else { return }
+    private var searchText: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-        router.showPeripheralTypes(category: category)
+    private var sensorIcon: Image { Image(systemName: BluetoothPeripheralCategory.CGM.systemImage()) }
+
+    private var otherDevices: [OtherDevice] {
+        var devices = [OtherDevice]()
+        if NovoPenDevicesModel.canScan {
+            devices.append(OtherDevice(id: "NovoPen Echo", title: Texts_BluetoothPeripheralsView.addDevicePen,
+                                       subtitle: String(format: Texts_BluetoothPeripheralsView.addDevicePenHint, NovoPenModel.allCases.count.formatted()),
+                                       icon: Image(systemName: "syringe"), tint: Color(.systemBlue)) {
+                router.path.append(BluetoothPeripheralsRoute(.novoPenTypes))
+            })
+        }
+        // Every meter is added on that page, each in its own way.
+        devices.append(OtherDevice(id: Self.meterNames, title: Texts_BluetoothPeripheralsView.addDeviceMeter,
+                                   subtitle: Texts_BluetoothPeripheralsView.addDeviceMeterHint,
+                                   icon: Image(decorative: "glucose-meter"), tint: Color(.systemRed)) {
+            router.path.append(BluetoothPeripheralsRoute(.pensAndMeters))
+        })
+        devices.append(OtherDevice(id: "M5Stack M5StickC", title: BluetoothPeripheralCategory.M5Stack.plainTitle,
+                                   subtitle: Texts_BluetoothPeripheralsView.addDeviceDisplayHint,
+                                   icon: Image(systemName: BluetoothPeripheralCategory.M5Stack.systemImage()), tint: Color(.systemIndigo)) {
+            router.showPeripheralTypes(category: .M5Stack)
+        })
+        devices.append(OtherDevice(id: "Heartbeat OmniPod", title: BluetoothPeripheralCategory.HeartBeat.plainTitle,
+                                   subtitle: Texts_BluetoothPeripheralsView.addDeviceWakerHint,
+                                   icon: Image(systemName: BluetoothPeripheralCategory.HeartBeat.systemImage()), tint: Color(.systemOrange)) {
+            router.showPeripheralTypes(category: .HeartBeat)
+        })
+        return devices
     }
 
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color(.colorPrimary))
+            .textCase(nil)
+    }
+
+    private func usedText(_ sensor: UsedSensorType) -> String {
+        guard sensor.count > 0 else { return Texts_BluetoothPeripheralsView.addDeviceSaved }
+        let count = String(format: Texts_BluetoothPeripheralsView.addDeviceUsedCount, sensor.count.formatted())
+        if sensor.isWornNow { return count + ", " + Texts_BluetoothPeripheralsView.addDeviceUsedNow }
+        guard let lastStart = sensor.lastStart else { return count }
+        return count + ", " + String(format: Texts_BluetoothPeripheralsView.addDeviceUsedLast, SensorSiteView.dateText(lastStart))
+    }
+
+    private func brandTitle(_ brand: SensorBrand, count: Int) -> String {
+        brand == .more ? String(format: Texts_BluetoothPeripheralsView.addDeviceMoreBrands, count.formatted()) : brand.rawValue
+    }
+
+    /// The models of the brand without its name.
+    private func brandText(_ brand: SensorBrand, _ choices: [SensorChoice]) -> String {
+        switch brand {
+        case .dexcom: return choices.compactMap(\.subtitle).joined(separator: "/").replacingOccurrences(of: "/", with: ", ")
+        case .libre, .more: return choices.map(\.title).joined(separator: ", ")
+        case .sibionics: return choices.map { $0.title.replacingOccurrences(of: "Sibionics ", with: "") }.joined(separator: ", ")
+        }
+    }
+
+    private func otherRow(_ device: OtherDevice) -> some View {
+        row(title: device.title, subtitle: device.subtitle, icon: device.icon, tint: device.tint, action: device.open)
+    }
+
+    private func row(title: String, subtitle: String?, icon: Image? = nil, tint: Color? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            BluetoothPeripheralSelectionRow(title: title, subtitle: subtitle, icon: icon, tint: tint)
+        }
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+    }
+
+    private func addSensor(_ choice: SensorChoice) {
+        guard viewModel.validateCanAdd(category: .CGM) else { return }
+        router.addSensor(choice)
+    }
 }
 
-private func typeCountSubtitle(_ count: Int) -> String {
-    String.localizedStringWithFormat(Texts_NovoPen.deviceTypeCount, count)
+/// The sensors of one brand.
+private struct SensorBrandView: View {
+    let brand: SensorBrand
+    @ObservedObject var viewModel: BluetoothPeripheralsViewModel
+    @ObservedObject var router: BluetoothPeripheralsRouter
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(SensorChoice.choices(for: viewModel.bluetoothPeripheralTypes(for: .CGM).filter { SensorBrand($0) == brand })) { choice in
+                    Button {
+                        router.addSensor(choice)
+                    } label: {
+                        BluetoothPeripheralSelectionRow(title: choice.title, subtitle: choice.subtitle, icon: nil)
+                    }
+                    .buttonStyle(.plain)
+                    .contentShape(Rectangle())
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(ConstantsUI.listBackGroundColor)
+        .navigationTitle(brand == .more ? Texts_BluetoothPeripheralsView.addDeviceOtherSensors : brand.rawValue)
+        .navigationBarTitleDisplayMode(.large)
+        .onlineHelp(BluetoothPeripheralCategory.CGM.onlineHelpTopic)
+    }
+}
+
+/// The steps of adding a Dexcom as bars with the number of the current one.
+struct AddDeviceStepsHeader: View {
+    let progress: AddDeviceProgress
+
+    var body: some View {
+        let text = String(format: Texts_BluetoothPeripheralsView.addDeviceStep, progress.step.formatted(), progress.count.formatted())
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                ForEach(1...progress.count, id: \.self) { step in
+                    Capsule()
+                        .fill(step <= progress.step ? AnyShapeStyle(Color(.systemBlue)) : AnyShapeStyle(Color(.colorTertiary).opacity(0.4)))
+                        .frame(width: 58, height: 5)
+                }
+            }
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(Color(.colorSecondary))
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+    }
+}
+
+/// The button at the bottom of a step of adding a device.
+struct AddDeviceNextButton: View {
+    let title: String
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .disabled(!isEnabled)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
 }
 
 /// The two NFC pen models use their own setup route and share the same reader.
@@ -562,7 +861,7 @@ private struct NovoPenTypeSelectionView: View {
     }
 }
 
-/// Second add-peripheral step, selecting a supported peripheral type.
+/// The displays or the heartbeat devices.
 struct BluetoothPeripheralTypeSelectionView: View {
     let category: BluetoothPeripheralCategory
 
@@ -572,63 +871,30 @@ struct BluetoothPeripheralTypeSelectionView: View {
 
     var body: some View {
         List {
-            let typeSections = viewModel.bluetoothPeripheralTypeSections(for: category)
-            ForEach(typeSections, id: \.self) { types in
-                Section {
-                    ForEach(types, id: \.rawValue) { type in
-                        // The international GS3 has no type of its own (it is a Sibionics 1 with the GS3 switch on), so it
-                        // is offered here, before the GS3 sold in China.
-                        if type == .sibionicsGs3ChinaType {
-                            Button {
-                                router.openSibionicsGs3()
-                            } label: {
-                                BluetoothPeripheralSelectionRow(
-                                    title: CGMSibionics2Transmitter.gs3ProductName,
-                                    subtitle: Texts_BluetoothPeripheralView.sibionicsGs3InternationalSubtitle,
-                                    systemImage: category.systemImage()
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .contentShape(Rectangle())
-                        }
-
-                        Button {
-                            open(type: type)
-                        } label: {
-                            BluetoothPeripheralSelectionRow(
-                                title: type.selectionTitle,
-                                subtitle: type.selectionSubtitle,
-                                systemImage: category.systemImage()
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .contentShape(Rectangle())
+            Section {
+                ForEach(viewModel.bluetoothPeripheralTypes(for: category), id: \.rawValue) { type in
+                    Button {
+                        router.openPeripheral(nil, type: type)
+                    } label: {
+                        BluetoothPeripheralSelectionRow(
+                            title: type.selectionTitle,
+                            subtitle: type.selectionSubtitle,
+                            systemImage: category.systemImage()
+                        )
                     }
-                } footer: {
-                    // the next sensor note belongs under the whole list of CGM types
-                    if category != .CGM || types == typeSections.last {
-                        footerView
-                    }
+                    .buttonStyle(.plain)
+                    .contentShape(Rectangle())
                 }
+            } footer: {
+                footerView
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(ConstantsUI.listBackGroundColor)
-        .navigationTitle(category.rawValue)
+        .navigationTitle(category.plainTitle)
         .navigationBarTitleDisplayMode(.large)
         .onlineHelp(category.onlineHelpTopic)
-    }
-
-    private func open(type bluetoothPeripheralType: BluetoothPeripheralType) {
-        switch bluetoothPeripheralType {
-        case .Libre2Type, .Libre2Gen2Type, .Libre3Type:
-            router.path.append(BluetoothPeripheralsRoute(.libreSetup(bluetoothPeripheralType, nil)))
-        case .DexcomType, .DexcomG7Type:
-            router.showDexcomConnectionMode(type: bluetoothPeripheralType)
-        default:
-            router.openPeripheral(nil, type: bluetoothPeripheralType)
-        }
     }
 
     @ViewBuilder private var footerView: some View {
@@ -648,9 +914,7 @@ struct BluetoothPeripheralTypeSelectionView: View {
                 }
             }
         case .CGM:
-            if viewModel.addsNextSensor {
-                footerText(Texts_BluetoothPeripheralsView.nextSensorAddFooter)
-            }
+            EmptyView()
         }
     }
 
@@ -670,6 +934,8 @@ private struct DexcomConnectionModeSelectionView: View {
 
     var body: some View {
         List {
+            AddDeviceStepsHeader(progress: .mode(type, selectedMode))
+
             Section {
                 modeButton(mode: .primary, title: Texts_BluetoothPeripheralView.primaryModePickerOption)
                 modeButton(mode: .coexistence, title: Texts_BluetoothPeripheralView.coexistenceModePickerOption)
@@ -704,21 +970,19 @@ private struct DexcomConnectionModeSelectionView: View {
         .background(ConstantsUI.listBackGroundColor.ignoresSafeArea())
         .navigationTitle(Texts_BluetoothPeripheralView.connectionMode)
         .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(Texts_Common.Ok) {
-                    guard let selectedMode else { return }
-                    // Selecting a row only changes the explanation. OK starts the selected flow.
-                    let configuration = DexcomAddConfiguration(useOtherApp: selectedMode == .coexistence)
-                    if type == .DexcomG7Type, selectedMode == .primary {
-                        captureDexcomG7SensorCode(configuration)
-                    } else {
-                        router.showDexcomTransmitterID(type: type, configuration: configuration)
-                    }
-                }
-                .tint(ConstantsAppColors.toolbarAction)
-                .disabled(selectedMode == nil)
-            }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            AddDeviceNextButton(title: Texts_BluetoothPeripheralsView.addDeviceNext, isEnabled: selectedMode != nil, action: openNextStep)
+        }
+    }
+
+    /// Selecting a row only changes the explanation. The button starts the selected flow.
+    private func openNextStep() {
+        guard let selectedMode else { return }
+        let configuration = DexcomAddConfiguration(useOtherApp: selectedMode == .coexistence)
+        if AddDeviceProgress.asksForCode(type, selectedMode) {
+            captureDexcomG7SensorCode(configuration)
+        } else {
+            router.showDexcomTransmitterID(type: type, configuration: configuration)
         }
     }
 
@@ -754,6 +1018,7 @@ private struct DexcomConnectionModeSelectionView: View {
             initialCode: "",
             initialLabel: nil,
             dismissAfterSubmit: false,
+            mode: .primary,
             onSubmit: { code, label in
                 guard code.count == 4 else { return }
                 // Keep the pairing code with the selected mode before asking for the Bluetooth name.
@@ -897,13 +1162,13 @@ private struct DexcomConnectionModeDiagram: View {
 
 extension SensorStartCodeView.Configuration {
     static let g7 = SensorStartCodeView.Configuration(
-        title: Texts_BluetoothPeripheralView.sensorCode,
-        message: Texts_HomeView.dexcomG7SelectSensorCodeMessage,
-        codeSectionTitle: Texts_BluetoothPeripheralView.sensorCode,
+        title: Texts_BluetoothPeripheralsView.addDeviceCodeTitle,
+        message: Texts_BluetoothPeripheralsView.addDeviceCodeHint,
         placeholder: "----",
         manualEntryMessage: Texts_BluetoothPeripheralView.dexcomG7PairingCodeMessage,
         allowsNoCode: false,
         scanner: .g7,
+        nextTitle: Texts_BluetoothPeripheralsView.addDeviceNextSearch,
         showsCancelButton: false,
         noLabelFoundMessage: Texts_BluetoothPeripheralView.dexcomG7NoSensorLabelFound,
         invalidLabelMessage: Texts_BluetoothPeripheralView.dexcomG7InvalidSensorLabelFound
@@ -914,8 +1179,181 @@ extension SensorStartCodeView.Configuration {
 
 private enum DeviceListRowLayout {
     static let spacing: CGFloat = 12
-    static let symbolSize: CGFloat = 20
-    static let symbolColumnWidth: CGFloat = 24
+    static let symbolColumnWidth: CGFloat = 36
+}
+
+/// The round symbol at the start of a device row.
+private struct DeviceListRowSymbol: View {
+    let image: Image
+    let color: Color
+
+    var body: some View {
+        image
+            .font(.system(size: 17))
+            .foregroundStyle(color)
+            .frame(width: DeviceListRowLayout.symbolColumnWidth, height: DeviceListRowLayout.symbolColumnWidth)
+            .background(color.opacity(0.18), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+private struct DeviceListRowChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color(.colorTertiary))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The sensor in use: how long it lasts, when it last read, its signal, noise and calibration, and the two steps it needs most.
+private struct BluetoothSensorCardView: View {
+    let card: BluetoothSensorCard
+    let now: Date
+    let open: () -> Void
+    let calibrate: (() -> Void)?
+    let showSensor: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Button(action: open) {
+                HStack(spacing: 16) {
+                    SensorLifeRing(status: card.facts.status, now: now)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(card.row.typeTitle)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(ConstantsAppColors.primaryText)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                        SensorStatusLine(status: card.facts.status, connection: card.row.connectionStatus, now: now)
+                        if let endText = card.facts.status.endText(at: now) {
+                            Text(endText)
+                                .font(.subheadline)
+                                .foregroundStyle(ConstantsAppColors.secondaryText)
+                        }
+                        DeviceListRowBadges(row: card.row) {
+                            Text(card.row.title)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(ConstantsAppColors.tertiaryText)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    DeviceListRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if card.hasSession {
+                HStack(spacing: 8) {
+                    SensorFactTile(title: Texts_BluetoothPeripheralsView.signal, value: card.facts.signal?.title ?? "–",
+                                   color: card.facts.signal.map { $0 == .strong ? ConstantsAppColors.primaryText : $0.color } ?? ConstantsAppColors.secondaryText)
+                    SensorFactTile(title: Texts_BluetoothPeripheralsView.noise, value: card.facts.noise?.localizedTitle ?? "–",
+                                   color: card.facts.noise?.displayColor ?? ConstantsAppColors.secondaryText)
+                    SensorFactTile(title: Texts_BluetoothPeripheralsView.calibration, value: calibrationText,
+                                   color: card.facts.lastCalibrationAt == nil ? ConstantsAppColors.secondaryText : ConstantsAppColors.primaryText)
+                }
+            }
+
+            if let showSensor {
+                HStack(spacing: 10) {
+                    if let calibrate, card.hasSession {
+                        Button(action: calibrate) {
+                            Label(Texts_HomeView.calibrationButton, systemImage: "drop.fill")
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(.systemBlue))
+                    }
+                    Button(action: showSensor) {
+                        Text(Texts_HomeView.sensorManagementTitle)
+                            .frame(maxWidth: card.hasSession ? nil : .infinity, minHeight: 32)
+                            .padding(.horizontal, 10)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(ConstantsAppColors.toolbarNeutralAction)
+                }
+                .font(.body.weight(.semibold))
+                .buttonBorderShape(.capsule)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    private var calibrationText: String {
+        guard let date = card.facts.lastCalibrationAt else { return Texts_BluetoothPeripheralsView.noCalibration }
+        return Calendar.current.isDate(date, inSameDayAs: now)
+            ? date.toStringInUserLocale(timeStyle: .short, dateStyle: .none)
+            : date.formatted(.dateTime.day().month(.abbreviated))
+    }
+}
+
+extension BluetoothSignalStrength.Band {
+    var title: String {
+        switch self {
+        case .strong: return Texts_BluetoothPeripheralView.signalStrengthStrong
+        case .moderate: return Texts_BluetoothPeripheralsView.signalModerate
+        case .weak: return Texts_BluetoothPeripheralView.signalStrengthWeak
+        }
+    }
+}
+
+/// The Dexcom mode and the Watch's state before a row's small line.
+private struct DeviceListRowBadges<Content: View>: View {
+    let row: BluetoothPeripheralListRow
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let mode = row.dexcomConnectionMode {
+                Image(systemName: mode.systemImage)
+                    .foregroundStyle(mode.color)
+                    .accessibilityLabel(mode == .coexistence
+                        ? Texts_BluetoothPeripheralView.runningInCoexistenceMode
+                        : Texts_BluetoothPeripheralView.runningInPrimaryMode)
+            }
+
+            if let watchStatus = row.directWatchStatus {
+                Image(systemName: ConstantsDirectWatch.watchSymbol)
+                    .foregroundStyle(ConstantsDirectWatch.statusColor(for: watchStatus))
+                    .accessibilityLabel(watchStatus.title)
+            }
+
+            content
+        }
+    }
+}
+
+/// The Apple Watch that can collect the current sensor itself. It is set up on the sensor's own screen.
+private struct WatchDeviceListRow: View {
+    let status: DirectWatchReadingStatus?
+
+    var body: some View {
+        HStack(spacing: DeviceListRowLayout.spacing) {
+            DeviceListRowSymbol(image: Image(systemName: ConstantsDirectWatch.watchSymbol),
+                                color: status.map(ConstantsDirectWatch.statusColor(for:)) ?? Color(.systemBlue))
+
+            DeviceListRowText(title: "Apple Watch") {
+                Text(TextsDirectWatch.title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+            Text(status?.title ?? Texts_Common.disabled)
+                .font(.subheadline)
+                .foregroundStyle(ConstantsAppColors.rowDetailText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            DeviceListRowChevron()
+        }
+        .contentShape(Rectangle())
+    }
 }
 
 /// Configured peripheral title, connection state and disclosure presentation.
@@ -924,27 +1362,14 @@ private struct BluetoothPeripheralListRowView: View {
 
     var body: some View {
         HStack(spacing: DeviceListRowLayout.spacing) {
-            Image(systemName: row.connectionStatus.antennaSystemImage)
-                .font(.system(size: DeviceListRowLayout.symbolSize, weight: .regular))
-                .foregroundStyle(row.connectionStatus.tintColor)
-                .frame(width: DeviceListRowLayout.symbolColumnWidth)
+            DeviceListRowSymbol(image: symbol, color: row.connectionStatus.isActive ? row.connectionStatus.tintColor : Color(.colorSecondary))
 
             DeviceListRowText(title: row.title, isActive: row.connectionStatus.isActive) {
-                if let mode = row.dexcomConnectionMode {
-                    Image(systemName: mode.systemImage)
-                        .foregroundStyle(mode.color)
-                        .accessibilityLabel(dexcomModeAccessibilityLabel(mode))
+                DeviceListRowBadges(row: row) {
+                    Text(row.isNextSensor ? String(format: Texts_BluetoothPeripheralsView.nextSensorRowFormat, row.typeTitle) : row.typeTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
-
-                if let watchStatus = row.directWatchStatus {
-                    Image(systemName: ConstantsDirectWatch.watchSymbol)
-                        .foregroundStyle(ConstantsDirectWatch.statusColor(for: watchStatus))
-                        .accessibilityLabel(watchStatus.title)
-                }
-
-                Text(row.isNextSensor ? String(format: Texts_BluetoothPeripheralsView.nextSensorRowFormat, row.typeTitle) : row.typeTitle)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
             }
 
             Text(row.connectionStatus.statusText)
@@ -963,10 +1388,10 @@ private struct BluetoothPeripheralListRowView: View {
         .contentShape(Rectangle())
     }
 
-    private func dexcomModeAccessibilityLabel(_ mode: DexcomConnectionMode) -> String {
-        mode == .coexistence
-            ? Texts_BluetoothPeripheralView.runningInCoexistenceMode
-            : Texts_BluetoothPeripheralView.runningInPrimaryMode
+    /// An antenna for a sensor, as before; the other kinds of device keep their own symbol now that they share a list.
+    private var symbol: Image {
+        let category = row.bluetoothPeripheral.bluetoothPeripheralType().category()
+        return Image(systemName: category == .CGM ? row.connectionStatus.antennaSystemImage : category.systemImage(for: row.connectionStatus))
     }
 }
 
@@ -992,30 +1417,31 @@ private struct DeviceListRowText<Subtitle: View>: View {
     }
 }
 
-private struct NovoPenDeviceListRow: View {
-    let pen: NovoPenRegistration
+/// The pens and meters in one row. What waits for the person is named in place of the list.
+private struct PensAndMetersListRow: View {
+    let pens: [String: NovoPenRegistration]
+    @ObservedObject var careSens: CareSensDual
+
+    private var names: String {
+        let penNames = pens.sorted { $0.key < $1.key }.map { $0.value.model?.title ?? Texts_NovoPen.scanResultTitle }
+        let meterNames = [careSens.isRegistered ? CareSensDual.name : nil, GlucoseMeterStore.meter()?.name,
+                          GlucoMenStore.meters().isEmpty ? nil : "GlucoMen"].compactMap { $0 }
+        return (penNames + meterNames).joined(separator: ", ")
+    }
 
     var body: some View {
         HStack(spacing: DeviceListRowLayout.spacing) {
-            Image(systemName: "wave.3.forward")
-                .font(.system(size: DeviceListRowLayout.symbolSize, weight: .regular))
-                .foregroundStyle(BluetoothPeripheralDisplayStatus.notScanning.tintColor)
-                .frame(width: DeviceListRowLayout.symbolColumnWidth)
-                .accessibilityHidden(true)
+            DeviceListRowSymbol(image: Image(systemName: "syringe"),
+                                color: careSens.status == .syncing ? BluetoothPeripheralDisplayStatus.connected.tintColor : Color(.systemBlue))
 
-            DeviceListRowText(title: pen.model?.title ?? Texts_NovoPen.scanResultTitle) {
-                if let colour = pen.colour {
-                    PenColourSwatch(colour: colour)
+            DeviceListRowText(title: Texts_NovoPen.pensAndMeters) {
+                if careSens.review != nil {
+                    Text(verbatim: "\(CareSensDual.name): \(Texts_CareSens.reviewRequired)")
+                        .foregroundStyle(ConstantsAppColors.caution)
+                } else {
+                    Text(names)
+                        .lineLimit(2)
                 }
-
-                Image(systemName: pen.kind.treatmentType.iconSystemName)
-                    .foregroundStyle(pen.kind.treatmentType.iconColor)
-                    .accessibilityLabel(pen.kind.title)
-                    .accessibilityHidden(pen.insulinName == nil)
-
-                Text(pen.insulinName ?? pen.kind.title)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
             }
 
             Image(systemName: "chevron.right")
@@ -1024,89 +1450,6 @@ private struct NovoPenDeviceListRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-    }
-}
-
-private struct CareSensDeviceListRow: View {
-    let status: CareSensDual.Status
-    let lastSync: Date?
-    let requiresReview: Bool
-
-    private var subtitle: String {
-        guard let lastSync else { return Texts_CareSens.noLastSync }
-        return String.localizedStringWithFormat(Texts_CareSens.lastSyncSubtitle, lastSync.formatted(date: .abbreviated, time: .shortened))
-    }
-
-    var body: some View {
-        HStack(spacing: DeviceListRowLayout.spacing) {
-            Image(systemName: "wave.3.forward")
-                .font(.system(size: DeviceListRowLayout.symbolSize, weight: .regular))
-                .foregroundStyle(status == .syncing ? BluetoothPeripheralDisplayStatus.connected.tintColor : BluetoothPeripheralDisplayStatus.notScanning.tintColor)
-                .frame(width: DeviceListRowLayout.symbolColumnWidth)
-                .accessibilityHidden(true)
-
-            DeviceListRowText(title: CareSensDual.name) {
-                Text(subtitle)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-
-            if requiresReview {
-                Text(Texts_CareSens.reviewRequired)
-                    .font(.subheadline)
-                    .foregroundStyle(ConstantsAppColors.rowDetailText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .layoutPriority(1)
-            }
-
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color(.colorTertiary))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-}
-
-/// Shared category heading for device sections.
-private struct BluetoothPeripheralSectionHeaderView: View {
-    let title: String
-    let icon: Image
-    let hiddenCount: Int
-
-    init(title: String, systemImage: String, hiddenCount: Int = 0) {
-        self.init(title: title, icon: Image(systemName: systemImage), hiddenCount: hiddenCount)
-    }
-
-    init(title: String, icon: Image, hiddenCount: Int = 0) {
-        self.title = title
-        self.icon = icon
-        self.hiddenCount = hiddenCount
-    }
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            HStack(spacing: 8) {
-                icon
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(ConstantsUI.settingsSectionHeaderIconColor)
-                    .frame(width: 16)
-
-                Text(title)
-                    .foregroundStyle(ConstantsUI.tableViewHeaderTextColor)
-                    .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] }
-            }
-
-            if hiddenCount > 0 {
-                Spacer()
-                Text(Texts_BluetoothPeripheralsView.hiddenDeviceCount(hiddenCount))
-                    .fontWeight(.regular)
-                    .foregroundStyle(Color(.colorQuaternary))
-                    .multilineTextAlignment(.trailing)
-                    .textCase(nil)
-            }
-        }
     }
 }
 
@@ -1129,26 +1472,37 @@ private extension BluetoothPeripheralDisplayStatus {
 private struct BluetoothPeripheralSelectionRow: View {
     let title: String
     let subtitle: String?
-    let icon: Image
+    let icon: Image?
+    /// Puts the icon on a circle of this color.
+    let tint: Color?
     let colourSwatches: [NovoPenBodyColour]
 
     init(title: String, subtitle: String?, systemImage: String, colourSwatches: [NovoPenBodyColour] = []) {
         self.init(title: title, subtitle: subtitle, icon: Image(systemName: systemImage), colourSwatches: colourSwatches)
     }
 
-    init(title: String, subtitle: String?, icon: Image, colourSwatches: [NovoPenBodyColour] = []) {
+    init(title: String, subtitle: String?, icon: Image?, tint: Color? = nil, colourSwatches: [NovoPenBodyColour] = []) {
         self.title = title
         self.subtitle = subtitle
         self.icon = icon
+        self.tint = tint
         self.colourSwatches = colourSwatches
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            icon
-                .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(Color(.colorSecondary))
-                .frame(width: 24)
+            if let icon, let tint {
+                icon
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: 34, height: 34)
+                    .background(tint.opacity(0.18), in: Circle())
+            } else if let icon {
+                icon
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(Color(.colorSecondary))
+                    .frame(width: 24)
+            }
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
@@ -1159,6 +1513,7 @@ private struct BluetoothPeripheralSelectionRow: View {
                     Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(ConstantsAppColors.rowDetailText)
+                        .lineLimit(2)
                 }
             }
 

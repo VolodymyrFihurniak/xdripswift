@@ -102,6 +102,9 @@ enum ConstantsGlucoseChart {
     
     /// dateformat for the date label in the 24 hours static landscape chart
     static let dateFormatLandscapeChart = "dd/MM/yyyy EEEE"
+
+    /// the same on a phone, where the periods and the statistics stand in the same row
+    static let dateFormatLandscapeChartCompact = "EEE d MMM"
     
     /// the amount of hours of bg readings that the mini-chart should show (first range)
     static let miniChartHoursToShow1: Double = 24

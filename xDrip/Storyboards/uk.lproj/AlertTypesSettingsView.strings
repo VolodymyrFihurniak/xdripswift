@@ -13,7 +13,7 @@
 "alerttypesettingsview_defaultiossound" = "Звук iOS";
 
 /// 
-"alertTypeNoSound" = "No Sound";
+"alertTypeNoSound" = "Без звуку";
 
 /// when adding a new alert type, but the name is already used for another alert type, this is the error messages
 "alerttypenamealreadyexistsmessages" = "Тип сигналу з такою назвою вже існує. Використайте іншу назву";
@@ -28,13 +28,13 @@
 "alerttypesettingsview_screentitle" = "Редагувати тип сигналу";
 
 /// when editing an alert type, field title for Snooze Period
-"alerttypesettingsview_defaultsnoozeperiod" = "Типовий час відкладення";
+"alerttypesettingsview_defaultsnoozeperiod" = "Відкладати на";
 
 /// when trying to delete an alert type, user needs to confirm first, this is the message
 "confirmdeletionalerttype" = "Видалити тип сигналу: ";
 
 /// when editing an alert type, field title for Override Mute
-"alerttypesettingsview_overridemute" = "Ігнорувати беззвучний режим";
+"alerttypesettingsview_overridemute" = "Навіть у беззвучному режимі";
 
 /// when editing an alert type, field title for Vibrate
 "alerttypesettingsview_vibrate" = "Вібрація";
@@ -42,7 +42,7 @@
 /// when editing an alert type, field title for Enabled
 
 /// when editing an alert type, field title for Snooze Via Notification
-"alerttypesettingsview_snoozevianotification" = "Відкладати через сповіщення";
+"alerttypesettingsview_snoozevianotification" = "Відкладати просто зі сповіщення";
 
 /// when editing an alert type, field title for Sound
 "alerttypesettingsview_sound" = "Звук";
@@ -50,7 +50,7 @@
 /// when selecting the sound of an alert type, 
 "alerttypesettingsview_picksoundname" = "Назва звуку";
 
-"alerttypesettingsview_repeatsound" = "Повторювати звук";
+"alerttypesettingsview_repeatsound" = "Повторювати, доки не відповісте";
 "alerttypesettingsview_previewalert" = "Прослухати сигнал";
 
 /* Fork: Ukrainian translation completed */
@@ -61,3 +61,22 @@
 "alerttypesettingsview_deleteownsound" = "Видалити %@?";
 "alerttypesettingsview_deleteownsoundmessage" = "Типи тривог із цим звуком гратимуть звук xDrip.";
 "alerttypesettingsview_ownsoundimportfailed" = "Цей файл не можна використати як звук тривоги.";
+"types.off" = "вимкнено";
+"types.silent" = "без звуку";
+"types.vibrates" = "вібрація";
+"types.repeats" = "повторює";
+"types.always" = "чути й у беззвучному";
+"types.muted" = "у беззвучному мовчить";
+"types.unused" = "не використовує жоден сигнал";
+"types.usedBy" = "для сигналів: %@";
+"types.sounds" = "Звуки";
+"types.ownSoundCount" = "файлів: %d, грають перші 30 секунд";
+"types.add" = "Новий тип сигналу";
+"types.how" = "Як лунає";
+"types.delete" = "Видалити тип";
+"types.cannotDelete" = "Видалити можна лише тип, який не використовує жоден сигнал.";
+"types.overrideOn" = "перемикач збоку телефона не заглушить";
+"types.overrideOff" = "перемикач збоку телефона заглушить";
+"types.listen" = "Прослухати, як пролунає";
+"types.moreSounds" = "Усі звуки, ще %d";
+"types.otherTime" = "інше";

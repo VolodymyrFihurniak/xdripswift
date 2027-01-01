@@ -762,12 +762,13 @@ final class FoodPhotoTests: XCTestCase {
         let measurement = FoodVolumeMeasurement(volumeMl: 400.09, footprintCm2: 133, meanHeightMm: 30, maxHeightMm: 32, plateLevelMm: 15, coverage: 1, tableInlierRatio: 1)
         let list = FoodPhotoGuessList(items: [FoodPhotoGuess(name: "Mystery stew", share: 1, carbsPer100: 10)], note: nil)
         let meal = FoodPhotoMealBuilder.build(list, volumeMl: 400.09, library: english)
-        let text = FoodPhotoNotice.text(engine: .local, measurement: measurement, volumeFailure: nil, hadDepth: true, meal: meal, problems: ["first problem"])
+        let text = FoodPhotoNotice.details(engine: .local, measurement: measurement, volumeFailure: nil, hadDepth: true, meal: meal, problems: ["first problem"])
         XCTAssertTrue(text.contains("400"))
         XCTAssertTrue(text.contains("280"))
         XCTAssertTrue(text.contains("520"))
         XCTAssertTrue(text.contains("first problem"))
-        XCTAssertTrue(text.contains("estimate"))
+        // The warning stands on its own card, not among the notes.
+        XCTAssertFalse(text.contains(FoodPhotoNotice.check))
     }
 }
 

@@ -88,6 +88,16 @@ enum GlucoseReportFormatting {
         return formatter.string(from: date)
     }
 
+    /// The days of a report, "18–31 грудня 2026 р."; `last` is the last day itself, not the midnight after it.
+    static func dateInterval(from first: Date, to last: Date, language: GlucoseReportLanguage, timeZone: TimeZone = .current) -> String {
+        let formatter = DateIntervalFormatter()
+        formatter.locale = language.locale
+        formatter.timeZone = timeZone
+        formatter.dateStyle = .long
+        formatter.timeStyle = .none
+        return formatter.string(from: first, to: last)
+    }
+
     static func compactDuration(_ duration: TimeInterval) -> String {
         (duration / 60).minutesToDaysAndHours()
     }

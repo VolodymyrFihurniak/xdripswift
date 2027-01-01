@@ -657,7 +657,7 @@ final class FollowerSettingsTests: XCTestCase {
         standard.followerBackgroundKeepAliveType = .normal
 
         let model = SettingsViewDataSourceSettingsViewModel(coreDataManager: nil)
-        let keepAliveRow = model.settingsSections(sectionIDBase: 0)[0].rows.first {
+        let keepAliveRow = model.settingsRows(sectionID: 0).first {
             $0.id == "dataSource.followerKeepAlive"
         }
         guard case let .menu(options, _)? = keepAliveRow?.control else {
@@ -879,5 +879,80 @@ final class JsonFollowerTests: XCTestCase {
 
         let implausible = try JsonFollowerParser.parse(#"{"timestamp":5,"sgv":100,"iob":2}"#, format: .outboundJson, now: Self.now)
         XCTAssertNil(implausible.iob)
+    }
+}
+
+/// What the Nightscout page says about the connection. The time of the last contact is shared with the other followed services.
+final class NightscoutConnectionStatusTests: XCTestCase {
+    private let suiteName = "NightscoutConnectionStatusTests"
+    private var defaults: UserDefaults!
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    override func setUp() {
+        super.setUp()
+        defaults = UserDefaults(suiteName: suiteName)
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.nightscoutEnabled = true
+        defaults.nightscoutUrl = "https://example.org"
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        super.tearDown()
+    }
+
+    private func status() -> NightscoutConnectionStatus { .current(defaults: defaults, now: now) }
+
+    func testANewAddressIsNotCheckedYet() {
+        defaults.isMaster = true
+        XCTAssertEqual(status(), .unchecked)
+        defaults.timeStampOfLastFollowerConnection = .distantPast
+        XCTAssertEqual(status(), .unchecked)
+    }
+
+    func testAPhoneThatSendsIsNotLostBetweenTwoReadings() {
+        defaults.isMaster = true
+        defaults.timeStampOfLastFollowerConnection = now.addingTimeInterval(-330)
+        XCTAssertEqual(status(), .working)
+        defaults.timeStampOfLastFollowerConnection = now.addingTimeInterval(-3_600)
+        XCTAssertEqual(status(), .quiet)
+    }
+
+    func testAnotherFollowedServiceSaysNothingAboutNightscout() {
+        defaults.isMaster = false
+        defaults.followerDataSourceType = .libreLinkUp
+        defaults.timeStampOfLastFollowerConnection = now
+        XCTAssertEqual(status(), .enabled)
+        defaults.timeStampLatestNightscoutUploadedBgReading = now.addingTimeInterval(-60)
+        XCTAssertEqual(status(), .working)
+        defaults.followerDataSourceType = .nightscout
+        defaults.timeStampOfLastFollowerConnection = now.addingTimeInterval(-3_600)
+        XCTAssertEqual(status(), .lost)
+    }
+}
+
+/// Plain arithmetic behind two drawn settings controls; expected values worked out by hand.
+final class SettingsControlLayoutTests: XCTestCase {
+    func testLabelsOnTheScaleKeepTheirDistance() {
+        XCTAssertEqual(GlucoseScaleLayout.spread([10, 50, 90], gap: 20, height: 100), [10, 50, 90])
+        // the second and third are pushed down
+        XCTAssertEqual(GlucoseScaleLayout.spread([10, 15, 20], gap: 20, height: 100), [10, 30, 50])
+        // no room below, so the ones above give way
+        XCTAssertEqual(GlucoseScaleLayout.spread([85, 90, 95], gap: 20, height: 100), [60, 80, 100])
+        XCTAssertEqual(GlucoseScaleLayout.spread([], gap: 20, height: 100), [])
+    }
+
+    func testAScheduleTimeStaysBetweenItsNeighbours() {
+        let entries = [480, 1_200]
+        XCTAssertEqual(DayScheduleStrip.moved(entries, index: 0, to: 1_400), 1_199)
+        XCTAssertEqual(DayScheduleStrip.moved(entries, index: 1, to: 0), 481)
+        XCTAssertEqual(DayScheduleStrip.moved(entries, index: 0, to: -30), 1)
+        XCTAssertEqual(DayScheduleStrip.moved(entries, index: 0, to: 600), 600)
+    }
+
+    func testAScheduleIsOnFromMidnightUntilItsFirstTime() {
+        XCTAssertEqual(DayScheduleStrip.ranges([480, 1_200]), [0 ..< 480, 1_200 ..< 1_440])
+        XCTAssertEqual(DayScheduleStrip.ranges([0, 480]), [480 ..< 1_440])
+        XCTAssertEqual(DayScheduleStrip.ranges([]), [0 ..< 1_440])
     }
 }

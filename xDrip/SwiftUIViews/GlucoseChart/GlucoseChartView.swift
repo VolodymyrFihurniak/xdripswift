@@ -116,6 +116,8 @@ struct GlucoseChartView: View {
     private var usesHomeStyle = false
     private var nowMarkerDate: Date?
     private var nowMarkerContent: ((GlucoseChartNowMarker.Geometry) -> AnyView)?
+    private var draftMarkerDate: Date?
+    private var draftMarkerContent: ((CGRect, CGFloat) -> AnyView)?
 
     // MARK: - Input Data
 
@@ -352,7 +354,8 @@ struct GlucoseChartView: View {
     }
 
     /// The phone's Home look, for its main chart and its overview: the target range as a band, only the user's own
-    /// limits on the axis, and the values written beside the line. Every other chart keeps its look.
+    /// limits on the axis, and the values written beside the line. The watch app takes the band and the newest reading's
+    /// halo from it. Every other chart keeps its look.
     func homeStyle(_ isOn: Bool) -> Self {
         var view = self
         view.usesHomeStyle = isOn
@@ -365,6 +368,15 @@ struct GlucoseChartView: View {
         var view = self
         view.nowMarkerDate = date
         view.nowMarkerContent = { AnyView(content($0)) }
+        return view
+    }
+
+    /// The entry being typed in Home's entry panel, drawn at its time. The content gets the plot and that time's x; a
+    /// nil date, or one outside the window, draws nothing. Only the app's main chart sets it.
+    func draftMarker<Content: View>(at date: Date?, @ViewBuilder content: @escaping (CGRect, CGFloat) -> Content) -> Self {
+        var view = self
+        view.draftMarkerDate = date
+        view.draftMarkerContent = { AnyView(content($0, $1)) }
         return view
     }
 
@@ -980,23 +992,31 @@ struct GlucoseChartView: View {
     /// The newest reading with a halo, while the chart ends at the present and the reading is fresh.
     @ChartContentBuilder
     private func homeNewestReadingMark() -> some ChartContent {
-        if usesHomeStyle, usesMainChartYAxisContext, let date = bgReadingDates.last, let mgDl = bgReadingValues.last,
+        // The phone's readings are oldest first, the watch's newest first.
+        if usesHomeStyle, usesMainChartYAxisContext || isWatchAppChart,
+           let date = isWatchAppChart ? bgReadingDates.first : bgReadingDates.last,
+           let mgDl = isWatchAppChart ? bgReadingValues.first : bgReadingValues.last,
            GlucoseChartNowMarker.isAtReading(latestReading: date, visibleEnd: visibleEndDate, now: Date()) {
             PointMark(x: .value("Time", date), y: .value("BG", mgDl))
                 .symbol {
                     ZStack {
-                        Circle().fill(bgColor(bgValueInMgDl: mgDl).opacity(0.28)).frame(width: 18, height: 18)
-                        Circle().fill(bgColor(bgValueInMgDl: mgDl)).frame(width: 10, height: 10)
+                        let size: CGFloat = isWatchAppChart ? 7 : 10
+                        Circle().fill(bgColor(bgValueInMgDl: mgDl).opacity(0.28)).frame(width: size * 1.8, height: size * 1.8)
+                        Circle().fill(bgColor(bgValueInMgDl: mgDl)).frame(width: size, height: size)
                     }
                 }
                 .accessibilityHidden(true)
         }
     }
 
+    private var isWatchAppChart: Bool { chartType == .watchApp || chartType == .watchAppWithAIDStatus }
+
     private func limitLineColor(isUrgent: Bool) -> Color {
         guard usesHomeStyle else {
             return isUrgent ? chartType.yAxisUrgentLowHighLineColor() : chartType.yAxisLowHighLineColor()
         }
+        // The watch keeps the lines of the urgent limits; its band shows the other two.
+        if isWatchAppChart { return isUrgent ? chartType.yAxisUrgentLowHighLineColor() : .clear }
         // The overview has the band alone.
         guard usesMainChartYAxisContext else { return .clear }
         return rangePalette.color(isUrgent ? .urgentHigh : .inRange).opacity(ConstantsGlucoseChartSwiftUI.homeLimitLineOpacity)
@@ -1644,6 +1664,9 @@ struct GlucoseChartView: View {
                     }
                     nowMarkerOverlay(plotRect: plotRect, xDomain: xScaleDomain, yDomain: domain, data: nowMarkerData,
                                      labels: labels.map(\.frame))
+                    if let draftMarkerContent, let x = draftMarkerX(plotRect: plotRect, xDomain: xScaleDomain, yDomain: domain) {
+                        draftMarkerContent(plotRect, x)
+                    }
                 }
             }
         }
@@ -1715,6 +1738,15 @@ struct GlucoseChartView: View {
         let calibrations: [GlucoseChartPoint]
         let bloodPressure: [GlucoseChartExperimentalPlots.BloodPressurePoint]
         let bloodPressureY: Double
+    }
+
+    /// The window ends where the chart was last moved to, so an entry dated now may lie a little after it.
+    private func draftMarkerX(plotRect: CGRect, xDomain: ClosedRange<Date>, yDomain: ClosedRange<Double>) -> CGFloat? {
+        guard let date = draftMarkerDate, date >= xDomain.lowerBound,
+              date <= xDomain.upperBound.addingTimeInterval(GlucoseChartNowMarker.draftTolerance) else { return nil }
+        let mapping = GlucoseChartCursorGeometry()
+        mapping.update(plotRect: plotRect, xDomain: xDomain, yDomain: yDomain)
+        return mapping.x(for: min(date, xDomain.upperBound))
     }
 
     @ViewBuilder private func nowMarkerOverlay(plotRect: CGRect, xDomain: ClosedRange<Date>, yDomain: ClosedRange<Double>,
@@ -2803,6 +2835,8 @@ enum GlucoseChartNowMarker {
     static let margin: CGFloat = 2
     /// How far the line reaches above the capsules and the dots.
     static let lineOverhang: CGFloat = 4
+    /// An entry being typed is still drawn this long after the window's end, at its edge.
+    static let draftTolerance: TimeInterval = 10 * 60
     /// The capsules do not climb above this share of the plot from its top: the warning and dose hint cards are there.
     static let highestShare: CGFloat = 0.35
 

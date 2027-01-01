@@ -281,6 +281,8 @@ extension UserDefaults {
         case reportLanguage = "reportLanguage"
         /// optional pages of the PDF report (GlucoseReportSections raw value)
         case reportSections = "reportSections"
+        /// who the PDF report is for (GlucoseReportKind raw value)
+        case reportKind = "reportKind"
 
         // Alert settings
 
@@ -1615,10 +1617,10 @@ extension UserDefaults {
             guard object(forKey: Key.landscapeComparisonDays.rawValue) != nil else { return 7 }
 
             let storedValue = integer(forKey: Key.landscapeComparisonDays.rawValue)
-            return [0, 3, 7, 30, 60, 90].contains(storedValue) ? storedValue : 7
+            return [0, 3, 7, 14, 30, 60, 90].contains(storedValue) ? storedValue : 7
         }
         set {
-            let validatedValue = [0, 3, 7, 30, 60, 90].contains(newValue) ? newValue : 7
+            let validatedValue = [0, 3, 7, 14, 30, 60, 90].contains(newValue) ? newValue : 7
             set(validatedValue, forKey: Key.landscapeComparisonDays.rawValue)
         }
     }
@@ -1814,7 +1816,7 @@ extension UserDefaults {
     }
 
     var hideInactiveBluetoothDevices: Bool {
-        get { object(forKey: Key.hideInactiveBluetoothDevices.rawValue) as? Bool ?? false }
+        get { object(forKey: Key.hideInactiveBluetoothDevices.rawValue) as? Bool ?? true }
         set { set(newValue, forKey: Key.hideInactiveBluetoothDevices.rawValue) }
     }
 

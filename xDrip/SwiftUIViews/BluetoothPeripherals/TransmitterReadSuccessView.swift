@@ -20,19 +20,19 @@ struct TransmitterReadSuccessView: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(percentText(display.success24h, decimalPlaces: 0))
                             .font(.system(size: 44, weight: .semibold))
-                            .foregroundStyle(color(for: display.success24h))
+                            .foregroundStyle(display.color(for: display.success24h))
                             .lineLimit(1)
 
                         Spacer()
 
-                        Text("24h")
+                        Text("24 \(Texts_Common.hourshort)")
                             .font(.headline)
                             .foregroundStyle(Color(.colorSecondary))
                     }
 
                     ProgressView(value: progressValue(actual: display.actual24h, expected: display.expected24h))
                         .progressViewStyle(.linear)
-                        .tint(color(for: display.success24h))
+                        .tint(display.color(for: display.success24h))
 
                     Text(Texts_BluetoothPeripheralView.readSuccessReadingsReceived(actual: display.actual24h, expected: display.expected24h))
                         .font(.subheadline)
@@ -49,7 +49,7 @@ struct TransmitterReadSuccessView: View {
             }
 
             Section {
-                ReadSuccessTimelineView(buckets: display.hourlyBuckets, colorForSuccess: color)
+                ReadSuccessTimelineView(buckets: display.hourlyBuckets, colorForSuccess: display.color)
                     .padding(.vertical, 6)
             } header: {
                 Text(Texts_BluetoothPeripheralView.readSuccessLast24Hours)
@@ -73,19 +73,6 @@ struct TransmitterReadSuccessView: View {
         .onlineHelp(.readSuccess)
     }
 
-    private func color(for successPercentage: Double) -> Color {
-        let okSuccessPercentage = display.nominalGapInSeconds > 180 ? 95.0 : 80.0
-        let warningSuccessPercentage = display.nominalGapInSeconds > 180 ? 90.0 : 70.0
-
-        if successPercentage >= okSuccessPercentage {
-            return .green
-        } else if successPercentage >= warningSuccessPercentage {
-            return ConstantsAppColors.warning
-        } else {
-            return Color(.systemRed)
-        }
-    }
-
     private func percentText(_ success: Double, decimalPlaces: Int) -> String {
         String(format: "%0.\(decimalPlaces)f%%", success)
     }
@@ -97,7 +84,23 @@ struct TransmitterReadSuccessView: View {
     }
 }
 
-private struct ReadSuccessTimelineView: View {
+extension TransmitterReadSuccessDisplay {
+    /// Green, yellow or red. A sensor that reads every minute may miss more.
+    func color(for successPercentage: Double) -> Color {
+        let okSuccessPercentage = nominalGapInSeconds > 180 ? 95.0 : 80.0
+        let warningSuccessPercentage = nominalGapInSeconds > 180 ? 90.0 : 70.0
+
+        if successPercentage >= okSuccessPercentage {
+            return .green
+        } else if successPercentage >= warningSuccessPercentage {
+            return ConstantsAppColors.warning
+        } else {
+            return Color(.systemRed)
+        }
+    }
+}
+
+struct ReadSuccessTimelineView: View {
     let buckets: [TransmitterReadSuccessHourlyBucket]
     let colorForSuccess: (Double) -> Color
 
@@ -115,13 +118,13 @@ private struct ReadSuccessTimelineView: View {
             .frame(height: 48)
 
             HStack {
-                Text("24h")
+                Text("24 \(Texts_Common.hourshort)")
                 Spacer()
-                Text("18h")
+                Text("18 \(Texts_Common.hourshort)")
                 Spacer()
-                Text("12h")
+                Text("12 \(Texts_Common.hourshort)")
                 Spacer()
-                Text("6h")
+                Text("6 \(Texts_Common.hourshort)")
                 Spacer()
                 Text(Texts_BluetoothPeripheralView.readSuccessNow)
             }

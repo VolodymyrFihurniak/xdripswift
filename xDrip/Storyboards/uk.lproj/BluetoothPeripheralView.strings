@@ -43,7 +43,7 @@
 "bootLoader" = "Завантажувач";
 
 /// 
-"notConnected" = "Not Connected";
+"notConnected" = "Не підключено";
 
 /// cell text, where the disconnection timestamp is shown
 "disConnectedAt" = "Відключено о";
@@ -140,34 +140,34 @@
 /////////////////////////////////////////////////////////////////////////////////////////////
 
 /// Sensor scan successful, title
-"nfcScanSuccessfulTitle" = "✅ Sensor Scan Successful!";
+"nfcScanSuccessfulTitle" = "✅ Сенсор зчитано";
 
 /// text to inform the user that multi-point calibration is an advanced option and could be dangerous if used incorrectly
 "nonFixedSlopeWarning" = "Багатоточкове калібрування — функція для досвідчених користувачів.\n\nНе користуйтеся нею, доки не прочитаєте розділ про калібрування в онлайн-довідці й не зрозумієте, як воно працює.";
 
 /// Ask if the user wants to try and scan the sensor again
-"nfcScanFailedMessage" = "Please scan again";
+"nfcScanFailedMessage" = "Зчитайте ще раз";
 
 /// Sensor scan error, title
-"nfcScanFailedTitle" = "⚠️ Sensor Scan Failed";
+"nfcScanFailedTitle" = "⚠️ Не вдалося зчитати сенсор";
 
 /// Tell the user the scan has failed and we're retrying several times
-"nfcErrorMessageScanFailed" = "Sensor scan has failed";
+"nfcErrorMessageScanFailed" = "Не вдалося зчитати сенсор";
 
 /// text in status row, when waiting for a successful NFC scan before starting bluetooth scanning
 "nfcScanNeeded" = "Потрібне сканування NFC";
 
 /// Tell the user the scan has failed and we're retrying several times
-"nfcErrorMessageScanErrorRetrying" = "Sensor scan error\n\nRetrying... # ";
+"nfcErrorMessageScanErrorRetrying" = "Помилка зчитування сенсора\n\nПовторюю... # ";
 
 /// sensor warm-up text
 "warmingUpUntil" = "Прогрів до";
 
 /// Scan again button
-"nfcScanFailedScanAgainButton" = "Scan Again";
+"nfcScanFailedScanAgainButton" = "Зчитати ще раз";
 
 /// Tell the user the scan was successful and to just wait now for connection
-"nfcScanSuccessfulMessage" = "Click OK and just wait to allow the Libre sensor to finish connecting via bluetooth.\n\nIn a short while the status should change to 'Connected'.";
+"nfcScanSuccessfulMessage" = "Натисніть «OK» і зачекайте, доки сенсор Libre підключиться через Bluetooth.\n\nНезабаром стан має змінитися на «Підключено».";
 
 /// Bluetooth peripheral Read Success screen. Section title for the hourly timeline
 "readSuccessLast24Hours" = "Останні 24 години";
@@ -874,3 +874,30 @@
 "sibionicsgs1pro.problemLabelMismatch" = "Відсканована етикетка належить іншому сенсору";
 "sibionicsgs1pro.problemNoData" = "Від сенсора надто довго немає даних";
 "sibionicsgs1pro.problemClockRollback" = "Годинник телефона перевели назад; чекаємо, поки час наздожене";
+"bluetoothperipheralview_lastReadingFormat" = "Останній показник %1$@ о %2$@";
+"bluetoothperipheralview_linkProblems" = "Збій зв'язку";
+"bluetoothperipheralview_stepBluetoothOn" = "Bluetooth увімкнено";
+"bluetoothperipheralview_stepTurnBluetoothOn" = "Увімкніть Bluetooth";
+"bluetoothperipheralview_stepMoveCloser" = "Піднесіть телефон ближче до датчика";
+"bluetoothperipheralview_stepCheckSensor" = "Перевірте, чи тримається датчик";
+"bluetoothperipheralview_connectAgain" = "Підключитися знову";
+"bluetoothperipheralview_linkLog" = "Журнал";
+"bluetoothperipheralview_groupSensor" = "Сенсор і калібрування";
+"bluetoothperipheralview_groupSensorHint" = "Строк, шум, місце";
+"bluetoothperipheralview_groupAlgorithm" = "Алгоритм";
+"bluetoothperipheralview_groupCode" = "Код і чутливість";
+"bluetoothperipheralview_groupData" = "Дані сенсора";
+"bluetoothperipheralview_groupLog" = "Журнал з'єднання";
+"bluetoothperipheralview_groupLogHint" = "Останнє: %1$@, %2$@";
+"bluetoothperipheralview_groupReset" = "Скидання датчика";
+"link_title" = "Зв'язок";
+"link_lastTwoMinutes" = "Останні дві хвилини";
+"link_oldSignal" = "Свіжого сигналу немає";
+"link_received" = "За добу дійшло";
+"link_receivedFormat" = "%ld з %ld";
+"link_silenceFormat" = "%1$@, %2$@ без показників";
+"link_batteryGood" = "добра";
+"link_batteryLow" = "сідає";
+"link_batteryEmpty" = "майже розряджена";
+"link_voltsFormat" = "%@ В";
+"link_hint" = "Якщо зв'язок рветься: телефон ближче до датчика, без тіла між ними.";

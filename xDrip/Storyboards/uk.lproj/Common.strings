@@ -24,7 +24,7 @@
 "warning" = "Увага!";
 
 /// 
-"delete" = "Delete";
+"delete" = "Видалити";
 
 /// literal translation needed
 "common_hour" = "година";
@@ -82,7 +82,7 @@
 "common_week" = "тиждень";
 
 /// 
-"off" = "Off";
+"off" = "Вимк.";
 
 /// literal translation needed
 "common_day" = "день";
@@ -230,15 +230,11 @@
 "common_statistics_calendar" = "По днях";
 "common_statistics_calendar_footer" = "Колір — час у діапазоні (%@). Торкніться дня, щоб побачити графік.";
 "common_statistics_day_chart" = "Графік дня";
-"common_statistics_summary" = "Підсумок";
-"common_statistics_trends" = "Тенденції";
 "common_statistics_report" = "Звіт";
-"common_statistics_section" = "Розділ";
 "common_statistics_timeInRange" = "Час у діапазоні";
 "common_statistics_timeInTightRange" = "Час у вузькому діапазоні";
 "common_statistics_averageGlucose" = "Середня глюкоза";
 "common_statistics_cgmEstimate" = "Оцінка за CGM";
-"common_statistics_dataCapture" = "Повнота даних";
 "common_statistics_targetLessThanOrEqual" = "Ціль <=%@";
 "common_statistics_targetGreaterThanOrEqual" = "Ціль >=%@";
 "common_statistics_ambulatoryGlucoseProfile" = "Амбулаторний профіль глюкози";
@@ -248,9 +244,9 @@
 "common_statistics_estimatedA1cTrend" = "Тенденція оцінки HbA1c";
 "common_statistics_cvTrend" = "Тенденція КВ";
 "common_statistics_dailyPattern" = "Добовий профіль";
-"common_statistics_dayParts" = "Час у діапазонах за порою доби";
+"common_statistics_dayParts" = "Пора доби, у діапазоні";
 "common_statistics_dayPartsNoData" = "У ці години показників немає.";
-"common_statistics_insights" = "Висновки";
+"common_statistics_insights" = "Що помітно";
 "common_statistics_insightsFooter" = "Пораховано з ваших показників і записаних вуглеводів за цей період; це привід придивитися, а не діагноз.";
 "common_statistics_recurringLows" = "Низька глюкоза, що починалася між %@ і %@, у %ld дн.";
 "common_statistics_recurringHighs" = "Дуже висока глюкоза, що починалася між %@ і %@, у %ld дн.";
@@ -336,13 +332,10 @@
 "common_report_notSet" = "Не задано";
 "common_report_patientSection" = "Пацієнт";
 "common_report_patientFooter" = "Дані пацієнта зберігаються лише на цьому пристрої й друкуються в заголовку звіту.";
-"common_report_period" = "Період звіту";
 "common_report_paperSize" = "Розмір паперу";
 "common_report_language" = "Мова";
 "common_report_passwordToOpen" = "Пароль для відкриття";
 "common_report_none" = "Немає";
-"common_report_options" = "Параметри звіту";
-"common_report_sections" = "Розділи";
 "common_report_sectionsFooter" = "Зведення з графіком AGP є завжди.";
 "common_report_sectionLastSevenDays" = "Останні 7 днів";
 "common_report_sectionDailySummary" = "Підсумки днів і тенденції";
@@ -355,7 +348,6 @@
 "common_report_passwordFieldPlaceholder" = "Пароль для відкриття PDF";
 "common_report_passwordConfirmationPlaceholder" = "Введіть пароль ще раз";
 "common_report_passwordFooter" = "Цей пароль використовується лише для наступного створеного PDF і не зберігається.";
-"common_report_notEnoughData" = "Недостатньо даних";
 "common_report_unableToPrepareTitle" = "Не вдалося підготувати звіт";
 "common_report_shareAccessibility" = "Поділитися звітом";
 "common_csv_export" = "Експорт у CSV";
@@ -409,10 +401,8 @@
 "common_statistics_episodesBelow" = "%ld нижче %@";
 "common_statistics_episodesAbove" = "%ld вище %@";
 "common_statistics_episodesPerDay" = "На добу";
-"common_statistics_episodesTypical" = "Зазвичай";
 "common_statistics_episodesLongest" = "Найдовший";
 "common_statistics_episodesTotal" = "Разом";
-"common_statistics_episodesBusiest" = "Частіше %@–%@";
 "common_statistics_episodesShowAll" = "Показати всі (%ld)";
 "common_statistics_findingGaps" = "Дані сенсора покривають %@ періоду, тож цифри можуть бути неточними.";
 "common_statistics_findingSevereLows" = "Низьких із глюкозою нижче %1$@: %2$ld. Усі епізоди низької разом тривали %3$@.";
@@ -453,3 +443,70 @@
 "controlCenter.hours2" = "2 години";
 "controlCenter.hours3" = "3 години";
 "controlCenter.screen" = "Екран";
+"common_more" = "Ще";
+"common_previousDay" = "Попередній день";
+"common_nextDay" = "Наступний день";
+"common_statistics_shortDays" = "%ld д";
+"common_statistics_more" = "Більше";
+"common_statistics_cvTarget" = "КВ, ціль до %@";
+"common_statistics_changeFromPreviousDays" = "%@ в. п. до попередніх %ld днів";
+"common_statistics_changeFromPreviousPeriod" = "%@ в. п. до попереднього періоду";
+"common_landscape_comparisonWithout" = "без";
+"common_statistics_screen_episodes" = "Епізоди";
+"common_statistics_screen_map" = "Коли вони бувають";
+"common_statistics_screen_lastDaysFormat" = "останні %ld дн.";
+"common_statistics_screen_mapNoteFormat" = "Рядок це день, смужка це епізод. Обведені: нижче %@ або вище %@.";
+"common_statistics_screen_allFormat" = "Усі %ld";
+"common_statistics_screen_lowsFormat" = "Низькі %ld";
+"common_statistics_screen_highsFormat" = "Високі %ld";
+"common_statistics_screen_longFormat" = "Від години %ld";
+"common_statistics_screen_lowsMostlyFormat" = "Низькі частіше %@";
+"common_statistics_screen_highsMostlyFormat" = "Високі частіше %@";
+"common_statistics_screen_countFormat" = "%1$ld за %2$ld дн., зазвичай %3$@";
+"common_statistics_screen_yesterday" = "Учора";
+"common_statistics_screen_lowAtFormat" = "%@, низька";
+"common_statistics_screen_highAtFormat" = "%@, висока";
+"common_statistics_screen_afterMealFormat" = "після їжі %@";
+"common_statistics_screen_day" = "День";
+"common_statistics_screen_inRange" = "у цілі";
+"common_statistics_screen_dayEpisodes" = "Епізоди дня";
+"common_statistics_screen_dayTotals" = "За день";
+"common_statistics_screen_carbs" = "вуглеводів";
+"common_statistics_screen_boluses" = "болюсів";
+"common_statistics_screen_basal" = "базалу";
+"common_statistics_screen_entries" = "Записи цього дня";
+"common_statistics_screen_noReadings" = "За цей день показників немає.";
+"common_report_screen_explain" = "Про звіт";
+"common_report_screen_for" = "Для кого звіт";
+"common_report_screen_forDoctor" = "Для лікаря";
+"common_report_screen_forMe" = "Для мене";
+"common_report_screen_days" = "За скільки днів";
+"common_report_screen_grayPeriods" = "Для сірих періодів поки замало показників.";
+"common_report_screen_whatToAdd" = "Що додати";
+"common_report_screen_summaryAlways" = "зведення є завжди";
+"common_report_screen_pagesFormat" = "%ld стор.";
+"common_report_screen_upToPagesFormat" = "до %ld стор.";
+"common_report_screen_details" = "Ім’я, папір, мова, пароль";
+"common_report_screen_noName" = "без імені";
+"common_report_screen_withPassword" = "із паролем";
+"common_report_screen_withoutPassword" = "без пароля";
+"common_report_screen_generateFormat" = "Створити PDF, %@";
+"common_report_screen_pageSummary" = "Зведення, AGP";
+"common_report_screen_pageSevenDays" = "7 днів";
+"common_report_screen_pageDays" = "Підсумки днів";
+"common_report_screen_pagePatterns" = "Закономірності";
+"common_report_screen_pageEveryDay" = "Кожен день";
+"common_report_screen_pageTables" = "Таблиці";
+"common_report_screen_pageLoop" = "Петля";
+"common_report_screen_pagePersonal" = "Одна сторінка";
+"common_report_screen_whereItGoes" = "PDF створюється на цьому телефоні й іде лише туди, куди ви його надішлете.";
+"common_report_screen_ready" = "Звіт готовий";
+"common_report_screen_pageOfFormat" = "сторінка %1$ld з %2$ld";
+"common_report_screen_fullScreen" = "На весь екран";
+"common_report_screen_anyone" = "Без пароля: відкриє кожен, хто отримає файл";
+"common_report_screen_sharedWithPassword" = "Файл, яким ви поділитеся, відкриється лише з паролем";
+"common_report_screen_share" = "Поділитися";
+"common_report_screen_print" = "Друкувати";
+"common_report_screen_addPassword" = "Додати пароль";
+"common_report_screen_changePassword" = "Змінити пароль";
+"common_report_screen_changeSections" = "Змінити розділи";

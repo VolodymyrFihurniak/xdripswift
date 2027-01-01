@@ -13,6 +13,9 @@ struct BluetoothPeripheralDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var state: BluetoothPeripheralDetailState
     let watchManager: WatchManager?
+    let showGroup: (BluetoothPeripheralDetailGroup.Kind) -> Void
+    /// Opens the Sensor screen, where the app has one for this sensor.
+    let showSensor: (() -> Void)?
 
     var body: some View {
         Group {
@@ -35,6 +38,10 @@ struct BluetoothPeripheralDetailView: View {
         } else {
             nil as BluetoothPeripheralWatchStatus?
         }
+        let sensorLink = watchConnection == nil && !state.bluetoothAccessIsBlocked && !state.nfcScanIsRunning ? state.sensorLink : nil
+        let content = BluetoothPeripheralDetailGroup.make(from: state.sections)
+        // Connecting is the first thing to do with a device that is off; stopping one that works belongs at the end.
+        let stopsAtTheEnd = state.canDeletePeripheral && state.connectButtonIsStopAction
         return List {
             // The connection banner identifies this section for every peripheral type.
             Section {
@@ -47,13 +54,21 @@ struct BluetoothPeripheralDetailView: View {
                         )
                     }
                     .listRowInsets(ConstantsUI.bluetoothPeripheralStatusBannerRowInsets)
+                } else if let sensorLink {
+                    BluetoothSensorLinkCard(link: sensorLink, state: state, showLog: content.groups.contains { $0.kind == .log } ? { showGroup(.log) } : nil)
+                        .listRowBackground(
+                            TimelineView(.periodic(from: .now, by: 15)) { timeline in
+                                Color(.secondarySystemGroupedBackground)
+                                    .overlay(ThemeColor.urgent.opacity(sensorLink.status.isSilent(at: timeline.date) ? 0.14 : 0))
+                            }
+                        )
                 } else {
                     BluetoothPeripheralStatusBannerView(state: state)
                         .listRowInsets(ConstantsUI.bluetoothPeripheralStatusBannerRowInsets)
                         .listRowBackground(state.bluetoothAccessIsBlocked ? ConstantsUI.warningSectionBackgroundColor : state.connectionStatus.rowBackgroundColor)
                 }
 
-                if watchConnection == nil && !state.bluetoothAccessIsBlocked {
+                if watchConnection == nil && !state.bluetoothAccessIsBlocked && !stopsAtTheEnd {
                     Button(action: state.connectButtonTapped) {
                         Text(state.connectButtonTitle)
                             .font(.headline)
@@ -95,7 +110,19 @@ struct BluetoothPeripheralDetailView: View {
                 }
             }
 
-            ForEach(state.sections) { section in
+            if sensorLink != nil || !content.groups.isEmpty {
+                Section {
+                    if sensorLink != nil, let showSensor {
+                        groupRow(symbol: "drop.fill", title: Texts_BluetoothPeripheralView.groupSensor, hint: Texts_BluetoothPeripheralView.groupSensorHint,
+                                 action: showSensor)
+                    }
+                    ForEach(content.groups) { group in
+                        groupRow(symbol: group.symbol, title: group.title, hint: group.hint) { showGroup(group.kind) }
+                    }
+                }
+            }
+
+            ForEach(content.screen) { section in
                 Section {
                     ForEach(section.rows) { row in
                         if watchConnection == nil || !row.showsPhoneConnectionDiagnostic {
@@ -123,23 +150,34 @@ struct BluetoothPeripheralDetailView: View {
                 } header: {
                     BluetoothPeripheralDetailSectionHeaderView(section: section)
                 } footer: {
-                    if !section.footerLines.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(section.footerLines) { footerLine in
-                                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                    Image(systemName: footerLine.systemImage)
-                                        .foregroundStyle(footerLine.symbolColor)
-                                    Text(footerLine.text)
-                                }
-                                .foregroundStyle(footerLine.isActive ? ConstantsUI.listSectionFooterTextColor : Color(.colorTertiary))
+                    BluetoothPeripheralDetailSectionFooterView(section: section)
+                }
+            }
+
+            if state.canDeletePeripheral {
+                Section {
+                    HStack(spacing: 10) {
+                        if stopsAtTheEnd && watchConnection == nil && !state.bluetoothAccessIsBlocked {
+                            Button(action: state.connectButtonTapped) {
+                                Text(state.connectButtonTitle)
+                                    .frame(maxWidth: .infinity, minHeight: 32)
                             }
+                            .tint(ConstantsAppColors.toolbarNeutralAction)
+                            .disabled(!state.connectButtonIsEnabled)
                         }
-                        .padding(.bottom, ConstantsUI.listSectionFooterBottomPadding)
-                    } else if let footer = section.footer {
-                        Text(footer)
-                            .foregroundStyle(ConstantsUI.listSectionFooterTextColor)
-                            .padding(.bottom, ConstantsUI.listSectionFooterBottomPadding)
+                        Button(role: .destructive, action: state.deleteButtonTapped) {
+                            Text(Texts_Common.delete)
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .tint(ConstantsAppColors.toolbarDestructiveAction)
                     }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
             }
         }
@@ -151,24 +189,11 @@ struct BluetoothPeripheralDetailView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 OnlineHelpButton(topic: state.onlineHelpTopic)
-
-                if state.canDeletePeripheral {
-                    Button(action: state.deleteButtonTapped) {
-                        Image(systemName: "trash")
-                    }
-                    .tint(ConstantsAppColors.toolbarDestructiveAction)
-                }
             }
         }
-        .alert(item: $state.pendingAlert, content: makeAlert)
-        .fullScreenCover(item: $state.sensorLabelScan) { request in
-            SensorLabelScannerView(request: request)
-        }
-        .onAppear {
-            state.start()
-            state.setSignalStrengthVisible(true)
-        }
-        .onDisappear { state.setSignalStrengthVisible(false) }
+        .modifier(BluetoothPeripheralDetailPresentation(state: state, isOnTop: state.openGroup == nil))
+        .onAppear(perform: state.screenAppeared)
+        .onDisappear(perform: state.screenDisappeared)
         .onReceive(NotificationCenter.default.publisher(for: DirectWatchSettings.changed)) { _ in
             state.refresh()
         }
@@ -208,8 +233,50 @@ struct BluetoothPeripheralDetailView: View {
         }
     }
 
+    private func groupRow(symbol: String, title: String, hint: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(.systemBlue))
+                    .frame(width: 34, height: 34)
+                    .background(Color(.systemBlue).opacity(0.16), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .foregroundStyle(Color(.colorPrimary))
+                    Text(hint)
+                        .font(.footnote)
+                        .foregroundStyle(Color(.colorSecondary))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(.tertiaryLabel))
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var connectButtonTint: Color {
         state.connectButtonTintColor.color
+    }
+}
+
+/// The alerts and the label scanner of the shared state, on whichever of its screens is on top.
+private struct BluetoothPeripheralDetailPresentation: ViewModifier {
+    @ObservedObject var state: BluetoothPeripheralDetailState
+    let isOnTop: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .alert(item: Binding(get: { isOnTop ? state.pendingAlert : nil }, set: { if isOnTop { state.pendingAlert = $0 } }), content: makeAlert)
+            .fullScreenCover(item: Binding(get: { isOnTop ? state.sensorLabelScan : nil }, set: { if isOnTop { state.sensorLabelScan = $0 } })) { request in
+                SensorLabelScannerView(request: request)
+            }
     }
 
     private func makeAlert(_ alert: BluetoothPeripheralDetailAlert) -> Alert {
@@ -249,6 +316,239 @@ struct BluetoothPeripheralDetailView: View {
                 state.pendingAlert = nil
             }
         )
+    }
+}
+
+/// One group of a Sibionics sensor's rows.
+struct BluetoothPeripheralDetailGroupView: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject var state: BluetoothPeripheralDetailState
+    let kind: BluetoothPeripheralDetailGroup.Kind
+
+    var body: some View {
+        let group = BluetoothPeripheralDetailGroup.make(from: state.sections).groups.first { $0.kind == kind }
+        List {
+            ForEach(group?.sections ?? []) { section in
+                Section {
+                    ForEach(section.rows) { BluetoothPeripheralDetailRowView(row: $0) }
+                } header: {
+                    BluetoothPeripheralDetailSectionHeaderView(section: section)
+                } footer: {
+                    BluetoothPeripheralDetailSectionFooterView(section: section)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(ConstantsUI.listBackGroundColor)
+        .navigationTitle(kind.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(BluetoothPeripheralDetailPresentation(state: state, isOnTop: state.openGroup == kind))
+        .onAppear {
+            state.openGroup = kind
+            state.screenAppeared()
+        }
+        .onDisappear {
+            if state.openGroup == kind { state.openGroup = nil }
+            state.screenDisappeared()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { state.refresh() }
+            state.updateSignalStrengthPolling(active: phase == .active)
+        }
+        .frame(maxWidth: UIDevice.current.userInterfaceIdiom == .pad ? 780 : .infinity)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private extension BluetoothPeripheralDetailGroup.Kind {
+    var title: String {
+        switch self {
+        case .algorithm: return Texts_BluetoothPeripheralView.groupAlgorithm
+        case .code: return Texts_BluetoothPeripheralView.groupCode
+        case .sensorData: return Texts_BluetoothPeripheralView.groupData
+        case .log: return Texts_BluetoothPeripheralView.groupLog
+        case .reset: return Texts_BluetoothPeripheralView.groupReset
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .algorithm: return "slider.horizontal.3"
+        case .code: return "qrcode.viewfinder"
+        case .sensorData: return "info.circle"
+        case .log: return "list.bullet.rectangle"
+        case .reset: return "arrow.clockwise"
+        }
+    }
+}
+
+private extension BluetoothPeripheralDetailGroup {
+    var title: String { kind.title }
+    var symbol: String { kind.symbol }
+
+    /// What is inside: the names of the settings, or the facts that are read most.
+    var hint: String {
+        switch kind {
+        case .algorithm, .code, .reset:
+            return rows.map(\.title).joined(separator: ", ")
+        case .sensorData:
+            let facts = rows.filter { ["sibionics-battery", "sibionics-skin-temperature"].contains($0.id) }.compactMap(\.detail)
+            return facts.isEmpty ? rows.prefix(3).map(\.title).joined(separator: ", ") : facts.joined(separator: ", ")
+        case .log:
+            guard let newest = rows.first(where: { $0.id == "sibionics-log-0" }) else { return Texts_BluetoothPeripheralView.sibionicsLogEmpty }
+            return String(format: Texts_BluetoothPeripheralView.groupLogHint, newest.title, newest.detail ?? "")
+        }
+    }
+}
+
+/// The link of the sensor that gives the readings: what it does now, the signal and the time left. Without readings the card
+/// turns red and says what to try, in order.
+private struct BluetoothSensorLinkCard: View {
+    let link: BluetoothSensorLink
+    @ObservedObject var state: BluetoothPeripheralDetailState
+    let showLog: (() -> Void)?
+
+    var body: some View {
+        // Nothing else redraws the card while no reading comes.
+        TimelineView(.periodic(from: .now, by: 15)) { timeline in
+            content(now: timeline.date)
+        }
+    }
+
+    private func content(now: Date) -> some View {
+        let isSilent = link.status.isSilent(at: now)
+        return VStack(alignment: .leading, spacing: 14) {
+            header(now: now, isSilent: isSilent)
+            if isSilent {
+                steps
+                actions
+            } else {
+                tiles(now: now)
+                if let connected = connectedText {
+                    Text(connected)
+                        .font(.footnote)
+                        .foregroundStyle(Color(.colorSecondary))
+                }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func header(now: Date, isSilent: Bool) -> some View {
+        let tint = isSilent ? ThemeColor.urgent : state.connectionStatus.tintColor
+        return HStack(spacing: 14) {
+            Image(systemName: isSilent ? "antenna.radiowaves.left.and.right.slash" : state.connectionStatus.antennaSystemImage)
+                .font(.title2)
+                .foregroundStyle(tint)
+                .frame(width: 54, height: 54)
+                .background(tint.opacity(0.18), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                if isSilent, case let .silent(minutes) = link.status.phase(at: now) {
+                    Text(String(format: Texts_HomeView.noReadingsForFormat, Double(minutes).minutesToDaysAndHours()))
+                        .font(.headline)
+                        .foregroundStyle(tint)
+                    if let lastReading = link.lastReading {
+                        Text(lastReading)
+                            .font(.subheadline)
+                            .foregroundStyle(Color(.colorPrimary))
+                    }
+                    Text(state.connectionStatus.fullStatusText)
+                        .font(.footnote)
+                        .foregroundStyle(Color(.colorSecondary))
+                } else {
+                    Text(state.connectionStatus.fullStatusText)
+                        .font(.headline)
+                        .foregroundStyle(tint)
+                    SensorStatusLine(status: link.status, now: now)
+                }
+            }
+            Spacer(minLength: 0)
+            if let waitingSince = state.connectionWaitStartedAt {
+                Text(waitingSince, style: .timer)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(Color(.colorSecondary))
+                    .frame(maxWidth: 60, alignment: .trailing)
+            }
+        }
+    }
+
+    private func tiles(now: Date) -> some View {
+        HStack(spacing: 8) {
+            SensorFactTile(title: Texts_BluetoothPeripheralsView.signal, value: link.signal?.title ?? "–",
+                           color: link.signal.map { $0 == .strong ? ConstantsAppColors.primaryText : $0.color } ?? ConstantsAppColors.secondaryText)
+            if let remaining = link.status.remaining(at: now) {
+                SensorFactTile(title: Texts_HomeView.sensorManagementRemaining, value: (max(0, remaining) / 60).minutesToDaysAndHours(),
+                               color: link.status.lifeColor(at: now))
+            }
+            if link.reportsLinkProblems {
+                SensorFactTile(title: Texts_BluetoothPeripheralView.linkProblems,
+                               value: link.lastLinkProblemAt.map { $0.toStringInUserLocale(timeStyle: .short, dateStyle: Calendar.current.isDateInToday($0) ? .none : .short) }
+                                   ?? Texts_BluetoothPeripheralView.sibionicsNoLinkProblem,
+                               color: link.lastLinkProblemAt == nil ? ConstantsAppColors.primaryText : ThemeColor.caution)
+            }
+        }
+    }
+
+    /// "Connected at 31.12.26, 20:18 · P2250704M5HC".
+    private var connectedText: String? {
+        let rows = state.sections.first { $0.id == "bluetooth" }?.rows ?? []
+        let date = rows.first { $0.id == "connection-date" }.flatMap { row in row.detail.map { "\(row.title) \($0)" } }
+        let text = [date, rows.first { $0.id == "name" }?.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return text.isEmpty ? nil : text
+    }
+
+    private var steps: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            step(symbol: link.bluetoothIsOn ? "checkmark.circle.fill" : "exclamationmark.circle.fill",
+                 color: link.bluetoothIsOn ? ThemeColor.normal : ThemeColor.urgent,
+                 text: link.bluetoothIsOn ? Texts_BluetoothPeripheralView.stepBluetoothOn : Texts_BluetoothPeripheralView.stepTurnBluetoothOn,
+                 isDone: link.bluetoothIsOn)
+            step(symbol: "1.circle.fill", color: Color(.colorSecondary), text: Texts_BluetoothPeripheralView.stepMoveCloser)
+            step(symbol: "2.circle.fill", color: Color(.colorSecondary), text: Texts_BluetoothPeripheralView.stepCheckSensor)
+        }
+    }
+
+    private func step(symbol: String, color: Color, text: String, isDone: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(isDone ? Color(.colorSecondary) : Color(.colorPrimary))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if link.canReconnect || showLog != nil {
+            HStack(spacing: 10) {
+                if link.canReconnect {
+                    Button(action: state.reconnectButtonTapped) {
+                        Label(Texts_BluetoothPeripheralView.connectAgain, systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(.systemBlue))
+                }
+                if let showLog {
+                    Button(action: showLog) {
+                        Text(Texts_BluetoothPeripheralView.linkLog)
+                            .frame(maxWidth: link.canReconnect ? nil : .infinity, minHeight: 32)
+                            .padding(.horizontal, 8)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(ConstantsAppColors.toolbarNeutralAction)
+                }
+            }
+            .font(.body.weight(.semibold))
+            .buttonBorderShape(.capsule)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
     }
 }
 
@@ -358,6 +658,30 @@ private struct BluetoothPeripheralDetailSectionHeaderView: View {
     }
 }
 
+private struct BluetoothPeripheralDetailSectionFooterView: View {
+    let section: BluetoothPeripheralDetailSection
+
+    var body: some View {
+        if !section.footerLines.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(section.footerLines) { footerLine in
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Image(systemName: footerLine.systemImage)
+                            .foregroundStyle(footerLine.symbolColor)
+                        Text(footerLine.text)
+                    }
+                    .foregroundStyle(footerLine.isActive ? ConstantsUI.listSectionFooterTextColor : Color(.colorTertiary))
+                }
+            }
+            .padding(.bottom, ConstantsUI.listSectionFooterBottomPadding)
+        } else if let footer = section.footer {
+            Text(footer)
+                .foregroundStyle(ConstantsUI.listSectionFooterTextColor)
+                .padding(.bottom, ConstantsUI.listSectionFooterBottomPadding)
+        }
+    }
+}
+
 /// Native text-entry destination requested by a peripheral detail row.
 struct BluetoothPeripheralTextEntryView: View {
     let textEntry: BluetoothPeripheralTextEntry
@@ -377,6 +701,10 @@ struct BluetoothPeripheralTextEntryView: View {
 
     var body: some View {
         Form {
+            if let progress = textEntry.progress {
+                AddDeviceStepsHeader(progress: progress)
+            }
+
             if textEntry.nearbyDevicePicker != nil {
                 Section {
                     Picker(Texts_BluetoothPeripheralView.addHeartbeat, selection: $showsNearbyDevices) {

@@ -122,17 +122,17 @@ extension Swift.Double: Swift.RawRepresentable {
         if days == 0 && hours < 1 {
             
             // show just minutes for less than one hour
-            daysAndHoursString = abs(minutes).description + "m"
+            daysAndHoursString = abs(minutes).description + Texts_Common.minuteshort
             
         } else if days == 0 && hours < 12 {
             
             // show just hours and minutes for less than twelve hours
-            daysAndHoursString = abs(hours).description + "h" + abs(minutes).description + "m"
+            daysAndHoursString = abs(hours).description + Texts_Common.hourshort + abs(minutes).description + Texts_Common.minuteshort
             
         } else {
             
             // default show days and hours
-            daysAndHoursString = Int(days).description + "d" + Int(hours).description + "h"
+            daysAndHoursString = Int(days).description + Texts_Common.dayshort + Int(hours).description + Texts_Common.hourshort
             
         }
         

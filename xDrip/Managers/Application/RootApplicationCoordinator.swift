@@ -867,6 +867,7 @@ import AppIntents
             guard UserDefaults.standard.isMaster, let transmitter = self?.bluetoothPeripheralManager?.getCGMTransmitter() as? BluetoothTransmitter else { return (false, false) }
             return (true, transmitter.isBluetoothPoweredOff)
         }
+        AlarmReliabilityProbe.urgentLowProvider = { [weak self] in self?.alertManager?.urgentLowState() }
         AlarmReliabilityProbe.start()
         
         // vehicle mode: watches motion and the audio route, does nothing unless the user switched it on in Settings
@@ -1099,6 +1100,7 @@ import AppIntents
         
         // setup alertmanager
         alertManager = AlertManager(coreDataManager: coreDataManager, soundPlayer: soundPlayer)
+        AlarmLimitLookup.currentMgDl = { [weak self] kind in self?.alertManager?.currentLimitMgDl(of: kind) }
         sensorExpiryIsReady = true
         reconcileSensorExpiryReminders()
         if let alertManager {
@@ -2710,7 +2712,8 @@ import AppIntents
         let label = SensorAccuracyLabel(
             source: source,
             glucoseModelRaw: sibionics?.glucoseModel.rawValue,
-            calibrationModeRaw: sibionics?.calibrationMode.rawValue
+            calibrationModeRaw: sibionics?.calibrationMode.rawValue,
+            lifeDays: cgmTransmitter.maxSensorAgeInDays()
         )
         SensorAccuracyLabelStore.record(sensorID: sensor.id, label: label)
     }
@@ -4326,6 +4329,7 @@ extension RootApplicationCoordinator: @preconcurrency UNUserNotificationCenterDe
             completionHandler([])
             bluetoothPeripheralManager?.initiatePairing()
         } else if notification.request.identifier.hasPrefix(SensorExpiryReminderManager.notificationPrefix)
+                    || notification.request.identifier == CalibrationReminder.identifier
                     || notification.request.identifier.hasPrefix(Sibionics2ResetReminder.notificationPrefix) {
             completionHandler([.banner, .list, .sound])
         } else if notification.request.identifier.hasPrefix(CustomReminderPlanner.identifierPrefix)

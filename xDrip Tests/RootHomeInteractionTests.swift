@@ -611,3 +611,109 @@ final class RootHomePhoneLayoutTests: XCTestCase {
         XCTAssertNil(frame(100, 160, [CGRect(x: 90, y: 4, width: 74, height: 20)]))
     }
 }
+
+/// The alarm pill names what is silent and until when, and the sensor pill stands out on its last day.
+final class RootHomePillTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func snoozed(_ title: String, _ minutes: Double) -> RootHomeAlarmPill.Snoozed {
+        RootHomeAlarmPill.Snoozed(title: title, until: now.addingTimeInterval(minutes * 60))
+    }
+
+    /// Times are written as minutes from now.
+    private func pill(_ status: AlertSnoozeStatus, _ snoozed: [RootHomeAlarmPill.Snoozed] = [], allMinutes: Double? = nil) -> RootHomeAlarmPill {
+        RootHomeAlarmPill(status: status, snoozed: snoozed, allUntil: allMinutes.map { now.addingTimeInterval($0 * 60) }, now: now,
+                          time: { "T\(Int($0.timeIntervalSince(self.now) / 60))" })
+    }
+
+    func testOneSnoozedAlarmIsNamedWithItsTime() {
+        let one = pill(.notUrgent, [snoozed("High", 70)])
+        XCTAssertEqual(one.title, "High")
+        XCTAssertEqual(one.detail, String(format: Texts_HomeView.silentUntilFormat, "T70"))
+    }
+
+    func testSeveralSnoozedAlarmsAreCountedAndAllAreSpoken() {
+        let two = pill(.urgent, [snoozed("Low", 580), snoozed("High", 70)])
+        XCTAssertEqual(two.title, String(format: Texts_HomeView.alarmsSilentCountFormat, 2))
+        XCTAssertEqual(two.detail, String(format: Texts_HomeView.untilTwoTimesFormat, "T70", "T580"))
+        XCTAssertTrue(two.spokenDetail.contains("Low"))
+        XCTAssertTrue(two.spokenDetail.contains("High"))
+        XCTAssertEqual(pill(.urgent, [snoozed("Low", 70), snoozed("High", 70)]).detail, String(format: Texts_HomeView.untilFormat, "T70"))
+        XCTAssertEqual(pill(.urgent, [snoozed("A", 90), snoozed("B", 30), snoozed("C", 60)]).detail,
+                       String(format: Texts_HomeView.untilLastFormat, "T90"))
+    }
+
+    func testWithoutNamesThePillSaysWhatItDidBefore() {
+        XCTAssertEqual(pill(.inactive, [snoozed("High", 70)]).detail, Texts_HomeView.alarmsNotSnoozed)
+        // The snooze of the only alarm has just ended.
+        XCTAssertEqual(pill(.notUrgent, [snoozed("High", -1)]).detail, Texts_HomeView.alarmsSomeSnoozed)
+        XCTAssertEqual(pill(.allSnoozed, allMinutes: 45).detail, String(format: Texts_HomeView.untilFormat, "T45"))
+        XCTAssertEqual(pill(.allSnoozed).detail, Texts_HomeView.alarmsAllSnoozed)
+    }
+
+    func testTheSensorsLastDay() {
+        XCTAssertFalse(RootHomeSensorState.isLastDay(minutesLeft: 24 * 60 + 1))
+        XCTAssertTrue(RootHomeSensorState.isLastDay(minutesLeft: 24 * 60))
+        XCTAssertTrue(RootHomeSensorState.isLastDay(minutesLeft: 1))
+        // It has ended, and the pill says that.
+        XCTAssertFalse(RootHomeSensorState.isLastDay(minutesLeft: 0))
+    }
+}
+
+/// The landscape chart's lane with IOB, COB and the doses of the day.
+final class LandscapeTherapyLaneTests: XCTestCase {
+    private var calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Kyiv")!
+        return calendar
+    }()
+
+    func testOnlyTheLargerOfTwoCloseDosesShowsItsAmount() {
+        let doses = AGPTherapyLane.doses([(700, 1.5), (480, 4.5), (500, 6), (900, 2)])
+        XCTAssertEqual(doses.map(\.minute), [480, 500, 700, 900])
+        XCTAssertEqual(doses.map(\.showsAmount), [false, true, true, true])
+        // The same size: the earlier one.
+        XCTAssertEqual(AGPTherapyLane.doses([(480, 4), (500, 4)]).map(\.showsAmount), [true, false])
+        XCTAssertTrue(AGPTherapyLane.doses([]).isEmpty)
+    }
+
+    func testCurvesShareOneScaleAndNegativeInsulinStaysAtZero() {
+        func points(_ amounts: [Double]) -> [AGPTherapyLane.Point] {
+            amounts.enumerated().map { AGPTherapyLane.Point(id: $0.offset, minute: Double($0.offset), amount: $0.element, segment: 0) }
+        }
+        let gramsPerUnit = ConstantsGlucoseChartSwiftUI.therapyPlotCarbsPerInsulinUnit
+        let lane = AGPTherapyLane(iob: points([-0.5, 2, 6]), cob: points([gramsPerUnit * 8]))
+        XCTAssertEqual(lane.maximumUnits, 8, accuracy: 1e-9)
+        XCTAssertEqual(AGPTherapyLane.share(of: 6, isIOB: true, maximumUnits: 8), 0.75, accuracy: 1e-9)
+        XCTAssertEqual(AGPTherapyLane.share(of: gramsPerUnit * 8, isIOB: false, maximumUnits: 8), 1, accuracy: 1e-9)
+        XCTAssertEqual(AGPTherapyLane.share(of: -0.5, isIOB: true, maximumUnits: 8), 0)
+        // A small amount does not fill the lane.
+        XCTAssertEqual(AGPTherapyLane(iob: points([0.3])).maximumUnits, 4)
+        XCTAssertTrue(AGPTherapyLane().isEmpty)
+    }
+
+    func testPointsKeepTheSecondsAndLeaveOutOtherDays() throws {
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31)))
+        let series = [
+            TherapyChartPoint(date: day.addingTimeInterval(-60), amount: 1, segment: 0),
+            TherapyChartPoint(date: day.addingTimeInterval(8 * 3600 + 30), amount: 2, segment: 1)
+        ]
+        let points = LandscapeTherapy.points(series, on: day, calendar: calendar)
+        XCTAssertEqual(points.count, 1)
+        XCTAssertEqual(try XCTUnwrap(points.first).minute, 480.5, accuracy: 1e-6)
+        XCTAssertEqual(points.first?.segment, 1)
+    }
+
+    func testAMissingLoopValueBreaksTheCurve() {
+        func point(_ minute: Int, _ iob: Double?) -> GlucoseReportLoopalyzerPoint {
+            GlucoseReportLoopalyzerPoint(minuteOfDay: minute, glucoseMgDl: nil, scheduledBasalRate: nil, basalDeltaRate: nil, iob: iob, cob: nil)
+        }
+        let points = LandscapeTherapy.points([point(0, 1), point(15, nil), point(30, 2), point(45, 3)], amount: \.iob)
+        XCTAssertEqual(points.map(\.minute), [7.5, 37.5, 52.5])
+        XCTAssertEqual(points.map(\.segment), [0, 1, 1])
+    }
+
+    func testFourteenDaysCanBeChosen() {
+        XCTAssertEqual(LandscapeComparisonPeriod.allCases.map(\.rawValue), [0, 3, 7, 14, 30, 60, 90])
+    }
+}

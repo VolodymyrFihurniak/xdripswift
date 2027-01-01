@@ -17,9 +17,15 @@ The optional G7 Bluetooth name is a scan filter. It is not the four-digit pairin
 
 The G6 ID is validated and converted to uppercase. It identifies the transmitter, not the sensor session. The same family route also handles older Dexcom transmitters, so sensor management checks the actual transmitter before deciding whether to ask for a code or a start date.
 
+## Add page
+
+`AddDeviceView` lists everything that can be added. The sensor types worn before come first (`UsedSensorType`, from the sources remembered with each sensor, then the saved devices), then the brands (`SensorBrand`) and what is not a sensor. A new `BluetoothPeripheralType` of the CGM category lands under More brands by itself; give it its brand in `SensorBrand.init`, its maker in `SensorChoice.otherNames` for the search and the source of its readings in `SensorChoice.init(source:)`.
+
+While another sensor works and can hand over, only the types that can wait next to it are offered. Otherwise `validateCanAdd` explains on a tap why no second sensor can be added.
+
 ## Connection Mode screen
 
-The chooser starts with two rows and no selected mode. Each row has its coloured P or C symbol before the title and a trailing `colorQuaternary` checkmark circle at half opacity that becomes filled and green when selected. Selecting a row shows its diagram and explanation in a separate section below. Changing the selection replaces that section. The yellow toolbar OK button is enabled after a selection and starts the chosen setup flow. Only G6 shows a footer below the selected diagram explaining that its connection mode can be changed later in transmitter settings.
+The chooser starts with two rows and no selected mode. Each row has its coloured P or C symbol before the title and a trailing `colorQuaternary` checkmark circle at half opacity that becomes filled and green when selected. Selecting a row shows its diagram and explanation in a separate section below. Changing the selection replaces that section. The Next button at the bottom is enabled after a selection and starts the chosen setup flow. Above the rows `AddDeviceStepsHeader` counts the steps: three for a G7 in Primary mode (mode, code, search), two otherwise. Only G6 shows a footer below the selected diagram explaining that its connection mode can be changed later in transmitter settings.
 
 The primary app stays on the top row with an arrow at each end of its connection. In Primary mode this is xDrip4iOS. In Coexistence it is Other App, with xDrip4iOS on the second row. Its thicker dotted line points only into xDrip4iOS, while the primary connection uses a thinner solid gray line matching the Other App border. The Primary mode panel keeps its solid connection. Dexcom stays on the right.
 
@@ -35,10 +41,10 @@ The arrows explain which app owns the normal connection. They are not a complete
 
 `SensorStartCodeView` is shared by G6 sensor start and G7 Primary setup.
 
-1. Choose manual entry, camera scan or a photo.
+1. The camera works on the screen itself while there is no code. A photo and manual entry are beside it.
 2. Manual entry opens a separate numeric entry screen. Accepting a code returns to the review screen.
-3. A successful camera scan or photo decode also returns the result to the review screen. Scanned labels can include additional sensor details.
-4. Review the code and any label details, then tap Continue.
+3. Any accepted code turns the camera off, so it cannot replace a typed code. Scan again turns it on.
+4. The code stands in large digits with any label details under it. Compare it with the label, then tap the button at the bottom.
 
 Neither a scan nor manual entry skips the review. Continue is disabled until there is a valid four-digit code and photo decoding has finished. Invalid labels show an error and leave the user in code entry.
 

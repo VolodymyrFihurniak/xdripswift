@@ -304,6 +304,91 @@ extension CustomReminder {
     }
 }
 
+// MARK: - Choices of the editor
+
+/// How often a reminder comes, as the editor offers it. Any other period is "own".
+enum CustomReminderFrequency: CaseIterable {
+    case once, daily, everyThreeDays, weekly, own
+
+    init(repeating: Bool, period: TimeInterval) {
+        guard repeating else {
+            self = .once
+            return
+        }
+        switch period {
+        case 86_400: self = .daily
+        case 3 * 86_400: self = .everyThreeDays
+        case 604_800: self = .weekly
+        default: self = .own
+        }
+    }
+
+    /// Nil where the choice leaves the period as it is.
+    var period: TimeInterval? {
+        switch self {
+        case .daily: return 86_400
+        case .everyThreeDays: return 3 * 86_400
+        case .weekly: return 604_800
+        case .once, .own: return nil
+        }
+    }
+}
+
+/// How a reminder alerts: three choices over the two stored switches.
+enum CustomReminderAlertStyle: CaseIterable {
+    /// Alerts again until it is answered.
+    case untilAnswered
+    /// One alert with a sound.
+    case single
+    /// No sound. Whether it comes again stays as stored (`chimeOnly`).
+    case quiet
+
+    init(_ reminder: CustomReminder) {
+        self = reminder.silent ? .quiet : (reminder.chimeOnly ? .single : .untilAnswered)
+    }
+
+    func apply(to reminder: inout CustomReminder) {
+        switch self {
+        case .untilAnswered:
+            reminder.chimeOnly = false
+            reminder.silent = false
+        case .single:
+            reminder.chimeOnly = true
+            reminder.silent = false
+        case .quiet:
+            reminder.silent = true
+        }
+    }
+}
+
+/// The days a reminder may come back on. Both switches off count as both on, as in `allowsDay`.
+enum CustomReminderDays: CaseIterable {
+    case every, weekdays, weekends
+
+    init(_ reminder: CustomReminder) {
+        self = reminder.weekdays == reminder.weekends ? .every : (reminder.weekdays ? .weekdays : .weekends)
+    }
+
+    func apply(to reminder: inout CustomReminder) {
+        reminder.weekdays = self != .weekends
+        reminder.weekends = self != .weekdays
+    }
+}
+
+extension CustomReminder {
+    /// The due times after `nextDue`, for the editor.
+    func upcoming(_ count: Int, calendar: Calendar) -> [Date] {
+        guard repeating else { return [] }
+        var dates: [Date] = []
+        var date = nextDue
+        for _ in 0..<count {
+            date = scheduledDate(following: date, calendar: calendar)
+            dates.append(date)
+        }
+        return dates
+    }
+}
+
 // MARK: - Settings
 
 /// xDrip+ `reminders-all-disabled` + `reminders-restart-tomorrow` (as a pause that ends by itself) and
@@ -823,6 +908,13 @@ enum MorningSummaryPlanner {
         return MorningSummaryNight(start: start, send: send)
     }
 
+    /// The last night whose summary is already out at `now`.
+    static func lastNight(before now: Date, settings: MorningSummarySettings, calendar: Calendar) -> MorningSummaryNight? {
+        let sendTime = DateComponents(hour: settings.sendMinutes / 60, minute: settings.sendMinutes % 60)
+        guard let send = calendar.nextDate(after: now, matching: sendTime, matchingPolicy: .nextTime, direction: .backward) else { return nil }
+        return night(at: send.addingTimeInterval(-1), settings: settings, calendar: calendar)
+    }
+
     /// - Parameters:
     ///   - readings: ascending.
     static func summary(readings: [(date: Date, mgDl: Double)], night: MorningSummaryNight, lowLimit: Double, highLimit: Double) -> MorningSummary? {
@@ -900,6 +992,19 @@ enum MorningSummaryPlanner {
     func settingsChanged() {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [MorningSummaryPlanner.notificationIdentifier])
         refresh()
+    }
+
+    /// The text of the last night's summary, for the settings screen. Nil without enough readings of that night.
+    func lastNightText(now: Date = Date(), calendar: Calendar = .current) -> String? {
+        guard let bgReadingsAccessor,
+              let night = MorningSummaryPlanner.lastNight(before: now, settings: MorningSummarySettings.load(), calendar: calendar) else { return nil }
+        let readings = bgReadingsAccessor.getBgReadingsOldestFirst(after: night.start, through: night.send, limit: 5000)
+            .map { (date: $0.timeStamp, mgDl: $0.finalValue) }
+        let range = UserDefaults.standard.timeInRangeType
+        guard let summary = MorningSummaryPlanner.summary(readings: readings, night: night, lowLimit: range.lowerLimitInMgDl,
+                                                          highLimit: range.higherLimitInMgDl) else { return nil }
+        return MorningSummaryPlanner.body(summary, night: night, lowLimit: range.lowerLimitInMgDl,
+                                          isMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl)
     }
 
     func refresh(now: Date = Date(), calendar: Calendar = .current) {

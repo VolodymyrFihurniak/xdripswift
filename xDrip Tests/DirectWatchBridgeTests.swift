@@ -2421,6 +2421,13 @@ final class WatchTreatmentTests: XCTestCase {
         XCTAssertEqual(WatchReadingRow.rows(dates: [], values: [], limit: 48), [])
     }
 
+    /// The iPhone sent an age of 12 of 14 days and has been away since: the day the sensor ends stays.
+    func testTheEndOfTheSensorCountsFromTheMomentOfItsAge() {
+        let sentAt = Date(timeIntervalSince1970: 1_767_225_600)
+        XCTAssertEqual(WatchSensorTerm.end(maximumAgeInMinutes: 14 * 1440, ageInMinutes: 12 * 1440, at: sentAt), sentAt.addingTimeInterval(2 * 86_400))
+        XCTAssertEqual(WatchSensorTerm.end(maximumAgeInMinutes: 14 * 1440, ageInMinutes: 15 * 1440, at: sentAt), sentAt.addingTimeInterval(-86_400))
+    }
+
     func testWatchCalibrationValuesAndCommands() {
         XCTAssertEqual(WatchCalibrationInput.rounded(6.44, isMgDl: false), 6.4)
         XCTAssertEqual(WatchCalibrationInput.rounded(1, isMgDl: false), 2.2)
@@ -2445,6 +2452,15 @@ final class WatchTreatmentTests: XCTestCase {
         XCTAssertFalse(snooze.isCurrent(now: now(301)))
         XCTAssertFalse(WatchSnoozeCommand(kind: 1, minutes: -1, sentAt: t0).isCurrent(now: now()))
         XCTAssertFalse(WatchSnoozeCommand(kind: 1, minutes: 10081, sentAt: t0).isCurrent(now: now()))
+    }
+
+    func testWhatTheLogSaysAboutTheAlarms() {
+        let alarms = [WatchAlarm(id: 0, title: "Low", snoozedUntil: t0 - 1), WatchAlarm(id: 1, title: "High", snoozedUntil: t0 + 60)]
+        func state(_ alarms: [WatchAlarm], all: Date? = nil) -> WatchAlarmState { WatchAlarmState(alarms: alarms, snoozeAllUntil: all, now: now()) }
+        XCTAssertEqual(state(alarms), .snoozed(["High"]))
+        XCTAssertEqual(state(alarms, all: now(60)), .allSnoozed(until: now(60)))
+        XCTAssertEqual(state(Array(alarms.prefix(1)), all: now(-60)), .on(count: 1))
+        XCTAssertEqual(state([]), .unknown)
     }
 }
 

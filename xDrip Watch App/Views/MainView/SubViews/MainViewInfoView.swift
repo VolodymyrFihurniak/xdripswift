@@ -9,40 +9,77 @@
 import Foundation
 import SwiftUI
 
+/// The age of the newest reading, with the dot that lights up while the iPhone is asked for data.
 struct MainViewInfoView: View {
     @EnvironmentObject var watchState: WatchStateModel
-    
+
     let isSmallScreen = ConstantsAppleWatch.isSmallScreen()
-    
-    let originalMinsAgoTextColor = Color.colorSecondary
+
     let animatedMinsAgoTextColor = Color.white
     @State private var minsAgoTextColor = Color.colorSecondary
-    
+
     var body: some View {
-        let textSize: CGFloat = isSmallScreen ? 14 : 16
-        
         HStack(alignment: .center, spacing: 3) {
-            Image(systemName: ConstantsAppleWatch.requestingDataIconSFSymbolName)
-                .font(.system(size: ConstantsAppleWatch.requestingDataIconFontSize, weight: .heavy))
-                .foregroundStyle(watchState.requestingDataIconColor)
-                .padding(.top, 4)
-                .padding(.trailing, 2)
-            
-            Text(watchState.lastUpdatedMinsAgoString())
-                .font(.system(size: textSize))
+            MainViewRequestDot()
+
+            Text(ageText)
+                .font(.system(size: isSmallScreen ? 11 : 13))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .foregroundStyle(minsAgoTextColor)
                 .animation(.easeOut(duration: 0.3), value: minsAgoTextColor)
-                .onChange(of: watchState.lastUpdatedMinsAgoString()) { _, _ in
+                .onChange(of: watchState.lastUpdatedMinsAgoString(), initial: true) { _, _ in
                     animateTextColor()
                 }
         }
     }
-    
+
+    private var ageText: String {
+        guard let date = watchState.bgReadingDate() else { return watchState.lastUpdatedMinsAgoString() }
+        return Date().timeIntervalSince(date) < 60 ? Texts_HomeView.justNow : date.daysAndHoursAgo(appendAgo: true)
+    }
+
     func animateTextColor() {
         minsAgoTextColor = animatedMinsAgoTextColor
         DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 0.3) {
             minsAgoTextColor = watchState.lastUpdatedTimeColor()
         }
+    }
+}
+
+struct MainViewRequestDot: View {
+    @EnvironmentObject var watchState: WatchStateModel
+
+    var body: some View {
+        Image(systemName: ConstantsAppleWatch.requestingDataIconSFSymbolName)
+            .font(.system(size: ConstantsAppleWatch.requestingDataIconFontSize, weight: .heavy))
+            .foregroundStyle(watchState.requestingDataIconColor)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Under the chart: where it starts, how many hours it holds and, once readings have stopped, the last value with its time.
+struct MainViewChartCaption: View {
+    let startDate: Date
+    let hours: Double
+    @EnvironmentObject var watchState: WatchStateModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(startDate, style: .time)
+            Spacer(minLength: 2)
+            if watchState.minutesWithoutReading() != nil, let lastValue = watchState.lastValueText() {
+                Text(lastValue)
+                    .foregroundStyle(.colorPrimary)
+                    .layoutPriority(1)
+                Spacer(minLength: 2)
+            }
+            Text("\(Int(hours)) \(Texts_WatchApp.watchHours)")
+        }
+        .font(.system(size: ConstantsAppleWatch.isSmallScreen() ? 10 : 12))
+        .foregroundStyle(.colorSecondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
     }
 }
 

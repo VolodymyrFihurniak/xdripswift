@@ -41,6 +41,12 @@ final class GenerateReportViewModel: ObservableObject {
             UserDefaults.standard.reportSections = sections
         }
     }
+    /// Who the report is for; `.personal` is one page and ignores the sections.
+    @Published var kind: GlucoseReportKind {
+        didSet {
+            UserDefaults.standard.reportKind = kind
+        }
+    }
     @Published var passwordToOpen = ""
     @Published private(set) var availablePeriods: [GlucoseReportPeriod: Bool] = [:]
     @Published private(set) var isLoadingAvailability = true
@@ -59,6 +65,7 @@ final class GenerateReportViewModel: ObservableObject {
         paperSize = UserDefaults.standard.reportPaperSize
         language = UserDefaults.standard.reportLanguage
         sections = UserDefaults.standard.reportSections
+        kind = UserDefaults.standard.reportKind
     }
 
     /// Loads the periods that have enough stored data for a meaningful report.
@@ -86,11 +93,14 @@ final class GenerateReportViewModel: ObservableObject {
                 patientName: patientName.trimmingCharacters(in: .whitespacesAndNewlines),
                 patientID: patientID.trimmingCharacters(in: .whitespacesAndNewlines),
                 period: selectedPeriod,
-                aidPeriod: aidReportIsAvailable && sections.contains(.insulinDelivery) ? .three : .notIncluded,
+                aidPeriod: kind == .doctor && aidReportIsAvailable && sections.contains(.insulinDelivery) ? .three : .notIncluded,
                 paperSize: paperSize,
                 language: language,
                 usesIFCC: UserDefaults.standard.useIFCCA1C,
-                sections: sections
+                // Whole days, so the dates on the report are exactly the days it counts.
+                window: .completeDays(selectedPeriod.rawValue, now: Date()),
+                sections: sections,
+                kind: kind
             )
 
             UserDefaults.standard.reportPatientName = configuration.patientName
@@ -100,9 +110,7 @@ final class GenerateReportViewModel: ObservableObject {
             UserDefaults.standard.reportLanguage = configuration.language
 
             let analytics = await statisticsManager.reportAnalytics(for: configuration)
-            // Only the longer sections need the day charts and the hourly figures.
-            let needsDetail = !configuration.sections.isDisjoint(with: [.everyDay, .dataTables])
-            let detail = needsDetail ? await statisticsManager.reportDetail(for: analytics) : GlucoseReportDetail()
+            let detail = await statisticsManager.reportDetail(for: analytics)
             let generatedAt = Date()
 
             do {

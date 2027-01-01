@@ -9,7 +9,17 @@
 import Charts
 import SwiftUI
 
-/// A fresh, short-lived chart for finding a nearby Bluetooth device.
+/// What else the connection screen tells, for the sensor in use: the readings of the day and the battery.
+struct BluetoothConnectionSources {
+    let bgReadingsAccessor: BgReadingsAccessor
+    let sensorProvider: ActiveSensorProviding?
+    let batteryHistory: BatteryHistoryManager
+    let openReadSuccess: (TransmitterReadSuccessDisplay) -> Void
+    let openBattery: () -> Void
+}
+
+/// The link of one Bluetooth device: its signal now with a fresh, short-lived chart, the readings that came in the last
+/// day, and the battery.
 @MainActor
 struct BluetoothSignalStrengthView: View {
     // Dim only the unobserved parts of an always-on device's gauge.
@@ -20,7 +30,12 @@ struct BluetoothSignalStrengthView: View {
 
     let peripheral: BluetoothPeripheral
     let manager: BluetoothPeripheralManaging
+    let sources: BluetoothConnectionSources
 
+    /// The readings of the last day, for the sensor in use.
+    @State private var readSuccess: TransmitterReadSuccessDisplay?
+    @State private var longestSilence: DateInterval?
+    @State private var batteryPoints = [BatteryHistoryPoint]()
     @Environment(\.scenePhase) private var scenePhase
     @State private var gaugeScale = BluetoothSignalStrengthGauge()
     @State private var history = BluetoothSignalStrengthHistory()
@@ -28,7 +43,6 @@ struct BluetoothSignalStrengthView: View {
     @State private var now = Date()
     @State private var visible = false
     @State private var connected = false
-    @ScaledMetric(relativeTo: .largeTitle) private var strengthValueHeight = 41.0
 
     private var showsHistory: Bool { !peripheral.bluetoothPeripheralType().usesIntermittentConnection }
 
@@ -63,62 +77,76 @@ struct BluetoothSignalStrengthView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            List {
-                Section {
-                    VStack(spacing: 10) {
-                        HStack(spacing: 6) {
-                            Image(systemName: connectionStatus.antennaSystemImage)
-                                .foregroundStyle(connectionStatus.tintColor)
-                                .accessibilityLabel(connectionStatus.fullStatusText)
-                            Text(peripheral.blePeripheral.name)
-                        }
-                        .font(.headline)
-                        Text(showsDisconnected ? Texts_BluetoothPeripheralView.signalStrengthDisconnected :
-                             sample.map { "\($0.rssi) dBm" } ?? Texts_BluetoothPeripheralView.waiting)
-                            .font(.largeTitle.bold().monospacedDigit())
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.5)
-                            .frame(height: strengthValueHeight)
-                            .foregroundStyle(signalColor)
-                        gauge.padding(.top, 8)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                }
+        List {
+            Section {
+                stateCard
                 if !showsHistory {
-                    Section {
-                        HStack {
-                            Text(Texts_BluetoothPeripheralView.signalStrengthLastMeasurement)
-                            Spacer()
-                            HStack(spacing: 4) {
-                                Image(systemName: "clock")
-                                    .accessibilityHidden(true)
-                                if let sample {
-                                    Text(sample.measuredAt, style: .timer)
-                                        .monospacedDigit()
-                                } else {
-                                    Text(Texts_BluetoothPeripheralView.waiting)
+                    gauge
+                        .padding(.vertical, 8)
+                }
+            }
+            if showsHistory {
+                Section {
+                    chart
+                        .frame(height: 130)
+                        .padding(.vertical, 6)
+                } header: {
+                    title(Texts_BluetoothPeripheralView.linkLastTwoMinutes)
+                }
+            }
+            if let readSuccess {
+                Section {
+                    Button {
+                        sources.openReadSuccess(readSuccess)
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ReadSuccessTimelineView(buckets: readSuccess.hourlyBuckets, colorForSuccess: readSuccess.color)
+                                if let longestSilence {
+                                    Text(silenceText(longestSilence))
+                                        .font(.footnote)
+                                        .foregroundStyle(ThemeColor.urgent)
                                 }
                             }
-                            .foregroundStyle(Color(.colorSecondary))
+                            chevron
                         }
-                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
                     }
-                }
-                if showsHistory {
-                    Section {
-                        chart
-                            .frame(height: max(120, min(180, geometry.size.height * 0.28)))
-                            .listRowInsets(EdgeInsets(top: 16, leading: 8, bottom: 12, trailing: 12))
-                    } footer: {
-                        Text(Texts_BluetoothPeripheralView.signalStrengthChartExplanation)
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 4)
+                } header: {
+                    HStack(alignment: .firstTextBaseline) {
+                        title(Texts_BluetoothPeripheralView.linkReceived)
+                        Spacer()
+                        Text(String(format: Texts_BluetoothPeripheralView.linkReceivedFormat, readSuccess.actual24h, readSuccess.expected24h))
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .textCase(nil)
                     }
                 }
             }
+            if let battery = batteryPoints.last {
+                Section {
+                    Button(action: sources.openBattery) {
+                        HStack(spacing: 10) {
+                            BatterySummaryView(points: batteryPoints, latest: battery)
+                            chevron
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 4)
+                } header: {
+                    title(Texts_BluetoothPeripheralView.battery)
+                }
+            }
+            Section {} footer: {
+                Text(Texts_BluetoothPeripheralView.linkHint)
+            }
         }
-        .navigationTitle(Texts_BluetoothPeripheralView.signalStrength)
-        .navigationBarTitleDisplayMode(.inline)
+        .listSectionSpacing(14)
+        .navigationTitle(Texts_BluetoothPeripheralView.linkTitle)
+        .navigationBarTitleDisplayMode(.large)
         .onlineHelp(.signalStrength)
         .scrollContentBackground(.hidden)
         .background(ConstantsUI.listBackGroundColor)
@@ -128,8 +156,12 @@ struct BluetoothSignalStrengthView: View {
             gaugeScale = BluetoothSignalStrengthGauge()
             visible = true
             update()
+            updateDay()
         }
         .onDisappear { visible = false }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+            if visible, scenePhase == .active { updateDay() }
+        }
         // SwiftUI cancels polling when hidden or inactive. Protocol work stays on the Bluetooth queue.
         .task(id: visible && scenePhase == .active) {
             guard visible, scenePhase == .active else { return }
@@ -155,6 +187,93 @@ struct BluetoothSignalStrengthView: View {
         sample = source?.signalStrength
         gaugeScale.observe(sample)
         if showsHistory { history.update(sample: sample, now: now) }
+    }
+
+    /// The readings and the battery change slowly and come from the database, so they are read once a minute.
+    private func updateDay() {
+        let blePeripheral = peripheral.blePeripheral
+        batteryPoints = blePeripheral.objectID.isTemporaryID ? [] : sources.batteryHistory.history(peripheralObjectID: blePeripheral.objectID)
+        readSuccess = nil
+        longestSilence = nil
+        guard peripheral.bluetoothPeripheralType().canShowTransmitterReadSuccess(), blePeripheral.shouldconnect,
+              let sensor = sources.sensorProvider?.activeSensor else { return }
+        let now = Date()
+        let display = TransmitterReadSuccessManager(bgReadingsAccessor: sources.bgReadingsAccessor).getReadSuccess(forSensor: sensor, now: now)
+        guard display.expected24h > 0 else { return }
+        readSuccess = display
+        let start = max(sensor.startDate, now.addingTimeInterval(-24 * 60 * 60))
+        longestSilence = Self.longestSilence(of: sources.bgReadingsAccessor.getReadingTimestamps(fromDate: start, toDate: now, forSensor: nil),
+                                             until: now, period: TimeInterval(display.nominalGapInSeconds))
+    }
+
+    /// The longest time without a reading, counted from the reading before it. One late reading is no silence.
+    /// - parameter timestamps: oldest first
+    nonisolated static func longestSilence(of timestamps: [Date], until now: Date, period: TimeInterval) -> DateInterval? {
+        let ends = timestamps.dropFirst() + [now]
+        let longest = zip(timestamps, ends).max { $0.1.timeIntervalSince($0.0) < $1.1.timeIntervalSince($1.0) }
+        guard let longest, longest.1.timeIntervalSince(longest.0) >= max(1.9 * period, 5 * 60) else { return nil }
+        return DateInterval(start: longest.0, end: longest.1)
+    }
+
+    /// "04:20, 15 min without readings".
+    private func silenceText(_ silence: DateInterval) -> String {
+        String(format: Texts_BluetoothPeripheralView.linkSilenceFormat, silence.start.toStringInUserLocale(timeStyle: .short, dateStyle: .none),
+               SnoozeViewModel.durationText(minutes: Int((silence.duration / 60).rounded())))
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text)
+            .font(.headline)
+            .foregroundStyle(Color(.colorPrimary))
+            .textCase(nil)
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color(.colorTertiary))
+            .accessibilityHidden(true)
+    }
+
+    /// The signal in a word, then the number and how old it is.
+    private var stateCard: some View {
+        HStack(spacing: 14) {
+            Image(systemName: connectionStatus.antennaSystemImage)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(signalColor)
+                .frame(width: 50, height: 50)
+                .background(signalColor.opacity(0.18), in: Circle())
+                .accessibilityLabel(connectionStatus.fullStatusText)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(stateTitle)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(signalColor)
+                if let sample {
+                    Text("\(sample.rssi) dBm, \(age(of: sample))")
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(Color(.colorPrimary))
+                }
+                Text(peripheral.blePeripheral.name)
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorSecondary))
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var stateTitle: String {
+        if showsDisconnected { return Texts_BluetoothPeripheralView.signalStrengthDisconnected }
+        guard let sample else { return Texts_BluetoothPeripheralView.waiting }
+        return sample.isCurrent(now: now) ? sample.band.title : Texts_BluetoothPeripheralView.linkOldSignal
+    }
+
+    /// "3 sec. ago".
+    private func age(of sample: BluetoothSignalStrength) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        return formatter.localizedString(for: sample.measuredAt, relativeTo: max(now, sample.measuredAt.addingTimeInterval(1)))
     }
 
     private var gauge: some View {
@@ -243,37 +362,41 @@ struct BluetoothSignalStrengthView: View {
         Chart {
             RectangleMark(xStart: .value("Start", timeDomain.lowerBound), xEnd: .value("End", now),
                           yStart: .value("Minimum", signalDomain.lowerBound), yEnd: .value("Weak", BluetoothSignalStrength.moderateFrom))
-                .foregroundStyle(ConstantsAppColors.urgent.opacity(0.10))
+                .foregroundStyle(ConstantsAppColors.urgent.opacity(0.18))
                 .accessibilityHidden(true)
             RectangleMark(xStart: .value("Start", timeDomain.lowerBound), xEnd: .value("End", now),
                           yStart: .value("Weak", BluetoothSignalStrength.moderateFrom), yEnd: .value("Strong", BluetoothSignalStrength.strongFrom))
-                .foregroundStyle(ConstantsAppColors.warning.opacity(0.09))
+                .foregroundStyle(ConstantsAppColors.warning.opacity(0.18))
                 .accessibilityHidden(true)
             RectangleMark(xStart: .value("Start", timeDomain.lowerBound), xEnd: .value("End", now),
                           yStart: .value("Strong", BluetoothSignalStrength.strongFrom), yEnd: .value("Maximum", signalDomain.upperBound))
-                .foregroundStyle(ConstantsAppColors.normal.opacity(0.08))
+                .foregroundStyle(ConstantsAppColors.normal.opacity(0.18))
                 .accessibilityHidden(true)
             ForEach(history.points) { point in
                 LineMark(x: .value(Texts_BluetoothPeripheralView.signalStrengthLastMeasurement, point.sample.measuredAt), y: .value("dBm", point.sample.rssi))
-                    .foregroundStyle(Color.cyan)
-                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                PointMark(x: .value(Texts_BluetoothPeripheralView.signalStrengthLastMeasurement, point.sample.measuredAt), y: .value("dBm", point.sample.rssi))
-                    .foregroundStyle(Color.cyan)
-                    .symbolSize(4)
+                    .foregroundStyle(ThemeColor.ink)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            }
+            if let last = history.points.last {
+                PointMark(x: .value(Texts_BluetoothPeripheralView.signalStrengthLastMeasurement, last.sample.measuredAt), y: .value("dBm", last.sample.rssi))
+                    .foregroundStyle(signalColor)
+                    .symbolSize(60)
             }
         }
         .chartXScale(domain: timeDomain)
         .chartYScale(domain: signalDomain)
         .chartXAxis {
-            AxisMarks(values: .stride(by: .minute)) { _ in
-                AxisGridLine().foregroundStyle(Color(.systemGray3).opacity(0.18))
-                AxisValueLabel(format: .dateTime.hour().minute())
+            AxisMarks(values: [timeDomain.lowerBound, timeDomain.upperBound]) { value in
+                AxisValueLabel(anchor: value.index == 0 ? .topLeading : .topTrailing) {
+                    if let date = value.as(Date.self) {
+                        Text(date.toStringInUserLocale(timeStyle: .short, dateStyle: .none))
+                    }
+                }
             }
         }
         .chartYAxis {
-            AxisMarks(position: .leading, values: [signalDomain.lowerBound, BluetoothSignalStrength.moderateFrom, BluetoothSignalStrength.strongFrom, signalDomain.upperBound])
+            AxisMarks(position: .trailing, values: [BluetoothSignalStrength.moderateFrom, BluetoothSignalStrength.strongFrom])
         }
-        .chartYAxisLabel("dBm")
         .chartLegend(.hidden)
         .accessibilityLabel(Texts_BluetoothPeripheralView.signalStrength)
     }
@@ -287,5 +410,112 @@ extension BluetoothSignalStrength.Band {
         case .moderate: return ConstantsAppColors.warning
         case .weak: return Color(.systemRed)
         }
+    }
+}
+
+/// The battery's last value, what it means, and how it went.
+private struct BatterySummaryView: View {
+    /// Oldest first.
+    let points: [BatteryHistoryPoint]
+    let latest: BatteryHistoryPoint
+
+    private enum Level { case good, low, empty }
+
+    private func value(_ point: BatteryHistoryPoint) -> Double? {
+        (latest.kind == .percentage ? point.percentage : point.voltageB).map(Double.init)
+    }
+
+    /// The limits that the battery page shows as zones, upper first.
+    private var limits: [Double] {
+        if latest.kind == .percentage {
+            return [BluetoothBatteryLevelPresentation.warningUpperBound, BluetoothBatteryLevelPresentation.urgentUpperBound].map(Double.init)
+        }
+        return latest.family.map { [Double($0.greenFrom), Double($0.redBelow)] } ?? []
+    }
+
+    private var level: Level? {
+        if let percentage = latest.percentage, latest.kind == .percentage {
+            return percentage <= BluetoothBatteryLevelPresentation.urgentUpperBound ? .empty
+                : percentage <= BluetoothBatteryLevelPresentation.warningUpperBound ? .low : .good
+        }
+        guard let voltage = latest.voltageB, let family = latest.family else { return nil }
+        switch DexcomBatteryStatus(voltageB: voltage, family: family) {
+        case .green: return .good
+        case .yellow: return .low
+        case .red: return .empty
+        case .unknown: return nil
+        }
+    }
+
+    private var color: Color {
+        switch level {
+        case .good?: return ConstantsAppColors.normal
+        case .low?: return ConstantsAppColors.warning
+        case .empty?: return ConstantsAppColors.urgent
+        case nil: return ConstantsAppColors.primaryText
+        }
+    }
+
+    private var levelText: String? {
+        switch level {
+        case .good?: return Texts_BluetoothPeripheralView.linkBatteryGood
+        case .low?: return Texts_BluetoothPeripheralView.linkBatteryLow
+        case .empty?: return Texts_BluetoothPeripheralView.linkBatteryEmpty
+        case nil: return nil
+        }
+    }
+
+    private var valueText: String {
+        guard let value = value(latest) else { return "–" }
+        return latest.kind == .percentage ? "\(Int(value)) %"
+            : String(format: Texts_BluetoothPeripheralView.linkVoltsFormat, (value / 100).formatted(.number.precision(.fractionLength(2))))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(valueText)
+                .font(.title2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+            if let levelText {
+                Text(levelText)
+                    .font(.footnote)
+                    .foregroundStyle(Color(.colorSecondary))
+            }
+            if points.count > 1 {
+                Canvas { context, size in draw(context, size) }
+                    .frame(height: 46)
+                    .padding(.top, 4)
+                    .accessibilityHidden(true)
+                HStack {
+                    Text(points[0].observedAt.formatted(.dateTime.day().month(.abbreviated)))
+                    Spacer()
+                    Text(latest.observedAt.formatted(.dateTime.day().month(.abbreviated)))
+                }
+                .font(.caption)
+                .foregroundStyle(Color(.colorSecondary))
+                .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func draw(_ context: GraphicsContext, _ size: CGSize) {
+        let values = points.compactMap { point in value(point).map { (date: point.observedAt, value: $0) } }
+        guard let first = values.first, let last = values.last, last.date > first.date else { return }
+        let all = values.map(\.value) + limits
+        let low = all.min() ?? 0, high = all.max() ?? 1
+        let span = last.date.timeIntervalSince(first.date)
+        func y(_ value: Double) -> Double { 3 + (size.height - 6) * (high > low ? (high - value) / (high - low) : 0.5) }
+
+        for (limit, limitColor) in zip(limits, [ConstantsAppColors.warning, ConstantsAppColors.urgent]) {
+            var line = Path()
+            line.move(to: CGPoint(x: 0, y: y(limit)))
+            line.addLine(to: CGPoint(x: size.width, y: y(limit)))
+            context.stroke(line, with: .color(limitColor), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+        }
+        var line = Path()
+        line.addLines(values.map { CGPoint(x: size.width * $0.date.timeIntervalSince(first.date) / span, y: y($0.value)) })
+        context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
     }
 }

@@ -9,7 +9,7 @@
 "deviceMustSupportIOS14" = "Щоб підключитися до Libre 2, на цьому iPhone потрібно оновити систему до iOS 14";
 
 /// Sometimes NFC scanning creates errors, retrying solves the problem. This is to explain this to the user
-"nfcErrorRetryScan" = "Error occured while scanning the sensor. Click 'Scan' top left or click 'back' and add the Libre 2 again, and scan again.";
+"nfcErrorRetryScan" = "Не вдалося зчитати сенсор.\n\nСпробуйте ще раз.";
 
 /////////////////////////////////////////////////////////////////////////////////////////////
 /////   Translation needed - remove this header after translation                       /////

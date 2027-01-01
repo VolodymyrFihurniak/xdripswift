@@ -442,6 +442,27 @@ struct WatchAlarm: Codable, Equatable, Identifiable {
     var snoozedUntil: Double?
 }
 
+/// What the watch's log says under "Alarms".
+enum WatchAlarmState: Equatable {
+    /// The phone has not sent its alarms.
+    case unknown
+    case allSnoozed(until: Date)
+    /// Titles of the snoozed alarms.
+    case snoozed([String])
+    case on(count: Int)
+
+    init(alarms: [WatchAlarm], snoozeAllUntil: Date?, now: Date) {
+        let snoozed = alarms.filter { ($0.snoozedUntil ?? 0) > now.timeIntervalSince1970 }
+        if let snoozeAllUntil, snoozeAllUntil > now {
+            self = .allSnoozed(until: snoozeAllUntil)
+        } else if !snoozed.isEmpty {
+            self = .snoozed(snoozed.map(\.title))
+        } else {
+            self = alarms.isEmpty ? .unknown : .on(count: alarms.count)
+        }
+    }
+}
+
 /// A snooze chosen in the watch app. It is only sent live: applied hours late, it would silence alarms unexpectedly.
 struct WatchSnoozeCommand: Codable, Equatable {
     static let payloadKey = "watchSnoozeCommand"
@@ -500,6 +521,49 @@ struct WatchReadingRow: Equatable, Identifiable {
             }
             return WatchReadingRow(date: dates[index], value: values[index], change: change)
         }
+    }
+}
+
+/// The end of the sensor's term on the watch.
+enum WatchSensorTerm {
+    /// `date` is when the sensor had this age, so the end does not move while the iPhone is away.
+    static func end(maximumAgeInMinutes: Double, ageInMinutes: Double, at date: Date) -> Date {
+        date.addingTimeInterval((maximumAgeInMinutes - ageInMinutes) * 60)
+    }
+}
+
+/// What the big number page shows beside the value.
+enum WatchBigNumber {
+    /// Over how many minutes the sent change happened, or nil when the two newest readings do not give that change: in the
+    /// background the iPhone sends fewer readings, and the change may be from a reading the watch does not have.
+    static func changePeriod(dates: [Date], values: [Double], changeInUserUnit: Double, isMgDl: Bool) -> Int? {
+        guard dates.count > 1, values.count > 1 else { return nil }
+        let minutes = Int((dates[0].timeIntervalSince(dates[1]) / 60).rounded())
+        guard (1...20).contains(minutes) else { return nil }
+        let newest = values[0].mgDlToMmol(mgDl: isMgDl), previous = values[1].mgDlToMmol(mgDl: isMgDl)
+        // In mmol/L the iPhone rounds both values before it takes their difference, and the watch does not.
+        let changes = [newest - previous, newest.bgValueRounded(mgDl: isMgDl) - previous.bgValueRounded(mgDl: isMgDl)]
+        return changes.contains { abs($0 - changeInUserUnit) < 0.01 } ? minutes : nil
+    }
+
+    struct Point: Equatable {
+        let date: Date
+        let value: Double
+    }
+
+    static let hour: TimeInterval = 3600
+
+    /// The readings of the last hour, oldest first, parted where more than 16 minutes are missing.
+    static func lastHour(dates: [Date], values: [Double], now: Date) -> [[Point]] {
+        var parts = [[Point]]()
+        for (date, value) in zip(dates, values).reversed() where date > now.addingTimeInterval(-hour) && date <= now.addingTimeInterval(60) && value > 12 {
+            if let last = parts.last?.last, date.timeIntervalSince(last.date) <= 16 * 60 {
+                parts[parts.count - 1].append(Point(date: date, value: value))
+            } else {
+                parts.append([Point(date: date, value: value)])
+            }
+        }
+        return parts
     }
 }
 

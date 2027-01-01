@@ -566,9 +566,9 @@ final class AlarmReliabilityTests: XCTestCase {
 
     func testNothingNeedsAttentionWhenEverythingIsOn() {
         let items = AlarmReliabilityEvaluator.items(AlarmReliabilityInputs())
-        XCTAssertEqual(items.map(\.id), [.notifications, .alertStyle, .sound, .timeSensitive, .focus, .backgroundRefresh, .lowPowerMode])
+        XCTAssertEqual(items.map(\.id), [.notifications, .alertStyle, .sound, .timeSensitive, .silentMode, .focus, .backgroundRefresh, .lowPowerMode, .urgentLow])
         let summary = AlarmReliabilityEvaluator.summary(of: items)
-        XCTAssertEqual(summary, AlarmReliabilitySummary(critical: 0, warning: 0, info: 1))
+        XCTAssertEqual(summary, AlarmReliabilitySummary(critical: 0, warning: 0, info: 2))
         XCTAssertEqual(summary.attention, 0)
         XCTAssertEqual(items.first { $0.id == .focus }?.status, .info)
     }
@@ -578,7 +578,7 @@ final class AlarmReliabilityTests: XCTestCase {
         inputs.authorization = .denied
         inputs.timeSensitive = .disabled
         let items = AlarmReliabilityEvaluator.items(inputs)
-        XCTAssertEqual(items.map(\.id), [.notifications, .focus, .backgroundRefresh, .lowPowerMode])
+        XCTAssertEqual(items.map(\.id), [.notifications, .silentMode, .focus, .backgroundRefresh, .lowPowerMode, .urgentLow])
         XCTAssertEqual(items.first?.status, .critical)
         XCTAssertEqual(items.first?.action, .openNotificationSettings)
     }
@@ -706,17 +706,50 @@ final class AlarmReliabilityTests: XCTestCase {
         inputs.lowPowerMode = true
         inputs.timeSensitive = .disabled
         let sorted = AlarmReliabilityEvaluator.sortedBySeverity(AlarmReliabilityEvaluator.items(inputs))
-        XCTAssertEqual(sorted.map(\.id), [.timeSensitive, .sound, .lowPowerMode, .focus, .notifications, .alertStyle, .backgroundRefresh])
+        XCTAssertEqual(sorted.map(\.id), [.timeSensitive, .sound, .lowPowerMode, .silentMode, .focus, .notifications, .alertStyle, .backgroundRefresh, .urgentLow])
         let summary = AlarmReliabilityEvaluator.summary(of: sorted)
-        XCTAssertEqual(summary, AlarmReliabilitySummary(critical: 1, warning: 2, info: 1))
+        XCTAssertEqual(summary, AlarmReliabilitySummary(critical: 1, warning: 2, info: 2))
         XCTAssertEqual(summary.attention, 3)
     }
 
-    func testSilentModeIsNotMentionedBeforeIOS26() {
+    func testBeforeIOS26ThePersonLooksAtSilentMode() {
         var inputs = AlarmReliabilityInputs()
-        XCTAssertNil(item(.silentMode, inputs))
+        XCTAssertEqual(item(.silentMode, inputs)?.status, .info)
         inputs.wantsSystemAlarms = true
-        XCTAssertNil(item(.silentMode, inputs))
+        XCTAssertEqual(item(.silentMode, inputs)?.status, .info)
+    }
+
+    func testAnUrgentLowThatCannotSoundNeedsAttention() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(item(.urgentLow, inputs)?.status, .ready)
+        XCTAssertNil(AlarmReliabilityEvaluator.testNote(inputs))
+
+        // Comes before an earlier warning in the headline, also when it only is snoozed.
+        inputs.lowPowerMode = true
+        for state in [UrgentLowAlarmState.off, .typeOff, .snoozed(until: inputs.now.addingTimeInterval(600))] {
+            inputs.urgentLow = state
+            XCTAssertEqual(item(.urgentLow, inputs)?.status, .warning)
+            XCTAssertEqual(AlarmReliabilityEvaluator.leadingItem(of: AlarmReliabilityEvaluator.items(inputs))?.id, .urgentLow)
+            XCTAssertNotNil(AlarmReliabilityEvaluator.testNote(inputs))
+        }
+
+        // Not known before the alarms are loaded: nothing is claimed.
+        inputs.urgentLow = nil
+        XCTAssertNil(item(.urgentLow, inputs))
+        XCTAssertNil(AlarmReliabilityEvaluator.testNote(inputs))
+    }
+
+    func testTheQuietWindowAndSnoozeAllAreNamedWhileTheyRun() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.now = Date(timeIntervalSince1970: 1_800_000_000)
+        inputs.quietWindowUntil = inputs.now.addingTimeInterval(60)
+        XCTAssertEqual(item(.quietWindow, inputs)?.status, .warning)
+        XCTAssertNil(AlarmReliabilityEvaluator.testNote(inputs), "the test itself is silent then, with its own message")
+        inputs.quietWindowUntil = inputs.now
+        XCTAssertNil(item(.quietWindow, inputs))
+        inputs.snoozeAllUntil = inputs.now.addingTimeInterval(60)
+        XCTAssertNotNil(AlarmReliabilityEvaluator.testNote(inputs))
     }
 
     func testSilentModeFindingFollowsTheChoiceAndThePermission() {
@@ -733,6 +766,56 @@ final class AlarmReliabilityTests: XCTestCase {
         XCTAssertEqual(item(.silentMode, inputs)?.action, .openAppSettings)
         inputs.systemAlarmAuthorization = .authorized
         XCTAssertEqual(item(.silentMode, inputs)?.status, .ready)
+    }
+
+    // MARK: The way of an alarm
+
+    private func states(_ inputs: AlarmReliabilityInputs) -> [AlarmPathState] {
+        AlarmReliabilityEvaluator.path(of: AlarmReliabilityEvaluator.items(inputs)).map { $0.state }
+    }
+
+    func testTheWayIsClearExceptForFocusAndSilentModeWhichIOSDoesNotTell() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.usesBluetoothSensor = true
+        let path = AlarmReliabilityEvaluator.path(of: AlarmReliabilityEvaluator.items(inputs))
+        XCTAssertEqual(path.map { $0.stage }, AlarmPathStage.allCases)
+        XCTAssertEqual(path.map { $0.state }, [.clear, .clear, .clear, .unknown, .unknown])
+        // Alarms that ring like a Clock alarm do not depend on the silent switch.
+        inputs.systemAlarmAuthorization = .authorized
+        inputs.wantsSystemAlarms = true
+        XCTAssertEqual(states(inputs), [.clear, .clear, .clear, .unknown, .clear])
+        XCTAssertNil(AlarmReliabilityEvaluator.leadingItem(of: AlarmReliabilityEvaluator.items(inputs)))
+    }
+
+    func testNothingIsReachedBehindABlockedPart() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.authorization = .denied
+        XCTAssertEqual(states(inputs), [.clear, .blocked, .unreached, .unreached])
+    }
+
+    func testAWarningDoesNotCutTheWay() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.lowPowerMode = true
+        inputs.sound = .disabled
+        XCTAssertEqual(states(inputs), [.warning, .clear, .unknown, .warning])
+    }
+
+    func testTheHeadlineSpeaksOfABlockBeforeAnEarlierWarning() {
+        var inputs = AlarmReliabilityInputs()
+        inputs.lowPowerMode = true
+        XCTAssertEqual(AlarmReliabilityEvaluator.leadingItem(of: AlarmReliabilityEvaluator.items(inputs))?.id, .lowPowerMode)
+        inputs.timeSensitive = .disabled
+        XCTAssertEqual(AlarmReliabilityEvaluator.leadingItem(of: AlarmReliabilityEvaluator.items(inputs))?.id, .timeSensitive)
+    }
+
+    func testOnlyFindingsThatNeedAttentionGetAShortStep() {
+        var inputs = AlarmReliabilityInputs()
+        XCTAssertTrue(AlarmReliabilityEvaluator.items(inputs).allSatisfy { AlarmReliabilityEvaluator.fix(for: $0) == nil })
+        inputs.sound = .disabled
+        XCTAssertNotNil(item(.sound, inputs).flatMap { AlarmReliabilityEvaluator.fix(for: $0) })
+        // A build without the capability cannot be put right on the phone: the full explanation stays.
+        inputs.timeSensitive = .notSupported
+        XCTAssertNil(item(.timeSensitive, inputs).flatMap { AlarmReliabilityEvaluator.fix(for: $0) })
     }
 
     func testCacheKeepsTheLastSummary() {

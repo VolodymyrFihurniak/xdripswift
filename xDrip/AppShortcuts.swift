@@ -162,7 +162,7 @@ struct LogCarbsIntent: AppIntent {
 }
 
 /// Logs a bolus now from Siri, Shortcuts or the Action button, with the default bolus insulin.
-/// Needs an unlocked phone.
+/// Always asks first, with the amount: a misheard dose would be counted as insulin on board. Needs an unlocked phone.
 struct LogInsulinIntent: AppIntent {
     static var title: LocalizedStringResource = "Log insulin"
     static var description = IntentDescription("Adds a bolus entry now, as the treatment editor does. It records a dose already given; it does not deliver insulin.", categoryName: "Treatments")
@@ -181,17 +181,21 @@ struct LogInsulinIntent: AppIntent {
         guard QuickTreatmentLog.insulinRange.contains(units) else {
             throw IntentError.message(String(localized: "Insulin must be between 0.1 and 50 U."))
         }
-        guard await QuickTreatmentLog.log(type: .Insulin, value: units) else {
+        let amount = ExperimentalPredictionModel.compact(units)
+        let now = Date()
+        // Throws when the person says no or gives no answer, so nothing is saved.
+        try await requestConfirmation(result: .result(dialog: "Log \(amount) U of insulin?"), confirmationActionName: .log)
+        guard await QuickTreatmentLog.log(type: .Insulin, value: units, date: now) else {
             throw IntentError.message(String(localized: "The entry could not be saved."))
         }
-        let amount = ExperimentalPredictionModel.compact(units)
         return .result(dialog: "Logged \(amount) U of insulin")
     }
 }
 
 /// Logs treatments said or typed as one sentence, for example "30 grams carbs and 4 units insulin at 14:30", from Siri,
 /// Shortcuts or the Action button. The parser never guesses: if any number is not understood or any amount is outside the
-/// limits of the treatment editor, nothing is saved and the problem is spoken. Needs an unlocked phone.
+/// limits of the treatment editor, nothing is saved and the problem is spoken. A sentence with insulin is read back and
+/// saved only after a yes. Needs an unlocked phone.
 struct LogTreatmentFromTextIntent: AppIntent {
     static var title: LocalizedStringResource = "Log treatment"
     static var description = IntentDescription("Adds the entries described in a sentence, such as \"30 grams carbs and 4 units insulin\", as the treatment editor does. Add a time such as \"at 14:30\" or \"20 minutes ago\"; without one the entries are for now. It records what already happened; it does not deliver insulin.", categoryName: "Treatments")
@@ -221,10 +225,18 @@ struct LogTreatmentFromTextIntent: AppIntent {
                 throw IntentError.message(problem.message)
             }
         }
+        // "four units insulin": an amount said as a word is not read, and the person must hear it.
+        let missing = TreatmentDictationFormat.withoutAmount(result.withoutAmount)
+        if result.treatments.contains(where: { $0.kind == .insulin }) {
+            let question = TreatmentDictationFormat.question(result.treatments, isMgDl: isMgDl, now: now)
+            // Throws when the person says no or gives no answer, so nothing is saved.
+            try await requestConfirmation(result: .result(dialog: "Log \(question)?"), confirmationActionName: .log)
+        }
         guard await QuickTreatmentLog.log(dictated: result.treatments, isMgDl: isMgDl) else {
             throw IntentError.message(String(localized: "The entry could not be saved."))
         }
-        let summary = result.treatments.map { TreatmentDictationFormat.summary($0, isMgDl: isMgDl) }.joined(separator: ", ")
+        var summary = result.treatments.map { TreatmentDictationFormat.summary($0, isMgDl: isMgDl) }.joined(separator: ", ")
+        if let missing { summary += ". " + missing }
         return .result(dialog: "Logged \(summary)")
     }
 }

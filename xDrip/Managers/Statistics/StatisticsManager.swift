@@ -47,6 +47,9 @@ public final class StatisticsManager: @unchecked Sendable {
         let rangeSummary: GlucoseClinicalRangeSummary
         let averageMgDl: Double?
         let loopalyzer: LandscapeLoopalyzerSnapshot?
+        /// The day's boluses and carbs, whoever entered them.
+        var insulinDoses: [GlucoseReportLoopalyzerTreatmentMarker] = []
+        var carbDoses: [GlucoseReportLoopalyzerTreatmentMarker] = []
     }
 
     struct NightscoutLoopSnapshots {
@@ -292,14 +295,18 @@ public final class StatisticsManager: @unchecked Sendable {
                 }
 
                 let samples = self.cachedSamples(fromDate: analytics.periodStart, toDate: analytics.periodEnd)
-                    .filter { Self.isValidGlucoseMgDl($0.valueMgDl) }
+                    .filter { $0.date < analytics.periodEnd && Self.isValidGlucoseMgDl($0.valueMgDl) }
                     .sorted { $0.date < $1.date }
                     .map { (date: $0.date, mgDl: $0.valueMgDl) }
+                let carbs = self.treatmentSamples(fromDate: analytics.periodStart, toDate: analytics.periodEnd)
+                    .filter { $0.type == .Carbs && $0.date < analytics.periodEnd }
+                    .map { (date: $0.date, grams: $0.value) }
                 continuation.resume(returning: GlucoseReportDetail.make(
                     samples: samples,
                     firstDay: firstDay,
                     lastDay: lastDay,
                     averagingDays: max(1, analytics.periodEnd.timeIntervalSince(analytics.periodStart) / 86_400),
+                    carbs: carbs,
                     calendar: self.calendar))
             }
         }
@@ -403,12 +410,17 @@ public final class StatisticsManager: @unchecked Sendable {
                 let averageMgDl = selectedDaySamples.isEmpty ? nil
                     : selectedDaySamples.reduce(0) { $0 + $1.valueMgDl } / Double(selectedDaySamples.count)
 
+                let insulinDoses = self.loopalyzerTreatmentMarkers(fromDate: selectedDayStart, toDate: selectedDayEnd, treatmentType: .Insulin)
+                let carbDoses = self.loopalyzerTreatmentMarkers(fromDate: selectedDayStart, toDate: selectedDayEnd, treatmentType: .Carbs)
+
                 guard includesAID, let therapySource else {
                     continuation.resume(returning: LandscapeAnalytics(
                         baseline: baseline,
                         rangeSummary: rangeSummary,
                         averageMgDl: averageMgDl,
-                        loopalyzer: nil
+                        loopalyzer: nil,
+                        insulinDoses: insulinDoses,
+                        carbDoses: carbDoses
                     ))
                     return
                 }
@@ -436,23 +448,17 @@ public final class StatisticsManager: @unchecked Sendable {
                         selectedDayRange: selectedDayStart ... selectedDayEnd,
                         basalTreatments: basalTreatments
                     ),
-                    insulinTreatmentMarkers: self.loopalyzerTreatmentMarkers(
-                        fromDate: selectedDayStart,
-                        toDate: selectedDayEnd,
-                        treatmentType: .Insulin
-                    ),
-                    carbTreatmentMarkers: self.loopalyzerTreatmentMarkers(
-                        fromDate: selectedDayStart,
-                        toDate: selectedDayEnd,
-                        treatmentType: .Carbs
-                    )
+                    insulinTreatmentMarkers: insulinDoses,
+                    carbTreatmentMarkers: carbDoses
                 )
 
                 continuation.resume(returning: LandscapeAnalytics(
                     baseline: baseline,
                     rangeSummary: rangeSummary,
                     averageMgDl: averageMgDl,
-                    loopalyzer: loopalyzer
+                    loopalyzer: loopalyzer,
+                    insulinDoses: insulinDoses,
+                    carbDoses: carbDoses
                 ))
             }
         }
@@ -646,7 +652,7 @@ public final class StatisticsManager: @unchecked Sendable {
         let periodEnd = window.end
         let periodStart = window.start
         let samples = cachedSamples(fromDate: periodStart, toDate: periodEnd)
-            .filter { Self.isValidGlucoseMgDl($0.valueMgDl) }
+            .filter { $0.date < periodEnd && Self.isValidGlucoseMgDl($0.valueMgDl) }
             .sorted { $0.date < $1.date }
 
         guard !samples.isEmpty else {
@@ -656,7 +662,11 @@ public final class StatisticsManager: @unchecked Sendable {
         let values = samples.map(\.valueMgDl)
         let average = values.reduce(0, +) / Double(values.count)
         let standardDeviation = Self.standardDeviation(values: values, average: average)
-        let expectedSamples = Double(window.expectedReadings)
+        // Time covered by readings, not their number against 288 a day: a sensor that reads every minute
+        // would otherwise look complete with most of the day missing.
+        let measuredTime = GlucoseReportDailySummary.measuredSeconds(
+            dates: samples.map(\.date), end: periodEnd, maximumGap: Self.readingGap(of: samples))
+        let dataCapture = min(100, measuredTime / max(1, periodEnd.timeIntervalSince(periodStart)) * 100)
         let reportSensorSummary = sensorSummary(fromDate: periodStart, toDate: periodEnd)
         let aidAnalytics = makeAIDAnalytics(
             fromDate: periodStart,
@@ -684,7 +694,8 @@ public final class StatisticsManager: @unchecked Sendable {
             averageMgDl: average, cvPercent: coefficientOfVariation, inRangePercent: rangeDistribution.target,
             lows: lowEpisodes, highs: highEpisodes,
             dayInRangePercents: dailySummaries.filter { $0.sampleCount > 0 }.map(\.targetPercentage),
-            comparison: advancedMetrics.comparison, hasPatterns: !insights.isEmpty, calendar: calendar)
+            comparison: advancedMetrics.comparison, hasPatterns: !insights.isEmpty,
+            coveragePercent: dataCapture, calendar: calendar)
 
         return GlucoseReportAnalytics(
             periodStart: periodStart,
@@ -692,7 +703,7 @@ public final class StatisticsManager: @unchecked Sendable {
             firstReading: samples.first?.date,
             lastReading: samples.last?.date,
             sampleCount: samples.count,
-            dataCapturePercentage: min(100, Double(samples.count) / expectedSamples * 100),
+            dataCapturePercentage: dataCapture,
             readingsPerDay: Double(samples.count) / window.averagingDays,
             usesMgDl: UserDefaults.standard.bloodGlucoseUnitIsMgDl,
             averageMgDl: average,
@@ -728,8 +739,14 @@ public final class StatisticsManager: @unchecked Sendable {
             lowEpisodes: lowEpisodes,
             highEpisodes: highEpisodes,
             weekdays: GlucoseReportWeekday.make(samples: dated, calendar: calendar),
+            trendInsulinIncludesBasal: aidAnalyticsSource == .careLink,
             findings: findings
         )
+    }
+
+    /// The longest time one reading stands for, from the sensor's own reading interval.
+    private static func readingGap(of samples: [CGMSample]) -> TimeInterval {
+        GlucoseReportDailySummary.readingGap(cadence: GlucoseReportEpisodes.cadence(samples.map(\.date)))
     }
 
     /// The configured window, or the rolling period that ends now.
@@ -753,7 +770,10 @@ public final class StatisticsManager: @unchecked Sendable {
     private func previousPeriodValues(window: GlucoseReportWindow) -> [Double]? {
         guard !window.isRunningDay, window.dayCount <= GlucoseAdvancedAnalytics.maximumComparisonDays else { return nil }
         let periodStart = window.start
-        let previousStart = periodStart.addingTimeInterval(-window.end.timeIntervalSince(periodStart))
+        // Whole days are compared with the whole days before them, also over a change of the clock.
+        let isWholeDays = calendar.startOfDay(for: periodStart) == periodStart && calendar.startOfDay(for: window.end) == window.end
+        let previousStart = (isWholeDays ? calendar.date(byAdding: .day, value: -window.dayCount, to: periodStart) : nil)
+            ?? periodStart.addingTimeInterval(-window.end.timeIntervalSince(periodStart))
         // Not `cachedSamples`: asking it for a window outside the cached one would replace the cache of the current period.
         let previousSamples: [CGMSample]
         if let sampleCache, sampleCache.startDate <= previousStart, sampleCache.endDate >= periodStart {
@@ -1585,7 +1605,8 @@ public final class StatisticsManager: @unchecked Sendable {
             guard values.count >= 3 else { return nil }
 
             return GlucoseReportAGPPoint(
-                minuteOfDay: bucket * bucketSize,
+                // The half hour's figures stand in its middle, not at its start.
+                minuteOfDay: bucket * bucketSize + bucketSize / 2,
                 p5MgDl: Self.percentile(0.05, values: values),
                 p25MgDl: Self.percentile(0.25, values: values),
                 medianMgDl: Self.percentile(0.50, values: values),
@@ -1626,6 +1647,7 @@ public final class StatisticsManager: @unchecked Sendable {
         let grouped = Dictionary(grouping: samples) { calendar.startOfDay(for: $0.date) }
         let endDay = window.lastDay
         let startDay = calendar.date(byAdding: .day, value: -(window.dayCount - 1), to: endDay) ?? endDay
+        let readingGap = Self.readingGap(of: samples)
         var summaries: [GlucoseReportDailySummary] = []
         var day = startDay
 
@@ -1635,7 +1657,9 @@ public final class StatisticsManager: @unchecked Sendable {
                 let average = values.reduce(0, +) / Double(values.count)
                 let total = Double(values.count)
                 let dayEnd = calendar.date(byAdding: .day, value: 1, to: day).map { min($0, window.end) } ?? window.end
-                let measured = GlucoseReportDailySummary.measuredSeconds(dates: daySamples.map(\.date), end: dayEnd)
+                let measured = GlucoseReportDailySummary.measuredSeconds(dates: daySamples.map(\.date), end: dayEnd, maximumGap: readingGap)
+                var ranges = GlucoseReportHourRanges()
+                values.forEach { ranges.add(mgDl: $0) }
                 summaries.append(GlucoseReportDailySummary(
                     date: day,
                     averageMgDl: average,
@@ -1645,7 +1669,9 @@ public final class StatisticsManager: @unchecked Sendable {
                     sampleCount: daySamples.count,
                     minimumMgDl: values.min() ?? 0,
                     maximumMgDl: values.max() ?? 0,
-                    measuredMinutes: Int((measured / 60).rounded())
+                    measuredMinutes: Int((measured / 60).rounded()),
+                    ranges: ranges,
+                    standardDeviationMgDl: Self.standardDeviation(values: values, average: average)
                 ))
             } else {
                 summaries.append(GlucoseReportDailySummary(date: day, averageMgDl: 0, targetPercentage: 0, lowPercentage: 0, highPercentage: 0, sampleCount: 0))

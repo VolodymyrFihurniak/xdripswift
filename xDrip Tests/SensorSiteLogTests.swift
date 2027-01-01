@@ -114,6 +114,29 @@ final class SensorSiteLogTests: XCTestCase {
         let reopened = SensorSiteLogStore(defaults: defaults)
         XCTAssertEqual(reopened.entry(forSensorStart: start(daysAgo: 1))?.site, .lowerBack)
     }
+
+    func testTheSideIsKeptAndLeftOutForOther() throws {
+        let (store, _) = try makeStore()
+        let arm = store.set(.upperArm, side: .left, other: nil, forSensorStart: start(daysAgo: 3), now: now)
+        XCTAssertEqual(store.entry(forSensorStart: start(daysAgo: 3))?.side, .left)
+        XCTAssertEqual(arm.summary, SensorSite.upperArm.title + ", " + SensorSide.left.title)
+        XCTAssertNil(store.set(.other, side: .right, other: "calf", forSensorStart: start(daysAgo: 1), now: now).side)
+    }
+
+    /// Entries stored before the app asked for the side.
+    func testAnEntryWithoutASideStillReads() throws {
+        let (store, defaults) = try makeStore()
+        defaults.set(Data(#"[{"sensorStart":1796472000,"site":"thigh","recorded":1796472060}]"#.utf8), forKey: SensorSiteLogStore.defaultsKey)
+        XCTAssertEqual(store.entries, [SensorSiteEntry(sensorStart: 1_796_472_000, site: .thigh, otherText: nil, recorded: 1_796_472_060, side: nil)])
+        XCTAssertEqual(store.entries.first?.summary, SensorSite.thigh.title)
+    }
+
+    func testTheSchemeMirrorsThePersonFromTheFront() {
+        XCTAssertEqual(SensorSiteSpot.side(atViewersLeft: true, isFront: true), .right)
+        XCTAssertEqual(SensorSiteSpot.side(atViewersLeft: false, isFront: true), .left)
+        XCTAssertEqual(SensorSiteSpot.side(atViewersLeft: true, isFront: false), .left)
+        XCTAssertEqual(SensorSiteSpot.side(atViewersLeft: false, isFront: false), .right)
+    }
 }
 
 /// Sensor history (bottom of SensorSiteLog.swift). Durations and accuracy numbers from `tools/sensor_history_reference.py`,
@@ -136,10 +159,10 @@ final class SensorHistoryTests: XCTestCase {
     }
 
     private func build(_ sensors: [SensorHistorySensor], live: [String: [SensorHistoryPair]] = [:], oldest: Double?,
-                       records: [String: SensorHistoryRecord] = [:])
+                       records: [String: SensorHistoryRecord] = [:], labels: [String: SensorAccuracyLabel] = [:])
         -> (items: [SensorHistoryItem], records: [String: SensorHistoryRecord]) {
         SensorHistoryBuilder.build(sensors: sensors, livePairs: live, oldestReadingDate: oldest.map { at($0) },
-                                   records: records, labels: [:], calibratedSensorIDs: [], now: now)
+                                   records: records, labels: labels, calibratedSensorIDs: [], now: now)
     }
 
     func testDurationsActiveSensorAndAStartByMistake() {
@@ -234,5 +257,51 @@ final class SensorHistoryTests: XCTestCase {
         XCTAssertEqual(SensorHistoryFormatting.duration(5 * 3_600 + 20 * 60), "5\(hour) 20\(minute)")
         XCTAssertEqual(SensorHistoryFormatting.duration(40 * 60), "40\(minute)")
         XCTAssertEqual(SensorHistoryFormatting.duration(-60), "0\(minute)")
+    }
+
+    func testTheTermComesFromAnySensorOfTheType() {
+        let items = build([
+            sensor("active", start: 3, lastReading: 0.001),
+            sensor("full", start: 20, end: 5, lastReading: 6.5),
+            sensor("early", start: 40, end: 26, lastReading: 27.5),
+            sensor("unknown", start: 60, end: 50, lastReading: 50)
+        ], oldest: 70, labels: [
+            "active": SensorAccuracyLabel(source: "Sibionics 2", lifeDays: 14),
+            "full": SensorAccuracyLabel(source: "Sibionics 2"),
+            "early": SensorAccuracyLabel(source: "Sibionics 2"),
+            "unknown": SensorAccuracyLabel(source: "Libre 2 EU")
+        ]).items
+
+        XCTAssertEqual(items.map(\.life), [14 * 86_400, 14 * 86_400, 14 * 86_400, nil])
+        // 13.5 of 14 days is a full term, 12.5 is not, and a sensor in use has not ended yet.
+        XCTAssertEqual(items.map(\.workedItsTerm), [nil, true, false, nil])
+
+        let types = SensorHistoryTotals.bySource(items)
+        XCTAssertEqual(types.map(\.source), ["Sibionics 2", "Libre 2 EU"])
+        XCTAssertEqual(types.map(\.totals.count), [3, 1])
+        XCTAssertEqual(types.first?.totals.averageDuration, 13 * 86_400)
+    }
+
+    func testASiteAddsUpItsSensorsByTheNumberOfChecks() throws {
+        let items = build([
+            sensor("first", start: 40, end: 26, lastReading: 26.5),
+            sensor("second", start: 20, end: 5, lastReading: 6)
+        ], live: [
+            "first": [pair(38, meter: 100, shown: 112)],
+            "second": [pair(18, meter: 100, shown: 112), pair(15, meter: 200, shown: 181), pair(7, meter: 150, shown: 165)]
+        ], oldest: 50).items
+        func entry(_ daysAgo: Double, _ site: SensorSite) -> SensorSiteEntry {
+            SensorSiteEntry(sensorStart: SensorSiteLogStore.key(for: at(daysAgo)), site: site, otherText: nil, recorded: 0, side: nil)
+        }
+        let summaries = SensorSiteSummary.make(entries: [entry(40, .upperArm), entry(20, .upperArm), entry(60, .abdomen)], items: items)
+
+        XCTAssertEqual(summaries.map(\.site), [.upperArm, .abdomen])
+        XCTAssertEqual(summaries.map(\.count), [2, 1])
+        XCTAssertEqual(summaries.first?.averageDuration, 13.75 * 86_400)
+        // 12 % once and 12, 9.5 and 10 % on the other sensor.
+        XCTAssertEqual(try XCTUnwrap(summaries.first?.mardPercent), 10.875, accuracy: 1e-9)
+        // The sensor of this site is no longer stored.
+        XCTAssertNil(summaries.last?.averageDuration)
+        XCTAssertNil(summaries.last?.mardPercent)
     }
 }

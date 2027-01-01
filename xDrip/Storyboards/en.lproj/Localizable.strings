@@ -152,6 +152,7 @@
 "Log ${units} U of insulin" = "Log ${units} U of insulin";
 "Logged %@ g of carbs" = "Logged %@ g of carbs";
 "Logged %@ U of insulin" = "Logged %@ U of insulin";
+"Log %@ U of insulin?" = "Log %@ U of insulin?";
 "Carbs must be between 1 and 300 g." = "Carbs must be between 1 and 300 g.";
 "Insulin must be between 0.1 and 50 U." = "Insulin must be between 0.1 and 50 U.";
 "The entry could not be saved." = "The entry could not be saved.";
@@ -170,6 +171,7 @@
 "Adds the entries described in a sentence, such as \"30 grams carbs and 4 units insulin\", as the treatment editor does. Add a time such as \"at 14:30\" or \"20 minutes ago\"; without one the entries are for now. It records what already happened; it does not deliver insulin." = "Adds the entries described in a sentence, such as \"30 grams carbs and 4 units insulin\", as the treatment editor does. Add a time such as \"at 14:30\" or \"20 minutes ago\"; without one the entries are for now. It records what already happened; it does not deliver insulin.";
 "Log ${text}" = "Log ${text}";
 "Logged %@" = "Logged %@";
+"Log %@?" = "Log %@?";
 "No amount was understood. Say what and how much, for example 30 g carbs." = "No amount was understood. Say what and how much, for example 30 g carbs.";
 "Some numbers were not understood, so nothing was saved. Say what each number is, for example 30 g carbs." = "Some numbers were not understood, so nothing was saved. Say what each number is, for example 30 g carbs.";
 
