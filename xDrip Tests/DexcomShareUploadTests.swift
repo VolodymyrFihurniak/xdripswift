@@ -45,6 +45,20 @@ private final class ShareUploadURLProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+/// Holds the server's answer until the test has changed the settings. With a fixed delay the answer came first when the
+/// test machine was busy.
+private final class ShareAnswerGate: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+
+    func open() { semaphore.signal() }
+
+    /// Once open it stays open. The limit only keeps a failed test from hanging.
+    func waitUntilOpen() {
+        _ = semaphore.wait(timeout: .now() + 30)
+        semaphore.signal()
+    }
+}
+
 @MainActor final class DexcomShareUploadTests: XCTestCase {
     private var defaults: UserDefaults!
     private var session: URLSession!
@@ -217,29 +231,43 @@ private final class ShareUploadURLProtocol: URLProtocol {
         XCTAssertNotNil(manager.state.lastConnection)
     }
 
-    func testDisablingWhileCheckingIgnoresOldResponse() async throws {
+    func testDisablingWhileCheckingIgnoresOldResponse() async {
         let id = identifier
-        ShareUploadURLProtocol.delay = 0.1
-        ShareUploadURLProtocol.handler = { _ in (200, id) }
+        let asked = expectation(description: "Login in flight")
+        asked.assertForOverFulfill = false
+        let gate = ShareAnswerGate()
+        ShareUploadURLProtocol.handler = { _ in
+            asked.fulfill()
+            gate.waitUntilOpen()
+            return (200, id)
+        }
         let manager = manager()
         let task = Task { await manager.testConnection() }
-        try await Task.sleep(nanoseconds: 30_000_000)
+        await fulfillment(of: [asked], timeout: 10)
         defaults.uploadReadingstoDexcomShare = false
+        gate.open()
         await task.value
         XCTAssertNil(manager.state.lastConnection)
         XCTAssertNil(manager.state.authenticationError)
         XCTAssertNil(manager.state.lastUpload)
     }
 
-    func testChangingCredentialsDuringCheckInvalidatesOldResponse() async throws {
+    func testChangingCredentialsDuringCheckInvalidatesOldResponse() async {
         let id = identifier
-        ShareUploadURLProtocol.delay = 0.1
-        ShareUploadURLProtocol.handler = { _ in (200, id) }
+        let asked = expectation(description: "Login in flight")
+        asked.assertForOverFulfill = false
+        let gate = ShareAnswerGate()
+        ShareUploadURLProtocol.handler = { _ in
+            asked.fulfill()
+            gate.waitUntilOpen()
+            return (200, id)
+        }
         let manager = manager(hasReadings: false)
         let task = Task { await manager.testConnection() }
-        try await Task.sleep(nanoseconds: 30_000_000)
+        await fulfillment(of: [asked], timeout: 10)
         // No automatic replacement request is possible once the credentials are incomplete.
         defaults.dexcomSharePassword = nil
+        gate.open()
         await task.value
         XCTAssertNil(manager.state.lastConnection)
         XCTAssertNil(manager.state.authenticationError)
@@ -248,11 +276,13 @@ private final class ShareUploadURLProtocol: URLProtocol {
     func testObsoleteUploadAcceptanceCannotAdvanceCursor() async {
         for disable in [false, true] {
             let posted = expectation(description: "Upload in flight")
+            let gate = ShareAnswerGate()
             let id = identifier
             ShareUploadURLProtocol.delay = 0.05
             ShareUploadURLProtocol.handler = { request in
                 if request.url!.path.contains("PostReceiver") {
                     posted.fulfill()
+                    gate.waitUntilOpen()
                     return (200, Data())
                 }
                 return (200, id)
@@ -261,9 +291,10 @@ private final class ShareUploadURLProtocol: URLProtocol {
             defaults.dexcomShareUploadSerialNumber = "AB12345678"
             let manager = manager()
             let task = Task { await manager.uploadIfNeeded(lastConnectionStatusChangeTimeStamp: nil) }
-            await fulfillment(of: [posted], timeout: 2)
+            await fulfillment(of: [posted], timeout: 10)
             if disable { defaults.uploadReadingstoDexcomShare = false }
             else { defaults.dexcomShareUploadSerialNumber = nil }
+            gate.open()
             await task.value
             XCTAssertNil(defaults.timeStampLatestDexcomShareUploadedBgReading)
             XCTAssertNil(manager.state.lastUpload)
