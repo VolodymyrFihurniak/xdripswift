@@ -130,6 +130,16 @@ enum ConstantsGlucoseChartSwiftUI {
     static let extremeLineWidth: CGFloat = 1
     static let extremeLineDash: [CGFloat] = [3, 3]
 
+    // The phone's Home chart: the target range is a band, and the axis has the user's own limits only.
+    static let homeTargetBandOpacity: Double = 0.12
+    static let homeLimitLineOpacity: Double = 0.55
+    static let homeGridLineColor = ThemeColor.ink.opacity(0.11)
+    static let homeLimitLabelFontSize: CGFloat = 11.5
+    static let homeLimitLabelWidth: CGFloat = 28
+    /// The frame around the main chart's window on the overview.
+    static let homeWindowColor = Color(red: 0.35, green: 0.56, blue: 0.84)
+    static let homeWindowFillColor = ThemeColor.ink.opacity(0.07)
+
     static func xAxisDates(from startDate: Date, to endDate: Date, everyHours: Int) -> [Date] {
         // Keep labels anchored to real clock hours so a small scroll cannot switch between odd and
         // even hour labels.

@@ -2338,3 +2338,5 @@
 "appearance.openSettings" = "Відкрити налаштування iPhone";
 "appearance.locationPending" = "Визначаю місце. Поки що діють власні години.";
 "appearance.sunFooter" = "Місце потрібне лише, щоб визначити схід і захід сонця, і не залишає iPhone.";
+"experimental.chartHome.newSensor" = "новий сенсор";
+"experimental.chartHome.noise" = "шум";

@@ -94,6 +94,31 @@ while it is under 15 minutes old. Other entries in an answer are not imported.
 
 Never tried with a real server or device.
 
+## The Home screen on iPhone
+
+From top to bottom:
+
+- **Sensor.** The name and how long the sensor still lasts. The dot is the sensor noise, or the connection when you follow
+  someone. A tap opens **Sensor**, a long press the calibration.
+- **Alarms.** Says whether alarms are snoozed, orange while some are. A tap opens the snooze screen.
+- **Calendar** goes to a date on the chart and **+** logs a treatment (both can be hidden in **Settings → Experimental
+  features → Chart and Home**).
+- **…** has the rest: glucose readings, sensor, calibration, glucose adjustment, the original readings for ten seconds,
+  quick show/hide, the night screen and keeping the screen on. A red lock in its place means the screen is kept on.
+- **Glucose** with its arrow, the range in words, the change, the age and where the drawn forecast ends. While the chart is
+  scrolled back, the value is crossed out and its date shows instead.
+- **Chart.** The green band is the range between your low and high limits, and only your own limits are on the axis. The
+  highest and lowest values stand beside the line, the end of the forecast at its end, and "new sensor" and "noise" where
+  they apply.
+- **Overview.** The frame is the part the main chart shows; drag it to move.
+- **Statistics.** Tap the period to change it. The bar is the time below, in and above range. "Little data" means the
+  readings cover less than 70 % of the period or under 3 hours; GMI shows from 16 hours of readings. A double tap changes the range.
+
+Under the statistics one more line appears when it has something to say: no data source, a followed person's
+connection, an offset, vehicle mode, Dexcom's mode or the watch.
+
+With a pump panel the glucose row stays as it was. The iPad and the night screen have their own layouts.
+
 ## IOB and COB on Home
 
 Insulin and carbs still on board are two small capsules on the main chart, left of a thin line at "now" (the newest

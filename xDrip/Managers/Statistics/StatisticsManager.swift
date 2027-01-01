@@ -555,8 +555,21 @@ public final class StatisticsManager: @unchecked Sendable {
             lowLimitForTIR: lowLimitForTIR,
             highLimitForTIR: highLimitForTIR,
             numberOfDaysUsed: numberOfDaysUsed,
-            estimatedHbA1cPercentage: GlucoseReportClinicalMath.estimatedHbA1cPercentage(forAverageMgDl: averageMgDl)
+            estimatedHbA1cPercentage: GlucoseReportClinicalMath.estimatedHbA1cPercentage(forAverageMgDl: averageMgDl),
+            hoursOfData: Self.hoursOfData(dates: samples.map(\.date)),
+            hoursInPeriod: max((toDate ?? Date()).timeIntervalSince(fromDate), 0) / 3600
         )
+    }
+
+    /// The hours that readings cover: the time between neighbours, without the gaps where readings are missing.
+    /// `dates` are in ascending order.
+    static func hoursOfData(dates: [Date], maximumGap: TimeInterval = 15 * 60) -> Double {
+        var covered: TimeInterval = 0
+        for (previous, next) in zip(dates, dates.dropFirst()) {
+            let gap = next.timeIntervalSince(previous)
+            if gap > 0, gap <= maximumGap { covered += gap }
+        }
+        return covered / 3600
     }
 
     private func makeDailyTIRStatistics(fromDate: Date, toDate: Date?) -> [Date: Statistics] {
@@ -1899,6 +1912,9 @@ public final class StatisticsManager: @unchecked Sendable {
         var highLimitForTIR: Double
         var numberOfDaysUsed: Int
         var estimatedHbA1cPercentage: Double = 0
+        /// Hours covered by readings and hours in the period, for Home's "little data" note.
+        var hoursOfData: Double = 0
+        var hoursInPeriod: Double = 0
     }
 }
 

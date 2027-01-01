@@ -308,6 +308,16 @@ Home's IOB series carry the capsule's number: `insulinCurves()` / `curveIOB` = `
 NPH), and `TherapyMetricState.number` rounds local IOB as the capsule does (Outbound keeps two decimals). The ten-hour model
 is left for the insulins off; a pump's, AID's or main phone's IOB is untouched. A new IOB consumer must go through the manager.
 Test numbers: `tools/chart_now_marker_reference.py` (`GlucoseChartNowMarkerTests`).
+The iPhone's Home (owner's mock-up of 2026-12-31, `docs/user-guide/features.md` "The Home screen on iPhone"; **never compiled by
+Xcode or seen on a phone**; its views and chart helpers type-check on Linux against stand-ins, the geometry's tests ran there):
+`RootHomeView.phoneContent()` = `RootHomePhoneHeaderView` (pills, "…" menu with every former toolbar action: a new toolbar action goes there
+and into `RootHomeToolbarView`, which the iPad and the night layouts keep), `RootHomePhoneGlucoseView`, the chart with
+`usesHomeStyle`, the overview with a window frame, `RootHomeStatisticsCard`. `GlucoseChartView.homeStyle(_:)` is the chart's opt-in
+(target band, no context labels, `GlucoseChartHomeLabels` places the values beside the line); the iPad, Statistics, widgets and the
+watch do not set it. The data source row shows on the phone only for what the sensor pill cannot say
+(`RootHomeState.showsPhoneDataSourceRow`): a new icon in that row must be added there. The alarm pill says "none snoozed", not
+"on", because the snooze status does not know whether any alarm is enabled. `StatisticsManager.Statistics.hoursOfData` drives
+"little data" and hides GMI (`RootHomeStatisticsCoverage`).
 
 Adaptive prediction (`xDrip/Managers/Therapy/AdaptiveGlucoseForecast.swift`): JugglucoNG
 `AdaptiveGlucoseForecast` + `AdaptivePredictionStore`; model JSON in UserDefaults

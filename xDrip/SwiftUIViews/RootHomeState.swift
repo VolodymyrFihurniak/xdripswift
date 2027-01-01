@@ -45,6 +45,29 @@ struct RootHomeGlucoseState {
     var deltaUnitText = ""
     var deltaColor = ConstantsAppColors.primaryText
     var liveSmoothedReadingDate: Date?
+    // The phone's Home shows the parts apart: the number, its arrow, the range in words and the age.
+    var numberText = "---"
+    var slopeArrow = ""
+    var statusText = ""
+    var statusColor = ConstantsAppColors.secondaryText
+    var ageText = ""
+    /// A reading young enough to act on is shown.
+    var isFresh = false
+
+    /// The arrow as SF Symbols, twice for a fast change.
+    var arrowSymbols: [String] {
+        slopeArrow.compactMap { Self.arrowSymbolNames[$0] }
+    }
+
+    private static let arrowSymbolNames: [Character: String] = [
+        "\u{2191}": "arrow.up", "\u{2197}": "arrow.up.right", "\u{2192}": "arrow.right",
+        "\u{2198}": "arrow.down.right", "\u{2193}": "arrow.down"
+    ]
+
+    /// "just now", or "5 min ago".
+    static func ageText(minutes: Int) -> String {
+        minutes < 1 ? Texts_HomeView.justNow : String(format: Texts_HomeView.minutesAgo, minutes)
+    }
 }
 
 /// Pump metrics displayed beside the current glucose reading.
@@ -155,6 +178,54 @@ struct RootHomeStatisticsState {
     var highLimitText = ""
     var showsActivityIndicator = false
     var easterEgg: RootHomeStatisticsEasterEgg?
+    var hasData = false
+    /// "3.9–10.0": the limits the percentages are counted by.
+    var limitsText = ""
+    /// "little data: 1 h", while there is too little for the numbers to say much.
+    var littleDataText: String?
+    var showsGMI = false
+}
+
+/// When the statistics rest on too few readings, and how that is said.
+enum RootHomeStatisticsCoverage {
+    /// Below this many hours a percentage says little about any period.
+    static let minimumHours: Double = 3
+    /// The consensus share of a period that readings must cover (https://doi.org/10.2337/dci19-0028).
+    static let minimumShare: Double = 0.7
+    /// GMI is an average over days: it is left out for less than a day.
+    static let minimumHoursForGMI: Double = 16
+
+    static func isLittle(hours: Double, period: Double) -> Bool {
+        hours < minimumHours || hours < period * minimumShare
+    }
+
+    static func showsGMI(hours: Double, period: Double) -> Bool {
+        !isLittle(hours: hours, period: period) && hours >= minimumHoursForGMI
+    }
+}
+
+/// A length of time in one unit, in the app's language: "22 days", "5 hours".
+enum RootHomeDuration {
+    /// Whole days from two days up, whole hours from one hour up, else minutes.
+    static func components(minutes: Double) -> DateComponents {
+        let minutes = max(minutes, 0)
+        if minutes >= 2 * 24 * 60 { return DateComponents(day: Int((minutes / (24 * 60)).rounded())) }
+        if minutes >= 60 { return DateComponents(hour: Int((minutes / 60).rounded())) }
+        return DateComponents(minute: Int(minutes.rounded()))
+    }
+
+    static func text(minutes: Double, style: DateComponentsFormatter.UnitsStyle) -> String {
+        var calendar = Calendar.current
+        calendar.locale = Bundle.main.preferredLocalizations.first.map(Locale.init(identifier:)) ?? .current
+        let formatter = DateComponentsFormatter()
+        formatter.calendar = calendar
+        formatter.unitsStyle = style
+        formatter.allowedUnits = [.day, .hour, .minute]
+        let length = components(minutes: minutes)
+        // 24 to 47 hours stay hours instead of becoming a day.
+        if length.hour != nil { formatter.allowedUnits = [.hour] }
+        return formatter.string(from: length) ?? ""
+    }
 }
 
 /// Picker values and labels for the selected statistics calculation period.
@@ -182,6 +253,61 @@ struct RootHomeSensorState {
     var progressColor = ConstantsAppColors.disabledText
     var progress: Double = 0
     var countsDown = false
+    /// What the pill in the phone's header says under the sensor's name.
+    var pillText = ""
+}
+
+/// The sensor pill in the phone's header.
+struct RootHomeSensorPill {
+    var title: String
+    var detail: String
+    var detailColor: Color
+    var dotColor: Color
+}
+
+extension RootHomeState {
+
+    /// The sensor's name with the time it has left, or what keeps readings from coming.
+    var sensorPill: RootHomeSensorPill {
+        let isFollower = dataSource.showsConnectionIcon
+        let dotColor: Color
+        if sensorNoise.showsIndicator {
+            dotColor = sensorNoise.indicatorColor
+        } else if isFollower {
+            dotColor = dataSource.connectionColor
+        } else if sensor.title.isEmpty {
+            dotColor = ConstantsAppColors.disabledText
+        } else {
+            dotColor = glucose.isFresh ? ConstantsAppColors.normal : ConstantsAppColors.warning
+        }
+
+        if isFollower {
+            let showsSensor = !sensor.pillText.isEmpty
+            return RootHomeSensorPill(title: dataSource.title,
+                                      detail: showsSensor ? sensor.pillText : dataSource.detail,
+                                      detailColor: showsSensor ? sensor.currentAgeColor : dataSource.detailColor,
+                                      dotColor: dotColor)
+        }
+        guard !sensor.title.isEmpty else {
+            // The full sentence is in the row under the statistics; its leading symbol has no place here.
+            let detail = String(dataSource.title.drop { !$0.isLetter })
+            return RootHomeSensorPill(title: Texts_HomeView.sensor, detail: detail,
+                                      detailColor: ConstantsAppColors.secondaryText, dotColor: dotColor)
+        }
+        if controls.bluetoothIsOff {
+            return RootHomeSensorPill(title: sensor.title, detail: Texts_HomeView.bluetoothIsOff,
+                                      detailColor: ConstantsAppColors.urgent, dotColor: ConstantsAppColors.urgent)
+        }
+        return RootHomeSensorPill(title: sensor.title, detail: sensor.pillText, detailColor: sensor.currentAgeColor, dotColor: dotColor)
+    }
+
+    /// The data source row stays under the statistics on the phone only for what the pill cannot say: a follower's
+    /// connection, a missing source, and the marks of an offset, vehicle mode, Dexcom's role or the watch.
+    var showsPhoneDataSourceRow: Bool {
+        guard visibility.showsDataSource else { return false }
+        return dataSource.showsConnectionIcon || sensor.title.isEmpty || dataSource.adjustmentOffsetText != nil
+            || dataSource.showsVehicleModeIcon || dataSource.dexcomConnectionMode != nil || dataSource.showsWatchCollectorIcon
+    }
 }
 
 /// Current sensor-noise indicator for fresh master-mode readings.
@@ -234,6 +360,8 @@ struct RootHomeControlsState {
     var postProcessingSystemImage = "dial.medium"
     var postProcessingEnabled = false
     var snoozeSystemImage = "speaker.wave.2"
+    var snoozeStatus = AlertSnoozeStatus.inactive
+    var bluetoothIsOff = false
 }
 
 /// One title, value and color used by the compact Home metric views.
@@ -457,7 +585,7 @@ final class RootHomeStateModel: ObservableObject {
         let wholePercentages = rangeDistribution.wholePercentages
 
         updateState { state in
-            state.statistics = RootHomeStatisticsState(
+            var newStatistics = RootHomeStatisticsState(
                 low: RootHomeMetricState(title: Texts_Common.lowStatistics, value: "\(wholePercentages[0])%", valueColor: ConstantsAppColors.statisticsLow),
                 inRange: RootHomeMetricState(title: UserDefaults.standard.timeInRangeType.title, value: "\(wholePercentages[1])%", valueColor: ConstantsAppColors.statisticsInRange),
                 high: RootHomeMetricState(title: Texts_Common.highStatistics, value: "\(wholePercentages[2])%", valueColor: ConstantsAppColors.statisticsHigh),
@@ -471,6 +599,17 @@ final class RootHomeStateModel: ObservableObject {
                 highLimitText: "(>\(self.formattedLimit(statistics.highLimitForTIR, isMgDl: isMgDl)))",
                 showsActivityIndicator: false
             )
+            newStatistics.hasData = hasData
+            newStatistics.limitsText = self.formattedLimit(statistics.lowLimitForTIR, isMgDl: isMgDl) + "–"
+                + self.formattedLimit(statistics.highLimitForTIR, isMgDl: isMgDl)
+            let isLittle = RootHomeStatisticsCoverage.isLittle(hours: statistics.hoursOfData, period: statistics.hoursInPeriod)
+            if hasData && isLittle {
+                let duration = RootHomeDuration.text(minutes: statistics.hoursOfData * 60, style: .short)
+                newStatistics.littleDataText = String(format: Texts_HomeView.littleData, duration)
+            }
+            newStatistics.showsGMI = hasData
+                && RootHomeStatisticsCoverage.showsGMI(hours: statistics.hoursOfData, period: statistics.hoursInPeriod)
+            state.statistics = newStatistics
         }
     }
 
@@ -569,6 +708,8 @@ final class RootHomeStateModel: ObservableObject {
                 noReading.minutesText = "⚠️ " + Texts_HomeView.bluetoothIsOff
                 noReading.minutesColor = ConstantsAppColors.warning
             }
+            noReading.statusText = bluetoothIsOff ? Texts_HomeView.bluetoothIsOff : Texts_HomeView.noReadings
+            noReading.statusColor = bluetoothIsOff ? ConstantsAppColors.warning : ConstantsAppColors.secondaryText
             return noReading
         }
 
@@ -607,6 +748,15 @@ final class RootHomeStateModel: ObservableObject {
             transmitterType: UserDefaults.standard.cgmTransmitterType)
         let agoText = "\(minutesAgo == 1 ? Texts_Common.minute : Texts_Common.minutes) \(Texts_HomeView.ago)"
 
+        let statusText: String
+        if bluetoothIsOff {
+            statusText = Texts_HomeView.bluetoothIsOff
+        } else if outOfReach || isStale {
+            statusText = Texts_HomeView.noFreshReadings
+        } else {
+            statusText = rangeText(for: latestReading)
+        }
+
         return RootHomeGlucoseState(
             valueText: valueText,
             valueColor: valueColor,
@@ -617,8 +767,28 @@ final class RootHomeStateModel: ObservableObject {
             deltaText: latestReading.unitizedDeltaString(previousBgReading: previousReading, showUnit: false, highGranularity: true, mgDl: isMgDl),
             deltaUnitText: isMgDl ? Texts_Common.mgdl : Texts_Common.mmol,
             deltaColor: ConstantsAppColors.primaryText,
-            liveSmoothedReadingDate: !isStale && latestReading.latestSmoothingChangesDisplayedValue(unitIsMgDl: isMgDl) ? latestReading.timeStamp : nil
+            liveSmoothedReadingDate: !isStale && latestReading.latestSmoothingChangesDisplayedValue(unitIsMgDl: isMgDl) ? latestReading.timeStamp : nil,
+            numberText: latestReading.unitizedString(unitIsMgDl: isMgDl),
+            slopeArrow: !isStale && !latestReading.hideSlope ? latestReading.slopeArrow() : "",
+            statusText: statusText,
+            statusColor: bluetoothIsOff || outOfReach || isStale ? ConstantsAppColors.warning : valueColor,
+            ageText: RootHomeGlucoseState.ageText(minutes: minutesAgo),
+            isFresh: !isStale && !outOfReach
         )
+    }
+
+    /// The reading's range in words, by the same rule as its colour.
+    private func rangeText(for reading: BgReading) -> String {
+        let defaults = UserDefaults.standard
+        let value = reading.finalValue.mgDlToMmol(mgDl: defaults.bloodGlucoseUnitIsMgDl)
+        switch reading.bgRangeDescription() {
+        case .inRange:
+            return Texts_HomeView.rangeInRange
+        case .notUrgent:
+            return value >= defaults.highMarkValueInUserChosenUnit ? Texts_HomeView.rangeHigh : Texts_HomeView.rangeLow
+        case .urgent:
+            return value >= defaults.urgentHighMarkValueInUserChosenUnit ? Texts_HomeView.rangeVeryHigh : Texts_HomeView.rangeVeryLow
+        }
     }
 
     // MARK: - Pump and Loop
@@ -821,20 +991,27 @@ final class RootHomeStateModel: ObservableObject {
         let currentAge: String
         let maximumAge: String
         let countsDown = UserDefaults.standard.preferSensorCountdown
+        // The phone's header says how long the sensor still has.
+        var pillText = timeLeftInMinutes > 0
+            ? String(format: Texts_HomeView.timeLeft, RootHomeDuration.text(minutes: timeLeftInMinutes, style: .full))
+            : Texts_HomeView.sensorTimeOver
         if let warmUpMinutes {
             currentAge = ""
             let readyDate = sensorStartDate.addingTimeInterval(warmUpMinutes * 60)
             maximumAge = "\(Texts_BluetoothPeripheralView.warmingUpUntil) \(readyDate.toStringInUserLocale(timeStyle: .short, dateStyle: .none))"
+            pillText = maximumAge
         } else if UserDefaults.standard.isMaster,
                   let transmitter = cgmTransmitter as? CGMG5Transmitter,
                   transmitter.sensorWarmupConfirmationUntil(for: sensorStartDate) != nil {
             currentAge = ""
             maximumAge = Texts_Common.sensorWaitingForReading
+            pillText = maximumAge
         } else if !countsDown, UserDefaults.standard.experimentalSensorDayCounter,
                   let counter = SensorDayCounter.days(ageMinutes: sensorAgeInMinutes, lifetimeDays: maximumAgeInDays) {
             // Experimental: JugglucoNG's "day N / T".
             currentAge = String(format: ExperimentalTexts.text("sensorDay", "Day %ld"), counter.day)
             maximumAge = " / \(counter.total)"
+            pillText = currentAge + maximumAge
         } else {
             currentAge = countsDown
                 ? Texts_HomeView.sensorLifetimeRemaining(max(timeLeftInMinutes, 0).minutesToDaysAndHours())
@@ -849,7 +1026,8 @@ final class RootHomeStateModel: ObservableObject {
             currentAgeColor: sensorAgeColor(timeLeftInMinutes: timeLeftInMinutes),
             progressColor: ConstantsAppColors.sensorProgress,
             progress: min(max(countsDown ? timeLeftInMinutes / maximumAgeInMinutes : 1 - (timeLeftInMinutes / maximumAgeInMinutes), 0), 1),
-            countsDown: countsDown
+            countsDown: countsDown,
+            pillText: pillText
         )
     }
 
@@ -1152,7 +1330,9 @@ final class RootHomeStateModel: ObservableObject {
             postProcessingSystemImage: postProcessingSystemImage(adjustment: adjustment),
             postProcessingEnabled: UserDefaults.standard.enableAdjustment || UserDefaults.standard.enableSmoothing ||
                 UserDefaults.standard.enableLatestReadingSmoothing,
-            snoozeSystemImage: snoozeSystemImage(alertManager: alertManager)
+            snoozeSystemImage: snoozeSystemImage(alertManager: alertManager),
+            snoozeStatus: alertManager?.snoozeStatus() ?? .inactive,
+            bluetoothIsOff: bluetoothIsOffForMasterCGM
         )
     }
 

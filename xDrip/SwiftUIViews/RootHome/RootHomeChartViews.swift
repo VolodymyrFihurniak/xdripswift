@@ -29,6 +29,10 @@ struct RootHomeMainChartView: View {
     var allowsTherapyCharts = true
     /// nil where the chart shows no treatments: no line at "now" and no capsules.
     var nowTherapy: RootHomeNowTherapy? = nil
+    /// The phone's look: values beside the line, only the user's own limits, edge to edge.
+    var usesHomeStyle = false
+    /// Tells the row above the chart where the drawn forecast ends.
+    var forecastEndChanged: (GlucoseChartExperimentalPlots.PredictionPoint?) -> Void = { _ in }
     let chartState: GlucoseChartState
     let isLoading: Bool
     let scrollCoordinator: GlucoseChartScrollCoordinator
@@ -122,6 +126,7 @@ struct RootHomeMainChartView: View {
                 .experimentalPlots(experimentalPlots)
                 .cursor(cursorEnabled ? cursor : nil, geometry: cursorGeometry)
                 .extremeValues(extremesEnabled)
+                .homeStyle(usesHomeStyle)
                 .nowMarker(at: capsules?.date) { marker in
                     if let capsules {
                         ChartNowMarker(geometry: marker, capsules: capsules.items, isHistorical: capsules.isHistorical) { showDetails($0, capsules) }
@@ -190,7 +195,7 @@ struct RootHomeMainChartView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     // The highest and lowest values have the left edge, so the cards start after them.
-                    .padding(.leading, extremesEnabled ? GlucoseChartExtremes.columnWidth : Layout.overlayInset)
+                    .padding(.leading, extremesEnabled && !usesHomeStyle ? GlucoseChartExtremes.columnWidth : Layout.overlayInset)
                     .padding(.top, 4)
                 }
 
@@ -237,6 +242,9 @@ struct RootHomeMainChartView: View {
         .onChange(of: cursorEnabled) { _, isEnabled in
             if !isEnabled { cursor = nil }
         }
+        .onChange(of: forecastEnd, initial: true) { _, end in
+            forecastEndChanged(end)
+        }
         .sheet(item: $nowDetails) { details in
             NavigationStack {
                 switch details {
@@ -280,6 +288,10 @@ struct RootHomeMainChartView: View {
         .onDisappear {
             rangeOverlay.cancel()
         }
+    }
+
+    private var forecastEnd: GlucoseChartExperimentalPlots.PredictionPoint? {
+        experimentalPlots.shownForecastEnd(from: chartState.startDate, to: chartState.endDate, now: Date())
     }
 
     private func updateRange(magnification: CGFloat) {
@@ -508,6 +520,8 @@ struct RootHomeMiniChartView: View {
     let updateChartStateIfNeeded: () -> Void
     let finishChartScroll: () -> Void
     let cycleMiniChartHoursToShow: () -> Void
+    /// The phone's look: lower, with the target range as a band and a frame around the main chart's window.
+    var usesHomeStyle = false
 
     /// `nil` until a new drag is classified. The result is then held for the whole gesture because
     /// the active window moves away from its original touch point during a valid drag.
@@ -515,6 +529,10 @@ struct RootHomeMiniChartView: View {
 
     private enum Layout {
         static let chartHeight: CGFloat = 60
+        static let homeChartHeight: CGFloat = 42
+        static let homeCornerRadius: CGFloat = 12
+        /// A short window on a long overview stays wide enough to see and to grab.
+        static let minimumWindowWidth: CGFloat = 16
     }
 
     var body: some View {
@@ -543,6 +561,10 @@ struct RootHomeMiniChartView: View {
                     chartState: chartState
                 )
                 .experimentalPlots(.styleOnly(glucoseChartStyle))
+                .homeStyle(usesHomeStyle)
+                .overlay(alignment: .topLeading) {
+                    windowFrame(in: geometry.size, overviewStartDate: overviewStartDate, overviewEndDate: renderedOverviewEndDate)
+                }
                 .transaction { transaction in
                     transaction.animation = nil
                 }
@@ -598,7 +620,23 @@ struct RootHomeMiniChartView: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
         }
-        .frame(height: Layout.chartHeight)
+        .frame(height: usesHomeStyle ? Layout.homeChartHeight : Layout.chartHeight)
+        .clipShape(RoundedRectangle(cornerRadius: usesHomeStyle ? Layout.homeCornerRadius : 0, style: .continuous))
+    }
+
+    /// The part of the overview that the main chart shows, framed on the phone where the other look dims the rest.
+    @ViewBuilder private func windowFrame(in size: CGSize, overviewStartDate: Date, overviewEndDate: Date) -> some View {
+        if usesHomeStyle, let window = activeWindow(chartWidth: size.width, overviewStartDate: overviewStartDate,
+                                                    overviewEndDate: overviewEndDate) {
+            let width = min(max(window.upperBound - window.lowerBound, Layout.minimumWindowWidth), size.width)
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            shape
+                .fill(ConstantsGlucoseChartSwiftUI.homeWindowFillColor)
+                .overlay(shape.strokeBorder(ConstantsGlucoseChartSwiftUI.homeWindowColor, lineWidth: 1.4))
+                .frame(width: width, height: size.height)
+                .offset(x: min(max(window.upperBound - width, 0), size.width - width))
+                .allowsHitTesting(false)
+        }
     }
 
     /// Converts the active window's dates into the same extended coordinate space used to render
@@ -609,23 +647,31 @@ struct RootHomeMiniChartView: View {
         overviewStartDate: Date,
         overviewEndDate: Date
     ) -> Bool {
+        guard let window = activeWindow(chartWidth: chartWidth, overviewStartDate: overviewStartDate, overviewEndDate: overviewEndDate)
+        else { return false }
+
+        return xPosition >= window.lowerBound && xPosition <= window.upperBound
+    }
+
+    /// The visible part of the main chart's window, in points; nil while it lies outside the overview.
+    private func activeWindow(chartWidth: CGFloat, overviewStartDate: Date, overviewEndDate: Date) -> ClosedRange<CGFloat>? {
         guard chartWidth > 0,
               let activeWindowStartDate = chartState.overlayWindowStartDate,
               let activeWindowEndDate = chartState.overlayWindowEndDate,
               activeWindowStartDate < activeWindowEndDate else {
-            return false
+            return nil
         }
 
         let overviewTimeInterval = overviewEndDate.timeIntervalSince(overviewStartDate)
         let visibleActiveStartDate = max(activeWindowStartDate, overviewStartDate)
         let visibleActiveEndDate = min(activeWindowEndDate, overviewEndDate)
 
-        guard overviewTimeInterval > 0, visibleActiveStartDate < visibleActiveEndDate else { return false }
+        guard overviewTimeInterval > 0, visibleActiveStartDate < visibleActiveEndDate else { return nil }
 
         let activeStartX = CGFloat(visibleActiveStartDate.timeIntervalSince(overviewStartDate) / overviewTimeInterval) * chartWidth
         let activeEndX = CGFloat(visibleActiveEndDate.timeIntervalSince(overviewStartDate) / overviewTimeInterval) * chartWidth
 
-        return xPosition >= activeStartX && xPosition <= activeEndX
+        return activeStartX...activeEndX
     }
 
     /// Uses one time-equivalent inset for both rounded corners without changing chart data. The

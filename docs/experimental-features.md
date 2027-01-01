@@ -106,6 +106,9 @@ no band. Main chart only; readings, alarms and uploads are unchanged.
 
 ## Lowest and highest values
 
+On the iPhone's Home screen the two values stand beside the line, above the highest reading and below the lowest, or next
+to it where the line or another label is in the way. The rest of this section is the iPad's chart.
+
 Glucy's min and max indicators (`DashboardChart` `drawIndicator`), on by default. The main chart shows the highest and
 the lowest reading of the time range on screen: each value at the left edge of the plot, with a dashed line to the first
 reading that had it. They follow panning and zooming. Forecasts, original readings, calibrations and fingersticks do not

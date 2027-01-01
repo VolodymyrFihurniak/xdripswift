@@ -1866,3 +1866,5 @@
 "appearance.openSettings" = "Open iPhone Settings";
 "appearance.locationPending" = "Looking for your location. Until then the custom hours are used.";
 "appearance.sunFooter" = "The place is used only to work out sunrise and sunset, and stays on this iPhone.";
+"experimental.chartHome.newSensor" = "new sensor";
+"experimental.chartHome.noise" = "noise";

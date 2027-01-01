@@ -466,3 +466,148 @@ final class AppearancePolicyTests: XCTestCase {
         XCTAssertEqual(store.configuration, configuration)
     }
 }
+
+/// The phone's Home: how much data the statistics rest on, the bar's parts, lengths of time and the values written
+/// beside the chart's line. The expected numbers were computed by running this code with Swift on Linux and by hand.
+final class RootHomePhoneLayoutTests: XCTestCase {
+
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let plot = CGRect(x: 0, y: 0, width: 360, height: 400)
+
+    private func minute(_ value: Int) -> Date { start.addingTimeInterval(TimeInterval(value * 60)) }
+
+    // MARK: Statistics
+
+    func testHoursOfDataLeaveOutTheGaps() {
+        XCTAssertEqual(StatisticsManager.hoursOfData(dates: []), 0)
+        XCTAssertEqual(StatisticsManager.hoursOfData(dates: [start]), 0)
+        // One hour of five-minute readings, four hours without, then half an hour of one-minute readings.
+        var dates: [Date] = stride(from: 0, through: 60, by: 5).map { minute($0) }
+        dates += stride(from: 300, through: 330, by: 1).map { minute($0) }
+        XCTAssertEqual(StatisticsManager.hoursOfData(dates: dates), 1.5, accuracy: 0.0001)
+        // Fifteen minutes still join two readings, sixteen do not.
+        XCTAssertEqual(StatisticsManager.hoursOfData(dates: [minute(0), minute(15), minute(31)]), 0.25, accuracy: 0.0001)
+    }
+
+    func testLittleDataAndGMI() {
+        // A new sensor in the evening, and a full morning.
+        XCTAssertTrue(RootHomeStatisticsCoverage.isLittle(hours: 1, period: 21))
+        XCTAssertFalse(RootHomeStatisticsCoverage.isLittle(hours: 7.5, period: 8))
+        // The first hours after midnight are little even without a gap.
+        XCTAssertTrue(RootHomeStatisticsCoverage.isLittle(hours: 2, period: 2))
+        XCTAssertFalse(RootHomeStatisticsCoverage.showsGMI(hours: 7.5, period: 8))
+        XCTAssertTrue(RootHomeStatisticsCoverage.showsGMI(hours: 20, period: 24))
+        XCTAssertFalse(RootHomeStatisticsCoverage.showsGMI(hours: 100, period: 168))
+        XCTAssertTrue(RootHomeStatisticsCoverage.showsGMI(hours: 120, period: 168))
+    }
+
+    @MainActor
+    func testRangeBarWidths() {
+        XCTAssertEqual(RootHomeRangeBar.widths(shares: [0, 0, 0], total: 100), [0, 0, 0])
+        XCTAssertEqual(RootHomeRangeBar.widths(shares: [0, 100, 0], total: 100), [0, 100, 0])
+        XCTAssertEqual(RootHomeRangeBar.widths(shares: [0, 75, 25], total: 104), [0, 75, 25])
+        // One percent low keeps five points, and the largest part gives them.
+        let widths = RootHomeRangeBar.widths(shares: [1, 74, 25], total: 108)
+        XCTAssertEqual(widths[0], 5, accuracy: 0.0001)
+        XCTAssertEqual(widths[1], 70, accuracy: 0.0001)
+        XCTAssertEqual(widths[2], 25, accuracy: 0.0001)
+    }
+
+    // MARK: Sensor time
+
+    func testLengthsOfTimeUseOneUnit() {
+        XCTAssertEqual(RootHomeDuration.components(minutes: 21.96 * 24 * 60), DateComponents(day: 22))
+        XCTAssertEqual(RootHomeDuration.components(minutes: 48 * 60), DateComponents(day: 2))
+        XCTAssertEqual(RootHomeDuration.components(minutes: 47 * 60), DateComponents(hour: 47))
+        XCTAssertEqual(RootHomeDuration.components(minutes: 62), DateComponents(hour: 1))
+        XCTAssertEqual(RootHomeDuration.components(minutes: 59), DateComponents(minute: 59))
+        XCTAssertEqual(RootHomeDuration.components(minutes: -5), DateComponents(minute: 0))
+        XCTAssertTrue(RootHomeDuration.text(minutes: 22 * 24 * 60, style: .full).contains("22"))
+        XCTAssertTrue(RootHomeDuration.text(minutes: 30 * 60, style: .full).contains("30"))
+    }
+
+    // MARK: Glucose
+
+    func testArrowSymbols() {
+        var state = RootHomeGlucoseState()
+        XCTAssertEqual(state.arrowSymbols, [])
+        state.slopeArrow = "\u{2192}"
+        XCTAssertEqual(state.arrowSymbols, ["arrow.right"])
+        state.slopeArrow = "\u{2193}\u{2193}"
+        XCTAssertEqual(state.arrowSymbols, ["arrow.down", "arrow.down"])
+    }
+
+    func testForecastEndFollowsTheVisibleSpan() {
+        var plots = GlucoseChartExperimentalPlots()
+        XCTAssertNil(plots.shownForecastEnd(from: minute(-180), to: start, now: start))
+        plots.prediction = (0...24).map { GlucoseChartExperimentalPlots.PredictionPoint(date: minute($0 * 5), mgDl: 150 - Double($0) * 2) }
+        // A quarter of three hours is 45 minutes, which is nine steps.
+        XCTAssertEqual(plots.shownForecastEnd(from: minute(-180), to: start, now: start)?.date, minute(45))
+        XCTAssertEqual(plots.shownForecastEnd(from: minute(-180), to: start, now: start)?.mgDl ?? 0, 132, accuracy: 0.0001)
+        // At least half an hour, and never past the forecast itself.
+        XCTAssertEqual(plots.shownForecastEnd(from: minute(-60), to: start, now: start)?.date, minute(30))
+        XCTAssertEqual(plots.shownForecastEnd(from: minute(-1440), to: start, now: start)?.date, minute(120))
+        // Scrolled back, no forecast is drawn.
+        XCTAssertNil(plots.shownForecastEnd(from: minute(-400), to: minute(-220), now: start))
+    }
+
+    // MARK: Values beside the line
+
+    private func extreme(_ kind: GlucoseChartExtremes.Kind, at point: CGPoint, line: [CGPoint] = [], avoiding: [CGRect] = []) -> CGRect {
+        GlucoseChartHomeLabels.extremeFrame(kind, at: point, text: "14.4", plot: plot, line: line, avoiding: avoiding)
+    }
+
+    func testTheHighestValueStandsAboveItsReadingAndTheLowestBelow() {
+        // "14.4" is 3 + 3 * 7.4 + 3.6 = 28.8 points wide and 14 high.
+        let highest = extreme(.highest, at: CGPoint(x: 100, y: 60))
+        XCTAssertEqual(highest.minX, 85.6, accuracy: 0.001)
+        XCTAssertEqual(highest.maxY, 55, accuracy: 0.001)
+        XCTAssertEqual(highest.width, 28.8, accuracy: 0.001)
+        XCTAssertEqual(extreme(.lowest, at: CGPoint(x: 100, y: 300)).minY, 305, accuracy: 0.001)
+    }
+
+    func testAValueMovesBesideItsReadingToKeepTheLineAndOtherLabelsVisible() {
+        let point = CGPoint(x: 200, y: 60)
+        let name = CGRect(x: 150, y: 30, width: 90, height: 20)
+        let left = extreme(.highest, at: point, avoiding: [name])
+        XCTAssertEqual(left.maxX, 191, accuracy: 0.001)
+        XCTAssertEqual(left.midY, 60, accuracy: 0.001)
+        let right = extreme(.highest, at: point, line: [CGPoint(x: 180, y: 62)], avoiding: [name])
+        XCTAssertEqual(right.minX, 209, accuracy: 0.001)
+    }
+
+    func testValuesStayInsideThePlot() {
+        for point in [CGPoint(x: 0, y: 2), CGPoint(x: 360, y: 398), CGPoint(x: 359, y: 1)] {
+            XCTAssertTrue(plot.contains(extreme(.highest, at: point)))
+            XCTAssertTrue(plot.contains(extreme(.lowest, at: point)))
+        }
+    }
+
+    func testTheForecastValueKeepsOffTheLine() {
+        let end = CGPoint(x: 340, y: 200)
+        func frame(_ line: [CGPoint]) -> CGRect {
+            GlucoseChartHomeLabels.forecastFrame(end: end, text: "4.8", plot: plot, line: line, avoiding: [])
+        }
+        // Steep: level with the end. Flat: under it. Rising gently: over it.
+        XCTAssertEqual(frame([CGPoint(x: 320, y: 160), CGPoint(x: 330, y: 180), end]).midY, 200, accuracy: 0.001)
+        XCTAssertEqual(frame([CGPoint(x: 320, y: 200), CGPoint(x: 330, y: 200), end]).minY, 205, accuracy: 0.001)
+        XCTAssertEqual(frame([CGPoint(x: 315, y: 212), CGPoint(x: 325, y: 206), end]).maxY, 195, accuracy: 0.001)
+    }
+
+    func testTheSensorNameStandsLeftOfItsLineUnlessTheEdgeIsNear() {
+        // "new sensor" is 10 * 6 + 14 = 74 points wide.
+        XCTAssertEqual(GlucoseChartHomeLabels.sensorStartFrame(lineX: 200, text: "new sensor", plot: plot),
+                       CGRect(x: 120, y: 4, width: 74, height: 20))
+        XCTAssertEqual(GlucoseChartHomeLabels.sensorStartFrame(lineX: 50, text: "new sensor", plot: plot),
+                       CGRect(x: 56, y: 4, width: 74, height: 20))
+    }
+
+    func testNoiseIsNamedOnlyWhereTheWordFits() {
+        func frame(_ start: CGFloat, _ end: CGFloat, _ taken: [CGRect] = []) -> CGRect? {
+            GlucoseChartHomeLabels.noiseFrame(from: start, to: end, text: "noise", plot: plot, avoiding: taken)
+        }
+        XCTAssertEqual(frame(100, 160), CGRect(x: 113, y: 3, width: 34, height: 14))
+        XCTAssertNil(frame(100, 130))
+        XCTAssertNil(frame(100, 160, [CGRect(x: 90, y: 4, width: 74, height: 20)]))
+    }
+}

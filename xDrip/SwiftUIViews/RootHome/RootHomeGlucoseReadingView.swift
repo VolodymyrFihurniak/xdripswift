@@ -103,3 +103,75 @@ struct RootHomeGlucoseReadingView: View {
             .foregroundColor(ConstantsAppColors.secondaryText)
     }
 }
+
+/// The phone's glucose row: the value with its arrow, and beside it the range in words, the change, the age and the
+/// forecast. The night layouts, the pump panel and the iPad keep `RootHomeGlucoseReadingView`.
+struct RootHomePhoneGlucoseView: View {
+    let state: RootHomeGlucoseState
+    /// "forecast 4.8 at 22:05"; nil while no forecast is drawn.
+    let forecastText: String?
+
+    static let height: CGFloat = 92
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            value
+            Spacer(minLength: 4)
+            details
+        }
+        .frame(height: Self.height)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var value: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(state.numberText)
+                .font(.system(size: 84, weight: .semibold))
+                .strikethrough(state.valueHasStrikethrough, color: state.valueColor)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+
+            if !state.arrowSymbols.isEmpty {
+                HStack(spacing: 0) {
+                    ForEach(Array(state.arrowSymbols.enumerated()), id: \.offset) { _, symbol in
+                        Image(systemName: symbol)
+                            .font(.system(size: state.arrowSymbols.count > 1 ? 30 : 38, weight: .semibold))
+                    }
+                }
+                .fixedSize()
+                .accessibilityLabel(state.slopeArrow)
+            }
+        }
+        .foregroundStyle(state.valueColor)
+        .layoutPriority(1)
+    }
+
+    private var details: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            if !state.statusText.isEmpty {
+                Text(state.statusText)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(state.statusColor)
+            }
+            if !state.deltaText.isEmpty {
+                Text(state.deltaText + " " + state.deltaUnitText)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(state.deltaColor)
+            }
+            if !state.ageText.isEmpty {
+                Text(state.ageText)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(ConstantsAppColors.secondaryText)
+            }
+            if let forecastText {
+                Text(forecastText)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(ConstantsAppColors.forecast)
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+}
